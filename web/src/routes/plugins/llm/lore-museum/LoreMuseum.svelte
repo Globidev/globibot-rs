@@ -27,6 +27,8 @@
   const CONTROLS = [
     ['WASD, arrows', 'Walk'],
     ['Shift', 'Run'],
+    ['Space', 'Jump'],
+    ['C', 'Crouch'],
     ['E', 'Open or close the nearest door'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['Drag', 'Look around'],
@@ -109,6 +111,8 @@
     else openMenu();
   }
 
+  const areKeysForMuseum = () => !isMenuOpen && !selected && !isWriting;
+
   function onkeydown(event: KeyboardEvent) {
     // Not left to `cancel`: browsers close dialogs that prevent it twice in a row
     if (event.code === 'Escape' && !event.isComposing) {
@@ -116,8 +120,7 @@
       if (!event.repeat) goBack();
       return;
     }
-    if (isMenuOpen || selected || isWriting || event.ctrlKey || event.metaKey || event.altKey)
-      return;
+    if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
     const digit = /^Digit(\d)$/.exec(event.code);
     if (digit && Number(digit[1]) in EMOTE_KEYS) {
       if (!event.repeat) emote(EMOTE_KEYS[Number(digit[1])]);
@@ -142,7 +145,11 @@
     goBack();
   }}
   {onkeydown}
-  onkeyup={(event) => museum?.keyUp(event.code)}
+  onkeyup={(event) => {
+    museum?.keyUp(event.code);
+    // Jumping isn't pressing the button that was clicked last
+    if (event.code === 'Space' && areKeysForMuseum()) event.preventDefault();
+  }}
   class="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-gray-950 text-left text-white outline-none"
 >
   <canvas {@attach mountMuseum} class="block size-full touch-none"></canvas>

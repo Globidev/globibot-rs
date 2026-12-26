@@ -383,8 +383,15 @@ export function buildPlaque(fact: Exhibit, spot: Spot): THREE.Group {
   return plaque;
 }
 
-/** The fact's emoji as a voxel statue on a pedestal. Null when this device can't draw the emoji */
-export function buildStatue(fact: Exhibit, emoji: string, spot: Spot): THREE.Group | null {
+/**
+ * The fact's emoji as a voxel statue on a pedestal: `figure` is the emoji alone, to turn it.
+ * Null when this device can't draw the emoji
+ */
+export function buildStatue(
+  fact: Exhibit,
+  emoji: string,
+  spot: Spot
+): { group: THREE.Group; figure: THREE.Object3D } | null {
   const figure = buildVoxelEmoji(emoji, {
     height: STATUE_HEIGHT,
     voxels: STATUE_VOXELS,
@@ -393,7 +400,6 @@ export function buildStatue(fact: Exhibit, emoji: string, spot: Spot): THREE.Gro
   if (!figure) return null;
   const statue = new THREE.Group();
   statue.position.set(spot.x, 0, spot.z);
-  statue.userData.isStatue = true;
   figure.position.y = spot.y + STATUE_HEIGHT / 2 + 0.02;
   const stone = fact.outdated ? 0x6b6761 : 0xd8d0c2;
   statue.add(
@@ -403,7 +409,7 @@ export function buildStatue(fact: Exhibit, emoji: string, spot: Spot): THREE.Gro
     box([0.54, 0.08, 0.54], [0, 0.04, 0], stone)
   );
   setTarget(statue, { type: 'exhibit', key: fact.key });
-  return statue;
+  return { group: statue, figure };
 }
 
 /** One box per pixel of the emoji, deeper towards the middle. Outdated facts turn to stone */

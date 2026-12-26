@@ -7,6 +7,7 @@ const SHOULDER_HEIGHT = 1.28;
 const HIP_HEIGHT = 0.68;
 const NAME_HEIGHT = 2.02;
 const EMOTE_SECONDS = 2.5;
+const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
 
@@ -18,7 +19,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const shirt = new THREE.Color().setHSL(hue, 0.5, 0.45).getHex();
   const trousers = new THREE.Color().setHSL(hue, 0.25, 0.2).getHex();
 
-  group.add(box([0.44, 0.64, 0.24], [0, HIP_HEIGHT + 0.32, 0], shirt));
+  // Everything above the hips, goes down when crouching
+  const upper = new THREE.Group();
+  upper.add(box([0.44, 0.64, 0.24], [0, HIP_HEIGHT + 0.32, 0], shirt));
   const head = new THREE.Group();
   head.position.y = HEAD_HEIGHT;
   const face = new THREE.Mesh(
@@ -28,7 +31,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   face.position.z = -HEAD_SIZE / 2 - 0.002;
   face.rotation.y = Math.PI;
   head.add(box([HEAD_SIZE, HEAD_SIZE, HEAD_SIZE], [0, 0, 0], trousers), face);
-  group.add(head);
+  upper.add(head);
 
   const [leftArm, rightArm] = [-0.29, 0.29].map((x) =>
     limb([0.13, 0.58, 0.16], [x, SHOULDER_HEIGHT, 0], shirt)
@@ -36,15 +39,17 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const [leftLeg, rightLeg] = [-0.115, 0.115].map((x) =>
     limb([0.19, HIP_HEIGHT, 0.21], [x, HIP_HEIGHT, 0], trousers)
   );
-  group.add(leftArm, rightArm, leftLeg, rightLeg, buildName(username));
+  upper.add(leftArm, rightArm, buildName(username));
+  group.add(upper, leftLeg, rightLeg);
 
   let stride = 0;
   let swing = 0;
+  let crouch = 0;
   let emote: { sprite: THREE.Sprite; age: number } | null = null;
 
   function removeEmote() {
     if (!emote) return;
-    group.remove(emote.sprite);
+    upper.remove(emote.sprite);
     emote.sprite.material.map?.dispose();
     emote.sprite.material.dispose();
     emote = null;
@@ -55,9 +60,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     showEmote(emoji: string) {
       removeEmote();
       emote = { sprite: buildEmote(emoji), age: 0 };
-      group.add(emote.sprite);
+      upper.add(emote.sprite);
     },
-    update(seconds: number, state: { speed: number; pitch: number; isWriting: boolean }) {
+    update(
+      seconds: number,
+      state: { speed: number; pitch: number; isWriting: boolean; isCrouching: boolean }
+    ) {
       stride += state.speed * seconds * STRIDE;
       // Comes back to standing straight
       const wantedSwing = Math.min(state.speed / 4, 1) * 0.7;
@@ -66,6 +74,13 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       leftLeg.rotation.x = rightArm.rotation.x = angle;
       rightLeg.rotation.x = leftArm.rotation.x = -angle;
       head.rotation.x = state.pitch * 0.6;
+      crouch += (Number(state.isCrouching) - crouch) * (1 - Math.exp(-seconds * 15));
+      const hipHeight = HIP_HEIGHT - crouch * CROUCH_DEPTH;
+      upper.position.y = hipHeight - HIP_HEIGHT;
+      for (const leg of [leftLeg, rightLeg]) {
+        leg.position.y = hipHeight;
+        leg.scale.y = hipHeight / HIP_HEIGHT;
+      }
       if (state.isWriting) {
         rightArm.rotation.x = 1.05 + Math.sin(performance.now() / 90) * 0.06;
         head.rotation.x = -0.45;

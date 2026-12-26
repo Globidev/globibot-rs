@@ -56,6 +56,9 @@ struct Pose {
     /// Whose room they are in, `None` in the hall. The position is relative to it
     place: Option<UserId>,
     x: f32,
+    /// Above the floor, while jumping
+    #[serde(default)]
+    y: f32,
     z: f32,
     yaw: f32,
     pitch: f32,
@@ -63,6 +66,8 @@ struct Pose {
     door: Option<UserId>,
     /// At the desk of the room
     is_writing: bool,
+    #[serde(default)]
+    is_crouching: bool,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -273,7 +278,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {

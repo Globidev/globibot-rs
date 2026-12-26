@@ -6,6 +6,8 @@ export type Pose = {
   // Whose room they're in, null in the hall. The position is in the coordinates of either
   place: string | null;
   x: number;
+  // Above the floor, while jumping
+  y: number;
   z: number;
   yaw: number;
   pitch: number;
@@ -13,6 +15,7 @@ export type Pose = {
   door: string | null;
   // At the desk of the room
   is_writing: boolean;
+  is_crouching: boolean;
 };
 
 export type Visitor = { id: number; member: DiscordMember; pose: Pose; emote: string | null };

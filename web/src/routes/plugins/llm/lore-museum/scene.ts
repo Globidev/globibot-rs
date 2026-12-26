@@ -63,13 +63,20 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.4.0';
+const MUSEUM_VERSION = '0.5.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
 const RUN_SPEED = 10;
 // Long walks after a click go faster
 const MAX_PATH_SPEED = 14;
+// Jumps 0.8 m high
+const JUMP_SPEED = 4.4;
+const GRAVITY = 12;
+// Doorways are lower than the hall
+const MAX_JUMP_IN_DOORWAY = 0.3;
+const CROUCH_DEPTH = 0.75;
+const CROUCH_SECONDS = 0.15;
 const LOOK_SPEED = 0.004;
 // Phones held upright see too little of the walls otherwise
 const PORTRAIT_EXTRA_FOV = 20;
@@ -147,7 +154,8 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     userId: string;
     depth: number;
     group: THREE.Group;
-    statues: THREE.Object3D[];
+    // What turns on the pedestals
+    figures: THREE.Object3D[];
     desk: ReturnType<typeof createDesk>;
   };
   let room: BuiltRoom | null = null;
@@ -170,6 +178,9 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
 
   // Where the visitor is, which the camera leaves while writing
   const visitor = { position: new THREE.Vector3(0, EYE_HEIGHT, -WALL_MARGIN), yaw: 0, pitch: 0 };
+  // Added to `position`: how high a jump is, and how fast it goes up. Crouched is 1
+  let jump = { height: 0, speed: 0 };
+  let crouch = 0;
   let insideId: string | null = null;
   // Points to walk to. Turning is for going through doors
   let path: THREE.Vector3[] = [];
@@ -258,11 +269,18 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       buildPortrait(loadAvatar(member.avatar_url), member.username, layout.depth),
       desk.group,
       ...facts.map((fact, i) => buildPlaque(fact, layout.facts[i])),
-      ...statues,
+      ...statues.map(({ group }) => group),
       ...suggestions.map((sug, i) => buildEasel(sug, layout.suggestions[i]))
     );
     level.add(group);
-    return { json, userId, depth: layout.depth, group, statues, desk };
+    return {
+      json,
+      userId,
+      depth: layout.depth,
+      group,
+      figures: statues.map(({ figure }) => figure),
+      desk
+    };
   }
 
   /** Behind its door */
@@ -480,7 +498,8 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       forward += MOVE_KEYS[code][1];
     }
     const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
-    const distance = (isRunning ? RUN_SPEED : WALK_SPEED) * seconds;
+    const speed = isRunning ? RUN_SPEED : WALK_SPEED;
+    const distance = (isCrouching() ? speed / 2 : speed) * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
     if (step.lengthSq() > 0) {
       path = [];
@@ -504,6 +523,19 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       const isMoving = step.length() > 0.001;
       if (isMoving && !moveBy(step.x, step.z) && !isWaitingForDoor) path = [];
     }
+  }
+
+  const isCrouching = () => pressedKeys.has('KeyC');
+
+  function updateHeight(seconds: number) {
+    if (jump.height > 0 || jump.speed > 0) {
+      const maxHeight = isInDoorway() ? MAX_JUMP_IN_DOORWAY : Infinity;
+      const height = Math.min(jump.height + jump.speed * seconds, maxHeight);
+      const speed = jump.speed - GRAVITY * seconds;
+      jump = height > 0 ? { height, speed } : { height: 0, speed: 0 };
+    }
+    const change = seconds / CROUCH_SECONDS;
+    crouch = THREE.MathUtils.clamp(crouch + (isCrouching() ? change : -change), 0, 1);
   }
 
   function updateDoor(seconds: number) {
@@ -539,12 +571,12 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
   }
 
   /** Where someone is in the scene, null when we don't have that door */
-  function toScene({ place, x, z, yaw }: Pose): { position: THREE.Vector3; yaw: number } | null {
-    if (place === null) return { position: new THREE.Vector3(x, 0, z), yaw };
+  function toScene({ place, x, y, z, yaw }: Pose): { position: THREE.Vector3; yaw: number } | null {
+    if (place === null) return { position: new THREE.Vector3(x, y, z), yaw };
     const doorGroup = hall.doors.get(place)?.group;
     if (!doorGroup) return null;
     return {
-      position: doorGroup.localToWorld(new THREE.Vector3(x, 0, z - PASSAGE_LENGTH)),
+      position: doorGroup.localToWorld(new THREE.Vector3(x, y, z - PASSAGE_LENGTH)),
       yaw: yaw + doorGroup.rotation.y
     };
   }
@@ -600,7 +632,12 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       group.position.lerpVectors(character.from.position, target.position, share);
       group.rotation.y = character.from.yaw + angleBetween(character.from.yaw, target.yaw) * share;
       const speed = isFar || seconds === 0 ? 0 : before.distanceTo(group.position) / seconds;
-      character.update(seconds, { speed, pitch: pose.pitch, isWriting: pose.is_writing });
+      character.update(seconds, {
+        speed,
+        pitch: pose.pitch,
+        isWriting: pose.is_writing,
+        isCrouching: pose.is_crouching
+      });
 
       // Rooms overlap: only the hall and the room we have open are there for us, and doorways
       const isInOpenRoom = room?.userId === pose.place && door?.userId === pose.place;
@@ -636,11 +673,13 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     const pose: Pose = {
       place: doorGroup ? insideId : null,
       x: round(isAtDesk ? DESK_FRONT.x : position.x),
+      y: isAtDesk ? 0 : round(jump.height),
       z: round(isAtDesk ? DESK_FRONT.z : position.z),
       yaw: round(isAtDesk ? DESK_SPOT.rotationY : visitor.yaw - (doorGroup?.rotation.y ?? 0)),
       pitch: round(visitor.pitch),
       door: door?.isOpening ? door.userId : null,
-      is_writing: isAtDesk
+      is_writing: isAtDesk,
+      is_crouching: !isAtDesk && isCrouching()
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -662,6 +701,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     const isAtDesk = isWriting && room != null;
     deskView = THREE.MathUtils.clamp(deskView + (isAtDesk ? change : -change), 0, 1);
     camera.position.copy(visitor.position);
+    camera.position.y += jump.height - crouch * CROUCH_DEPTH;
     camera.rotation.set(visitor.pitch, visitor.yaw, 0);
     const share = THREE.MathUtils.smoothstep(deskView, 0, 1);
     // The desk is always seen the same: its parchment has to fit above the panel
@@ -705,6 +745,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     updateDoor(seconds);
     turnLeaves(seconds);
     if (!isWriting) walk(seconds);
+    updateHeight(seconds);
     updateInside();
     sendPose(now);
     updateCamera(seconds);
@@ -712,8 +753,8 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     const writer = isWriting ? 'us' : isSomeoneWriting ? 'someone else' : null;
     room?.desk.update(seconds, writer, reducedMotion.matches);
     if (!reducedMotion.matches) {
-      room?.statues.forEach((statue, i) => {
-        statue.rotation.y = (now / 1000 / STATUE_TURN_SECONDS) * 2 * Math.PI + i;
+      room?.figures.forEach((figure, i) => {
+        figure.rotation.y = (now / 1000 / STATUE_TURN_SECONDS) * 2 * Math.PI + i;
       });
     }
     renderer.render(scene, camera);
@@ -740,7 +781,9 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       if (code === 'KeyE') {
         // Not again while it's held
         if (!pressedKeys.has(code)) toggleClosestDoor();
-      } else if (!(code in MOVE_KEYS) && !code.startsWith('Shift')) {
+      } else if (code === 'Space') {
+        if (jump.height === 0) jump.speed = JUMP_SPEED;
+      } else if (!(code in MOVE_KEYS) && code !== 'KeyC' && !code.startsWith('Shift')) {
         return false;
       }
       pressedKeys.add(code);
