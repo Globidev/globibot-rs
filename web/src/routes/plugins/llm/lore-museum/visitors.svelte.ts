@@ -20,6 +20,8 @@ export type Pose = {
   accessories: number;
   // What they ride, by index in `VEHICLES`. They look the way it goes
   vehicle: number | null;
+  // What they point at, in the same coordinates as their position. Older versions don't send it
+  point?: [number, number, number] | null;
 };
 
 export type Visitor = {

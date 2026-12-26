@@ -46,7 +46,7 @@
     [`1 to ${EMOTES.length}`, 'React'],
     ['T, Enter', 'Chat with everyone here'],
     ['Drag', 'Look around'],
-    ['Click', 'Walk there, or use what you click']
+    ['Click', 'Point there, or use what you click']
   ];
 
   let selectedKey = $state<string | null>(null);
@@ -251,9 +251,12 @@
     class="pointer-events-none absolute inset-x-0 top-0 flex flex-col-reverse items-end justify-between gap-3 p-3 sm:flex-row sm:items-start"
   >
     <p class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting ? 'invisible' : ''}">
-      Drag to look around · click the floor<span class="pointer-coarse:hidden"
-        >&nbsp;or use WASD</span
-      > to walk · click doors to open them
+      <span class="pointer-coarse:hidden">
+        WASD to walk · drag to look around · click to point, or to open doors
+      </span>
+      <span class="hidden pointer-coarse:inline">
+        Tap the floor to walk · drag to look around · hold to point · tap doors to open them
+      </span>
     </p>
     <div class="pointer-events-auto flex shrink-0 flex-wrap justify-end gap-2 text-xs text-white">
       {#if visitors.members.length > 1}

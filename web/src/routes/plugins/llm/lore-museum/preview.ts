@@ -45,7 +45,8 @@ export function createPreview(
         pitch: 0,
         isWriting: false,
         isCrouching: false,
-        isSitting: false
+        isSitting: false,
+        point: null
       });
     },
     dispose() {

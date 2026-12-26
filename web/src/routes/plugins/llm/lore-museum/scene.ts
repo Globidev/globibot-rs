@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { colorsOf, createCharacter } from './character';
+import { buildPointer, colorsOf, createCharacter } from './character';
 import {
   ARRIVAL,
   canStandInHall,
@@ -89,7 +89,7 @@ export type Position = {
   username: string;
   avatarUrl: string;
 };
-const MUSEUM_VERSION = '0.13.0';
+const MUSEUM_VERSION = '0.14.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -116,6 +116,11 @@ const REVERSE_SPEED = 4;
 const BRAKING = 28;
 // Slowing down without braking, in meters per second each second
 const COASTING = 7;
+const POINT_SECONDS = 3;
+// How far, when there is nothing there
+const POINT_DISTANCE = 40;
+// On touch screens, where a tap walks
+const LONG_PRESS_MS = 400;
 const DOOR_REACH = 3;
 // Rooms are built when their door is closer than the first, and removed further than the second
 const BUILD_DISTANCE = 26;
@@ -499,12 +504,50 @@ export function createLoreMuseum(
     };
   }
 
+  let pointing: { at: THREE.Vector3; secondsLeft: number } | null = null;
+  let ownPointer: ReturnType<typeof buildPointer> | null = null;
+  /** For everyone to see, people included */
+  function pointAt(event: PointerEvent) {
+    const hit = pick(event);
+    const { origin, direction } = raycaster.ray;
+    const people = [...characters.values(), ...seated.values()]
+      .map(({ group }) => group)
+      .filter((group) => group.visible);
+    const person = raycaster.intersectObjects(people, true)[0];
+    const distance = Math.min(
+      hit ? hit.point.distanceTo(origin) : POINT_DISTANCE,
+      person?.distance ?? POINT_DISTANCE
+    );
+    const at = origin.clone().addScaledVector(direction, distance);
+    pointing = { at, secondsLeft: POINT_SECONDS };
+  }
+
+  function updatePointing(seconds: number) {
+    if (pointing) {
+      pointing.secondsLeft -= seconds;
+      if (pointing.secondsLeft <= 0 || isWriting) pointing = null;
+    }
+    if (pointing && !ownPointer) {
+      ownPointer = buildPointer(colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt);
+      scene.add(ownPointer.group);
+    }
+    ownPointer?.show(pointing?.at ?? null, null, camera.position);
+  }
+
   let press: { x: number; y: number; dragged: boolean } | null = null;
 
   function onPointerDown(event: PointerEvent) {
     if (!event.isPrimary) return;
     canvas.setPointerCapture(event.pointerId);
     press = { x: event.clientX, y: event.clientY, dragged: false };
+    if (event.pointerType === 'mouse') return;
+    const pressed = press;
+    setTimeout(() => {
+      // Dragging makes another one
+      if (press !== pressed || isWriting) return;
+      pointAt(event);
+      press = { ...pressed, dragged: true };
+    }, LONG_PRESS_MS);
   }
 
   function onPointerMove(event: PointerEvent) {
@@ -515,7 +558,7 @@ export function createLoreMuseum(
     }
     if (!press) {
       const hit = pick(event);
-      canvas.style.cursor = hit?.target || hit?.isFloor ? 'pointer' : 'grab';
+      canvas.style.cursor = hit?.target ? 'pointer' : 'grab';
       return;
     }
     const dx = event.clientX - press.x;
@@ -531,7 +574,7 @@ export function createLoreMuseum(
 
   function onPointerUp(event: PointerEvent) {
     if (!event.isPrimary) return;
-    const isClick = press && !press.dragged;
+    const isClick = press && !press.dragged && event.button === 0;
     press = null;
     canvas.style.cursor = 'grab';
     if (!isClick) return;
@@ -540,11 +583,14 @@ export function createLoreMuseum(
       if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
       return;
     }
+    const isMouse = event.pointerType === 'mouse';
+    if (isMouse) pointAt(event);
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
     else if (hit?.target) callbacks.onselect(hit.target);
-    else if (hit?.isFloor) walkTo(hit.point, hit.roomId);
+    // Without a keyboard, it's the only way to walk
+    else if (hit?.isFloor && !isMouse) walkTo(hit.point, hit.roomId);
   }
 
   function onPointerCancel() {
@@ -872,13 +918,16 @@ export function createLoreMuseum(
       const before = group.position.clone();
       group.position.lerpVectors(character.from.position, target.position, share);
       group.rotation.y = character.from.yaw + angleBetween(character.from.yaw, target.yaw) * share;
+      const [x, y, z] = pose.point ?? [0, 0, 0];
+      const at = pose.point && toScene({ ...pose, x, y, z })?.position;
       const speed = isFar || seconds === 0 ? 0 : before.distanceTo(group.position) / seconds;
       character.update(seconds, {
         speed,
         pitch: pose.pitch,
         isWriting: pose.is_writing,
         isCrouching: pose.is_crouching,
-        isSitting: false
+        isSitting: false,
+        point: at ? { at, eye: camera.position } : null
       });
 
       const isInSight = pose.place === null || rooms.has(pose.place);
@@ -920,7 +969,8 @@ export function createLoreMuseum(
         pitch: 0,
         isWriting: false,
         isCrouching: false,
-        isSitting: true
+        isSitting: true,
+        point: null
       });
     }
   }
@@ -941,6 +991,11 @@ export function createLoreMuseum(
       : visitor.position.clone();
     if (doorGroup) position.z += PASSAGE_LENGTH;
     const isAtDesk = isWriting && doorGroup !== undefined;
+    let point: Pose['point'] = null;
+    if (pointing) {
+      const at = doorGroup ? doorGroup.worldToLocal(pointing.at.clone()) : pointing.at;
+      point = [round(at.x), round(at.y), round(at.z + (doorGroup ? PASSAGE_LENGTH : 0))];
+    }
     const pose: Pose = {
       place: doorGroup ? insideId : null,
       x: round(isAtDesk ? DESK_FRONT.x : position.x),
@@ -956,7 +1011,8 @@ export function createLoreMuseum(
       is_writing: isAtDesk,
       is_crouching: !isAtDesk && isCrouching(),
       accessories: settings.accessories,
-      vehicle: ride?.index ?? null
+      vehicle: ride?.index ?? null,
+      point
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -1044,6 +1100,7 @@ export function createLoreMuseum(
     if (!isWriting) walk(seconds);
     updateRide(before, seconds);
     updateMapBoard();
+    updatePointing(seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateHeight(seconds);
     updateInside();
@@ -1092,6 +1149,7 @@ export function createLoreMuseum(
     travel(userId: string | null) {
       path = [];
       ownDoorId = null;
+      pointing = null;
       getOff();
       const doorGroup = userId === null ? undefined : hall.doors.get(userId)?.group;
       if (!doorGroup) return arrive();
@@ -1135,6 +1193,7 @@ export function createLoreMuseum(
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       if (ride) disposeGroup(ride.vehicle.group, new Set());
+      if (ownPointer) disposeGroup(ownPointer.group, new Set());
       for (const { group } of characters.values()) removeCharacter(group);
       for (const { group } of seated.values()) removeCharacter(group);
       disposeGroup(level, new Set());
