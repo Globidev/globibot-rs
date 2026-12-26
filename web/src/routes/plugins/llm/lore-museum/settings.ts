@@ -16,6 +16,8 @@ export type Settings = {
   hasTwitchChat: boolean;
   // Dark around the TV while it's on
   hasCinemaLights: boolean;
+  // Of the others, from 0 to 1
+  voiceVolume: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -27,7 +29,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Phones have enough to do
   hasReflections: !window.matchMedia('(pointer: coarse)').matches,
   hasTwitchChat: true,
-  hasCinemaLights: true
+  hasCinemaLights: true,
+  voiceVolume: 1
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

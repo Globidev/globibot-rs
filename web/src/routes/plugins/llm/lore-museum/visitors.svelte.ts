@@ -96,6 +96,8 @@ export const MAX_CHAT_CHARS = 200;
 const MAX_KEPT_MESSAGES = 50;
 
 const RECONNECT_MS = 3000;
+// Of voice that couldn't be sent yet, about half a second
+const MAX_WAITING_BYTES = 2000;
 
 export type VisitorConnection = ReturnType<typeof connectVisitors>;
 
@@ -117,6 +119,8 @@ export function connectVisitors(onlorechange: () => void) {
   let ownPose: Pose | null = null;
   let socket: WebSocket;
   let hasConnected = false;
+  // Set while we're in the museum
+  let onvoice: ((id: number, packet: Uint8Array<ArrayBuffer>) => void) | null = null;
   let isClosed = false;
   let reconnectTimeout: ReturnType<typeof setTimeout>;
 
@@ -124,13 +128,18 @@ export function connectVisitors(onlorechange: () => void) {
     const url = new URL('/plugin-api/llm/museum', location.href);
     url.protocol = url.protocol.replace('http', 'ws');
     socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
     socket.onopen = () => {
       if (ownPose) send({ type: 'move', pose: ownPose });
       // It may have changed while we were away
       if (hasConnected) onlorechange();
       hasConnected = true;
     };
-    socket.onmessage = ({ data }) => receive(JSON.parse(data));
+    socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof data === 'string') return receive(JSON.parse(data));
+      // Who talks, then what they say
+      onvoice?.(new DataView(data).getUint32(0, true), new Uint8Array(data, 4));
+    };
     // Also after an error
     socket.onclose = () => {
       visitors.clear();
@@ -260,6 +269,12 @@ export function connectVisitors(onlorechange: () => void) {
     },
     emote: (index: number) => send({ type: 'emote', emote: index }),
     say: (text: string) => send({ type: 'say', text }),
+    /** Of someone close enough, null to stop listening */
+    listen: (listener: typeof onvoice) => void (onvoice = listener),
+    talk(packet: Uint8Array<ArrayBuffer>) {
+      const isKeepingUp = socket.bufferedAmount < MAX_WAITING_BYTES;
+      if (socket.readyState === WebSocket.OPEN && isKeepingUp) socket.send(packet);
+    },
     /** Empty to turn the TV off */
     tune: (channel: string) => send({ type: 'tune', channel }),
     leave() {

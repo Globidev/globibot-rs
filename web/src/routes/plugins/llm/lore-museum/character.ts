@@ -162,6 +162,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     secondsLeft: number;
   } | null = null;
   let audience: Watching | null = null;
+  // While they talk
+  let speaker: THREE.Sprite | null = null;
 
   function sit(hipHeight: number, posture: 'sitting' | 'astride' | 'standing') {
     upper.position.y = hipHeight - HIP_HEIGHT;
@@ -197,6 +199,13 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     /** To dress them up, or move them after `update` */
     parts: { head, body: upper, leftArm, rightArm },
     isTalking: () => bubble !== null,
+    /** Shows that their voice is on */
+    speak(isSpeaking: boolean) {
+      if (isSpeaking === (speaker !== null)) return;
+      if (speaker) removeSprite(speaker);
+      speaker = isSpeaking ? buildSpeakingSign() : null;
+      if (speaker) upper.add(speaker);
+    },
     /**
      * Seen from behind, under the TV: their picture is on the back of the couch. `gaze` is how far
      * their head turns, `cheer` goes from 0 to 1. Null when they aren't there
@@ -383,6 +392,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         }
       }
 
+      if (speaker) {
+        const size = audience ? 0.38 : 0.3;
+        speaker.position.set(0, top + size * 0.6, 0);
+        speaker.scale.setScalar(size * (1 + 0.08 * Math.sin(performance.now() / 90)));
+      }
+
       if (!emote) return;
       emote.age += seconds;
       if (emote.age > EMOTE_SECONDS) {
@@ -485,6 +500,24 @@ function buildBubble(text: string): THREE.Sprite {
   // Grows upwards
   bubble.center.set(0.5, 0);
   return bubble;
+}
+
+/** Sound waves on a green dot */
+function buildSpeakingSign(): THREE.Sprite {
+  const { canvas, context } = newCanvas(128, 128);
+  context.fillStyle = '#16a34a';
+  context.beginPath();
+  context.arc(64, 64, 62, 0, 2 * Math.PI);
+  context.fill();
+  context.fillStyle = '#ffffff';
+  [28, 56, 72, 44, 24].forEach((height, i) => {
+    context.beginPath();
+    context.roundRect(24 + i * 17, 64 - height / 2, 11, height, 5);
+    context.fill();
+  });
+  return new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: canvasTexture(canvas), depthWrite: false })
+  );
 }
 
 function buildBubbleTip(): THREE.Sprite {

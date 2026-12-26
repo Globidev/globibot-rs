@@ -94,6 +94,14 @@ type Callbacks = {
   bot: () => Bot | null;
   tv: () => Tv | null;
   takenSeats: () => Set<number>;
+  isHeard: (id: number) => boolean;
+  /** Ours is on */
+  isTalking: () => boolean;
+  /** Where our ears and the others are now, with every frame */
+  onhear: (
+    ear: { position: THREE.Vector3; yaw: number },
+    people: Map<number, THREE.Vector3>
+  ) => void;
   /** True once the TV fills the view as in `watchLayout`, false as soon as it doesn't anymore */
   onwatch: (isWatching: boolean) => void;
 };
@@ -111,7 +119,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.21.0';
+const MUSEUM_VERSION = '0.22.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1110,6 +1118,9 @@ export function createLoreMuseum(
       if (visitor.emote && pose.seat != null) reactFromCouch(member.user_id, visitor.emote);
       if (visitor.said && pose.seat != null) lookAt(member.user_id);
       visitor.emote = visitor.said = null;
+      const isHeard = callbacks.isHeard(id);
+      character.speak(isHeard);
+      if (isHeard && pose.seat != null) lookAt(member.user_id);
       if (character.pose !== pose) {
         character.pose = pose;
         character.from = { position: group.position.clone(), yaw: group.rotation.y };
@@ -1501,6 +1512,7 @@ export function createLoreMuseum(
           donerOf(people.find(({ person }) => person === ownCharacter)?.userId ?? '')
       );
       ownCharacter.ride(null, null);
+      ownCharacter.speak(callbacks.isTalking());
       ownCharacter.update(seconds, {
         speed: 0,
         pitch: 0,
@@ -1638,6 +1650,9 @@ export function createLoreMuseum(
     updateLounge(seconds);
     updateBossman(seconds);
     updateAudience(seconds);
+    // Those who watch the TV with us are where we see them, on the couch in front of us
+    const people = [...characters].map(([id, { group }]) => [id, group.position] as const);
+    callbacks.onhear({ position: camera.position, yaw: camera.rotation.y }, new Map(people));
     hub.showOnTv(callbacks.tv());
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     updateOwnDoner();

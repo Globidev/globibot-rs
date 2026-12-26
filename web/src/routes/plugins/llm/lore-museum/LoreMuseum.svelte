@@ -6,6 +6,7 @@
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+  import { createVoices } from './voice.svelte';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
   import { VEHICLES } from './vehicles';
   import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
@@ -47,6 +48,7 @@
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['T, Enter', 'Chat with everyone here'],
+    ['Hold F', 'Talk to the people near you'],
     ['Drag', 'Look around'],
     ['Click', 'Point there, or use what you click']
   ];
@@ -87,6 +89,8 @@
   let idleTimeout: ReturnType<typeof setTimeout>;
   let hasRoomForChat = $derived(watchLayout(pageWidth, pageHeight, true).chat !== null);
   let museumDialog: HTMLDialogElement;
+  const voices = untrack(() => createVoices(visitors.talk));
+  $effect(() => voices.setVolume(settings.voiceVolume));
   // Whose room we're in, null in the hall
   let insideId = $state<string | null>(null);
   let error = $derived(errors[selected?.userId ?? insideId ?? '']);
@@ -122,6 +126,9 @@
           bot: visitors.bot,
           tv: () => visitors.tv,
           takenSeats: visitors.takenSeats,
+          isHeard: voices.isHeard,
+          isTalking: () => voices.isTalking,
+          onhear: voices.place,
           onwatch: (watching) => {
             isWatching = watching;
             wakeControls();
@@ -133,8 +140,11 @@
         };
         const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;
+        visitors.listen(voices.receive);
         return () => {
           clearTimeout(idleTimeout);
+          visitors.listen(null);
+          voices.close();
           visitors.leave();
           created.dispose();
         };
@@ -247,6 +257,7 @@
   });
 
   function onkeydown(event: KeyboardEvent) {
+    voices.wake();
     // Not left to `cancel`: browsers close dialogs that prevent it twice in a row
     if (event.code === 'Escape' && !event.isComposing) {
       event.preventDefault();
@@ -265,6 +276,10 @@
     if (event.key.toLowerCase() === 'm') {
       event.preventDefault();
       openMap();
+      return;
+    }
+    if (event.code === 'KeyF') {
+      if (!event.repeat) voices.startTalking();
       return;
     }
     const digit = /^Digit(\d)$/.exec(event.code);
@@ -291,7 +306,12 @@
   </button>
 {/snippet}
 
-<svelte:window onblur={() => museum?.stopWalking()} />
+<svelte:window
+  onblur={() => {
+    museum?.stopWalking();
+    voices.stopTalking();
+  }}
+/>
 
 <dialog
   bind:this={museumDialog}
@@ -307,10 +327,14 @@
     goBack();
   }}
   onpointermove={wakeControls}
-  onpointerdown={wakeControls}
+  onpointerdown={() => {
+    wakeControls();
+    voices.wake();
+  }}
   {onkeydown}
   onkeyup={(event) => {
     museum?.keyUp(event.code);
+    if (event.code === 'KeyF') voices.stopTalking();
     // Jumping isn't pressing the button that was clicked last
     if (event.code === 'Space' && areKeysForMuseum()) event.preventDefault();
   }}
@@ -553,6 +577,9 @@
           </li>
         {/each}
       </ol>
+      {#if voices.notice}
+        <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
+      {/if}
       {#if isChatting}
         <form
           onsubmit={(event) => {
@@ -606,6 +633,28 @@
                 : 'bg-white/10'}"
             >
               {vehicle.emoji}
+            </button>
+          {/if}
+          {#if voices.isSupported}
+            <!-- Keyboards have F: a button can't be held with every one of them -->
+            <button
+              onpointerdown={(event) => {
+                event.currentTarget.setPointerCapture(event.pointerId);
+                voices.startTalking();
+              }}
+              onlostpointercapture={() => {
+                voices.stopTalking();
+                museumDialog.focus();
+              }}
+              oncontextmenu={(event) => event.preventDefault()}
+              aria-label="Hold to talk to the people near you"
+              aria-pressed={voices.isTalking}
+              title="Hold to talk to the people near you (F)"
+              class="ml-1 grid size-9 cursor-pointer touch-none place-items-center rounded-full select-none {voices.isTalking
+                ? 'bg-green-600'
+                : 'hover:bg-white/20'}"
+            >
+              <span class="icon-[mdi--microphone] size-5" aria-hidden="true"></span>
             </button>
           {/if}
           <button
@@ -772,6 +821,24 @@
                   class="accent-amber-400"
                 />
               </label>
+              {#if voices.isSupported}
+                <label class="flex flex-col gap-1">
+                  <span class="flex justify-between">
+                    Voices of others
+                    <span class="text-gray-400 tabular-nums"
+                      >{Math.round(settings.voiceVolume * 100)}%</span
+                    >
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    bind:value={settings.voiceVolume}
+                    class="accent-amber-400"
+                  />
+                </label>
+              {/if}
               <label class="flex cursor-pointer items-center justify-between gap-3">
                 Invert drag direction
                 <input
