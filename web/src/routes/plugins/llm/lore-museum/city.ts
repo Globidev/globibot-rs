@@ -305,16 +305,86 @@ export const SEAT_WIDTH = 0.9;
 export const SEATS_PER_COUCH = 3;
 export const SEAT_HEIGHT = 0.45;
 
-/** Against the walls of the hub. The first two are the ones in view on arrival, and fill up first */
+/**
+ * On three sides of the fire, in the north east of the hub. The first two look at who arrives, and
+ * fill up first
+ */
 export const COUCH_SPOTS: Spot[] = [
-  { x: -8, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
-  { x: 8, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
-  { x: -HUB_SIZE / 2, y: 0, z: -8, rotationY: Math.PI / 2 },
-  { x: HUB_SIZE / 2, y: 0, z: -8, rotationY: -Math.PI / 2 },
-  { x: -HUB_SIZE / 2, y: 0, z: 8, rotationY: Math.PI / 2 },
-  { x: HUB_SIZE / 2, y: 0, z: 8, rotationY: -Math.PI / 2 }
+  { x: 5.82, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
+  { x: 8.84, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
+  { x: HUB_SIZE / 2, y: 0, z: -9.3, rotationY: -Math.PI / 2 },
+  { x: HUB_SIZE / 2, y: 0, z: -6.28, rotationY: -Math.PI / 2 },
+  { x: 5.82, y: 0, z: -4.6, rotationY: Math.PI },
+  { x: 8.84, y: 0, z: -4.6, rotationY: Math.PI }
 ];
-/** The hub's last free wall */
+export const FIRE_SPOT: Spot = { x: 7.4, y: 0, z: -8.3, rotationY: 0 };
+
+/** Gaming rigs along two walls, in the north west of the hub */
+export const RIG_WIDTH = 1.8;
+export const RIG_SPOTS: Spot[] = [-9.4, -7.6, -5.8].flatMap((along) => [
+  { x: along, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
+  { x: -HUB_SIZE / 2, y: 0, z: along, rotationY: Math.PI / 2 }
+]);
+export const FOOSBALL_SPOT: Spot = { x: -6.8, y: 0, z: -7, rotationY: 0 };
+export const TREE_SPOTS: Spot[] = [
+  { x: -10.6, y: 0, z: 10.6, rotationY: 0 },
+  { x: -10.6, y: 0, z: 5.4, rotationY: 1 },
+  { x: 10.8, y: 0, z: 10.8, rotationY: 2 },
+  { x: 10.6, y: 0, z: 5.4, rotationY: 3 }
+];
+/** In the middle of the hub */
+export const FOUNTAIN_RADIUS = 1.6;
+
+// From the middle of someone to what they bump into
+const BODY = 0.28;
+/** Of something against a wall, or anything else with its back at `spot` */
+function footprint({ x, z, rotationY }: Spot, width: number, depth: number): Rect {
+  const [cos, sin] = [Math.cos(rotationY), Math.sin(rotationY)];
+  const xs = [-1, 1].flatMap((side) =>
+    [0, depth].map((d) => x + (side * width * cos) / 2 + d * sin)
+  );
+  const zs = [-1, 1].flatMap((side) =>
+    [0, depth].map((d) => z - (side * width * sin) / 2 + d * cos)
+  );
+  return {
+    left: Math.min(...xs) - BODY,
+    right: Math.max(...xs) + BODY,
+    north: Math.min(...zs) - BODY,
+    south: Math.max(...zs) + BODY
+  };
+}
+const around = ({ x, z }: Spot, width: number, depth: number) =>
+  footprint({ x, y: 0, z: z - depth / 2, rotationY: 0 }, width, depth);
+const FURNITURE: Rect[] = [
+  ...COUCH_SPOTS.map((spot) => footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9)),
+  ...RIG_SPOTS.map((spot) => footprint(spot, RIG_WIDTH, 0.8)),
+  ...TREE_SPOTS.map((spot) => around(spot, 1.3, 1.3)),
+  around(FIRE_SPOT, 1.2, 1.2),
+  around(FOOSBALL_SPOT, 1.44, 0.8)
+];
+
+/** Whether something of the hub is there. The fountain isn't one of them, see `goAroundFountain` */
+export const isFurnitureAt = (x: number, z: number) =>
+  FURNITURE.some(
+    ({ left, right, north, south }) => x > left && x < right && z > north && z < south
+  );
+
+/** Where a step ends: on the way around the fountain when it would end in it */
+export function goAroundFountain(
+  from: { x: number; z: number },
+  dx: number,
+  dz: number
+): { x: number; z: number } {
+  const [x, z] = [from.x + dx, from.z + dz];
+  const radius = FOUNTAIN_RADIUS + BODY;
+  if (Math.hypot(x, z) >= radius) return { x, z };
+  // To the side they already lean to, even when they walk straight at the middle
+  const side = from.x * dz - from.z * dx >= 0 ? 1 : -1;
+  const angle = Math.atan2(z, x) + (side * 0.7 * Math.hypot(dx, dz)) / radius;
+  return { x: radius * Math.cos(angle), z: radius * Math.sin(angle) };
+}
+
+/** On the south wall of the hub */
 export const PORTRAIT_SPOT: Spot = { x: 8, y: 0, z: HUB_SIZE / 2, rotationY: Math.PI };
 
 /**

@@ -4,6 +4,8 @@ import { buildPointer, colorsOf, createCharacter } from './character';
 import {
   ARRIVAL,
   canStandInHall,
+  goAroundFountain,
+  isFurnitureAt,
   citySigns,
   layoutCity,
   loungeSeat,
@@ -16,7 +18,6 @@ import {
   buildEasel,
   buildExit,
   buildHall,
-  buildLounge,
   buildMapBoard,
   buildPlaque,
   buildPortrait,
@@ -42,6 +43,7 @@ import {
 } from './geometry';
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { createHub, SCREEN } from './hub';
 import { buildVehicle, VEHICLES } from './vehicles';
 import type { Lounger, Pose, Visitor } from './visitors.svelte';
 
@@ -89,7 +91,7 @@ export type Position = {
   username: string;
   avatarUrl: string;
 };
-const MUSEUM_VERSION = '0.14.0';
+const MUSEUM_VERSION = '0.15.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -121,6 +123,11 @@ const POINT_SECONDS = 3;
 const POINT_DISTANCE = 40;
 // On touch screens, where a tap walks
 const LONG_PRESS_MS = 400;
+// From the middle of the LAN party, its screens show what others see
+const LAN = { x: -8, z: -8, reach: 15 };
+// One screen at a time: each is the whole museum drawn once more
+const SCREEN_MS = 40;
+const SCREEN_PIXELS = { width: 480, height: 271 };
 const DOOR_REACH = 3;
 // Rooms are built when their door is closer than the first, and removed further than the second
 const BUILD_DISTANCE = 26;
@@ -191,6 +198,8 @@ export function createLoreMuseum(
   // The hall and the rooms, each replaced as a whole when its content changes
   const level = new THREE.Group();
   scene.add(level);
+  const hub = createHub();
+  scene.add(hub.group);
   type HallDoor = ReturnType<typeof buildDoor>;
   let hall = {
     json: '',
@@ -220,6 +229,7 @@ export function createLoreMuseum(
 
   type Character = ReturnType<typeof createCharacter> & {
     userId: string;
+    username: string;
     pose: Pose;
     // Where they were when it came, and for how long they've been walking to it
     from: { position: THREE.Vector3; yaw: number };
@@ -327,7 +337,6 @@ export function createLoreMuseum(
     const mapBoard = buildMapBoard(city);
     group.add(
       buildHall(city),
-      buildLounge(),
       mapBoard.group,
       buildPortrait(loadAvatar(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
       ...[welcome, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
@@ -488,7 +497,10 @@ export function createLoreMuseum(
     );
     raycaster.setFromCamera(pointer, camera);
     let closest: { hit: THREE.Intersection; roomId: string | null } | null = null;
-    const places: [string | null, THREE.Group][] = [[null, hall.group]];
+    const places: [string | null, THREE.Group][] = [
+      [null, hall.group],
+      [null, hub.group]
+    ];
     for (const [userId, { group }] of rooms) places.push([userId, group]);
     for (const [roomId, group] of places) {
       const hit = raycaster.intersectObject(group, true)[0];
@@ -633,9 +645,13 @@ export function createLoreMuseum(
       [x, 0],
       [0, z]
     ]) {
-      if ((dx === 0 && dz === 0) || !canStand(position.x + dx, position.z + dz)) continue;
-      position.x += dx;
-      position.z += dz;
+      if (dx === 0 && dz === 0) continue;
+      const to = goAroundFountain(position, dx, dz);
+      if (!canStand(to.x, to.z)) continue;
+      // Whoever is in it already can get out
+      if (isFurnitureAt(to.x, to.z) && !isFurnitureAt(position.x, position.z)) continue;
+      position.x = to.x;
+      position.z = to.z;
       return true;
     }
     return false;
@@ -885,6 +901,7 @@ export function createLoreMuseum(
         character = {
           ...createCharacter(member.user_id, member.username, avatar),
           userId: member.user_id,
+          username: member.username,
           pose,
           from,
           age: GLIDE_SECONDS
@@ -973,6 +990,85 @@ export function createLoreMuseum(
         point: null
       });
     }
+  }
+
+  const screenCamera = new THREE.PerspectiveCamera(60, SCREEN.width / SCREEN.height, 0.05, 300);
+  screenCamera.rotation.order = 'YXZ';
+  // By screen, made when someone first shows on it
+  const pictures: THREE.WebGLRenderTarget[] = [];
+  // Us, as others see us: only there while a screen is drawn
+  let ownCharacter: ReturnType<typeof createCharacter> | null = null;
+  let screenDrawnAt = 0;
+  let nextScreen = 0;
+
+  /** Draws what someone sees on one of the screens of the LAN party */
+  function updateScreens(now: number) {
+    const { x, z } = camera.position;
+    if (insideId !== null || Math.hypot(x - LAN.x, z - LAN.z) > LAN.reach) return;
+    if (now - screenDrawnAt < SCREEN_MS) return;
+    const seconds = Math.min((now - screenDrawnAt) / 1000, 0.1);
+    screenDrawnAt = now;
+
+    const watched = [...characters.values()].slice(0, hub.screens.length);
+    hub.screens.forEach((screen, i) => {
+      if (i >= watched.length) screen.show(null, '');
+    });
+    const own = callbacks.ownMember();
+    if (watched.length === 0 || !own) return;
+    nextScreen = (nextScreen + 1) % watched.length;
+    const screen = hub.screens[nextScreen];
+    const { group, pose, username } = watched[nextScreen];
+    if (pose.place !== null && !rooms.has(pose.place)) {
+      // Only the rooms near us are built
+      const owner = content?.doors.find(({ userId }) => userId === pose.place)?.member.username;
+      screen.show(null, `${username} · in ${owner ?? 'someone'}'s room`);
+      return;
+    }
+
+    if (!ownCharacter) {
+      const avatar = loadAvatar(own.avatar_url ?? DEFAULT_AVATAR);
+      ownCharacter = createCharacter(own.user_id, own.username, avatar);
+      ownCharacter.pin(emojisOf(own.user_id));
+      scene.add(ownCharacter.group);
+    }
+    ownCharacter.wear(settings.accessories);
+    ownCharacter.ride(ride?.index ?? null);
+    ownCharacter.group.position.set(x, jump.height, z);
+    ownCharacter.group.rotation.y = ride?.heading ?? visitor.yaw;
+    ownCharacter.update(seconds, {
+      speed,
+      pitch: visitor.pitch,
+      isWriting: false,
+      isCrouching: isCrouching(),
+      isSitting: false,
+      point: pointing && { at: pointing.at, eye: group.position }
+    });
+
+    const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
+    const eyeHeight = vehicle?.eyeHeight ?? EYE_HEIGHT;
+    screenCamera.position.copy(group.position);
+    screenCamera.position.y += eyeHeight - (pose.is_crouching ? CROUCH_DEPTH : 0);
+    screenCamera.rotation.set(pose.pitch, group.rotation.y, 0);
+
+    const picture = (pictures[nextScreen] ??= new THREE.WebGLRenderTarget(
+      SCREEN_PIXELS.width,
+      SCREEN_PIXELS.height,
+      // In linear colors, which need more than 8 bits
+      { type: THREE.HalfFloatType, samples: 4 }
+    ));
+    // They don't see themselves, and screens can't show themselves
+    const hidden = [group, ride?.vehicle.group, ownPointer?.group].filter(
+      (object) => object?.visible === true
+    ) as THREE.Object3D[];
+    hidden.push(...hub.screens.map((other) => other.screen));
+    for (const object of hidden) object.visible = false;
+    ownCharacter.group.visible = true;
+    renderer.setRenderTarget(picture);
+    renderer.render(scene, screenCamera);
+    renderer.setRenderTarget(null);
+    for (const object of hidden) object.visible = true;
+    ownCharacter.group.visible = false;
+    screen.show(picture.texture, username);
   }
 
   function removeCharacter(group: THREE.Group) {
@@ -1100,6 +1196,7 @@ export function createLoreMuseum(
     if (!isWriting) walk(seconds);
     updateRide(before, seconds);
     updateMapBoard();
+    hub.update(reducedMotion.matches ? 0 : now, positions());
     updatePointing(seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateHeight(seconds);
@@ -1117,6 +1214,7 @@ export function createLoreMuseum(
         figure.rotation.y = (now / 1000 / STATUE_TURN_SECONDS) * 2 * Math.PI + i;
       });
     }
+    updateScreens(now);
     renderer.render(scene, camera);
   });
 
@@ -1196,6 +1294,10 @@ export function createLoreMuseum(
       if (ownPointer) disposeGroup(ownPointer.group, new Set());
       for (const { group } of characters.values()) removeCharacter(group);
       for (const { group } of seated.values()) removeCharacter(group);
+      if (ownCharacter) removeCharacter(ownCharacter.group);
+      for (const picture of pictures) picture.dispose();
+      for (const screen of hub.screens) screen.dispose();
+      disposeGroup(hub.group, new Set());
       disposeGroup(level, new Set());
       for (const avatar of avatars.values()) avatar.dispose();
       renderer.dispose();
