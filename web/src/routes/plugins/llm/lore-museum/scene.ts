@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCharacter } from './character';
 import { createDesk } from './desk';
 import {
   buildDoor,
@@ -19,11 +20,14 @@ import {
   canStandInDoorway,
   canStandInHall,
   canStandInRoom,
+  DESK_FRONT,
+  DESK_SPOT,
   layoutHall,
   layoutRoom,
   PASSAGE_LENGTH,
   WALL_MARGIN
 } from './geometry';
+import type { Pose, Visitor } from './visitors.svelte';
 
 export type Room = {
   userId: string;
@@ -48,13 +52,17 @@ type Callbacks = {
   onenter: (userId: string | null) => void;
   /** A click somewhere else while writing */
   onstopwriting: () => void;
+  /** Where we are, for the others to see us. Only when it changes, at most every `POSE_MS` */
+  onmove: (pose: Pose) => void;
+  /** The other visitors, asked for with every frame */
+  others: () => Visitor[];
 };
 
 /**
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.2.0';
+const MUSEUM_VERSION = '0.3.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -71,6 +79,15 @@ const OPEN_ENOUGH = 0.7;
 const DOOR_REACH = 3;
 const STATUE_TURN_SECONDS = 16;
 const DESK_VIEW_SECONDS = 0.8;
+const POSE_MS = 100;
+// Others walk from one pose to the next. A bit longer than between two poses: they don't stop at each
+const GLIDE_SECONDS = 0.14;
+// Further than anyone runs between two poses: they went to the desk or came back online
+const TELEPORT_DISTANCE = 4;
+// Closer to our eyes than this they'd fill the view
+const TOO_CLOSE = 0.6;
+
+const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
 
 const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
   // Physical keys: ZQSD on an AZERTY keyboard
@@ -136,6 +153,17 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
   let door: { userId: string; openness: number; isOpening: boolean } | null = null;
   // Opens once `door` is closed
   let nextDoorId: string | null = null;
+
+  type Character = ReturnType<typeof createCharacter> & {
+    pose: Pose;
+    // Where they were when it came, and for how long they've been walking to it
+    from: { position: THREE.Vector3; yaw: number };
+    age: number;
+  };
+  const characters = new Map<number, Character>();
+  // Doors others go through, from closed (0) to open (1). Only `door` opens for us
+  const ajar = new Map<string, number>();
+  let isSomeoneWriting = false;
 
   // Where the visitor is, which the camera leaves while writing
   const visitor = { position: new THREE.Vector3(0, EYE_HEIGHT, -WALL_MARGIN), yaw: 0, pitch: 0 };
@@ -481,9 +509,139 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     if (!door.isOpening) door.openness = Math.max(0, door.openness - change);
     else if (canOpen) door.openness = Math.min(1, door.openness + change);
 
-    const leaf = hall.doors.get(door.userId)?.leaf;
-    if (leaf) leaf.rotation.y = (THREE.MathUtils.smoothstep(door.openness, 0, 1) * Math.PI) / 2;
     if (door.openness === 0 && nextDoorId) openDoor(nextDoorId);
+  }
+
+  function turnLeaves(seconds: number) {
+    const held = new Set<string>();
+    for (const { pose, group } of characters.values()) {
+      const position = pose.door && fromDoor(pose.door, group.position);
+      // Not for someone standing in the room: it isn't there for us, the door would show nothing
+      if (pose.door && position && position.length() < 2 && position.z > -1.2) held.add(pose.door);
+    }
+    const change = reducedMotion.matches ? 1 : seconds / DOOR_SECONDS;
+    for (const [userId, { leaf }] of hall.doors) {
+      const openness = THREE.MathUtils.clamp(
+        (ajar.get(userId) ?? 0) + (held.has(userId) ? change : -change),
+        0,
+        1
+      );
+      ajar.set(userId, openness);
+      const ownOpenness = door?.userId === userId ? door.openness : 0;
+      const shown = THREE.MathUtils.smoothstep(Math.max(openness, ownOpenness), 0, 1);
+      leaf.rotation.y = (shown * Math.PI) / 2;
+    }
+  }
+
+  /** Where someone is in the scene, null when we don't have that door */
+  function toScene({ place, x, z, yaw }: Pose): { position: THREE.Vector3; yaw: number } | null {
+    if (place === null) return { position: new THREE.Vector3(x, 0, z), yaw };
+    const doorGroup = hall.doors.get(place)?.group;
+    if (!doorGroup) return null;
+    return {
+      position: doorGroup.localToWorld(new THREE.Vector3(x, 0, z - PASSAGE_LENGTH)),
+      yaw: yaw + doorGroup.rotation.y
+    };
+  }
+
+  function updateCharacters(seconds: number) {
+    // Before the first `show`
+    if (hall.doors.size === 0) return;
+    const others = callbacks.others();
+    const present = new Set(others.map(({ id }) => id));
+    for (const [id, { group }] of characters) {
+      if (present.has(id)) continue;
+      removeCharacter(group);
+      characters.delete(id);
+    }
+
+    isSomeoneWriting = false;
+    for (const visitor of others) {
+      const { id, member, pose } = visitor;
+      const target = toScene(pose);
+      let character = characters.get(id);
+      if (!character) {
+        const avatar = loadAvatar(member.avatar_url ?? DEFAULT_AVATAR);
+        const from = target ?? { position: new THREE.Vector3(), yaw: 0 };
+        character = {
+          ...createCharacter(member.user_id, member.username, avatar),
+          pose,
+          from,
+          age: GLIDE_SECONDS
+        };
+        character.group.position.copy(from.position);
+        character.group.rotation.y = from.yaw;
+        characters.set(id, character);
+        scene.add(character.group);
+      }
+
+      const { group } = character;
+      if (visitor.emote) character.showEmote(visitor.emote);
+      visitor.emote = null;
+      if (character.pose !== pose) {
+        character.pose = pose;
+        character.from = { position: group.position.clone(), yaw: group.rotation.y };
+        character.age = 0;
+      }
+      if (!target) {
+        group.visible = false;
+        continue;
+      }
+
+      character.age += seconds;
+      const isFar = character.from.position.distanceTo(target.position) > TELEPORT_DISTANCE;
+      const share = isFar ? 1 : Math.min(character.age / GLIDE_SECONDS, 1);
+      const before = group.position.clone();
+      group.position.lerpVectors(character.from.position, target.position, share);
+      group.rotation.y = character.from.yaw + angleBetween(character.from.yaw, target.yaw) * share;
+      const speed = isFar || seconds === 0 ? 0 : before.distanceTo(group.position) / seconds;
+      character.update(seconds, { speed, pitch: pose.pitch, isWriting: pose.is_writing });
+
+      // Rooms overlap: only the hall and the room we have open are there for us, and doorways
+      const isInOpenRoom = room?.userId === pose.place && door?.userId === pose.place;
+      const isInSight =
+        pose.place === null ||
+        (isInOpenRoom && door !== null && door.openness > 0) ||
+        (ajar.get(pose.place) ?? 0) > 0;
+      const distance = Math.hypot(
+        group.position.x - camera.position.x,
+        group.position.z - camera.position.z
+      );
+      group.visible = isInSight && distance > TOO_CLOSE;
+      if (isInOpenRoom && pose.is_writing) isSomeoneWriting = true;
+    }
+  }
+
+  function removeCharacter(group: THREE.Group) {
+    scene.remove(group);
+    disposeGroup(group, new Set(avatars.values()));
+  }
+
+  let sentPose = '';
+  let sentAt = 0;
+  function sendPose(now: number) {
+    if (now - sentAt < POSE_MS || hall.doors.size === 0) return;
+    const round = (value: number) => Math.round(value * 100) / 100;
+    const doorGroup = insideId ? hall.doors.get(insideId)?.group : undefined;
+    const position = doorGroup
+      ? doorGroup.worldToLocal(visitor.position.clone())
+      : visitor.position.clone();
+    if (doorGroup) position.z += PASSAGE_LENGTH;
+    const isAtDesk = isWriting && doorGroup !== undefined;
+    const pose: Pose = {
+      place: doorGroup ? insideId : null,
+      x: round(isAtDesk ? DESK_FRONT.x : position.x),
+      z: round(isAtDesk ? DESK_FRONT.z : position.z),
+      yaw: round(isAtDesk ? DESK_SPOT.rotationY : visitor.yaw - (doorGroup?.rotation.y ?? 0)),
+      pitch: round(visitor.pitch),
+      door: door?.isOpening ? door.userId : null,
+      is_writing: isAtDesk
+    };
+    const json = JSON.stringify(pose);
+    if (json === sentPose) return;
+    sentPose = json;
+    sentAt = now;
+    callbacks.onmove(pose);
   }
 
   function updateInside() {
@@ -538,10 +696,14 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     const seconds = Math.max(0, Math.min((now - lastFrame) / 1000, 0.1));
     lastFrame = now;
     updateDoor(seconds);
+    turnLeaves(seconds);
     if (!isWriting) walk(seconds);
     updateInside();
+    sendPose(now);
     updateCamera(seconds);
-    room?.desk.update(seconds, isWriting, reducedMotion.matches);
+    updateCharacters(seconds);
+    const writer = isWriting ? 'us' : isSomeoneWriting ? 'someone else' : null;
+    room?.desk.update(seconds, writer, reducedMotion.matches);
     if (!reducedMotion.matches) {
       room?.statues.forEach((statue, i) => {
         statue.rotation.y = (now / 1000 / STATUE_TURN_SECONDS) * 2 * Math.PI + i;
@@ -586,6 +748,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
+      for (const { group } of characters.values()) removeCharacter(group);
       disposeGroup(level, new Set());
       for (const avatar of avatars.values()) avatar.dispose();
       renderer.dispose();

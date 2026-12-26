@@ -16,6 +16,8 @@ export default defineConfig({
       '/plugin-api': {
         target: 'http://localhost:7777',
         changeOrigin: true,
+        // The visitors of the lore museum
+        ws: true,
         rewrite: (path) => path.replace(/^\/plugin-api/, '')
       }
     }

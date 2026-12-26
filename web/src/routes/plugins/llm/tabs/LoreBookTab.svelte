@@ -1,9 +1,14 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { resolve } from '$app/paths';
+  import { page } from '$app/state';
+  import { replaceState } from '$app/navigation';
   import { errorText } from '$lib/errorText';
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import globibotLogo from '$lib/assets/globibot.webp';
   import type { Exhibit } from '../lore-museum/furniture';
   import type { MuseumContent } from '../lore-museum/scene';
+  import { connectVisitors } from '../lore-museum/visitors.svelte';
 
   type Data = {
     lore_by_user: Record<string, UserLore>;
@@ -87,10 +92,17 @@
       return;
     }
     const loaded: Data = await res.json();
-    rankByUser = Object.fromEntries(sortedUserIds(loaded).map((userId, rank) => [userId, rank]));
+    if (data == null) {
+      rankByUser = Object.fromEntries(sortedUserIds(loaded).map((userId, rank) => [userId, rank]));
+    }
     data = loaded;
+    loadError = null;
   }
   load();
+
+  // Someone suggested, voted or accepted: what we're typing isn't in `data`, so it stays
+  const visitors = connectVisitors(load);
+  onDestroy(visitors.close);
 
   /** Suggestions first, then people with lore, then by name */
   function sortedUserIds(data: Data): string[] {
@@ -178,7 +190,16 @@
   const hasLore = (lore: UserLore) => lore.facts.length > 0;
 
   // The 3D museum, null when closed. The user id is whose room is there: the door opened last
-  let visit = $state<{ userId: string | null } | null>(null);
+  let visit = $state<{ userId: string | null } | null>(
+    // The link of the nightly lore
+    page.url.searchParams.has('museum') ? { userId: null } : null
+  );
+
+  function leaveMuseum() {
+    visit = null;
+    // Reloading the page shouldn't open it again
+    if (page.url.searchParams.has('museum')) replaceState(resolve('/plugins/llm#lore_book'), {});
+  }
 
   function museumContent(data: Data, roomUserId: string | null): MuseumContent {
     const memberOf = ({ member }: UserLore) => ({
@@ -198,7 +219,11 @@
         ({ userId, factCount, pendingCount }) =>
           factCount > 0 || pendingCount > 0 || userId === roomUserId
       )
-      .toSorted((a, b) => (rankByUser[a.userId] ?? Infinity) - (rankByUser[b.userId] ?? Infinity));
+      // The same for everyone, whenever they loaded the page: visitors see each other in the hall
+      .toSorted(
+        (a, b) =>
+          a.member.username.localeCompare(b.member.username, 'en') || (a.userId < b.userId ? -1 : 1)
+      );
 
     const lore = roomUserId == null ? undefined : data.lore_by_user[roomUserId];
     const room =
@@ -485,6 +510,18 @@
         <span class="icon-[mdi--door-open] size-5" aria-hidden="true"></span>
         Visit the museum
       </span>
+      {#if visitors.members.length > 0}
+        <span class="flex items-center gap-2 text-sm text-amber-100">
+          <span class="flex -space-x-2">
+            {#each visitors.members.slice(0, 5) as member (member.user_id)}
+              {@render avatar(member, 'size-6 ring-2 ring-[#4a2433]')}
+            {/each}
+          </span>
+          {visitors.members.length === 1
+            ? '1 person is'
+            : `${visitors.members.length} people are`} here right now
+        </span>
+      {/if}
     </span>
     <!-- Whoever has the most lore -->
     <span class="flex h-20 shrink-0 items-center gap-3 sm:h-24 sm:gap-4" aria-hidden="true">
@@ -663,10 +700,11 @@
   {:then { default: LoreMuseum }}
     <LoreMuseum
       content={museumContent(data, roomUserId)}
+      {visitors}
       draft={(roomUserId && additions[roomUserId]) || ''}
       error={roomUserId ? errors[roomUserId] : undefined}
       onopen={(userId) => (visit = { userId })}
-      onclose={() => (visit = null)}
+      onclose={leaveMuseum}
     >
       {#snippet panel(exhibit)}
         {#if data && roomUserId}
@@ -733,7 +771,7 @@
       class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-gray-950 text-sm"
     >
       <p class="text-red-400">⚠ The museum failed to load. Reload the page and try again.</p>
-      <button onclick={() => (visit = null)} class="btn-ghost">Back to the lore book</button>
+      <button onclick={leaveMuseum} class="btn-ghost">Back to the lore book</button>
     </div>
   {/await}
 {/if}

@@ -70,6 +70,12 @@ export function layoutRoom(factCount: number, suggestionCount: number) {
 /** The writing desk of a room, on the right when coming in */
 export const DESK_SPOT: Spot = { x: 2.2, y: 0, z: -2.9, rotationY: -0.5 };
 
+/** Where visitors stand to write on it */
+export const DESK_FRONT = {
+  x: DESK_SPOT.x + Math.sin(DESK_SPOT.rotationY) * 0.75,
+  z: DESK_SPOT.z + Math.cos(DESK_SPOT.rotationY) * 0.75
+};
+
 /** Doors on both sides, the first ones by the entrance */
 export function layoutHall(doorCount: number) {
   const depth = Math.max(10, Math.ceil(doorCount / 2) * DOOR_SPACING + 4.2);

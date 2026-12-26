@@ -115,7 +115,7 @@ export function createDesk(options: { placeholder: string; draft: string }) {
   }
 
   const quillTarget = new THREE.Vector3();
-  function update(seconds: number, isWriting: boolean, reducedMotion: boolean) {
+  function update(seconds: number, writer: 'us' | 'someone else' | null, reducedMotion: boolean) {
     const missing = charCount - written;
     if (missing > 0) {
       const speed = Math.max(MIN_CHARS_PER_SECOND, missing * CATCH_UP_PER_SECOND);
@@ -124,8 +124,17 @@ export function createDesk(options: { placeholder: string; draft: string }) {
       if (Math.floor(written) !== before) draw();
     }
 
-    if (!isWriting) {
+    if (writer === null) {
       quillTarget.copy(quillAtRest);
+    } else if (writer === 'someone else') {
+      // Line after line. What they write stays between them and the desk until it's sent
+      const now = performance.now() / 1000;
+      const line = Math.floor(now / 3) % 4;
+      quillTarget.set(
+        parchment.position.x + ((now % 3) / 3 - 0.5) * PARCHMENT.width * 0.8,
+        0.006,
+        (line / 4 - 0.35) * PARCHMENT.height + Math.sin(now * 30) * 0.012
+      );
     } else {
       quillTarget.set(
         parchment.position.x + (caret.x / PARCHMENT_PIXELS.width - 0.5) * PARCHMENT.width,

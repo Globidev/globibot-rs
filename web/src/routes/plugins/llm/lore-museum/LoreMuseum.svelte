@@ -2,9 +2,11 @@
   import { untrack, type Snippet } from 'svelte';
   import type { Exhibit } from './furniture';
   import { createLoreMuseum, type MuseumContent } from './scene';
+  import { EMOTES, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
     content: MuseumContent;
+    visitors: VisitorConnection;
     // What the quill writes on the desk
     draft: string;
     error: string | undefined;
@@ -16,7 +18,10 @@
     onopen: (userId: string) => void;
     onclose: () => void;
   };
-  const { content, draft, error, panel, writing, onopen, onclose }: Props = $props();
+  const { content, visitors, draft, error, panel, writing, onopen, onclose }: Props = $props();
+
+  // The digit to press for each emote
+  const EMOTE_KEYS: Record<number, number> = Object.fromEntries(EMOTES.map((_, i) => [i + 1, i]));
 
   let selectedKey = $state<string | null>(null);
   // Closes by itself when the exhibit is gone, e.g. an accepted suggestion
@@ -41,10 +46,15 @@
             insideId = userId;
             selectedKey = null;
           },
-          onstopwriting: () => (isWriting = false)
+          onstopwriting: () => (isWriting = false),
+          onmove: visitors.move,
+          others: visitors.others
         });
         museum = created;
-        return () => created.dispose();
+        return () => {
+          visitors.leave();
+          created.dispose();
+        };
       } catch (err) {
         console.error('Failed to open the lore museum:', err);
         sceneError = true;
@@ -58,6 +68,15 @@
   let contentJson = $derived(JSON.stringify(content));
   $effect(() => museum?.show(JSON.parse(contentJson)));
 
+  // Ours float up from the bottom: we don't see our own head
+  let ownEmotes = $state<{ id: number; emoji: string }[]>([]);
+  let nextEmoteId = 0;
+
+  function emote(index: number) {
+    visitors.emote(index);
+    ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
+  }
+
   function closePanel() {
     selectedKey = null;
     isWriting = false;
@@ -65,6 +84,11 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (selected || isWriting || event.ctrlKey || event.metaKey || event.altKey) return;
+    const digit = /^Digit(\d)$/.exec(event.code);
+    if (digit && Number(digit[1]) in EMOTE_KEYS) {
+      if (!event.repeat) emote(EMOTE_KEYS[Number(digit[1])]);
+      return;
+    }
     if (museum?.keyDown(event.code)) event.preventDefault();
   }
 </script>
@@ -101,9 +125,21 @@
     <p class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting ? 'invisible' : ''}">
       Drag to look around · click the floor<span class="pointer-coarse:hidden"
         >, WASD or arrow keys to walk, Shift to run · E</span
-      > or click a door to open or close it
+      >
+      or click a door to open or close it<span class="pointer-coarse:hidden">
+        &nbsp;· 1 to {EMOTES.length} to react</span
+      >
     </p>
     <div class="pointer-events-auto flex shrink-0 flex-wrap justify-end gap-2 text-xs text-white">
+      {#if visitors.members.length > 1}
+        <span
+          title={visitors.members.map(({ username }) => username).join(', ')}
+          class="flex items-center gap-1.5 rounded bg-black/60 px-3 py-2"
+        >
+          <span class="size-2 rounded-full bg-green-400"></span>
+          {visitors.members.length} people here
+        </span>
+      {/if}
       {#if insideId && !isWriting}
         <button
           onclick={() => {
@@ -152,5 +188,47 @@
       {/if}
       {#if error}<p class="text-xs text-red-400">⚠ {error}</p>{/if}
     </div>
+  {:else if !sceneError}
+    <div
+      class="absolute inset-x-0 bottom-3 mx-auto flex w-fit gap-1 rounded-full bg-black/60 px-2 py-1"
+    >
+      {#each EMOTES as emoji, i (emoji)}
+        <button
+          onclick={() => emote(i)}
+          aria-label="React with {emoji}"
+          class="size-9 cursor-pointer rounded-full text-xl hover:bg-white/20"
+        >
+          {emoji}
+        </button>
+      {/each}
+    </div>
   {/if}
+  {#each ownEmotes as { id, emoji } (id)}
+    <span
+      onanimationend={() => (ownEmotes = ownEmotes.filter((own) => own.id !== id))}
+      class="own-emote pointer-events-none absolute inset-x-0 bottom-16 mx-auto w-fit text-5xl"
+      aria-hidden="true"
+    >
+      {emoji}
+    </span>
+  {/each}
 </dialog>
+
+<style>
+  .own-emote {
+    animation: float-up 1.5s ease-out forwards;
+  }
+
+  @keyframes float-up {
+    from {
+      transform: scale(0.5);
+    }
+    20% {
+      transform: translateY(-1rem) scale(1);
+    }
+    to {
+      transform: translateY(-7rem);
+      opacity: 0;
+    }
+  }
+</style>
