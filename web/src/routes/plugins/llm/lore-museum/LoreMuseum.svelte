@@ -8,18 +8,20 @@
   type Props = {
     content: MuseumContent;
     visitors: VisitorConnection;
-    // What the quill writes on the desk
-    draft: string;
-    error: string | undefined;
-    // The controls for the clicked exhibit
-    panel: Snippet<[Exhibit]>;
-    // The form to write the draft, given what to call once it's sent
-    writing: Snippet<[() => void]>;
-    // A door opens: `content` needs that person's room
-    onopen: (userId: string) => void;
+    // Whose room to start at, null for the entrance
+    startAt: string | null;
+    // What the quills write on the desks, and what went wrong. By whose room it's in
+    drafts: Record<string, string>;
+    errors: Record<string, string>;
+    // The controls for the clicked exhibit, given whose room it's in
+    panel: Snippet<[string, Exhibit]>;
+    // The form to write the draft, given whose room we're in and what to call once it's sent
+    writing: Snippet<[string, () => void]>;
+    onenter: (userId: string) => void;
     onclose: () => void;
   };
-  const { content, visitors, draft, error, panel, writing, onopen, onclose }: Props = $props();
+  const { content, visitors, startAt, drafts, errors, panel, writing, onenter, onclose }: Props =
+    $props();
 
   // The digit to press for each emote
   const EMOTE_KEYS: Record<number, number> = Object.fromEntries(EMOTES.map((_, i) => [i + 1, i]));
@@ -37,34 +39,41 @@
 
   let selectedKey = $state<string | null>(null);
   // Closes by itself when the exhibit is gone, e.g. an accepted suggestion
-  let selected = $derived(content.room?.exhibits.find((exhibit) => exhibit.key === selectedKey));
+  let selected = $derived.by(() => {
+    for (const { userId, exhibits } of Object.values(content.rooms)) {
+      const exhibit = exhibits.find((exhibit) => exhibit.key === selectedKey);
+      if (exhibit) return { userId, exhibit };
+    }
+  });
   let isWriting = $state(false);
   let isMenuOpen = $state(false);
   let settings = $state(loadSettings());
   let museumDialog: HTMLDialogElement;
   // Whose room we're in, null in the hall
   let insideId = $state<string | null>(null);
+  let error = $derived(errors[selected?.userId ?? insideId ?? '']);
   let sceneError = $state(false);
   let museum = $state.raw<ReturnType<typeof createLoreMuseum>>();
 
   function mountMuseum(canvas: HTMLCanvasElement) {
     return untrack(() => {
       try {
-        const created = createLoreMuseum(canvas, {
+        const callbacks: Parameters<typeof createLoreMuseum>[1] = {
           onselect: (target) => {
             created.stopWalking();
             isWriting = target.type === 'desk';
             selectedKey = target.type === 'exhibit' ? target.key : null;
           },
-          onopen,
           onenter: (userId) => {
             insideId = userId;
             selectedKey = null;
+            if (userId !== null) onenter(userId);
           },
           onstopwriting: () => (isWriting = false),
           onmove: visitors.move,
           others: visitors.others
-        });
+        };
+        const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;
         return () => {
           visitors.leave();
@@ -79,7 +88,7 @@
 
   $effect(() => museum?.setSettings({ ...settings }));
   $effect(() => saveSettings(settings));
-  $effect(() => museum?.setDraft(draft));
+  $effect(() => museum?.setDrafts({ ...drafts }));
   $effect(() => museum?.setWriting(isWriting));
   // Compared as text: every vote reloads the whole lore book, mostly unchanged
   let contentJson = $derived(JSON.stringify(content));
@@ -135,8 +144,8 @@
 <dialog
   bind:this={museumDialog}
   {@attach (dialog) => dialog.showModal()}
-  aria-label={insideId && content.room
-    ? `Lore room of ${content.room.member.username}`
+  aria-label={insideId && content.rooms[insideId]
+    ? `Lore room of ${content.rooms[insideId].member.username}`
     : 'Hall of lore'}
   {onclose}
   oncancel={(event) => {
@@ -221,9 +230,9 @@
         Close
       </button>
       {#if selected}
-        {@render panel(selected)}
-      {:else}
-        {@render writing(() => (isWriting = false))}
+        {@render panel(selected.userId, selected.exhibit)}
+      {:else if insideId}
+        {@render writing(insideId, () => (isWriting = false))}
       {/if}
       {#if error}<p class="text-xs text-red-400">⚠ {error}</p>{/if}
     </div>

@@ -242,13 +242,14 @@ export function buildNamePlate(width: number, title: string, subtitle?: string):
 }
 
 /**
- * A door of the hall with its sign above. All of it is clickable, `leaf` is what turns to open it
+ * A door of the hall with its sign above. All of it is clickable, `leaf` is what turns to open it,
+ * `window` is what its room is seen through
  */
 export function buildDoor(
   { userId, member, factCount, pendingCount, emojis }: Door,
   spot: Spot,
   avatarTexture: THREE.Texture
-): { group: THREE.Group; leaf: THREE.Group } {
+): { group: THREE.Group; leaf: THREE.Group; window: THREE.Mesh } {
   const group = new THREE.Group();
   group.position.set(spot.x, spot.y, spot.z);
   group.rotation.y = spot.rotationY;
@@ -306,8 +307,46 @@ export function buildDoor(
   group.add(...buildCharms(emojis));
 
   setTarget(group, { type: 'door', userId });
-  group.add(threshold);
-  return { group, leaf };
+  const window = buildDoorWindow();
+  group.add(threshold, window);
+  return { group, leaf, window };
+}
+
+/**
+ * Rooms are wider than the space between doors, so neighbors are in the same place. Each is only
+ * drawn where the window of its door is seen: this marks those pixels, `showThrough` checks them.
+ */
+function buildDoorWindow(): THREE.Mesh {
+  const window = new THREE.Mesh(
+    // Seen from the hall only: planes have no back
+    new THREE.PlaneGeometry(DOOR_WIDTH, DOOR_HEIGHT),
+    new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilZPass: THREE.ReplaceStencilOp
+    })
+  );
+  window.position.y = DOOR_HEIGHT / 2;
+  // After the hall and who is in it, which can be in front. Before the rooms
+  window.renderOrder = 1;
+  window.raycast = () => {};
+  window.visible = false;
+  return window;
+}
+
+/** Draws something only through the window with that mark, or everywhere with null */
+export function showThrough(object: THREE.Object3D, mark: number | null) {
+  if (object.userData.windowMark === mark) return;
+  object.userData.windowMark = mark;
+  object.traverse((part) => {
+    if (!(part instanceof THREE.Mesh || part instanceof THREE.Sprite)) return;
+    part.renderOrder = mark === null ? 0 : 2;
+    const material: THREE.Material = part.material;
+    material.stencilWrite = mark !== null;
+    material.stencilFunc = THREE.EqualStencilFunc;
+    material.stencilRef = mark ?? 0;
+  });
 }
 
 /** Small emojis on the wall, down both sides of a door */

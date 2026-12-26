@@ -189,7 +189,7 @@
 
   const hasLore = (lore: UserLore) => lore.facts.length > 0;
 
-  // The 3D museum, null when closed. The user id is whose room is there: the door opened last
+  // The 3D museum, null when closed. The user id is whose room we start at, then the last we were in
   let visit = $state<{ userId: string | null } | null>(
     // The link of the nightly lore
     page.url.searchParams.has('museum') ? { userId: null } : null
@@ -201,7 +201,7 @@
     if (page.url.searchParams.has('museum')) replaceState(resolve('/plugins/llm#lore_book'), {});
   }
 
-  function museumContent(data: Data, roomUserId: string | null): MuseumContent {
+  function museumContent(data: Data, lastRoomId: string | null): MuseumContent {
     const memberOf = ({ member }: UserLore) => ({
       username: member.username,
       avatar_url: member.avatar_url ?? DEFAULT_AVATAR
@@ -215,9 +215,9 @@
         emojis: charmsOf(lore)
       }))
       .filter(
-        // The open room stays when its only suggestion goes away: someone may be in it
+        // The room stays when its only suggestion goes away: someone may be in it
         ({ userId, factCount, pendingCount }) =>
-          factCount > 0 || pendingCount > 0 || userId === roomUserId
+          factCount > 0 || pendingCount > 0 || userId === lastRoomId
       )
       // The same for everyone, whenever they loaded the page: visitors see each other in the hall
       .toSorted(
@@ -225,20 +225,21 @@
           a.member.username.localeCompare(b.member.username, 'en') || (a.userId < b.userId ? -1 : 1)
       );
 
-    const lore = roomUserId == null ? undefined : data.lore_by_user[roomUserId];
-    const room =
-      roomUserId != null && lore
-        ? {
-            userId: roomUserId,
-            member: memberOf(lore),
-            exhibits: exhibitsOf(lore, data.suggestions_by_user[roomUserId] ?? []),
-            placeholder:
-              roomUserId === currentUserId
-                ? 'Others can write about you here'
-                : `Write about ${lore.member.username}…`
-          }
-        : null;
-    return { logoUrl: globibotLogo, doors, room };
+    const rooms = Object.fromEntries(
+      doors.map(({ userId, member }) => [
+        userId,
+        {
+          userId,
+          member,
+          exhibits: exhibitsOf(data.lore_by_user[userId], data.suggestions_by_user[userId] ?? []),
+          placeholder:
+            userId === currentUserId
+              ? 'Others can write about you here'
+              : `Write about ${member.username}…`
+        }
+      ])
+    );
+    return { logoUrl: globibotLogo, doors, rooms };
   }
 
   /** The emojis of someone's latest facts, each one once */
@@ -691,7 +692,6 @@
 </div>
 
 {#if visit && data}
-  {@const roomUserId = visit.userId}
   <!-- Loaded on the first visit: three.js is big -->
   {#await import('../lore-museum/LoreMuseum.svelte')}
     <p class="fixed inset-0 z-50 grid place-items-center bg-gray-950 text-sm text-gray-400">
@@ -699,16 +699,16 @@
     </p>
   {:then { default: LoreMuseum }}
     <LoreMuseum
-      content={museumContent(data, roomUserId)}
+      content={museumContent(data, visit.userId)}
       {visitors}
-      draft={(roomUserId && additions[roomUserId]) || ''}
-      error={roomUserId ? errors[roomUserId] : undefined}
-      onopen={(userId) => (visit = { userId })}
+      startAt={visit.userId}
+      drafts={additions}
+      {errors}
+      onenter={(userId) => (visit = { userId })}
       onclose={leaveMuseum}
     >
-      {#snippet panel(exhibit)}
-        {#if data && roomUserId}
-          {@const userId = roomUserId}
+      {#snippet panel(userId, exhibit)}
+        {#if data}
           {@const lore = data.lore_by_user[userId]}
           {@const fact = lore.facts.find((fact) => factKey(fact) === exhibit.key)}
           {@const sug = data.suggestions_by_user[userId]?.find(
@@ -723,23 +723,23 @@
           {/if}
         {/if}
       {/snippet}
-      {#snippet writing(onsent)}
-        {#if roomUserId === currentUserId}
+      {#snippet writing(userId, onsent)}
+        {#if userId === currentUserId}
           <p class="text-sm text-gray-300">
             This is your room: others can suggest facts about you at this desk.
           </p>
-        {:else if data && roomUserId}
-          {@const name = data.lore_by_user[roomUserId].member.username}
+        {:else if data}
+          {@const name = data.lore_by_user[userId].member.username}
           <form
             onsubmit={async (e) => {
               e.preventDefault();
-              if (await suggestFact(roomUserId)) onsent();
+              if (await suggestFact(userId)) onsent();
             }}
             class="flex flex-col gap-2"
           >
             <textarea
               {@attach (textarea) => textarea.focus()}
-              bind:value={additions[roomUserId]}
+              bind:value={additions[userId]}
               onkeydown={(e) => {
                 // Enter sends, Shift+Enter starts a new line
                 if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
@@ -755,7 +755,7 @@
               Everyone votes on it, then the admin accepts it.
               <button
                 type="submit"
-                disabled={!additions[roomUserId]?.trim()}
+                disabled={!additions[userId]?.trim()}
                 class="btn-primary shrink-0"
               >
                 <span class="icon-[mdi--feather] size-4" aria-hidden="true"></span>
