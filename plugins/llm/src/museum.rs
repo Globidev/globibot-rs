@@ -127,6 +127,9 @@ struct Pose {
     /// Bits, by index in the website's list
     #[serde(default)]
     accessories: u32,
+    /// What they ride, by index in the website's list
+    #[serde(default)]
+    vehicle: Option<u8>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -444,7 +447,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5 })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2 })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {
