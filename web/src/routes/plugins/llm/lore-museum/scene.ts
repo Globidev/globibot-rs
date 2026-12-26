@@ -32,6 +32,7 @@ import {
   PASSAGE_LENGTH,
   WALL_MARGIN
 } from './geometry';
+import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import type { Lounger, Pose, Visitor } from './visitors.svelte';
 
@@ -68,7 +69,7 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.9.0';
+const MUSEUM_VERSION = '0.10.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -101,8 +102,6 @@ const GLIDE_SECONDS = 0.14;
 const TELEPORT_DISTANCE = 4;
 // Closer to our eyes than this they'd fill the view
 const TOO_CLOSE = 0.6;
-
-const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
 
 const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
   // Physical keys: ZQSD on an AZERTY keyboard
@@ -687,6 +686,7 @@ export function createLoreMuseum(
       }
 
       const { group } = character;
+      character.wear(pose.accessories);
       if (visitor.emote) character.showEmote(visitor.emote);
       if (visitor.said !== null) character.say(visitor.said);
       // For what's new above their head to get its mark too
@@ -787,7 +787,8 @@ export function createLoreMuseum(
       pitch: round(visitor.pitch),
       door: ownDoorId,
       is_writing: isAtDesk,
-      is_crouching: !isAtDesk && isCrouching()
+      is_crouching: !isAtDesk && isCrouching(),
+      accessories: settings.accessories
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;

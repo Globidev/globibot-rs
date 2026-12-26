@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
+  import { ACCESSORIES, isWorn, toggleAccessory } from './accessories';
   import type { Exhibit } from './furniture';
+  import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
@@ -93,6 +95,16 @@
         sceneError = true;
       }
     });
+  }
+
+  /** Our character, in the menu */
+  function mountPreview(canvas: HTMLCanvasElement) {
+    const member = untrack(() => visitors.ownMember());
+    if (!member) return;
+    const door = untrack(() => content.doors.find(({ userId }) => userId === member.user_id));
+    const preview = createPreview(canvas, member, door?.emojis ?? []);
+    $effect(() => preview.wear(settings.accessories));
+    return preview.dispose;
   }
 
   $effect(() => museum?.setSettings({ ...settings }));
@@ -359,7 +371,7 @@
         if (event.target === event.currentTarget) isMenuOpen = false;
       }}
       aria-labelledby="museum-menu-title"
-      class="m-auto w-80 max-w-[calc(100vw-1.5rem)] rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/30"
+      class="m-auto w-80 max-w-[calc(100vw-1.5rem)] rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/30 sm:w-[42rem]"
     >
       <div class="flex flex-col gap-4 p-5">
         <h2
@@ -375,58 +387,88 @@
           Back to the museum
         </button>
 
-        <div class="flex flex-col gap-3 border-y border-gray-700 py-4">
-          <label class="flex flex-col gap-1">
-            <span class="flex justify-between">
-              Field of view <span class="text-gray-400 tabular-nums">{settings.fov}°</span>
-            </span>
-            <input
-              type="range"
-              min="50"
-              max="100"
-              bind:value={settings.fov}
-              class="accent-amber-400"
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="flex justify-between">
-              Look speed
-              <span class="text-gray-400 tabular-nums">{Math.round(settings.lookSpeed * 100)}%</span
-              >
-            </span>
-            <input
-              type="range"
-              min="0.25"
-              max="3"
-              step="0.05"
-              bind:value={settings.lookSpeed}
-              class="accent-amber-400"
-            />
-          </label>
-          <label class="flex cursor-pointer items-center justify-between gap-3">
-            Invert drag direction
-            <input
-              type="checkbox"
-              bind:checked={settings.isLookInverted}
-              class="size-4 accent-amber-400"
-            />
-          </label>
-          <button
-            onclick={() => (settings = { ...DEFAULT_SETTINGS })}
-            class="cursor-pointer self-end text-xs text-gray-400 hover:text-white"
-          >
-            Reset settings
-          </button>
-        </div>
+        <div class="grid gap-4 border-y border-gray-700 py-4 sm:grid-cols-2 sm:gap-8">
+          <fieldset class="flex flex-col gap-2">
+            <legend class="sr-only">Accessories</legend>
+            <canvas
+              {@attach mountPreview}
+              aria-label="Your character, as others see it"
+              class="mx-auto"
+            ></canvas>
+            <div class="grid grid-cols-2 gap-x-4 gap-y-1.5">
+              {#each ACCESSORIES as { name }, i (name)}
+                <label class="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    bind:checked={
+                      () => isWorn(settings.accessories, i),
+                      () => (settings.accessories = toggleAccessory(settings.accessories, i))
+                    }
+                    class="size-4 accent-amber-400"
+                  />
+                  {name}
+                </label>
+              {/each}
+            </div>
+          </fieldset>
 
-        <dl
-          class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-gray-400 pointer-coarse:hidden"
-        >
-          {#each CONTROLS as [keys, action] (keys)}
-            <dt class="text-gray-200">{keys}</dt>
-            <dd>{action}</dd>
-          {/each}
-        </dl>
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-col gap-3">
+              <label class="flex flex-col gap-1">
+                <span class="flex justify-between">
+                  Field of view <span class="text-gray-400 tabular-nums">{settings.fov}°</span>
+                </span>
+                <input
+                  type="range"
+                  min="50"
+                  max="100"
+                  bind:value={settings.fov}
+                  class="accent-amber-400"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="flex justify-between">
+                  Look speed
+                  <span class="text-gray-400 tabular-nums"
+                    >{Math.round(settings.lookSpeed * 100)}%</span
+                  >
+                </span>
+                <input
+                  type="range"
+                  min="0.25"
+                  max="3"
+                  step="0.05"
+                  bind:value={settings.lookSpeed}
+                  class="accent-amber-400"
+                />
+              </label>
+              <label class="flex cursor-pointer items-center justify-between gap-3">
+                Invert drag direction
+                <input
+                  type="checkbox"
+                  bind:checked={settings.isLookInverted}
+                  class="size-4 accent-amber-400"
+                />
+              </label>
+              <button
+                onclick={() =>
+                  (settings = { ...DEFAULT_SETTINGS, accessories: settings.accessories })}
+                class="cursor-pointer self-end text-xs text-gray-400 hover:text-white"
+              >
+                Reset settings
+              </button>
+            </div>
+
+            <dl
+              class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-gray-400 pointer-coarse:hidden"
+            >
+              {#each CONTROLS as [keys, action] (keys)}
+                <dt class="text-gray-200">{keys}</dt>
+                <dd>{action}</dd>
+              {/each}
+            </dl>
+          </div>
+        </div>
 
         <button
           onclick={() => museumDialog.close()}

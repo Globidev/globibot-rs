@@ -6,9 +6,16 @@ export type Settings = {
   lookSpeed: number;
   // Dragging pulls the view along, instead of turning towards where it goes like in most games
   isLookInverted: boolean;
+  // Bits, see `ACCESSORIES`
+  accessories: number;
 };
 
-export const DEFAULT_SETTINGS: Settings = { fov: 65, lookSpeed: 1, isLookInverted: false };
+export const DEFAULT_SETTINGS: Settings = {
+  fov: 65,
+  lookSpeed: 1,
+  isLookInverted: false,
+  accessories: 0
+};
 
 const STORAGE_KEY = 'lore_museum_settings';
 

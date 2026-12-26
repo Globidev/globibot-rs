@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { putOn, wearsHat } from './accessories';
 import {
   box,
   buildVoxelEmoji,
@@ -20,6 +21,8 @@ const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
 const MAX_PINS = 4;
+// Names and what's above them make room for it
+const HAT_HEIGHT = 0.3;
 
 /** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
 export function createCharacter(userId: string, username: string, avatar: THREE.Texture) {
@@ -49,11 +52,15 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const [leftLeg, rightLeg] = [-0.115, 0.115].map((x) =>
     limb([0.19, HIP_HEIGHT, 0.21], [x, HIP_HEIGHT, 0], trousers)
   );
-  upper.add(leftArm, rightArm, buildName(username));
+  const name = buildName(username);
+  upper.add(leftArm, rightArm, name);
   group.add(upper, leftLeg, rightLeg);
 
   let pins = new THREE.Group();
   let pinned = '';
+  let accessories: THREE.Group[] = [];
+  let worn = 0;
+  let hatHeight = 0;
   let stride = 0;
   let swing = 0;
   let crouch = 0;
@@ -79,6 +86,19 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       pins = buildPins(wanted);
       upper.add(pins);
       // For the new ones to get its mark too
+      group.userData.windowMark = undefined;
+    },
+    /** Bits, see `ACCESSORIES` */
+    wear(wanted: number) {
+      if (wanted === worn) return;
+      worn = wanted;
+      for (const accessory of accessories) {
+        accessory.removeFromParent();
+        disposeGroup(accessory, new Set());
+      }
+      accessories = putOn(worn, { head, body: upper, leftArm });
+      hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
+      name.position.y = NAME_HEIGHT + hatHeight;
       group.userData.windowMark = undefined;
     },
     showEmote(emoji: string) {
@@ -137,6 +157,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
 
       if (bubble) {
+        bubble.sprite.position.y = NAME_HEIGHT + 0.12 + hatHeight;
         bubble.secondsLeft -= seconds;
         bubble.sprite.material.opacity = Math.min(1, Math.max(0, bubble.secondsLeft * 2));
         if (bubble.secondsLeft <= 0) {
@@ -154,7 +175,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
       const grown = Math.min(emote.age / 0.2, 1);
       emote.sprite.scale.setScalar(0.5 * grown);
-      emote.sprite.position.y = NAME_HEIGHT + 0.35 + emote.age * 0.12;
+      emote.sprite.position.y = NAME_HEIGHT + 0.35 + hatHeight + emote.age * 0.12;
       emote.sprite.material.opacity = Math.min(1, (EMOTE_SECONDS - emote.age) * 2);
     }
   };
@@ -249,7 +270,6 @@ function buildBubble(text: string): THREE.Sprite {
   bubble.scale.set(canvas.width * metersPerPixel, canvas.height * metersPerPixel, 1);
   // Grows upwards
   bubble.center.set(0.5, 0);
-  bubble.position.y = NAME_HEIGHT + 0.12;
   return bubble;
 }
 

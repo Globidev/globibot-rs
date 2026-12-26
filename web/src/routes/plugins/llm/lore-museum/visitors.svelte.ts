@@ -16,6 +16,8 @@ export type Pose = {
   // At the desk of the room
   is_writing: boolean;
   is_crouching: boolean;
+  // Bits, see `ACCESSORIES`
+  accessories: number;
 };
 
 export type Visitor = {
@@ -194,6 +196,8 @@ export function connectVisitors(onlorechange: () => void) {
         ({ member, until }) => until > now && !visiting.has(member.user_id)
       );
     },
+    /** Us, as the others see us. Null until we're in the museum */
+    ownMember: () => visitors.get(ownId ?? -1)?.member ?? null,
     others: () => [...visitors.values()].filter(({ id }) => id !== ownId),
     move(pose: Pose) {
       ownPose = pose;
