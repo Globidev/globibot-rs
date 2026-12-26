@@ -18,13 +18,24 @@ A Discord bot built as a small core plus independent plugin processes.
 
 ## Local development
 
+Needs Rust nightly, [Bun](https://bun.sh), Docker and [Caddy](https://caddyserver.com). Once:
+
 ```sh
-set -a; . ./local.env; set +a       # env vars (not committed)
-caddy run --config Caddyfile        # plugin API gateway on :7777
-cargo run -p globibot-bot
-cargo run -p globibot-plugin-<name>
-cd web && bun install && bun run dev  # proxies /api -> :8001, /plugin-api -> :7777
+cp .env.example local.env   # then fill it in, the comments say how
+(cd web && bun install)
 ```
+
+Then, in VS Code, run the build task (⇧⌘B): "🚀 Dev: start everything". The same without VS Code:
+
+```sh
+./dev-services.sh                   # Redis (Docker) and Caddy (plugin API gateway on :7777), in the background
+set -a; . ./local.env; set +a       # in each of the terminals below
+cargo run --bin globibot-bot
+cargo run --bin globibot-plugin-<name>
+cd web && bun run dev               # http://localhost:5173, proxies /api -> :8001, /plugin-api -> :7777
+```
+
+`./dev-services.sh stop` stops Redis and Caddy. Redis keeps its data in `.dev/redis`.
 
 ## Build & release
 

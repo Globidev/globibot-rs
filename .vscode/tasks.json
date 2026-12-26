@@ -2,6 +2,32 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "🚀 Dev: start everything",
+      "dependsOn": ["🧱 Dev services", "Dev processes"],
+      "dependsOrder": "sequence",
+      "problemMatcher": [],
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "Dev processes",
+      "dependsOn": ["🤖 Globibot", "🗣️ Plugin LLM", "🌭 Web dev server"],
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "🧱 Dev services",
+      "detail": "Redis and Caddy, in the background",
+      "type": "shell",
+      "command": "./dev-services.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "🛑 Stop dev services",
+      "type": "shell",
+      "command": "./dev-services.sh stop",
+      "problemMatcher": []
+    },
+    {
       "label": "🌭 Web dev server",
       "type": "shell",
       "options": {
@@ -9,22 +35,25 @@
       },
       "command": "bun run dev",
       "isBackground": true,
+      "problemMatcher": [],
       "runOptions": { "instanceLimit": 1 },
       "group": "build"
     },
     {
       "label": "🤖 Globibot",
       "type": "shell",
-      "command": "set -a && . ./local.env&& set +a && cargo run --bin globibot-bot",
+      "command": "set -a && . ./local.env && set +a && cargo run --bin globibot-bot",
       "isBackground": true,
+      "problemMatcher": [],
       "runOptions": { "instanceLimit": 1 },
       "group": "build"
     },
     {
       "label": "🗣️ Plugin LLM",
       "type": "shell",
-      "command": "set -a && . ./local.env&& set +a && cargo run --bin globibot-plugin-llm",
+      "command": "set -a && . ./local.env && set +a && cargo run --bin globibot-plugin-llm",
       "isBackground": true,
+      "problemMatcher": [],
       "runOptions": { "instanceLimit": 1 },
       "group": "build"
     }
