@@ -44,21 +44,27 @@ const SHADER = {
     }`
 };
 
+/**
+ * ponytail: a flag meant for headsets, to draw in the same color space as on the page. Otherwise
+ * three.js looks for the shader of every material again when it changes: about 2 ms each time. If an
+ * update of three.js drops it, pictures get darker: convert them in their shader then
+ *
+ * Pictures with `samples` stay black with it.
+ */
+export function usePageColors(picture: THREE.WebGLRenderTarget) {
+  (picture as THREE.WebGLRenderTarget & { isXRRenderTarget: boolean }).isXRRenderTarget = true;
+  picture.texture.colorSpace = THREE.SRGBColorSpace;
+}
+
 /** Draws the scene once more in every frame it's visible in */
 export function createFloorMirror() {
   const mirror = new Reflector(new THREE.BufferGeometry(), {
     shader: SHADER,
     // The blur smooths edges already
     multisample: 0
-  });
-  // ponytail: a flag meant for headsets, to draw in the same color space as on the page. Otherwise
-  // three.js looks for the shader of every material again when it changes: about 2 ms per frame. If
-  // an update of three.js drops it, reflections get darker: convert them in the shader then
-  const picture = mirror.getRenderTarget() as THREE.WebGLRenderTarget & {
-    isXRRenderTarget: boolean;
-  };
-  picture.isXRRenderTarget = true;
-  picture.texture.colorSpace = THREE.SRGBColorSpace;
+    // Missing from its types
+  }) as Reflector & { getReflectionCamera: (camera: THREE.Camera) => THREE.Camera };
+  usePageColors(mirror.getRenderTarget());
   const material = mirror.material as THREE.ShaderMaterial;
   material.transparent = true;
   material.depthWrite = false;
@@ -100,6 +106,8 @@ export function createFloorMirror() {
       if (!mirror.visible) return;
       camera.updateMatrixWorld();
       mirror.updateMatrixWorld();
+      // A copy of ours, which also sees details and what's in our hand
+      mirror.getReflectionCamera(camera).layers.set(0);
       drawPicture.call(mirror, renderer, scene, camera);
     },
     /** From 0 to 1 */

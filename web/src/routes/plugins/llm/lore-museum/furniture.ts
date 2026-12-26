@@ -123,25 +123,39 @@ function buildWall(length: number, height: number, openings: Opening[]): THREE.G
   return wall;
 }
 
-/** One mesh per color: thousands of boxes would take too long to draw one by one */
-export function mergeBoxes(boxes: THREE.Object3D[]): THREE.Mesh[] {
-  const byColor = new Map<number, THREE.BufferGeometry[]>();
+/** Into one mesh: thousands of boxes would take too long to draw one by one */
+export function mergeBoxes(
+  boxes: THREE.Object3D[]
+): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+  const geometries: THREE.BufferGeometry[] = [];
   for (const object of boxes) {
     object.updateMatrixWorld(true);
     object.traverse((part) => {
       if (!(part instanceof THREE.Mesh)) return;
-      const color = part.material.color.getHex();
-      const geometries = byColor.get(color) ?? [];
-      geometries.push(part.geometry.applyMatrix4(part.matrixWorld));
-      byColor.set(color, geometries);
+      const geometry = part.geometry.applyMatrix4(part.matrixWorld);
+      const { r, g, b } = part.material.color;
+      const colors = Array.from({ length: geometry.attributes.position.count }, () => [r, g, b]);
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors.flat(), 3));
+      geometries.push(geometry);
       part.material.dispose();
     });
   }
-  return [...byColor].map(([color, geometries]) => {
-    const merged = mergeGeometries(geometries);
-    for (const geometry of geometries) geometry.dispose();
-    return new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
-  });
+  const merged = mergeGeometries(geometries);
+  for (const geometry of geometries) geometry.dispose();
+  return new THREE.Mesh(
+    merged,
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })
+  );
+}
+
+/**
+ * Small things that the mirror on the floor leaves out, being too blurry to show them. Cameras and
+ * raycasters have to enable this layer to see them
+ */
+export const DETAILS_LAYER = 1;
+
+export function setLayer(object: THREE.Object3D, layer: number) {
+  object.traverse((part) => part.layers.set(layer));
 }
 
 /** Walls, ceiling, carpet and floor of a room */
@@ -172,7 +186,7 @@ export function buildShell(depth: number): THREE.Group {
   // Clicks go through to the floor
   carpet.raycast = () => {};
   const ceiling = box([ROOM_WIDTH, 0.2, depth], [0, ROOM_HEIGHT + 0.1, -depth / 2], 0x2a1d22);
-  shell.add(...mergeBoxes([left, right, far, entrance, ceiling]), floor, carpet);
+  shell.add(mergeBoxes([left, right, far, entrance, ceiling]), floor, carpet);
   return shell;
 }
 
@@ -222,7 +236,7 @@ export function buildSign({ spot, front, back }: Sign, avatars: THREE.Texture[])
   // Under the names
   const facesHeight = [...front, ...back].some(({ doors }) => doors.length > 0) ? 0.42 : 0;
   sign.add(
-    ...mergeBoxes([
+    mergeBoxes([
       box([width + 0.1, height + facesHeight, 0.06], [0, -facesHeight / 2, 0], DARK_WOOD),
       ...[-1.2, 1.2].map((x) => box([0.03, chain, 0.03], [x, (height + chain) / 2, 0], GOLD))
     ])
@@ -299,8 +313,16 @@ export function buildHall(city: City): THREE.Group {
   });
   const carpet = mergeBoxes([...carpets, box([9, 0.02, 9], [0, 0.01, 0], CARPET)]);
   // Clicks go through to the floor
-  for (const mesh of carpet) mesh.raycast = () => {};
-  hall.add(...mergeBoxes(walls), floor, roof, ...carpet);
+  carpet.raycast = () => {};
+  const thresholds = city.doors.map(({ x, z, rotationY }) => {
+    const threshold = new THREE.Group();
+    threshold.position.set(x, 0, z);
+    threshold.rotation.y = rotationY;
+    const size: [number, number, number] = [DOOR_WIDTH, 0.02, PASSAGE_LENGTH];
+    threshold.add(box(size, [0, -0.01, -PASSAGE_LENGTH / 2], DARK_WOOD));
+    return threshold;
+  });
+  hall.add(mergeBoxes([...walls, ...thresholds]), floor, roof, carpet);
   return hall;
 }
 
@@ -409,7 +431,7 @@ export function buildMapBoard({ streets, rooms, bounds }: City) {
   );
   map.position.set(0, 1.75, 0.045);
   board.add(
-    ...mergeBoxes([
+    mergeBoxes([
       box([2.16, 2.16, 0.08], [0, 1.75, 0], GOLD),
       ...[-0.95, 0.95].map((x) => box([0.09, 2.8, 0.09], [x, 1.4, -0.08], DARK_WOOD))
     ]),
@@ -478,13 +500,13 @@ function drawNamePlate(
   return canvas;
 }
 
-function buildDoorFrame(): THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] {
+function buildDoorFrame(color: number) {
   const side = DOOR_WIDTH / 2 + 0.05;
-  return [
-    box([0.1, DOOR_HEIGHT + 0.1, 0.06], [-side, (DOOR_HEIGHT + 0.1) / 2, 0.03], GOLD),
-    box([0.1, DOOR_HEIGHT + 0.1, 0.06], [side, (DOOR_HEIGHT + 0.1) / 2, 0.03], GOLD),
-    box([DOOR_WIDTH, 0.1, 0.06], [0, DOOR_HEIGHT + 0.05, 0.03], GOLD)
-  ];
+  return mergeBoxes([
+    box([0.1, DOOR_HEIGHT + 0.1, 0.06], [-side, (DOOR_HEIGHT + 0.1) / 2, 0.03], color),
+    box([0.1, DOOR_HEIGHT + 0.1, 0.06], [side, (DOOR_HEIGHT + 0.1) / 2, 0.03], color),
+    box([DOOR_WIDTH, 0.1, 0.06], [0, DOOR_HEIGHT + 0.05, 0.03], color)
+  ]);
 }
 
 /** The part that turns, from its hinges */
@@ -492,18 +514,19 @@ function buildDoorLeaf(): THREE.Group {
   const leaf = new THREE.Group();
   leaf.position.set(-DOOR_WIDTH / 2 + 0.03, 0, -0.08);
   const center = DOOR_WIDTH / 2 - 0.03;
-  leaf.add(box([1.18, 2.08, 0.06], [center, 1.04, 0], 0x5b3420));
+  const parts: THREE.Object3D[] = [box([1.18, 2.08, 0.06], [center, 1.04, 0], 0x5b3420)];
   for (const side of [-1, 1]) {
     for (const y of [0.55, 1.5]) {
-      leaf.add(box([0.84, 0.76, 0.03], [center, y, side * 0.035], 0x6f4329));
+      parts.push(box([0.84, 0.76, 0.03], [center, y, side * 0.035], 0x6f4329));
     }
     const knob = new THREE.Mesh(
       new THREE.SphereGeometry(0.045, 12, 8),
       new THREE.MeshStandardMaterial({ color: 0xe0b050, roughness: 0.3 })
     );
     knob.position.set(1.08, 1.02, side * 0.07);
-    leaf.add(knob);
+    parts.push(knob);
   }
+  leaf.add(mergeBoxes(parts));
   return leaf;
 }
 
@@ -533,13 +556,8 @@ export function buildDoor(
   group.position.set(spot.x, spot.y, spot.z);
   group.rotation.y = spot.rotationY;
 
-  const frame = buildDoorFrame();
+  const frame = buildDoorFrame(pendingCount > 0 ? 0xffb020 : GOLD);
   const leaf = buildDoorLeaf();
-  const threshold = box(
-    [DOOR_WIDTH, 0.02, PASSAGE_LENGTH],
-    [0, -0.01, -PASSAGE_LENGTH / 2],
-    DARK_WOOD
-  );
 
   const facts = `${factCount} ${factCount === 1 ? 'fact' : 'facts'}`;
   const plate = buildNamePlate(
@@ -559,13 +577,10 @@ export function buildDoor(
     new THREE.MeshBasicMaterial({ map: avatarTexture })
   );
   avatar.position.set(0, 3.27, 0.03);
-  group.add(...frame, leaf, plate, rim, avatar);
+  group.add(frame, leaf, plate, rim, avatar);
 
   if (pendingCount > 0) {
-    for (const part of frame) {
-      part.material.color.set(0xffb020);
-      part.material.emissive.set(0xc97a00);
-    }
+    frame.material.emissive.set(0xc97a00);
     // Light coming from under the door
     const glow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.4, 1.3),
@@ -587,7 +602,7 @@ export function buildDoor(
 
   setTarget(group, { type: 'door', userId });
   const panes = buildPanes();
-  group.add(threshold, ...panes);
+  group.add(...panes);
   return { group, leaf, panes };
 }
 
@@ -599,7 +614,9 @@ function buildPanes(): Panes {
     transparent: true,
     depthWrite: false,
     // Also from inside the room
-    side: THREE.DoubleSide
+    side: THREE.DoubleSide,
+    // Otherwise three.js draws each side on its own, looking for the shader again every time
+    forceSinglePass: true
   });
   return WINDOWS.map(({ from, to, bottom, top }) => {
     const pane = new THREE.Mesh(new THREE.PlaneGeometry(to - from, top - bottom), material);
@@ -634,6 +651,7 @@ function buildCharms(emojis: string[]): THREE.Object3D[] {
     // Pinned by hand: not quite straight, nor quite in line
     charm.position.set(side * (row % 2 === 0 ? 0.94 : 1), 1.85 - row * 0.5, 0.03);
     charm.rotation.z = side * (row % 2 === 0 ? 0.16 : -0.12);
+    setLayer(charm, DETAILS_LAYER);
     return [charm];
   });
 }
@@ -644,7 +662,7 @@ export function buildExit(userId: string): THREE.Group {
   exit.rotation.y = Math.PI;
   const plate = buildNamePlate(1.8, 'To the hall');
   plate.position.set(0, 2.45, 0.03);
-  exit.add(...buildDoorFrame(), plate);
+  exit.add(buildDoorFrame(GOLD), plate);
   setTarget(exit, { type: 'door', userId });
   return exit;
 }
@@ -714,9 +732,11 @@ export function buildStatue(
   const stone = fact.outdated ? 0x6b6761 : 0xd8d0c2;
   statue.add(
     figure,
-    box([0.42, spot.y - 0.12, 0.42], [0, spot.y / 2, 0], stone),
-    box([0.54, 0.06, 0.54], [0, spot.y - 0.03, 0], stone),
-    box([0.54, 0.08, 0.54], [0, 0.04, 0], stone)
+    mergeBoxes([
+      box([0.42, spot.y - 0.12, 0.42], [0, spot.y / 2, 0], stone),
+      box([0.54, 0.06, 0.54], [0, spot.y - 0.03, 0], stone),
+      box([0.54, 0.08, 0.54], [0, 0.04, 0], stone)
+    ])
   );
   setTarget(statue, { type: 'exhibit', key: fact.key });
   return { group: statue, figure };

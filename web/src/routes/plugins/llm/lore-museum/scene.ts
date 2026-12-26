@@ -27,7 +27,9 @@ import {
   buildShell,
   buildSign,
   buildStatue,
+  DETAILS_LAYER,
   disposeGroup,
+  setLayer,
   setPanesClear,
   type Door,
   type Exhibit,
@@ -47,7 +49,7 @@ import {
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { createHub, SCREEN } from './hub';
-import { captureSurroundings, createFloorMirror, makeShiny } from './reflections';
+import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { buildVehicle, VEHICLES } from './vehicles';
 import type { Bot, Lounger, Pose, Visitor } from './visitors.svelte';
 
@@ -98,7 +100,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.17.0';
+const MUSEUM_VERSION = '0.17.1';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -138,9 +140,14 @@ const SURROUNDINGS_FROM = new THREE.Vector3(5, 1.5, 5);
 const WINDOW_SHINE = 1.5;
 // From the middle of the LAN party, its screens show what others see
 const LAN = { x: -8, z: -8, reach: 15 };
+const SCREENS = new THREE.Box3(
+  new THREE.Vector3(-12, 0.9, -12),
+  new THREE.Vector3(-4.9, 1.6, -4.9)
+);
 // One screen at a time: each is the whole museum drawn once more
-const SCREEN_MS = 40;
-const SCREEN_PIXELS = { width: 480, height: 271 };
+const SCREEN_MS = 60;
+// More than they show, to smooth edges
+const SCREEN_PIXELS = { width: 800, height: 452 };
 const DOOR_REACH = 3;
 // Rooms are built when their door is closer than the first, and removed further than the second
 const BUILD_DISTANCE = 26;
@@ -148,14 +155,19 @@ const REMOVE_DISTANCE = 36;
 // Building takes longer than a frame: not all at once, nor while going fast
 const BUILD_MS = 120;
 const TOO_FAST_TO_BUILD = 7;
+// Then what's on their walls and floor, for this long in each frame
+const FILL_MS = 3;
 const PANE_SECONDS = 0.5;
 const STATUE_TURN_SECONDS = 16;
 const DESK_VIEW_SECONDS = 0.8;
+// To know what's under the mouse
+const HOVER_MS = 100;
 const POSE_MS = 100;
 // Others walk from one pose to the next. A bit longer than between two poses: they don't stop at each
 const GLIDE_SECONDS = 0.14;
 // Further than anyone runs between two poses: they went to the desk or came back online
 const TELEPORT_DISTANCE = 8;
+const OWN_LAYER = 2;
 // Closer to our eyes than this they'd fill the view
 const TOO_CLOSE = 0.6;
 
@@ -187,6 +199,7 @@ export function createLoreMuseum(
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const scene = new THREE.Scene();
+  scene.matrixWorldAutoUpdate = false;
   scene.background = new THREE.Color(0x9fd0f2);
   scene.add(new THREE.HemisphereLight(0xfff1dd, 0x4a3328, 2.2));
   const sun = new THREE.DirectionalLight(0xffe2b8, 1.2);
@@ -196,10 +209,11 @@ export function createLoreMuseum(
   const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, 0.05, 300);
   camera.rotation.order = 'YXZ';
 
-  // In our own hand: not in the mirror or on the screens, whose cameras only see layer 0
+  camera.layers.enable(DETAILS_LAYER);
+  // In our own hand: only our own camera sees it, not the mirror or the screens
   const ownDoner = buildDoner();
-  ownDoner.traverse((part) => part.layers.set(1));
-  camera.layers.enable(1);
+  setLayer(ownDoner, OWN_LAYER);
+  camera.layers.enable(OWN_LAYER);
   camera.add(ownDoner);
   scene.add(camera);
 
@@ -237,6 +251,7 @@ export function createLoreMuseum(
 
   function updateReflections(seconds: number) {
     if (!surroundings && hall.doors.size > 0) {
+      scene.updateMatrixWorld();
       surroundings = captureSurroundings(renderer, scene, SURROUNDINGS_FROM);
       for (const pool of hub.water) makeShiny(pool, surroundings.texture, 0.7);
       shineWindows();
@@ -270,6 +285,8 @@ export function createLoreMuseum(
     // What turns on the pedestals
     figures: THREE.Object3D[];
     desk: ReturnType<typeof createDesk>;
+    // What to add to it next
+    missing: (() => THREE.Object3D | null)[];
   };
   const rooms = new Map<string, BuiltRoom>();
   let content: MuseumContent | null = null;
@@ -408,10 +425,7 @@ export function createLoreMuseum(
     const facts = exhibits.filter((exhibit) => exhibit.kind === 'fact');
     const suggestions = exhibits.filter((exhibit) => exhibit.kind !== 'fact');
     const layout = layoutRoom(facts.length, suggestions.length);
-    const statues = facts.flatMap((fact, i) => {
-      const statue = fact.emoji && buildStatue(fact, fact.emoji, layout.statues[i]);
-      return statue ? [statue] : [];
-    });
+    const figures: THREE.Object3D[] = [];
     const desk = createDesk({ placeholder, draft: drafts[userId] ?? '' });
 
     const group = new THREE.Group();
@@ -424,20 +438,40 @@ export function createLoreMuseum(
         z: -layout.depth,
         rotationY: 0
       }),
-      desk.group,
-      ...facts.map((fact, i) => buildPlaque(fact, layout.facts[i])),
-      ...statues.map(({ group }) => group),
-      ...suggestions.map((sug, i) => buildEasel(sug, layout.suggestions[i]))
+      desk.group
     );
     level.add(group);
-    rooms.set(userId, {
+    const room: BuiltRoom = {
       json,
       depth: layout.depth,
       group,
-      figures: statues.map(({ figure }) => figure),
-      desk
-    });
+      figures,
+      desk,
+      missing: [
+        ...facts.map((fact, i) => () => buildPlaque(fact, layout.facts[i])),
+        ...suggestions.map((sug, i) => () => buildEasel(sug, layout.suggestions[i])),
+        ...facts.map((fact, i) => () => {
+          const statue = fact.emoji && buildStatue(fact, fact.emoji, layout.statues[i]);
+          if (!statue) return null;
+          figures.push(statue.figure);
+          return statue.group;
+        })
+      ]
+    };
+    // When it replaces another one, its content shouldn't blink
+    if (rooms.has(userId)) fillRoom(room, Infinity);
+    rooms.set(userId, room);
     placeRoom(userId);
+  }
+
+  /** Adds what's missing, one thing at least, until the time `end` */
+  function fillRoom({ group, missing }: BuiltRoom, end: number) {
+    do {
+      const object = missing.shift()?.();
+      if (!object) continue;
+      setLayer(object, DETAILS_LAYER);
+      group.add(object);
+    } while (missing.length > 0 && performance.now() < end);
   }
 
   /** Behind its door */
@@ -540,6 +574,7 @@ export function createLoreMuseum(
   }
 
   const raycaster = new THREE.Raycaster();
+  raycaster.layers.enable(DETAILS_LAYER);
   /** What's under the pointer, and whose room that is in: null for the hall */
   function pick(event: PointerEvent): {
     target?: Target;
@@ -603,6 +638,16 @@ export function createLoreMuseum(
     ownPointer?.show(pointing?.at ?? null, null, camera.position);
   }
 
+  // The last move of the mouse, until we know what's under it
+  let hover: PointerEvent | null = null;
+  let hoveredAt = 0;
+  function updateCursor(now: number) {
+    if (!hover || press || isWriting || now - hoveredAt < HOVER_MS) return;
+    canvas.style.cursor = pick(hover)?.target ? 'pointer' : 'grab';
+    hover = null;
+    hoveredAt = now;
+  }
+
   let press: { x: number; y: number; dragged: boolean } | null = null;
 
   function onPointerDown(event: PointerEvent) {
@@ -626,8 +671,7 @@ export function createLoreMuseum(
       return;
     }
     if (!press) {
-      const hit = pick(event);
-      canvas.style.cursor = hit?.target ? 'pointer' : 'grab';
+      hover = event;
       return;
     }
     const dx = event.clientX - press.x;
@@ -894,6 +938,11 @@ export function createLoreMuseum(
       }
     }
 
+    const [unfilled] = [...rooms]
+      .filter(([, { missing }]) => missing.length > 0)
+      .toSorted(([a], [b]) => distanceTo(a) - distanceTo(b));
+    if (unfilled) fillRoom(unfilled[1], performance.now() + FILL_MS);
+
     for (const [userId, { panes }] of hall.doors) {
       const before = clearness.get(userId) ?? 0;
       const change = reducedMotion.matches ? 1 : seconds / PANE_SECONDS;
@@ -1075,6 +1124,16 @@ export function createLoreMuseum(
     bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
 
+  const view = new THREE.Frustum();
+  function seesScreens() {
+    const { x, z } = camera.position;
+    if (insideId !== null || Math.hypot(x - LAN.x, z - LAN.z) > LAN.reach) return false;
+    view.setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    );
+    return view.intersectsBox(SCREENS);
+  }
+
   const screenCamera = new THREE.PerspectiveCamera(60, SCREEN.width / SCREEN.height, 0.05, 300);
   screenCamera.rotation.order = 'YXZ';
   // By screen, made when someone first shows on it
@@ -1086,9 +1145,7 @@ export function createLoreMuseum(
 
   /** Draws what someone sees on one of the screens of the LAN party */
   function updateScreens(now: number) {
-    const { x, z } = camera.position;
-    if (insideId !== null || Math.hypot(x - LAN.x, z - LAN.z) > LAN.reach) return;
-    if (now - screenDrawnAt < SCREEN_MS) return;
+    if (now - screenDrawnAt < SCREEN_MS || !seesScreens()) return;
     const seconds = Math.min((now - screenDrawnAt) / 1000, 0.1);
     screenDrawnAt = now;
 
@@ -1116,7 +1173,7 @@ export function createLoreMuseum(
     }
     ownCharacter.wear(settings.accessories);
     ownCharacter.ride(ride?.index ?? null, surroundings?.texture ?? null);
-    ownCharacter.group.position.set(x, jump.height, z);
+    ownCharacter.group.position.copy(visitor.position).setY(jump.height);
     ownCharacter.group.rotation.y = ride?.heading ?? visitor.yaw;
     ownCharacter.update(seconds, {
       speed,
@@ -1126,19 +1183,23 @@ export function createLoreMuseum(
       isSitting: false,
       point: pointing && { at: pointing.at, eye: group.position }
     });
+    ownCharacter.group.updateMatrixWorld();
 
     const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
     const eyeHeight = vehicle?.eyeHeight ?? EYE_HEIGHT;
     screenCamera.position.copy(group.position);
     screenCamera.position.y += eyeHeight - (pose.is_crouching ? CROUCH_DEPTH : 0);
     screenCamera.rotation.set(pose.pitch, group.rotation.y, 0);
+    // Details are most of what there is to see in a room, too small in the hall
+    if (pose.place === null) screenCamera.layers.disable(DETAILS_LAYER);
+    else screenCamera.layers.enable(DETAILS_LAYER);
 
-    const picture = (pictures[nextScreen] ??= new THREE.WebGLRenderTarget(
-      SCREEN_PIXELS.width,
-      SCREEN_PIXELS.height,
-      // In linear colors, which need more than 8 bits
-      { type: THREE.HalfFloatType, samples: 4 }
-    ));
+    if (!pictures[nextScreen]) {
+      const { width, height } = SCREEN_PIXELS;
+      pictures[nextScreen] = new THREE.WebGLRenderTarget(width, height);
+      usePageColors(pictures[nextScreen]);
+    }
+    const picture = pictures[nextScreen];
     // They don't see themselves, and screens can't show themselves
     const hidden = [group, ride?.vehicle.group, ownPointer?.group, floorMirror.mirror].filter(
       (object) => object?.visible === true
@@ -1302,6 +1363,9 @@ export function createLoreMuseum(
         figure.rotation.y = (now / 1000 / STATUE_TURN_SECONDS) * 2 * Math.PI + i;
       });
     }
+    updateCursor(now);
+    // Once, instead of each time something is drawn
+    scene.updateMatrixWorld();
     updateScreens(now);
     floorMirror.draw(renderer, scene, camera);
     renderer.render(scene, camera);

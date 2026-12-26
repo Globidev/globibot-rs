@@ -4,10 +4,12 @@ import {
   box,
   buildVoxelEmoji,
   canvasTexture,
+  DETAILS_LAYER,
   disposeGroup,
   fitText,
   LINE_HEIGHT,
-  newCanvas
+  newCanvas,
+  setLayer
 } from './furniture';
 import { SEAT_HEIGHT } from './city';
 import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
@@ -295,6 +297,7 @@ function buildPins(emojis: string[]): THREE.Group {
     pin.rotation.set(0, Math.PI, side * (row === 0 ? 0.14 : -0.1));
     pins.add(pin);
   });
+  setLayer(pins, DETAILS_LAYER);
   return pins;
 }
 
@@ -328,6 +331,7 @@ function buildName(username: string): THREE.Sprite {
   );
   name.scale.set(1.12, 0.21, 1);
   name.position.y = NAME_HEIGHT;
+  setLayer(name, DETAILS_LAYER);
   return name;
 }
 

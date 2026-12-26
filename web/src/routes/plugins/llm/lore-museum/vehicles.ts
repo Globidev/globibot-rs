@@ -252,9 +252,9 @@ export function buildVehicle(index: number, color: number, surroundings: THREE.T
   const { build, isShiny } = VEHICLES[index];
   const { body, wheels, legs } = build(color);
   const group = new THREE.Group();
-  const parts = mergeBoxes(body);
-  if (isShiny && surroundings) for (const part of parts) makeShiny(part, surroundings, 0.6);
-  group.add(...parts, ...wheels.map((wheel) => wheel.mesh), ...legs);
+  const frame = mergeBoxes(body);
+  if (isShiny && surroundings) makeShiny(frame, surroundings, 0.6);
+  group.add(frame, ...wheels.map((wheel) => wheel.mesh), ...legs);
 
   let distance = 0;
   let swing = 0;
@@ -304,7 +304,7 @@ function fourWheels(radius: number, x: number, z: number, width = 0.16, rims = M
       });
       const wheel = new THREE.Group();
       wheel.position.set(wheelX, radius, wheelZ);
-      wheel.add(...mergeBoxes([tire, ...spokes]));
+      wheel.add(mergeBoxes([tire, ...spokes]));
       return { mesh: wheel, radius };
     })
   );

@@ -52,7 +52,7 @@ export function createHub() {
     place({ x: 4.9, y: 0, z: -7.1, rotationY: 0 }, [pouf(0xb45309)]),
     place({ x: 5.4, y: 0, z: -6.3, rotationY: 0 }, [pouf(0xd6a35c)])
   ];
-  group.add(...mergeBoxes(solid));
+  group.add(mergeBoxes(solid));
 
   const lounge = buildNamePlate(2.4, 'The lounge', 'Chatting on Discord right now');
   lounge.position.set(7.2, 2.75, -11.98);
@@ -457,7 +457,7 @@ function createFoosball(): Moving {
     const rod = new THREE.Group();
     rod.position.set(x, 0.9, 0);
     rod.add(
-      ...mergeBoxes([
+      mergeBoxes([
         bar,
         handle,
         ...Array.from({ length: count }, (_, player) =>
@@ -475,7 +475,7 @@ function createFoosball(): Moving {
   let played = 0;
   let last = 0;
   return {
-    group: place(FOOSBALL_SPOT, [...table, ...rods, ball]),
+    group: place(FOOSBALL_SPOT, [table, ...rods, ball]),
     update(seconds, people) {
       const isPlayed = people.some(
         ({ x, z }) => Math.hypot(x - FOOSBALL_SPOT.x, z - FOOSBALL_SPOT.z) < 1.9
@@ -522,7 +522,7 @@ function createStringLights(): Moving {
   bulbs.forEach(({ x, y, z }, i) => lights.setMatrixAt(i, matrix.makeTranslation(x, y - 0.06, z)));
   const color = new THREE.Color();
   return {
-    group: place({ x: 0, y: 0, z: 0, rotationY: 0 }, [...mergeBoxes(wires), lights]),
+    group: place({ x: 0, y: 0, z: 0, rotationY: 0 }, [mergeBoxes(wires), lights]),
     update(seconds) {
       for (let i = 0; i < bulbs.length; i++) {
         lights.setColorAt(i, color.setHSL(0.11, 1, 0.68 + 0.1 * Math.sin(seconds * 1.3 + i * 2.1)));

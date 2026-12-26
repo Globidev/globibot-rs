@@ -93,9 +93,9 @@ export function bossmanAt(seconds: number) {
 export function createBossman(userId: string, avatar: THREE.Texture) {
   const character = createCharacter(userId, 'The bossman', avatar);
   const { head, body, leftArm } = character.parts;
-  body.add(...mergeBoxes(buildApron()));
+  body.add(mergeBoxes(buildApron()));
   head.add(
-    ...mergeBoxes([
+    mergeBoxes([
       box([0.47, 0.1, 0.47], [0, 0.26, 0], 0xf8f8f5),
       box([0.475, 0.025, 0.475], [0, 0.235, 0], 0xdc2626)
     ])
@@ -181,7 +181,7 @@ function buildTongs() {
   const sides = [-1, 1].map((side) => {
     const half = new THREE.Group();
     half.add(
-      ...mergeBoxes([
+      mergeBoxes([
         box([0.014, 0.36, 0.035], [side * 0.008, -0.18, 0], 0xb8bec9),
         box([0.022, 0.07, 0.055], [side * 0.012, -0.37, 0], 0xb8bec9),
         // Greasy
@@ -288,7 +288,7 @@ export function createShop(): Moving {
   const offer = buildNamePlate(1.5, 'One doner, boss?', 'Click to take one, or give it back');
   offer.position.set(counter.x, 0.6, counter.z + 0.31);
 
-  const group = place(SHOP_SPOT, [...solid, heater, spit, sign, menu, offer]);
+  const group = place(SHOP_SPOT, [solid, heater, spit, sign, menu, offer]);
   setTarget(group, { type: 'shop' });
   return {
     group,
@@ -308,7 +308,7 @@ function buildSpit(): THREE.Group {
   const COLORS = [0x8a4a20, 0x7a3c18, 0x9b5a2a];
   const count = 13;
   spit.add(
-    ...mergeBoxes(
+    mergeBoxes(
       Array.from({ length: count }, (_, i) => {
         const radius = 0.15 + 0.13 * Math.sin(((i + 1.5) / (count + 2)) * Math.PI * 0.75);
         const slice = mesh(
