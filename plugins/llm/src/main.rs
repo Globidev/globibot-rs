@@ -5,6 +5,7 @@ mod cooldown;
 mod fun;
 mod image_generation;
 mod images;
+mod lore_emojis;
 mod message_search;
 mod nightly_lore;
 mod openrouter;
@@ -155,6 +156,7 @@ async fn main() -> anyhow::Result<()> {
 
     let llm_plugin = Arc::clone(&plugin.inner);
     let send_reminders = reminders::send_when_due(Arc::clone(&plugin.inner), plugin.rpc.clone());
+    let lore_emojis = lore_emojis::pick_when_missing(Arc::clone(&plugin.inner));
     let nightly_lore = nightly_lore::run_every_night(Arc::clone(&plugin.inner), plugin.rpc.clone());
 
     // ponytail: saves every channel each minute, a restart loses up to a minute of context
@@ -204,6 +206,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = send_reminders => {
             tracing::info!("Reminder task has shut down");
+        },
+        _ = lore_emojis => {
+            tracing::info!("Lore emoji task has shut down");
         },
         _ = nightly_lore => {
             tracing::info!("Nightly lore task has shut down");
@@ -593,6 +598,7 @@ async fn llm_lore_accept(
     if let Err(why) = accept_result {
         return (StatusCode::BAD_REQUEST, why).into_response();
     }
+    llm_plugin.lore_emojis_wakeup.notify_one();
 
     llm_lore(State(llm_plugin)).await.into_response()
 }
@@ -729,6 +735,8 @@ struct LlmPlugin {
     reminders: Mutex<Reminders>,
     /// Wakes the reminder task when a reminder is added or cancelled
     reminders_wakeup: tokio::sync::Notify,
+    /// Wakes the task that picks emojis when a fact is added or edited
+    lore_emojis_wakeup: tokio::sync::Notify,
 }
 
 /// Reads an optional environment variable, treating an empty value as unset
@@ -918,6 +926,7 @@ impl LoreBook {
                     suggested_at: None,
                     source: None,
                     outdated: false,
+                    emoji: None,
                 },
             );
         }
@@ -966,6 +975,7 @@ impl LoreBook {
                     .find(|fact| fact.id == fact_id)
                     .ok_or("The fact it edits is gone")?;
                 fact.text = suggestions.remove(index).suggestion;
+                fact.emoji = None;
             }
             None => {
                 let suggestion = suggestions.remove(index);
@@ -977,6 +987,7 @@ impl LoreBook {
                     suggested_at: Some(suggestion.suggested_at.unwrap_or_else(unix_now)),
                     source: suggestion.source,
                     outdated: false,
+                    emoji: None,
                 });
             }
         }
@@ -1121,6 +1132,9 @@ struct LoreFact {
     source: Option<LoreSource>,
     /// Kept for the lore tools, left out of the system prompt
     outdated: bool,
+    /// Its statue in the web page's museum. `None` until the model picks one.
+    #[serde(default)]
+    emoji: Option<String>,
 }
 
 /// Where a suggestion was made
@@ -1438,6 +1452,7 @@ impl LlmPlugin {
             image_counts: Mutex::new(DailyCounts::default()),
             reminders: Mutex::new(reminders),
             reminders_wakeup: tokio::sync::Notify::new(),
+            lore_emojis_wakeup: tokio::sync::Notify::new(),
         })
     }
 

@@ -288,7 +288,7 @@ fn kind_name(kind: UsageKind) -> &'static str {
         UsageKind::Summary => "summaries of older messages",
         UsageKind::Caption => "image captions",
         UsageKind::ImageGeneration => "generated images",
-        UsageKind::NightlyLore => "nightly lore suggestions",
+        UsageKind::NightlyLore => "nightly lore suggestions and lore emojis",
         UsageKind::ChimeInCheck => "chime-in checks",
     }
 }
