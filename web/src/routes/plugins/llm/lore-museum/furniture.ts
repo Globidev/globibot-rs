@@ -163,6 +163,18 @@ export function buildPortrait(picture: THREE.Texture, title: string, depth: numb
   return group;
 }
 
+/** Hangs from the ceiling of the hall, in view from the entrance */
+export function buildHangingSign(title: string, subtitle: string): THREE.Group {
+  const sign = new THREE.Group();
+  sign.position.set(0, 3.1, -4.5);
+  const plate = buildNamePlate(2.2, title, subtitle);
+  plate.position.z = 0.035;
+  sign.add(box([2.3, 0.65, 0.06], [0, 0, 0], DARK_WOOD), plate);
+  const chain = ROOM_HEIGHT - sign.position.y - 0.32;
+  for (const x of [-0.9, 0.9]) sign.add(box([0.03, chain, 0.03], [x, 0.32 + chain / 2, 0], GOLD));
+  return sign;
+}
+
 function drawNamePlate(title: string, subtitle?: string): HTMLCanvasElement {
   const width = 1024;
   const height = subtitle ? 256 : 160;

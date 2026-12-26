@@ -4,6 +4,7 @@ import {
   buildDoor,
   buildEasel,
   buildExit,
+  buildHangingSign,
   buildPlaque,
   buildPortrait,
   buildShell,
@@ -48,6 +49,12 @@ type Callbacks = {
   /** A click somewhere else while writing */
   onstopwriting: () => void;
 };
+
+/**
+ * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
+ * for new features, the patch for fixes
+ */
+const MUSEUM_VERSION = '0.2.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -188,6 +195,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
       group.add(built.group);
     });
     group.add(
+      buildHangingSign('Museum of Lore', `v${MUSEUM_VERSION}`),
       buildPortrait(loadAvatar(logoUrl), 'Hall of lore', layout.depth),
       buildShell(layout.depth, {
         left: layout.doors.filter(({ x }) => x < 0).map(({ z }) => z),
