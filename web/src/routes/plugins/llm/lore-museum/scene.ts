@@ -6,6 +6,7 @@ import {
   buildEasel,
   buildExit,
   buildHangingSign,
+  buildLounge,
   buildPlaque,
   buildPortrait,
   buildShell,
@@ -27,11 +28,12 @@ import {
   DOOR_WIDTH,
   layoutHall,
   layoutRoom,
+  loungeSeat,
   PASSAGE_LENGTH,
   WALL_MARGIN
 } from './geometry';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
-import type { Pose, Visitor } from './visitors.svelte';
+import type { Lounger, Pose, Visitor } from './visitors.svelte';
 
 export type Room = {
   userId: string;
@@ -58,13 +60,15 @@ type Callbacks = {
   onmove: (pose: Pose) => void;
   /** The other visitors, asked for with every frame */
   others: () => Visitor[];
+  /** Who sits in the lounge, also asked for with every frame */
+  loungers: () => Lounger[];
 };
 
 /**
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.7.0';
+const MUSEUM_VERSION = '0.8.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -178,6 +182,8 @@ export function createLoreMuseum(
     age: number;
   };
   const characters = new Map<number, Character>();
+  // By user
+  const seated = new Map<string, ReturnType<typeof createCharacter>>();
   // Whose rooms they're writing in
   const writingIn = new Set<string>();
 
@@ -246,6 +252,7 @@ export function createLoreMuseum(
     });
     group.add(
       buildHangingSign('Museum of Lore', `v${MUSEUM_VERSION}`),
+      buildLounge(),
       buildPortrait(loadAvatar(logoUrl), 'Hall of lore', layout.depth),
       buildShell(layout.depth, {
         left: layout.doors.filter(({ x }) => x < 0).map(({ z }) => z),
@@ -672,9 +679,9 @@ export function createLoreMuseum(
 
       const { group } = character;
       if (visitor.emote) character.showEmote(visitor.emote);
-      if (visitor.said) character.say(visitor.said);
+      if (visitor.said !== null) character.say(visitor.said);
       // For what's new above their head to get its mark too
-      if (visitor.emote || visitor.said) group.userData.windowMark = undefined;
+      if (visitor.emote || visitor.said !== null) group.userData.windowMark = undefined;
       visitor.emote = visitor.said = null;
       if (character.pose !== pose) {
         character.pose = pose;
@@ -697,7 +704,8 @@ export function createLoreMuseum(
         speed,
         pitch: pose.pitch,
         isWriting: pose.is_writing,
-        isCrouching: pose.is_crouching
+        isCrouching: pose.is_crouching,
+        isSitting: false
       });
 
       const isInSight = pose.place === null || pose.place === viewId || rooms.has(pose.place);
@@ -708,6 +716,39 @@ export function createLoreMuseum(
       group.visible = isInSight && distance > TOO_CLOSE;
       showThrough(group, pose.place === null || pose.place === viewId ? null : markOf(pose.place));
       if (pose.place !== null && pose.is_writing) writingIn.add(pose.place);
+    }
+  }
+
+  function updateLounge(seconds: number) {
+    const loungers = callbacks.loungers();
+    const present = new Set(loungers.map(({ member }) => member.user_id));
+    for (const [userId, { group }] of seated) {
+      if (present.has(userId)) continue;
+      removeCharacter(group);
+      seated.delete(userId);
+    }
+
+    for (const lounger of loungers) {
+      const spot = loungeSeat(lounger.seat);
+      if (!spot) continue;
+      const { user_id, username, avatar_url } = lounger.member;
+      let character = seated.get(user_id);
+      if (!character) {
+        character = createCharacter(user_id, username, loadAvatar(avatar_url ?? DEFAULT_AVATAR));
+        seated.set(user_id, character);
+        scene.add(character.group);
+      }
+      character.group.position.set(spot.x, spot.y, spot.z);
+      character.group.rotation.y = spot.rotationY;
+      if (lounger.said !== null) character.say(lounger.said);
+      lounger.said = null;
+      character.update(seconds, {
+        speed: 0,
+        pitch: 0,
+        isWriting: false,
+        isCrouching: false,
+        isSitting: true
+      });
     }
   }
 
@@ -819,6 +860,7 @@ export function createLoreMuseum(
     sendPose(now);
     updateCamera(seconds);
     updateCharacters(seconds);
+    updateLounge(seconds);
     for (const [userId, { desk, figures }] of rooms) {
       const isOurs = isWriting && userId === insideId;
       const writer = isOurs ? 'us' : writingIn.has(userId) ? 'someone else' : null;
@@ -876,6 +918,7 @@ export function createLoreMuseum(
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       for (const { group } of characters.values()) removeCharacter(group);
+      for (const { group } of seated.values()) removeCharacter(group);
       disposeGroup(level, new Set());
       for (const avatar of avatars.values()) avatar.dispose();
       renderer.dispose();

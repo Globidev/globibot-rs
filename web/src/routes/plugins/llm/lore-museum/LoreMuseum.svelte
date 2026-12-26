@@ -79,7 +79,8 @@
           },
           onstopwriting: () => (isWriting = false),
           onmove: visitors.move,
-          others: visitors.others
+          others: visitors.others,
+          loungers: visitors.loungers
         };
         const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;
@@ -272,13 +273,17 @@
     <div class="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col gap-2 text-sm">
       <!-- Old messages come back while chatting -->
       <ol aria-live="polite" class="flex w-fit max-w-sm flex-col items-start gap-1">
-        {#each visitors.messages.slice(-8) as { id, member, text, at } (id)}
+        {#each visitors.messages.slice(isChatting ? -8 : -4) as { id, member, text, at, discordId } (id)}
           <li
             style:animation-delay={isChatting ? undefined : fadeDelay(at)}
             class="chat-message rounded bg-black/60 px-2 py-1 break-words {isChatting
               ? ''
               : 'fading'}"
           >
+            {#if discordId}
+              <span class="icon-[mdi--discord] size-4 align-text-bottom text-indigo-300"></span>
+              <span class="sr-only">On Discord:</span>
+            {/if}
             <span class="font-semibold text-amber-200">{member.username}</span>
             {text}
           </li>

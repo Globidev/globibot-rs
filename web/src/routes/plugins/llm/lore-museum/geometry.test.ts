@@ -5,9 +5,11 @@ import {
   canStandInRoom,
   DESK_SPOT,
   DOOR_HEIGHT,
+  DOOR_WIDTH,
   edgeDistances,
   layoutHall,
   layoutRoom,
+  loungeSeat,
   revealLines,
   ROOM_WIDTH,
   wallPieces,
@@ -46,6 +48,20 @@ describe('edgeDistances', () => {
       '12210',
       '11111'
     ]);
+  });
+});
+
+describe('loungeSeat', () => {
+  it('gives everyone their own seat before the first doors, then runs out', () => {
+    const seats = Array.from({ length: 19 }, (_, i) => loungeSeat(i));
+    expect(seats[18]).toBeNull();
+    const taken = seats.slice(0, 18).map((spot) => spot!);
+    expect(new Set(taken.map(({ x, z }) => `${x},${z}`)).size).toBe(18);
+    const firstDoor = layoutHall(1).doors[0].z + DOOR_WIDTH / 2;
+    for (const { z } of taken) {
+      expect(z).toBeLessThan(-0.8);
+      expect(z).toBeGreaterThan(firstDoor + 0.8);
+    }
   });
 });
 

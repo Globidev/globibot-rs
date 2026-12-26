@@ -1,16 +1,20 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
 import * as THREE from 'three';
 import {
+  COUCH_SPOTS,
   DOOR_HEIGHT,
   DOOR_WIDTH,
   edgeDistances,
   PASSAGE_LENGTH,
   ROOM_HEIGHT,
   ROOM_WIDTH,
+  SEAT_HEIGHT,
+  SEAT_WIDTH,
+  SEATS_PER_COUCH,
+  type Spot,
   WALL_THICKNESS,
   wallPieces,
-  wrapText,
-  type Spot
+  wrapText
 } from './geometry';
 
 export type Exhibit = {
@@ -44,6 +48,8 @@ const GOLD = 0xb8862f;
 const WALL = 0x4a2433;
 const DARK_WOOD = 0x3a2217;
 export const LINE_HEIGHT = 1.3;
+const LEATHER = 0x24453d;
+const CUSHION = 0x305a50;
 
 const PLAQUE_PIXELS = { width: 768, height: 448 };
 const PAPER = { fact: '#f3ead7', addition: '#d5f5df', edit: '#fdeebb' };
@@ -184,6 +190,36 @@ export function buildHangingSign(title: string, subtitle: string): THREE.Group {
   const chain = ROOM_HEIGHT - sign.position.y - 0.32;
   for (const x of [-0.9, 0.9]) sign.add(box([0.03, chain, 0.03], [x, 0.32 + chain / 2, 0], GOLD));
   return sign;
+}
+
+/** Couches for `loungeSeat` */
+export function buildLounge(): THREE.Group {
+  const lounge = new THREE.Group();
+  const width = SEATS_PER_COUCH * SEAT_WIDTH;
+  COUCH_SPOTS.forEach((spot, i) => {
+    const couch = new THREE.Group();
+    couch.position.set(spot.x, spot.y, spot.z);
+    couch.rotation.y = spot.rotationY;
+    couch.add(
+      box([width, 0.3, 0.85], [0, 0.17, 0.47], LEATHER),
+      box([width, 0.95, 0.2], [0, 0.5, 0.14], LEATHER),
+      ...[-1, 1].map((side) =>
+        box([0.16, 0.66, 0.9], [side * (width / 2 + 0.08), 0.33, 0.47], LEATHER)
+      )
+    );
+    for (let seat = 0; seat < SEATS_PER_COUCH; seat++) {
+      const x = (seat - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
+      couch.add(box([SEAT_WIDTH - 0.03, 0.13, 0.66], [x, SEAT_HEIGHT - 0.065, 0.58], CUSHION));
+    }
+    // The first two are in the middle of their wall
+    if (i < 2) {
+      const plate = buildNamePlate(2.4, 'The lounge', 'Chatting on Discord right now');
+      plate.position.set(0, 2.75, 0.02);
+      couch.add(plate);
+    }
+    lounge.add(couch);
+  });
+  return lounge;
 }
 
 function drawNamePlate(title: string, subtitle?: string): HTMLCanvasElement {

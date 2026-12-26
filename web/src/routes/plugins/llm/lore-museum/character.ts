@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { box, canvasTexture, fitText, LINE_HEIGHT, newCanvas } from './furniture';
+import { SEAT_HEIGHT } from './geometry';
 
 const HEAD_SIZE = 0.44;
 const HEAD_HEIGHT = 1.58;
@@ -62,14 +63,23 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       emote = { sprite: buildEmote(emoji), age: 0 };
       upper.add(emote.sprite);
     },
+    /** Nothing for an empty text: takes back what they said */
     say(text: string) {
       removeSprite(bubble?.sprite);
+      bubble = null;
+      if (!text) return;
       bubble = { sprite: buildBubble(text), secondsLeft: 4 + text.length * 0.06 };
       upper.add(bubble.sprite);
     },
     update(
       seconds: number,
-      state: { speed: number; pitch: number; isWriting: boolean; isCrouching: boolean }
+      state: {
+        speed: number;
+        pitch: number;
+        isWriting: boolean;
+        isCrouching: boolean;
+        isSitting: boolean;
+      }
     ) {
       stride += state.speed * seconds * STRIDE;
       // Comes back to standing straight
@@ -85,6 +95,18 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       for (const leg of [leftLeg, rightLeg]) {
         leg.position.y = hipHeight;
         leg.scale.y = hipHeight / HIP_HEIGHT;
+      }
+      if (state.isSitting) {
+        // Half a leg above the seat
+        const sittingHeight = SEAT_HEIGHT + 0.1;
+        upper.position.y = sittingHeight - HIP_HEIGHT;
+        for (const leg of [leftLeg, rightLeg]) {
+          leg.position.y = sittingHeight;
+          leg.rotation.x = Math.PI / 2;
+        }
+        leftArm.rotation.x = rightArm.rotation.x = 0.6;
+        // The wall behind the couch would cut it
+        if (bubble) bubble.sprite.position.z = -0.5;
       }
       if (state.isWriting) {
         rightArm.rotation.x = 1.05 + Math.sin(performance.now() / 90) * 0.06;

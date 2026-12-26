@@ -27,17 +27,37 @@ export type Visitor = {
   said: string | null;
 };
 
+/** Someone who posted on Discord lately */
+export type Lounger = {
+  member: DiscordMember;
+  seat: number;
+  // When they leave, unless they post again
+  until: number;
+  said: string | null;
+};
+
+type SentLounger = { member: DiscordMember; seat: number; seconds_left: number };
+
 type SentVisitor = Omit<Visitor, 'emote' | 'said'>;
 
-export type ChatMessage = { id: number; member: DiscordMember; text: string; at: number };
+export type ChatMessage = {
+  id: number;
+  member: DiscordMember;
+  text: string;
+  at: number;
+  // Null when it's from the museum
+  discordId: string | null;
+};
 
 type ServerMessage =
-  | { type: 'everyone'; your_id: number; visitors: SentVisitor[] }
+  | { type: 'everyone'; your_id: number; visitors: SentVisitor[]; lounge: SentLounger[] }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
   | { type: 'said'; id: number; text: string }
   | { type: 'left'; id: number }
+  | { type: 'discord_said'; message_id: string; lounger: SentLounger; text: string }
+  | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
 
 /** Sent as indexes: add new ones at the end. Keys 1 to 6 */
@@ -55,6 +75,8 @@ export type VisitorConnection = ReturnType<typeof connectVisitors>;
 export function connectVisitors(onlorechange: () => void) {
   // Not reactive: poses change all the time, and the scene reads them with every frame
   const visitors = new Map<number, Visitor>();
+  // By user
+  const loungers = new Map<string, Lounger>();
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
@@ -91,6 +113,8 @@ export function connectVisitors(onlorechange: () => void) {
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
+      loungers.clear();
+      for (const lounger of message.lounge) sit(lounger);
       updateMembers();
     } else if (message.type === 'entered') {
       visitors.set(message.visitor.id, { ...message.visitor, emote: null, said: null });
@@ -98,6 +122,16 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'left') {
       visitors.delete(message.id);
       updateMembers();
+    } else if (message.type === 'discord_said') {
+      sit(message.lounger);
+      const { member } = message.lounger;
+      showSaid(member.user_id, message.text);
+      keepMessage(member, message.text, message.message_id);
+    } else if (message.type === 'discord_deleted') {
+      const deleted = messages.find(({ discordId }) => discordId === message.message_id);
+      if (!deleted) return;
+      messages = messages.filter(({ id }) => id !== deleted.id);
+      showSaid(deleted.member.user_id, '');
     } else if (message.type === 'lore_changed') {
       onlorechange();
     } else {
@@ -107,15 +141,30 @@ export function connectVisitors(onlorechange: () => void) {
         visitor.pose = message.pose;
       } else if (message.type === 'said') {
         visitor.said = message.text;
-        const chatMessage = {
-          id: nextMessageId++,
-          member: visitor.member,
-          text: message.text,
-          at: Date.now()
-        };
-        messages = [...messages, chatMessage].slice(-MAX_KEPT_MESSAGES);
+        keepMessage(visitor.member, message.text, null);
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }
+  }
+
+  function sit({ member, seat, seconds_left }: SentLounger) {
+    // Our clock can be late: whoever had the seat is gone
+    for (const [userId, lounger] of loungers) if (lounger.seat === seat) loungers.delete(userId);
+    const until = Date.now() + seconds_left * 1000;
+    loungers.set(member.user_id, { member, seat, until, said: null });
+  }
+
+  /** Above the head of someone on Discord: on the couch, or walking around the museum */
+  function showSaid(userId: string, text: string) {
+    const lounger = loungers.get(userId);
+    if (lounger) lounger.said = text;
+    for (const visitor of visitors.values()) {
+      if (visitor.member.user_id === userId) visitor.said = text;
+    }
+  }
+
+  function keepMessage(member: DiscordMember, text: string, discordId: string | null) {
+    const message = { id: nextMessageId++, member, text, at: Date.now(), discordId };
+    messages = [...messages, message].slice(-MAX_KEPT_MESSAGES);
   }
 
   function updateMembers() {
@@ -136,6 +185,14 @@ export function connectVisitors(onlorechange: () => void) {
     /** Ours too, oldest first */
     get messages() {
       return messages;
+    },
+    /** Who sits on the couches: not the ones walking around the museum */
+    loungers() {
+      const now = Date.now();
+      const visiting = new Set([...visitors.values()].map(({ member }) => member.user_id));
+      return [...loungers.values()].filter(
+        ({ member, until }) => until > now && !visiting.has(member.user_id)
+      );
     },
     others: () => [...visitors.values()].filter(({ id }) => id !== ownId),
     move(pose: Pose) {

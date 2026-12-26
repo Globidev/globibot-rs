@@ -16,6 +16,15 @@ export const WALL_MARGIN = 0.8;
 const COLUMN_SPACING = 3.6;
 const EASEL_SPACING = 2;
 const DOOR_SPACING = 2.6;
+// From the entrance, after the lounge
+const FIRST_DOOR = 11.9;
+
+export const SEAT_WIDTH = 0.9;
+export const SEATS_PER_COUCH = 3;
+export const SEAT_HEIGHT = 0.45;
+// On each side of the hall. The first ones to fill up are in view from the entrance
+const COUCH_DISTANCES = [5.5, 8.7, 2.3];
+const SEAT_COUNT = 2 * COUCH_DISTANCES.length * SEATS_PER_COUCH;
 const MAX_FACTS_IN_ONE_ROW = 12;
 
 export type Spot = { x: number; y: number; z: number; rotationY: number };
@@ -76,16 +85,46 @@ export const DESK_FRONT = {
   z: DESK_SPOT.z + Math.cos(DESK_SPOT.rotationY) * 0.75
 };
 
-/** Doors on both sides, the first ones by the entrance */
+/** The lounge's couches, along both walls between the entrance and the first doors */
+export const COUCH_SPOTS = COUCH_DISTANCES.flatMap((distance) =>
+  [-1, 1].map(
+    (side): Spot => ({
+      x: (side * ROOM_WIDTH) / 2,
+      y: 0,
+      z: -distance,
+      rotationY: (-side * Math.PI) / 2
+    })
+  )
+);
+
+/**
+ * Where someone sits, null when every couch is full. Both sides fill up alternately, and
+ * characters look towards -z: turned the other way than couches
+ */
+export function loungeSeat(seat: number): Spot | null {
+  // ponytail: whoever comes when all seats are taken isn't shown, add couches if that happens
+  if (seat >= SEAT_COUNT) return null;
+  const side = seat % 2 === 0 ? -1 : 1;
+  const place = Math.floor(seat / 2);
+  const couch = COUCH_DISTANCES[Math.floor(place / SEATS_PER_COUCH)];
+  const offset = ((place % SEATS_PER_COUCH) - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
+  return {
+    x: side * (ROOM_WIDTH / 2 - 0.45),
+    y: 0,
+    z: -couch - offset,
+    rotationY: (side * Math.PI) / 2
+  };
+}
+
+/** Doors on both sides, the first ones after the lounge */
 export function layoutHall(doorCount: number) {
-  const depth = Math.max(10, Math.ceil(doorCount / 2) * DOOR_SPACING + 4.2);
+  const depth = Math.ceil(doorCount / 2) * DOOR_SPACING + FIRST_DOOR - 1.2;
   const doors = Array.from({ length: doorCount }, (_, i): Spot => {
     const side = i % 2 === 0 ? -1 : 1;
     return {
       x: (side * ROOM_WIDTH) / 2,
       y: 0,
-      // Far enough for the first doors to be in view from the entrance
-      z: -5.4 - Math.floor(i / 2) * DOOR_SPACING,
+      z: -FIRST_DOOR - Math.floor(i / 2) * DOOR_SPACING,
       rotationY: (-side * Math.PI) / 2
     };
   });
