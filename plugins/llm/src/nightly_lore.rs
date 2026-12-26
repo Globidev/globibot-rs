@@ -32,6 +32,8 @@ const DAY_SECS: u64 = 24 * 3600;
 const MIN_MESSAGES: usize = 20;
 const MAX_SUGGESTIONS: usize = 5;
 const LORE_BOOK_URL: &str = "https://globibot.com/plugins/llm#lore_book";
+/// Opens the museum over the lore book
+const MUSEUM_URL: &str = "https://globibot.com/plugins/llm?museum#lore_book";
 
 /// Runs the suggestions every night, forever. Never returns, even with no channel set.
 pub async fn run_every_night(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient) {
@@ -192,8 +194,10 @@ impl LlmPlugin {
         let summary = self.suggestions_summary(&suggested_for);
         let announcement = match &summary {
             Some(summary) => {
-                let text =
-                    format!("🌙 Tonight's lore suggestions: {summary}. Vote: <{LORE_BOOK_URL}>");
+                let text = format!(
+                    "🌙 Tonight's lore suggestions: {summary}. Vote in the lore book: \
+                     <{LORE_BOOK_URL}>\n🏛️ Or behind the glowing doors of the museum: <{MUSEUM_URL}>"
+                );
                 let text = sanitize_llm_output(&text);
                 let send = async {
                     anyhow::Ok(
