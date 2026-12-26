@@ -1,6 +1,6 @@
 /**
- * Where things go in the lore museum, in meters. The hall and the rooms each have their own
- * coordinates: the entrance is at z = 0, and visitors come in looking towards -z
+ * Where things go in the lore museum, in meters. Rooms have their own coordinates: the entrance is
+ * at z = 0, and visitors come in looking towards -z. The hall around them is in city.ts
  */
 
 export const ROOM_WIDTH = 9;
@@ -15,16 +15,7 @@ export const WALL_MARGIN = 0.8;
 
 const COLUMN_SPACING = 3.6;
 const EASEL_SPACING = 2;
-const DOOR_SPACING = 2.6;
-// From the entrance, after the lounge
-const FIRST_DOOR = 11.9;
 
-export const SEAT_WIDTH = 0.9;
-export const SEATS_PER_COUCH = 3;
-export const SEAT_HEIGHT = 0.45;
-// On each side of the hall. The first ones to fill up are in view from the entrance
-const COUCH_DISTANCES = [5.5, 8.7, 2.3];
-const SEAT_COUNT = 2 * COUCH_DISTANCES.length * SEATS_PER_COUCH;
 const MAX_FACTS_IN_ONE_ROW = 12;
 
 export type Spot = { x: number; y: number; z: number; rotationY: number };
@@ -85,71 +76,45 @@ export const DESK_FRONT = {
   z: DESK_SPOT.z + Math.cos(DESK_SPOT.rotationY) * 0.75
 };
 
-/** The lounge's couches, along both walls between the entrance and the first doors */
-export const COUCH_SPOTS = COUCH_DISTANCES.flatMap((distance) =>
-  [-1, 1].map(
-    (side): Spot => ({
-      x: (side * ROOM_WIDTH) / 2,
-      y: 0,
-      z: -distance,
-      rotationY: (-side * Math.PI) / 2
-    })
-  )
-);
+export type Opening = { from: number; to: number; bottom: number; top: number };
 
-/**
- * Where someone sits, null when every couch is full. Both sides fill up alternately, and
- * characters look towards -z: turned the other way than couches
- */
-export function loungeSeat(seat: number): Spot | null {
-  // ponytail: whoever comes when all seats are taken isn't shown, add couches if that happens
-  if (seat >= SEAT_COUNT) return null;
-  const side = seat % 2 === 0 ? -1 : 1;
-  const place = Math.floor(seat / 2);
-  const couch = COUCH_DISTANCES[Math.floor(place / SEATS_PER_COUCH)];
-  const offset = ((place % SEATS_PER_COUCH) - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
-  return {
-    x: side * (ROOM_WIDTH / 2 - 0.45),
-    y: 0,
-    z: -couch - offset,
-    rotationY: (side * Math.PI) / 2
-  };
+/** The door of a room and the windows next to it, from the middle of the wall */
+export const DOOR_OPENING = {
+  from: -DOOR_WIDTH / 2,
+  to: DOOR_WIDTH / 2,
+  bottom: 0,
+  top: DOOR_HEIGHT
+};
+export const WINDOWS: Opening[] = [-1, 1].map((side) => ({
+  from: side * 2.7 - 1.25,
+  to: side * 2.7 + 1.25,
+  bottom: 0.7,
+  top: 2.7
+}));
+
+/** The openings of a room's front around `center`, a distance along the wall */
+export function roomFront(center: number): Opening[] {
+  return [WINDOWS[0], DOOR_OPENING, WINDOWS[1]].map((opening) => ({
+    ...opening,
+    from: center + opening.from,
+    to: center + opening.to
+  }));
 }
 
-/** Doors on both sides, the first ones after the lounge */
-export function layoutHall(doorCount: number) {
-  const depth = Math.ceil(doorCount / 2) * DOOR_SPACING + FIRST_DOOR - 1.2;
-  const doors = Array.from({ length: doorCount }, (_, i): Spot => {
-    const side = i % 2 === 0 ? -1 : 1;
-    return {
-      x: (side * ROOM_WIDTH) / 2,
-      y: 0,
-      z: -FIRST_DOOR - Math.floor(i / 2) * DOOR_SPACING,
-      rotationY: (-side * Math.PI) / 2
-    };
-  });
-  return { depth, doors };
-}
-
-/** A wall as rectangles, leaving a doorway around each of `openings` (distances along the wall) */
-export function wallPieces(length: number, openings: number[]) {
-  const pieces: { from: number; to: number; bottom: number }[] = [];
+/** A wall as rectangles around its openings, whose distances are along the wall */
+export function wallPieces(length: number, height: number, openings: Opening[]): Opening[] {
+  const pieces: Opening[] = [];
   let from = 0;
-  for (const center of openings.toSorted((a, b) => a - b)) {
-    const left = center - DOOR_WIDTH / 2;
-    const right = center + DOOR_WIDTH / 2;
-    pieces.push({ from, to: left, bottom: 0 }, { from: left, to: right, bottom: DOOR_HEIGHT });
-    from = right;
+  for (const opening of openings.toSorted((a, b) => a.from - b.from)) {
+    pieces.push(
+      { from, to: opening.from, bottom: 0, top: height },
+      { ...opening, bottom: 0, top: opening.bottom },
+      { ...opening, bottom: opening.top, top: height }
+    );
+    from = opening.to;
   }
-  pieces.push({ from, to: length, bottom: 0 });
-  return pieces;
-}
-
-/** Whether visitors can stand somewhere in the hall */
-export function canStandInHall(x: number, z: number, hallDepth: number): boolean {
-  return (
-    Math.abs(x) <= ROOM_WIDTH / 2 - WALL_MARGIN && z <= -WALL_MARGIN && z >= WALL_MARGIN - hallDepth
-  );
+  pieces.push({ from, to: length, bottom: 0, top: height });
+  return pieces.filter(({ from, to, bottom, top }) => to > from && top > bottom);
 }
 
 /** Whether they can stand in the doorway, given from the door: z > 0 is the hall's side */
@@ -161,7 +126,12 @@ export function canStandInDoorway(x: number, z: number): boolean {
 
 /** Whether they can stand in the room behind a door, given from the door */
 export function canStandInRoom(x: number, z: number, roomDepth: number): boolean {
-  return canStandInHall(x, z + PASSAGE_LENGTH, roomDepth);
+  const zInRoom = z + PASSAGE_LENGTH;
+  return (
+    Math.abs(x) <= ROOM_WIDTH / 2 - WALL_MARGIN &&
+    zInRoom <= -WALL_MARGIN &&
+    zInRoom >= WALL_MARGIN - roomDepth
+  );
 }
 
 /** The first `count` characters of a wrapped text */

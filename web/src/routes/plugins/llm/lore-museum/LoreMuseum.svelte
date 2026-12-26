@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import { ACCESSORIES, isWorn, toggleAccessory } from './accessories';
+  import CityMap from './CityMap.svelte';
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
@@ -39,6 +40,7 @@
     ['Space', 'Jump'],
     ['C', 'Crouch'],
     ['E', 'Open or close the nearest door'],
+    ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['T, Enter', 'Chat with everyone here'],
     ['Drag', 'Look around'],
@@ -55,6 +57,9 @@
   });
   let isWriting = $state(false);
   let isMenuOpen = $state(false);
+  let isMapOpen = $state(false);
+  // Counts travels, to fade in after each
+  let travels = $state(0);
   let isChatting = $state(false);
   let chatText = $state('');
   let settings = $state(loadSettings());
@@ -71,6 +76,7 @@
         const callbacks: Parameters<typeof createLoreMuseum>[1] = {
           onselect: (target) => {
             created.stopWalking();
+            isMapOpen = target.type === 'map';
             isWriting = target.type === 'desk';
             selectedKey = target.type === 'exhibit' ? target.key : null;
           },
@@ -146,15 +152,29 @@
     isMenuOpen = true;
   }
 
+  function openMap() {
+    museum?.stopWalking();
+    isMapOpen = true;
+  }
+
+  function travel(userId: string | null) {
+    isMapOpen = false;
+    closePanel();
+    museum?.travel(userId);
+    travels++;
+  }
+
   /** Goes back one step. The museum is only left from the menu */
   function goBack() {
     if (isMenuOpen) isMenuOpen = false;
+    else if (isMapOpen) isMapOpen = false;
     else if (isChatting) isChatting = false;
     else if (selected || isWriting) closePanel();
     else openMenu();
   }
 
-  const areKeysForMuseum = () => !isMenuOpen && !isChatting && !selected && !isWriting;
+  const areKeysForMuseum = () =>
+    !isMenuOpen && !isMapOpen && !isChatting && !selected && !isWriting;
   // The keyboard would be left with a closed form otherwise
   $effect(() => {
     if (areKeysForMuseum()) museumDialog.focus();
@@ -172,6 +192,11 @@
     if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton)) {
       event.preventDefault();
       startChatting();
+      return;
+    }
+    if (event.key.toLowerCase() === 'm') {
+      event.preventDefault();
+      openMap();
       return;
     }
     const digit = /^Digit(\d)$/.exec(event.code);
@@ -252,6 +277,15 @@
           class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
         >
           To the hall
+        </button>
+      {/if}
+      {#if !isWriting}
+        <button
+          onclick={openMap}
+          class="flex cursor-pointer items-center gap-1.5 rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+        >
+          <span class="icon-[mdi--map-outline] size-4" aria-hidden="true"></span>
+          Map <kbd class="text-gray-400 pointer-coarse:hidden">M</kbd>
         </button>
       {/if}
       <button
@@ -360,6 +394,44 @@
       {emoji}
     </span>
   {/each}
+
+  {#key travels}
+    {#if travels > 0}
+      <div class="arriving pointer-events-none absolute inset-0 bg-black" aria-hidden="true"></div>
+    {/if}
+  {/key}
+
+  {#if isMapOpen}
+    <dialog
+      {@attach (dialog) => dialog.showModal()}
+      onclose={() => (isMapOpen = false)}
+      onclick={(event) => {
+        // The backdrop
+        if (event.target === event.currentTarget) isMapOpen = false;
+      }}
+      aria-labelledby="museum-map-title"
+      class="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-5xl rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/30"
+    >
+      <div class="flex flex-col gap-3 p-4">
+        <div class="flex items-center justify-between">
+          <h2 id="museum-map-title" class="font-serif text-xl font-semibold text-amber-100">
+            Where to?
+          </h2>
+          <button
+            onclick={() => (isMapOpen = false)}
+            class="cursor-pointer text-xs text-gray-400 hover:text-white"
+          >
+            Close
+          </button>
+        </div>
+        <CityMap
+          doors={content.doors}
+          positions={() => museum?.positions() ?? []}
+          ontravel={travel}
+        />
+      </div>
+    </dialog>
+  {/if}
 
   {#if isMenuOpen}
     <!-- Its own dialog: keeps the focus inside. The view stays visible to try the settings on -->
@@ -490,6 +562,10 @@
     to {
       opacity: 0;
     }
+  }
+
+  .arriving {
+    animation: fade-out 0.5s ease-in forwards;
   }
 
   .own-emote {

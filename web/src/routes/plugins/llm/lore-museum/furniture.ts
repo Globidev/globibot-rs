@@ -1,19 +1,33 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   COUCH_SPOTS,
+  distanceAlong,
+  HALL_HEIGHT,
+  MAP_BOARD,
+  SEAT_HEIGHT,
+  SEAT_WIDTH,
+  SEATS_PER_COUCH,
+  streetCells,
+  streetWalls,
+  type City,
+  type Rect,
+  type Sign
+} from './city';
+import {
   DOOR_HEIGHT,
   DOOR_WIDTH,
   edgeDistances,
   PASSAGE_LENGTH,
   ROOM_HEIGHT,
   ROOM_WIDTH,
-  SEAT_HEIGHT,
-  SEAT_WIDTH,
-  SEATS_PER_COUCH,
+  roomFront,
+  type Opening,
   type Spot,
   WALL_THICKNESS,
   wallPieces,
+  WINDOWS,
   wrapText
 } from './geometry';
 
@@ -42,11 +56,14 @@ export type Door = {
 export type Target =
   | { type: 'exhibit'; key: string }
   | { type: 'door'; userId: string }
-  | { type: 'desk' };
+  | { type: 'desk' }
+  | { type: 'map' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;
 const DARK_WOOD = 0x3a2217;
+const CARPET = 0x7f1d2d;
+const UNLIT_GLASS = 0x241d26;
 export const LINE_HEIGHT = 1.3;
 const LEATHER = 0x24453d;
 const CUSHION = 0x305a50;
@@ -91,44 +108,60 @@ export function box(
   return mesh;
 }
 
-/** Along +x from where it's placed, facing +z */
-function buildWall(length: number, openings: number[]): THREE.Group {
+/** Along +x from where it's placed, facing +z. Gold frames go around openings above the floor */
+function buildWall(length: number, height: number, openings: Opening[]): THREE.Group {
   const wall = new THREE.Group();
-  for (const { from, to, bottom } of wallPieces(length, openings)) {
-    const width = to - from;
+  for (const { from, to, bottom, top } of wallPieces(length, height, openings)) {
+    const size: [number, number, number] = [to - from, top - bottom, WALL_THICKNESS];
     const x = (from + to) / 2;
-    const height = ROOM_HEIGHT - bottom;
-    wall.add(
-      box([width, height, WALL_THICKNESS], [x, bottom + height / 2, -WALL_THICKNESS / 2], WALL)
-    );
-    if (bottom === 0) wall.add(box([width, 0.3, 0.08], [x, 0.15, 0.04], DARK_WOOD));
+    wall.add(box(size, [x, (bottom + top) / 2, -WALL_THICKNESS / 2], WALL));
+    if (bottom === 0) wall.add(box([to - from, 0.3, 0.08], [x, 0.15, 0.04], DARK_WOOD));
   }
-  wall.add(box([length, 0.12, 0.12], [length / 2, ROOM_HEIGHT - 0.06, 0.06], GOLD));
+  for (const { from, to, bottom, top } of openings.filter(({ bottom }) => bottom > 0)) {
+    const [x, y] = [(from + to) / 2, (bottom + top) / 2];
+    wall.add(
+      ...[bottom, top].map((edge) => box([to - from + 0.12, 0.08, 0.08], [x, edge, 0], GOLD)),
+      ...[from, x, to].map((edge) => box([0.06, top - bottom, 0.08], [edge, y, 0], GOLD))
+    );
+  }
+  wall.add(box([length, 0.12, 0.12], [length / 2, height - 0.06, 0.06], GOLD));
   return wall;
 }
 
-/** Walls, ceiling, carpet and floor. The openings are the z of doors on each side */
-export function buildShell(
-  depth: number,
-  openings: { left: number[]; right: number[]; hasEntrance: boolean }
-): THREE.Group {
+/** One mesh per color: thousands of boxes would take too long to draw one by one */
+function mergeBoxes(boxes: THREE.Object3D[]): THREE.Mesh[] {
+  const byColor = new Map<number, THREE.BufferGeometry[]>();
+  for (const object of boxes) {
+    object.updateMatrixWorld(true);
+    object.traverse((part) => {
+      if (!(part instanceof THREE.Mesh)) return;
+      const color = part.material.color.getHex();
+      const geometries = byColor.get(color) ?? [];
+      geometries.push(part.geometry.applyMatrix4(part.matrixWorld));
+      byColor.set(color, geometries);
+      part.material.dispose();
+    });
+  }
+  return [...byColor].map(([color, geometries]) => {
+    const merged = mergeGeometries(geometries);
+    for (const geometry of geometries) geometry.dispose();
+    return new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
+  });
+}
+
+/** Walls, ceiling, carpet and floor of a room */
+export function buildShell(depth: number): THREE.Group {
   const shell = new THREE.Group();
   const halfWidth = ROOM_WIDTH / 2;
-  const left = buildWall(
-    depth,
-    openings.left.map((z) => -z)
-  );
+  const left = buildWall(depth, ROOM_HEIGHT, []);
   left.position.x = -halfWidth;
   left.rotation.y = Math.PI / 2;
-  const right = buildWall(
-    depth,
-    openings.right.map((z) => depth + z)
-  );
+  const right = buildWall(depth, ROOM_HEIGHT, []);
   right.position.set(halfWidth, 0, -depth);
   right.rotation.y = -Math.PI / 2;
-  const far = buildWall(ROOM_WIDTH, []);
+  const far = buildWall(ROOM_WIDTH, ROOM_HEIGHT, []);
   far.position.set(-halfWidth, 0, -depth);
-  const entrance = buildWall(ROOM_WIDTH, openings.hasEntrance ? [halfWidth] : []);
+  const entrance = buildWall(ROOM_WIDTH, ROOM_HEIGHT, roomFront(halfWidth));
   entrance.position.x = halfWidth;
   entrance.rotation.y = Math.PI;
 
@@ -140,11 +173,11 @@ export function buildShell(
   floor.position.z = -depth / 2;
   floor.userData.isFloor = true;
 
-  const carpet = box([2, 0.01, depth - 1.5], [0, 0.005, -depth / 2], 0x7f1d2d);
+  const carpet = box([2, 0.01, depth - 1.5], [0, 0.005, -depth / 2], CARPET);
   // Clicks go through to the floor
   carpet.raycast = () => {};
   const ceiling = box([ROOM_WIDTH, 0.2, depth], [0, ROOM_HEIGHT + 0.1, -depth / 2], 0x2a1d22);
-  shell.add(left, right, far, entrance, floor, carpet, ceiling);
+  shell.add(...mergeBoxes([left, right, far, entrance, ceiling]), floor, carpet);
   return shell;
 }
 
@@ -164,9 +197,10 @@ function plankTexture(depth: number): THREE.Texture {
   return texture;
 }
 
-export function buildPortrait(picture: THREE.Texture, title: string, depth: number): THREE.Group {
+export function buildPortrait(picture: THREE.Texture, title: string, spot: Spot): THREE.Group {
   const group = new THREE.Group();
-  group.position.set(0, 0, -depth);
+  group.position.set(spot.x, spot.y, spot.z);
+  group.rotation.y = spot.rotationY;
   const image = new THREE.Mesh(
     new THREE.PlaneGeometry(1.8, 1.8),
     new THREE.MeshBasicMaterial({ map: picture })
@@ -180,16 +214,193 @@ export function buildPortrait(picture: THREE.Texture, title: string, depth: numb
   return group;
 }
 
-/** Hangs from the ceiling of the hall, in view from the entrance */
-export function buildHangingSign(title: string, subtitle: string): THREE.Group {
+/** Hangs from the roof of the hall, with a plate on each side that has something to say */
+export function buildSign({ spot, front, back }: Sign): THREE.Group {
   const sign = new THREE.Group();
-  sign.position.set(0, 3.1, -4.5);
-  const plate = buildNamePlate(2.2, title, subtitle);
-  plate.position.z = 0.035;
-  sign.add(box([2.3, 0.65, 0.06], [0, 0, 0], DARK_WOOD), plate);
-  const chain = ROOM_HEIGHT - sign.position.y - 0.32;
-  for (const x of [-0.9, 0.9]) sign.add(box([0.03, chain, 0.03], [x, 0.32 + chain / 2, 0], GOLD));
+  const y = 3.6;
+  sign.position.set(spot.x, y, spot.z);
+  sign.rotation.y = spot.rotationY;
+  const width = 3;
+  const height = 0.85;
+  const chain = HALL_HEIGHT - y - height / 2;
+  sign.add(
+    ...mergeBoxes([
+      box([width + 0.1, height, 0.06], [0, 0, 0], DARK_WOOD),
+      ...[-1.2, 1.2].map((x) => box([0.03, chain, 0.03], [x, (height + chain) / 2, 0], GOLD))
+    ])
+  );
+  [front, back].forEach(([title, subtitle], i) => {
+    if (!title) return;
+    const isDirections = title.startsWith('←');
+    const plate = buildNamePlate(width, title, subtitle, isDirections ? 88 : 64);
+    plate.position.z = i === 0 ? 0.035 : -0.035;
+    plate.rotation.y = i * Math.PI;
+    sign.add(plate);
+  });
   return sign;
+}
+
+/** Everything about the hall that isn't a door: walls, floor, glass roof, carpets */
+export function buildHall(city: City): THREE.Group {
+  const hall = new THREE.Group();
+  const walls = streetWalls(city.streets).map((wall) => {
+    const openings = city.doors.flatMap((door) => {
+      const distance = distanceAlong(wall, door);
+      return distance === null ? [] : roomFront(distance);
+    });
+    const built = buildWall(wall.length, HALL_HEIGHT, openings);
+    built.position.set(wall.spot.x, 0, wall.spot.z);
+    built.rotation.y = wall.spot.rotationY;
+    return built;
+  });
+
+  const cells = streetCells(city.streets);
+  const floor = new THREE.Mesh(
+    flatGeometry(cells, 2.4),
+    new THREE.MeshStandardMaterial({ map: tileTexture(), roughness: 0.5 })
+  );
+  floor.userData.isFloor = true;
+
+  const roof = new THREE.Mesh(
+    flatGeometry(cells, 2),
+    new THREE.MeshBasicMaterial({
+      map: glassRoofTexture(),
+      transparent: true,
+      depthWrite: false,
+      // Seen from below
+      side: THREE.BackSide
+    })
+  );
+  roof.position.y = HALL_HEIGHT;
+  // Names and speech bubbles are see-through too, and always in front of it
+  roof.renderOrder = -1;
+  roof.raycast = () => {};
+
+  const carpets = city.sections.map(({ x, direction }) => {
+    const [near, far] = [13, city.reach - 1];
+    return box([2, 0.01, far - near], [x, 0.005, (direction * (near + far)) / 2], CARPET);
+  });
+  const carpet = mergeBoxes([...carpets, box([9, 0.01, 9], [0, 0.005, 0], CARPET)]);
+  // Clicks go through to the floor
+  for (const mesh of carpet) mesh.raycast = () => {};
+  hall.add(...mergeBoxes(walls), floor, roof, ...carpet);
+  return hall;
+}
+
+/** Rectangles on the floor. Their texture repeats every `tileSize` meters, across all of them */
+function flatGeometry(rects: Rect[], tileSize: number): THREE.BufferGeometry {
+  const corners = rects.flatMap(({ left, right, north, south }) => [
+    [left, south],
+    [right, south],
+    [right, north],
+    [left, north]
+  ]);
+  const geometry = new THREE.BufferGeometry();
+  const attribute = (values: number[], size: number) =>
+    new THREE.Float32BufferAttribute(values, size);
+  geometry.setAttribute(
+    'position',
+    attribute(
+      corners.flatMap(([x, z]) => [x, 0, z]),
+      3
+    )
+  );
+  geometry.setAttribute(
+    'normal',
+    attribute(
+      corners.flatMap(() => [0, 1, 0]),
+      3
+    )
+  );
+  geometry.setAttribute(
+    'uv',
+    attribute(
+      corners.flatMap(([x, z]) => [x / tileSize, -z / tileSize]),
+      2
+    )
+  );
+  geometry.setIndex(rects.flatMap((_, i) => [0, 1, 2, 0, 2, 3].map((corner) => i * 4 + corner)));
+  return geometry;
+}
+
+function tileTexture(): THREE.Texture {
+  const { canvas, context } = newCanvas(256, 256);
+  context.fillStyle = '#b7a58c';
+  context.fillRect(0, 0, 256, 256);
+  context.fillStyle = '#a08c74';
+  context.fillRect(0, 0, 128, 128);
+  context.fillRect(128, 128, 128, 128);
+  context.fillStyle = '#7d6b57';
+  for (const at of [0, 128]) {
+    context.fillRect(at, 0, 2, 256);
+    context.fillRect(0, at, 256, 2);
+  }
+  return repeated(canvas);
+}
+
+/** Dark bars around panes that let the sky through */
+function glassRoofTexture(): THREE.Texture {
+  const { canvas, context } = newCanvas(256, 256);
+  context.fillStyle = 'rgba(235, 246, 255, 0.18)';
+  context.fillRect(0, 0, 256, 256);
+  context.fillStyle = '#3a2a24';
+  context.fillRect(0, 0, 256, 12);
+  context.fillRect(0, 0, 12, 256);
+  return repeated(canvas);
+}
+
+function repeated(canvas: HTMLCanvasElement): THREE.Texture {
+  const texture = canvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
+
+/** Travels anywhere when clicked. Its map is the one of `CityMap.svelte`, only simpler */
+export function buildMapBoard({ streets, rooms, bounds }: City): THREE.Group {
+  const board = new THREE.Group();
+  board.position.set(MAP_BOARD.x, MAP_BOARD.y, MAP_BOARD.z);
+  board.rotation.y = MAP_BOARD.rotationY;
+
+  const { canvas, context } = newCanvas(1024, 1024);
+  context.fillStyle = '#f3ead7';
+  context.fillRect(0, 0, 1024, 1024);
+  context.fillStyle = '#3a2217';
+  context.textAlign = 'center';
+  context.font = '600 84px Georgia, serif';
+  context.fillText('Where to?', 512, 104);
+  context.font = '44px system-ui, sans-serif';
+  context.fillText('Click here, or press M anywhere', 512, 172);
+
+  const [width, height] = [bounds.right - bounds.left, bounds.south - bounds.north];
+  const scale = Math.min(944 / width, 780 / height);
+  context.translate(512, 600);
+  context.scale(scale, scale);
+  context.translate(-(bounds.left + bounds.right) / 2, -(bounds.north + bounds.south) / 2);
+  const fill = ({ left, right, north, south }: Rect, gap: number) =>
+    context.fillRect(left + gap, north + gap, right - left - 2 * gap, south - north - 2 * gap);
+  context.fillStyle = '#d9c5a0';
+  for (const street of streets) fill(street, 0);
+  context.fillStyle = '#7a3a50';
+  for (const room of rooms) fill(room, 0.5);
+  context.fillStyle = '#dc2626';
+  context.beginPath();
+  context.arc(MAP_BOARD.x, MAP_BOARD.z, 14 / scale, 0, 2 * Math.PI);
+  context.fill();
+
+  const map = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.MeshBasicMaterial({ map: canvasTexture(canvas) })
+  );
+  map.position.set(0, 1.75, 0.045);
+  board.add(
+    ...mergeBoxes([
+      box([2.16, 2.16, 0.08], [0, 1.75, 0], GOLD),
+      ...[-0.95, 0.95].map((x) => box([0.09, 2.8, 0.09], [x, 1.4, -0.08], DARK_WOOD))
+    ]),
+    map
+  );
+  setTarget(board, { type: 'map' });
+  return board;
 }
 
 /** Couches for `loungeSeat` */
@@ -211,7 +422,7 @@ export function buildLounge(): THREE.Group {
       const x = (seat - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
       couch.add(box([SEAT_WIDTH - 0.03, 0.13, 0.66], [x, SEAT_HEIGHT - 0.065, 0.58], CUSHION));
     }
-    // The first two are in the middle of their wall
+    // The first two are in view on arrival
     if (i < 2) {
       const plate = buildNamePlate(2.4, 'The lounge', 'Chatting on Discord right now');
       plate.position.set(0, 2.75, 0.02);
@@ -222,7 +433,12 @@ export function buildLounge(): THREE.Group {
   return lounge;
 }
 
-function drawNamePlate(title: string, subtitle?: string): HTMLCanvasElement {
+/** With a big subtitle, both lines look the same */
+function drawNamePlate(
+  title: string,
+  subtitle: string | undefined,
+  subtitleSize: number
+): HTMLCanvasElement {
   const width = 1024;
   const height = subtitle ? 256 : 160;
   const { canvas, context } = newCanvas(width, height);
@@ -231,10 +447,11 @@ function drawNamePlate(title: string, subtitle?: string): HTMLCanvasElement {
   context.fillStyle = '#231509';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.font = `600 ${subtitle ? 112 : 84}px Georgia, serif`;
+  const isEven = subtitleSize > 64;
+  context.font = `600 ${isEven ? subtitleSize : subtitle ? 112 : 84}px Georgia, serif`;
   context.fillText(title, width / 2, 84, width - 64);
   if (subtitle) {
-    context.font = '64px system-ui, sans-serif';
+    if (!isEven) context.font = `${subtitleSize}px system-ui, sans-serif`;
     context.fillText(subtitle, width / 2, 196, width - 64);
   }
   return canvas;
@@ -269,8 +486,13 @@ function buildDoorLeaf(): THREE.Group {
   return leaf;
 }
 
-export function buildNamePlate(width: number, title: string, subtitle?: string): THREE.Mesh {
-  const canvas = drawNamePlate(title, subtitle);
+export function buildNamePlate(
+  width: number,
+  title: string,
+  subtitle?: string,
+  subtitleSize = 64
+): THREE.Mesh {
+  const canvas = drawNamePlate(title, subtitle, subtitleSize);
   return new THREE.Mesh(
     new THREE.PlaneGeometry(width, (width * canvas.height) / canvas.width),
     new THREE.MeshBasicMaterial({ map: canvasTexture(canvas) })
@@ -279,13 +501,13 @@ export function buildNamePlate(width: number, title: string, subtitle?: string):
 
 /**
  * A door of the hall with its sign above. All of it is clickable, `leaf` is what turns to open it,
- * `window` is what its room is seen through
+ * `panes` are the windows next to it
  */
 export function buildDoor(
   { userId, member, factCount, pendingCount, emojis }: Door,
   spot: Spot,
   avatarTexture: THREE.Texture
-): { group: THREE.Group; leaf: THREE.Group; window: THREE.Mesh } {
+): { group: THREE.Group; leaf: THREE.Group; panes: Panes } {
   const group = new THREE.Group();
   group.position.set(spot.x, spot.y, spot.z);
   group.rotation.y = spot.rotationY;
@@ -343,46 +565,38 @@ export function buildDoor(
   group.add(...buildCharms(emojis));
 
   setTarget(group, { type: 'door', userId });
-  const window = buildDoorWindow();
-  group.add(threshold, window);
-  return { group, leaf, window };
+  const panes = buildPanes();
+  group.add(threshold, ...panes);
+  return { group, leaf, panes };
 }
 
-/**
- * Rooms are wider than the space between doors, so neighbors are in the same place. Each is only
- * drawn where the window of its door is seen: this marks those pixels, `showThrough` checks them.
- */
-function buildDoorWindow(): THREE.Mesh {
-  const window = new THREE.Mesh(
-    // Seen from the hall only: planes have no back
-    new THREE.PlaneGeometry(DOOR_WIDTH, DOOR_HEIGHT),
-    new THREE.MeshBasicMaterial({
-      colorWrite: false,
-      depthWrite: false,
-      stencilWrite: true,
-      stencilZPass: THREE.ReplaceStencilOp
-    })
-  );
-  window.position.y = DOOR_HEIGHT / 2;
-  // After the hall and who is in it, which can be in front. Before the rooms
-  window.renderOrder = 1;
-  window.raycast = () => {};
-  window.visible = false;
-  return window;
-}
-
-/** Draws something only through the window with that mark, or everywhere with null */
-export function showThrough(object: THREE.Object3D, mark: number | null) {
-  if (object.userData.windowMark === mark) return;
-  object.userData.windowMark = mark;
-  object.traverse((part) => {
-    if (!(part instanceof THREE.Mesh || part instanceof THREE.Sprite)) return;
-    part.renderOrder = mark === null ? 0 : 2;
-    const material: THREE.Material = part.material;
-    material.stencilWrite = mark !== null;
-    material.stencilFunc = THREE.EqualStencilFunc;
-    material.stencilRef = mark ?? 0;
+/** Dark, as long as the room behind isn't built. See `setPanesClear` */
+function buildPanes(): Panes {
+  const material = new THREE.MeshStandardMaterial({
+    color: UNLIT_GLASS,
+    roughness: 0.15,
+    transparent: true,
+    depthWrite: false,
+    // Also from inside the room
+    side: THREE.DoubleSide
   });
+  return WINDOWS.map(({ from, to, bottom, top }) => {
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(to - from, top - bottom), material);
+    pane.position.set((from + to) / 2, (bottom + top) / 2, -PASSAGE_LENGTH / 2);
+    return pane;
+  });
+}
+
+type Panes = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>[];
+
+/** From dark (0) to clear (1). Clicks go through clear ones, to what's in the room */
+export function setPanesClear(panes: Panes, clearness: number) {
+  const { material } = panes[0];
+  material.opacity = THREE.MathUtils.lerp(1, 0.1, clearness);
+  material.color.set(UNLIT_GLASS).lerp(new THREE.Color(0xcfe8ff), clearness);
+  for (const pane of panes) {
+    pane.raycast = clearness === 1 ? () => {} : THREE.Mesh.prototype.raycast;
+  }
 }
 
 /** Small emojis on the wall, down both sides of a door */

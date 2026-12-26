@@ -9,7 +9,7 @@ import {
   LINE_HEIGHT,
   newCanvas
 } from './furniture';
-import { SEAT_HEIGHT } from './geometry';
+import { SEAT_HEIGHT } from './city';
 
 const HEAD_SIZE = 0.44;
 const HEAD_HEIGHT = 1.58;
@@ -85,8 +85,6 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       disposeGroup(pins, new Set());
       pins = buildPins(wanted);
       upper.add(pins);
-      // For the new ones to get its mark too
-      group.userData.windowMark = undefined;
     },
     /** Bits, see `ACCESSORIES` */
     wear(wanted: number) {
@@ -99,7 +97,6 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       accessories = putOn(worn, { head, body: upper, leftArm });
       hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
       name.position.y = NAME_HEIGHT + hatHeight;
-      group.userData.windowMark = undefined;
     },
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);

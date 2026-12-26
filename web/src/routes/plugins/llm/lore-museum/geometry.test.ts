@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   canStandInDoorway,
-  canStandInHall,
   canStandInRoom,
   DESK_SPOT,
-  DOOR_HEIGHT,
-  DOOR_WIDTH,
   edgeDistances,
-  layoutHall,
   layoutRoom,
-  loungeSeat,
   revealLines,
   ROOM_WIDTH,
   wallPieces,
@@ -51,32 +46,6 @@ describe('edgeDistances', () => {
   });
 });
 
-describe('loungeSeat', () => {
-  it('gives everyone their own seat before the first doors, then runs out', () => {
-    const seats = Array.from({ length: 19 }, (_, i) => loungeSeat(i));
-    expect(seats[18]).toBeNull();
-    const taken = seats.slice(0, 18).map((spot) => spot!);
-    expect(new Set(taken.map(({ x, z }) => `${x},${z}`)).size).toBe(18);
-    const firstDoor = layoutHall(1).doors[0].z + DOOR_WIDTH / 2;
-    for (const { z } of taken) {
-      expect(z).toBeLessThan(-0.8);
-      expect(z).toBeGreaterThan(firstDoor + 0.8);
-    }
-  });
-});
-
-describe('layoutHall', () => {
-  it.each([0, 1, 7, 60])('gives each of %i doors its own spot inside', (count) => {
-    const { depth, doors } = layoutHall(count);
-    expect(doors).toHaveLength(count);
-    expect(new Set(doors.map(({ x, z }) => `${x},${z}`)).size).toBe(count);
-    for (const { z } of doors) {
-      expect(z).toBeLessThanOrEqual(-1.3);
-      expect(z).toBeGreaterThanOrEqual(1.3 - depth);
-    }
-  });
-});
-
 describe('layoutRoom', () => {
   it.each([
     [0, 0],
@@ -99,34 +68,26 @@ describe('layoutRoom', () => {
 });
 
 describe('wallPieces', () => {
-  it('leaves doorways with a wall above them', () => {
-    expect(wallPieces(10, [7, 2])).toEqual([
-      { from: 0, to: 1.4, bottom: 0 },
-      { from: 1.4, to: 2.6, bottom: DOOR_HEIGHT },
-      { from: 2.6, to: 6.4, bottom: 0 },
-      { from: 6.4, to: 7.6, bottom: DOOR_HEIGHT },
-      { from: 7.6, to: 10, bottom: 0 }
+  it('leaves openings, with a wall above and below them', () => {
+    const door = { from: 1, to: 2, bottom: 0, top: 2 };
+    const window = { from: 3, to: 5, bottom: 1, top: 2 };
+    expect(wallPieces(6, 4, [window, door])).toEqual([
+      { from: 0, to: 1, bottom: 0, top: 4 },
+      { from: 1, to: 2, bottom: 2, top: 4 },
+      { from: 2, to: 3, bottom: 0, top: 4 },
+      { from: 3, to: 5, bottom: 0, top: 1 },
+      { from: 3, to: 5, bottom: 2, top: 4 },
+      { from: 5, to: 6, bottom: 0, top: 4 }
     ]);
-    expect(wallPieces(10, [])).toEqual([{ from: 0, to: 10, bottom: 0 }]);
+    expect(wallPieces(6, 4, [])).toEqual([{ from: 0, to: 6, bottom: 0, top: 4 }]);
   });
 });
 
 describe('where visitors can stand', () => {
-  it('has no gap from the hall to a room, through the doorway', () => {
-    // The door is on the right wall of a hall: walking in is +x there, -z from the door
-    for (let z = 3; z >= -5; z -= 0.01) {
-      const isInHall = canStandInHall(ROOM_WIDTH / 2 - z, -8, 20);
-      const isInRoom = canStandInRoom(0, z, 10);
-      expect(isInHall && isInRoom).toBe(false);
-      expect(isInHall || isInRoom || canStandInDoorway(0, z)).toBe(true);
-    }
-  });
-
   it('stops at the walls', () => {
-    expect(canStandInHall(ROOM_WIDTH / 2, -5, 10)).toBe(false);
-    expect(canStandInHall(0, 0, 10)).toBe(false);
-    expect(canStandInHall(0, -10, 10)).toBe(false);
+    expect(canStandInRoom(0, -5, 10)).toBe(true);
     expect(canStandInRoom(0, -10, 10)).toBe(false);
+    expect(canStandInRoom(ROOM_WIDTH / 2, -5, 10)).toBe(false);
     expect(canStandInDoorway(0.6, 0)).toBe(false);
   });
 });

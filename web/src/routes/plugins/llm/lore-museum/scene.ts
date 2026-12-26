@@ -1,18 +1,29 @@
 import * as THREE from 'three';
 import { createCharacter } from './character';
+import {
+  ARRIVAL,
+  canStandInHall,
+  citySigns,
+  layoutCity,
+  loungeSeat,
+  PORTRAIT_SPOT,
+  type City
+} from './city';
 import { createDesk } from './desk';
 import {
   buildDoor,
   buildEasel,
   buildExit,
-  buildHangingSign,
+  buildHall,
   buildLounge,
+  buildMapBoard,
   buildPlaque,
   buildPortrait,
   buildShell,
+  buildSign,
   buildStatue,
   disposeGroup,
-  showThrough,
+  setPanesClear,
   type Door,
   type Exhibit,
   type Member,
@@ -20,15 +31,11 @@ import {
 } from './furniture';
 import {
   canStandInDoorway,
-  canStandInHall,
   canStandInRoom,
   DESK_FRONT,
   DESK_SPOT,
-  DOOR_HEIGHT,
   DOOR_WIDTH,
-  layoutHall,
   layoutRoom,
-  loungeSeat,
   PASSAGE_LENGTH,
   WALL_MARGIN
 } from './geometry';
@@ -47,7 +54,7 @@ export type Room = {
 export type MuseumContent = {
   logoUrl: string;
   doors: Door[];
-  // By user. Only the ones with an open door are built
+  // By user. Only the ones nearby are built
   rooms: Record<string, Room>;
 };
 
@@ -69,7 +76,7 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.10.0';
+const MUSEUM_VERSION = '0.11.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -93,6 +100,13 @@ const DOOR_SECONDS = 0.7;
 // How far from closed (0) to open (1) a door lets visitors through
 const OPEN_ENOUGH = 0.7;
 const DOOR_REACH = 3;
+// Rooms are built when their door is closer than the first, and removed further than the second
+const BUILD_DISTANCE = 26;
+const REMOVE_DISTANCE = 36;
+// Building takes longer than a frame: not all at once, nor while going fast
+const BUILD_MS = 120;
+const TOO_FAST_TO_BUILD = 7;
+const PANE_SECONDS = 0.5;
 const STATUE_TURN_SECONDS = 16;
 const DESK_VIEW_SECONDS = 0.8;
 const POSE_MS = 100;
@@ -116,23 +130,22 @@ const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
 };
 
 /**
- * One level: the hall, and the rooms behind the doors that are open. A door is open for everyone as
- * long as someone holds it open: each visitor holds the last one they opened. Rooms overlap, see
- * `showThrough`.
+ * One level: the hall, and the rooms nearby. A door is open for everyone as long as someone holds it
+ * open: each visitor holds the last one they opened.
  *
- * Starts in the hall, or walking into the room of `startAt`. Throws when the browser has no WebGL.
+ * Starts in the hub, or walking into the room of `startAt`. Throws when the browser has no WebGL.
  */
 export function createLoreMuseum(
   canvas: HTMLCanvasElement,
   callbacks: Callbacks,
   startAt: string | null
 ) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x120d10);
+  scene.background = new THREE.Color(0x9fd0f2);
   scene.add(new THREE.HemisphereLight(0xfff1dd, 0x4a3328, 2.2));
   const sun = new THREE.DirectionalLight(0xffe2b8, 1.2);
   sun.position.set(2, 5, 4);
@@ -157,7 +170,12 @@ export function createLoreMuseum(
   const level = new THREE.Group();
   scene.add(level);
   type HallDoor = ReturnType<typeof buildDoor>;
-  let hall = { json: '', depth: 0, group: new THREE.Group(), doors: new Map<string, HallDoor>() };
+  let hall = {
+    json: '',
+    city: layoutCity([]) as City,
+    group: new THREE.Group(),
+    doors: new Map<string, HallDoor>()
+  };
   type BuiltRoom = {
     json: string;
     depth: number;
@@ -171,6 +189,9 @@ export function createLoreMuseum(
 
   // How far doors are open, from closed (0) to open (1)
   const openness = new Map<string, number>();
+  // How far windows are clear, from dark (0) to clear (1)
+  const clearness = new Map<string, number>();
+  let builtAt = 0;
   // The door we hold open: the last one we opened, until we close it
   let ownDoorId: string | null = null;
 
@@ -188,13 +209,14 @@ export function createLoreMuseum(
   const writingIn = new Set<string>();
 
   // Where the visitor is, which the camera leaves while writing
-  const visitor = { position: new THREE.Vector3(0, EYE_HEIGHT, -WALL_MARGIN), yaw: 0, pitch: 0 };
+  const visitor = { position: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  arrive();
+  // In meters per second
+  let speed = 0;
   // Added to `position`: how high a jump is, and how fast it goes up. Crouched is 1
   let jump = { height: 0, speed: 0 };
   let crouch = 0;
   let insideId: string | null = null;
-  // The same, but already in the doorway: that room is all around the camera, not in a window
-  let viewId: string | null = null;
   // Points to walk to. Turning is for going through doors
   let path: THREE.Vector3[] = [];
   let turnsAlongPath = false;
@@ -206,6 +228,11 @@ export function createLoreMuseum(
   // From the visitor's eyes (0) to above the desk (1)
   let deskView = 0;
 
+  function arrive() {
+    visitor.position.set(ARRIVAL.x, EYE_HEIGHT, ARRIVAL.z);
+    visitor.yaw = visitor.pitch = 0;
+  }
+
   function show(newContent: MuseumContent) {
     const isFirst = content === null;
     content = newContent;
@@ -214,11 +241,14 @@ export function createLoreMuseum(
       // Doors can move when there are more or fewer of them: whoever is in a room moves along
       const inRoom = insideId && fromDoor(insideId, visitor.position);
       const oldYaw = insideId == null ? undefined : hall.doors.get(insideId)?.group.rotation.y;
-      buildHall(content, hallJson);
+      replaceHall(content, hallJson);
       const movedDoor = insideId && hall.doors.get(insideId)?.group;
       if (inRoom && movedDoor && oldYaw != null) {
         visitor.position.copy(movedDoor.localToWorld(inRoom));
         visitor.yaw += movedDoor.rotation.y - oldYaw;
+      } else if (!canStand(visitor.position.x, visitor.position.z)) {
+        // The avenues moved
+        arrive();
       }
       for (const userId of rooms.keys()) placeRoom(userId);
       for (const character of characters.values()) character.pin(emojisOf(character.userId));
@@ -242,29 +272,33 @@ export function createLoreMuseum(
     }
   }
 
-  function buildHall({ doors, logoUrl }: MuseumContent, json: string) {
+  function replaceHall({ doors, logoUrl }: MuseumContent, json: string) {
     removeGroup(hall.group);
-    const layout = layoutHall(doors.length);
+    const city = layoutCity(doors);
     const group = new THREE.Group();
     const doorsByUser = new Map<string, HallDoor>();
     doors.forEach((data, i) => {
-      const built = buildDoor(data, layout.doors[i], loadAvatar(data.member.avatar_url));
+      const built = buildDoor(data, city.doors[i], loadAvatar(data.member.avatar_url));
       doorsByUser.set(data.userId, built);
       group.add(built.group);
     });
+    const names = doors.map(({ member }) => member.username);
+    const welcome = {
+      spot: { x: 0, y: 0, z: 3.5, rotationY: 0 },
+      front: ['Museum of Lore', `v${MUSEUM_VERSION}`],
+      back: []
+    };
     group.add(
-      buildHangingSign('Museum of Lore', `v${MUSEUM_VERSION}`),
+      buildHall(city),
       buildLounge(),
-      buildPortrait(loadAvatar(logoUrl), 'Hall of lore', layout.depth),
-      buildShell(layout.depth, {
-        left: layout.doors.filter(({ x }) => x < 0).map(({ z }) => z),
-        right: layout.doors.filter(({ x }) => x > 0).map(({ z }) => z),
-        hasEntrance: false
-      })
+      buildMapBoard(city),
+      buildPortrait(loadAvatar(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
+      ...[welcome, ...citySigns(city, names)].map(buildSign)
     );
     level.add(group);
     group.updateMatrixWorld(true);
-    hall = { json, depth: layout.depth, group, doors: doorsByUser };
+    hall = { json, city, group, doors: doorsByUser };
+    clearness.clear();
   }
 
   function buildRoom({ userId, member, exhibits, placeholder }: Room, json: string) {
@@ -279,9 +313,14 @@ export function createLoreMuseum(
 
     const group = new THREE.Group();
     group.add(
-      buildShell(layout.depth, { left: [], right: [], hasEntrance: true }),
+      buildShell(layout.depth),
       buildExit(userId),
-      buildPortrait(loadAvatar(member.avatar_url), member.username, layout.depth),
+      buildPortrait(loadAvatar(member.avatar_url), member.username, {
+        x: 0,
+        y: 0,
+        z: -layout.depth,
+        rotationY: 0
+      }),
       desk.group,
       ...facts.map((fact, i) => buildPlaque(fact, layout.facts[i])),
       ...statues.map(({ group }) => group),
@@ -330,7 +369,7 @@ export function createLoreMuseum(
   /** Whose doorway we're in: between the hall and the room */
   function doorwayId(): string | null {
     const { x, z } = visitor.position;
-    if (canStandInHall(x, z, hall.depth)) return null;
+    if (canStandInHall(hall.city.streets, x, z)) return null;
     for (const userId of insideId === null ? rooms.keys() : [insideId]) {
       const position = fromDoor(userId, visitor.position);
       const room = rooms.get(userId);
@@ -413,9 +452,7 @@ export function createLoreMuseum(
     raycaster.setFromCamera(pointer, camera);
     let closest: { hit: THREE.Intersection; roomId: string | null } | null = null;
     const places: [string | null, THREE.Group][] = [[null, hall.group]];
-    for (const [userId, { group }] of rooms) {
-      if (userId === viewId || isThroughWindow(userId)) places.push([userId, group]);
-    }
+    for (const [userId, { group }] of rooms) places.push([userId, group]);
     for (const [roomId, group] of places) {
       const hit = raycaster.intersectObject(group, true)[0];
       if (hit && (!closest || hit.distance < closest.hit.distance)) closest = { hit, roomId };
@@ -428,18 +465,6 @@ export function createLoreMuseum(
       isFloor: isFloor === true,
       roomId: closest.roomId
     };
-  }
-
-  /** Whether the picking ray goes from the hall into a room through its doorway */
-  function isThroughWindow(userId: string): boolean {
-    const doorGroup = hall.doors.get(userId)?.group;
-    if (!doorGroup) return false;
-    const { origin, direction } = raycaster.ray
-      .clone()
-      .applyMatrix4(doorGroup.matrixWorld.clone().invert());
-    if (origin.z <= 0 || direction.z >= 0) return false;
-    const at = origin.addScaledVector(direction, -origin.z / direction.z);
-    return Math.abs(at.x) <= DOOR_WIDTH / 2 && at.y >= 0 && at.y <= DOOR_HEIGHT;
   }
 
   let press: { x: number; y: number; dragged: boolean } | null = null;
@@ -501,7 +526,7 @@ export function createLoreMuseum(
 
   // ponytail: visitors walk through furniture, only walls and closed doors stop them
   function canStand(x: number, z: number): boolean {
-    if (canStandInHall(x, z, hall.depth)) return true;
+    if (canStandInHall(hall.city.streets, x, z)) return true;
     const point = new THREE.Vector3(x, 0, z);
     if (insideId !== null) {
       const position = fromDoor(insideId, point);
@@ -586,7 +611,42 @@ export function createLoreMuseum(
     crouch = THREE.MathUtils.clamp(crouch + (isCrouching() ? change : -change), 0, 1);
   }
 
-  /** Opens and closes them, and builds the rooms behind the open ones */
+  /** Builds the rooms nearby, one at a time, and removes the ones left behind */
+  function updateRooms(now: number, seconds: number) {
+    const distanceTo = (userId: string) =>
+      hall.doors.get(userId)?.group.position.distanceTo(visitor.position) ?? Infinity;
+    for (const [userId, room] of rooms) {
+      if (userId === insideId || distanceTo(userId) < REMOVE_DISTANCE) continue;
+      removeGroup(room.group);
+      rooms.delete(userId);
+    }
+
+    const isOwnMissing = ownDoorId !== null && !rooms.has(ownDoorId);
+    if (isOwnMissing || (now - builtAt >= BUILD_MS && speed < TOO_FAST_TO_BUILD)) {
+      const [next] = isOwnMissing
+        ? [ownDoorId!]
+        : [...hall.doors.keys()]
+            .filter((userId) => !rooms.has(userId) && distanceTo(userId) < BUILD_DISTANCE)
+            .toSorted((a, b) => distanceTo(a) - distanceTo(b));
+      const room = next === undefined ? undefined : content?.rooms[next];
+      if (room) {
+        buildRoom(room, JSON.stringify(room));
+        builtAt = now;
+      }
+    }
+
+    for (const [userId, { panes }] of hall.doors) {
+      const before = clearness.get(userId) ?? 0;
+      const change = reducedMotion.matches ? 1 : seconds / PANE_SECONDS;
+      // Dark right away when the room behind is gone
+      const after = rooms.has(userId) ? Math.min(before + change, 1) : 0;
+      if (after === before && clearness.has(userId)) continue;
+      clearness.set(userId, after);
+      setPanesClear(panes, after);
+    }
+  }
+
+  /** Opens and closes them. The ones of rooms that aren't built stay closed */
   function updateDoors(seconds: number) {
     const held = new Set<string | null>([ownDoorId, doorwayId()]);
     for (const { pose } of characters.values()) held.add(pose.door);
@@ -595,45 +655,14 @@ export function createLoreMuseum(
 
     const change = reducedMotion.matches ? 1 : seconds / DOOR_SECONDS;
     for (const [userId, { leaf }] of hall.doors) {
-      const isHeld = held.has(userId);
-      const newRoom = content?.rooms[userId];
-      if (isHeld && !rooms.has(userId) && newRoom) buildRoom(newRoom, JSON.stringify(newRoom));
+      const isOpening = held.has(userId) && rooms.has(userId);
       const now = THREE.MathUtils.clamp(
-        (openness.get(userId) ?? 0) + (isHeld ? change : -change),
+        (openness.get(userId) ?? 0) + (isOpening ? change : -change),
         0,
         1
       );
       openness.set(userId, now);
       leaf.rotation.y = (THREE.MathUtils.smoothstep(now, 0, 1) * Math.PI) / 2;
-
-      const room = rooms.get(userId);
-      if (room && now === 0 && insideId !== userId) {
-        removeGroup(room.group);
-        rooms.delete(userId);
-      }
-    }
-  }
-
-  /** What marks the pixels of a door's window */
-  // ponytail: the stencil has 8 bits, so doors 255 apart share a mark. They're 330 m away
-  const markOf = (userId: string) => ([...hall.doors.keys()].indexOf(userId) % 255) + 1;
-
-  /** Shows each room through its door, except the one we're in */
-  function updateWindows() {
-    viewId = insideId;
-    // Before the window gets too close to the camera to be drawn
-    const doorway = doorwayId();
-    if (doorway && fromDoor(doorway, visitor.position)!.z < 0.2) viewId = doorway;
-
-    for (const [userId, { leaf, window }] of hall.doors) {
-      const room = rooms.get(userId);
-      const isWindow = room !== undefined && userId !== viewId;
-      window.visible = isWindow;
-      const mark = isWindow ? markOf(userId) : null;
-      if (mark !== null) (window.material as THREE.Material).stencilRef = mark;
-      // It turns into the room
-      showThrough(leaf, mark);
-      if (room) showThrough(room.group, mark);
     }
   }
 
@@ -689,8 +718,6 @@ export function createLoreMuseum(
       character.wear(pose.accessories);
       if (visitor.emote) character.showEmote(visitor.emote);
       if (visitor.said !== null) character.say(visitor.said);
-      // For what's new above their head to get its mark too
-      if (visitor.emote || visitor.said !== null) group.userData.windowMark = undefined;
       visitor.emote = visitor.said = null;
       if (character.pose !== pose) {
         character.pose = pose;
@@ -717,13 +744,12 @@ export function createLoreMuseum(
         isSitting: false
       });
 
-      const isInSight = pose.place === null || pose.place === viewId || rooms.has(pose.place);
+      const isInSight = pose.place === null || rooms.has(pose.place);
       const distance = Math.hypot(
         group.position.x - camera.position.x,
         group.position.z - camera.position.z
       );
       group.visible = isInSight && distance > TOO_CLOSE;
-      showThrough(group, pose.place === null || pose.place === viewId ? null : markOf(pose.place));
       if (pose.place !== null && pose.is_writing) writingIn.add(pose.place);
     }
   }
@@ -800,15 +826,19 @@ export function createLoreMuseum(
   function updateInside() {
     const isBehind = (userId: string) => {
       const position = fromDoor(userId, visitor.position);
+      const room = rooms.get(userId);
       return (
         position !== null &&
+        room !== undefined &&
+        // Not in the room behind it
+        position.z > -PASSAGE_LENGTH - room.depth &&
         position.z < -PASSAGE_LENGTH / 2 &&
         // In a room we can be next to the door, but we come in through it
         (userId === insideId || Math.abs(position.x) <= DOOR_WIDTH / 2)
       );
     };
     const { x, z } = visitor.position;
-    const candidates = canStandInHall(x, z, hall.depth) ? [] : [...rooms.keys()];
+    const candidates = canStandInHall(hall.city.streets, x, z) ? [] : [...rooms.keys()];
     const nowInside =
       insideId !== null && isBehind(insideId) ? insideId : (candidates.find(isBehind) ?? null);
     if (nowInside === insideId) return;
@@ -863,11 +893,13 @@ export function createLoreMuseum(
     // Capped: a tab coming back from the background shouldn't jump across the room
     const seconds = Math.max(0, Math.min((now - lastFrame) / 1000, 0.1));
     lastFrame = now;
+    updateRooms(now, seconds);
     updateDoors(seconds);
+    const before = visitor.position.clone();
     if (!isWriting) walk(seconds);
+    if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateHeight(seconds);
     updateInside();
-    updateWindows();
     sendPose(now);
     updateCamera(seconds);
     updateCharacters(seconds);
@@ -899,6 +931,27 @@ export function createLoreMuseum(
     },
     setWriting(writing: boolean) {
       isWriting = writing;
+    },
+    /** Straight to someone's door, or to the hub with null */
+    travel(userId: string | null) {
+      path = [];
+      ownDoorId = null;
+      const doorGroup = userId === null ? undefined : hall.doors.get(userId)?.group;
+      if (!doorGroup) return arrive();
+      // Within reach of the door
+      const inFront = new THREE.Vector3(0, EYE_HEIGHT, DOOR_REACH - 0.2);
+      visitor.position.copy(doorGroup.localToWorld(inFront));
+      visitor.yaw = doorGroup.rotation.y;
+      visitor.pitch = 0;
+    },
+    /** Everyone in the museum, for the map. We're the first */
+    positions(): { x: number; z: number; username: string | null }[] {
+      const { x, z } = visitor.position;
+      const others = callbacks.others().flatMap(({ member, pose }) => {
+        const at = toScene(pose)?.position;
+        return at ? [{ x: at.x, z: at.z, username: member.username }] : [];
+      });
+      return [{ x, z, username: null }, ...others];
     },
     leaveRoom() {
       if (insideId) goThrough(insideId);
