@@ -2,7 +2,8 @@
   import { errorText } from '$lib/errorText';
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import globibotLogo from '$lib/assets/globibot.webp';
-  import type { Exhibit, Place } from '../lore-museum/scene';
+  import type { Exhibit } from '../lore-museum/furniture';
+  import type { MuseumContent } from '../lore-museum/scene';
 
   type Data = {
     lore_by_user: Record<string, UserLore>;
@@ -128,11 +129,13 @@
     return true;
   }
 
-  async function suggestFact(userId: string) {
+  /** True once it's sent */
+  async function suggestFact(userId: string): Promise<boolean> {
     const suggestion = additions[userId]?.trim();
-    if (!suggestion) return;
-    const body = { for_user_id: userId, suggestion };
-    if (await post('suggest', body, userId)) delete additions[userId];
+    if (!suggestion) return false;
+    const isSent = await post('suggest', { for_user_id: userId, suggestion }, userId);
+    if (isSent) delete additions[userId];
+    return isSent;
   }
 
   async function suggestEdit(userId: string, fact: LoreFact) {
@@ -172,19 +175,14 @@
 
   const hasLore = (lore: UserLore) => lore.facts.length > 0;
 
-  // Where we are in the 3D museum: someone's room, or the hall without a user id. Null when closed
+  // The 3D museum, null when closed. The user id is whose room is there: the door opened last
   let visit = $state<{ userId: string | null } | null>(null);
 
-  function placeOf(data: Data, userId: string | null): Place {
+  function museumContent(data: Data, roomUserId: string | null): MuseumContent {
     const memberOf = ({ member }: UserLore) => ({
       username: member.username,
       avatar_url: member.avatar_url ?? DEFAULT_AVATAR
     });
-    const lore = userId == null ? undefined : data.lore_by_user[userId];
-    if (userId != null && lore) {
-      const exhibits = exhibitsOf(lore, data.suggestions_by_user[userId] ?? []);
-      return { type: 'room', userId, member: memberOf(lore), exhibits };
-    }
     const doors = Object.entries(data.lore_by_user)
       .map(([userId, lore]) => ({
         userId,
@@ -192,9 +190,27 @@
         factCount: lore.facts.length,
         pendingCount: data.suggestions_by_user[userId]?.length ?? 0
       }))
-      .filter(({ factCount, pendingCount }) => factCount > 0 || pendingCount > 0)
+      .filter(
+        // The open room stays when its only suggestion goes away: someone may be in it
+        ({ userId, factCount, pendingCount }) =>
+          factCount > 0 || pendingCount > 0 || userId === roomUserId
+      )
       .toSorted((a, b) => (rankByUser[a.userId] ?? Infinity) - (rankByUser[b.userId] ?? Infinity));
-    return { type: 'hall', logoUrl: globibotLogo, doors };
+
+    const lore = roomUserId == null ? undefined : data.lore_by_user[roomUserId];
+    const room =
+      roomUserId != null && lore
+        ? {
+            userId: roomUserId,
+            member: memberOf(lore),
+            exhibits: exhibitsOf(lore, data.suggestions_by_user[roomUserId] ?? []),
+            placeholder:
+              roomUserId === currentUserId
+                ? 'Others can write about you here'
+                : `Write about ${lore.member.username}…`
+          }
+        : null;
+    return { logoUrl: globibotLogo, doors, room };
   }
 
   const factKey = (fact: LoreFact) => `fact-${fact.id}`;
@@ -629,7 +645,7 @@
 </div>
 
 {#if visit && data}
-  {@const place = placeOf(data, visit.userId)}
+  {@const roomUserId = visit.userId}
   <!-- Loaded on the first visit: three.js is big -->
   {#await import('../lore-museum/LoreMuseum.svelte')}
     <p class="fixed inset-0 z-50 grid place-items-center bg-gray-950 text-sm text-gray-400">
@@ -637,14 +653,15 @@
     </p>
   {:then { default: LoreMuseum }}
     <LoreMuseum
-      {place}
-      error={visit.userId ? errors[visit.userId] : undefined}
-      onvisit={(userId) => (visit = { userId })}
+      content={museumContent(data, roomUserId)}
+      draft={(roomUserId && additions[roomUserId]) || ''}
+      error={roomUserId ? errors[roomUserId] : undefined}
+      onopen={(userId) => (visit = { userId })}
       onclose={() => (visit = null)}
     >
       {#snippet panel(exhibit)}
-        {#if data && place.type === 'room'}
-          {@const { userId } = place}
+        {#if data && roomUserId}
+          {@const userId = roomUserId}
           {@const lore = data.lore_by_user[userId]}
           {@const fact = lore.facts.find((fact) => factKey(fact) === exhibit.key)}
           {@const sug = data.suggestions_by_user[userId]?.find(
@@ -657,6 +674,48 @@
           {:else if sug}
             {@render suggestionCard(userId, lore, sug)}
           {/if}
+        {/if}
+      {/snippet}
+      {#snippet writing(onsent)}
+        {#if roomUserId === currentUserId}
+          <p class="text-sm text-gray-300">
+            This is your room: others can suggest facts about you at this desk.
+          </p>
+        {:else if data && roomUserId}
+          {@const name = data.lore_by_user[roomUserId].member.username}
+          <form
+            onsubmit={async (e) => {
+              e.preventDefault();
+              if (await suggestFact(roomUserId)) onsent();
+            }}
+            class="flex flex-col gap-2"
+          >
+            <textarea
+              {@attach (textarea) => textarea.focus()}
+              bind:value={additions[roomUserId]}
+              onkeydown={(e) => {
+                // Enter sends, Shift+Enter starts a new line
+                if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }}
+              maxlength={MAX_ADDITION_CHARS}
+              placeholder="Something about {name}…"
+              aria-label="New fact about {name}"
+              class="w-full rounded border border-gray-700 bg-gray-950 p-2 text-sm text-white outline-none focus:border-amber-400"
+            ></textarea>
+            <div class="flex items-center justify-between gap-3 text-xs text-gray-500">
+              Everyone votes on it, then the admin accepts it.
+              <button
+                type="submit"
+                disabled={!additions[roomUserId]?.trim()}
+                class="btn-primary shrink-0"
+              >
+                <span class="icon-[mdi--feather] size-4" aria-hidden="true"></span>
+                Suggest
+              </button>
+            </div>
+          </form>
         {/if}
       {/snippet}
     </LoreMuseum>

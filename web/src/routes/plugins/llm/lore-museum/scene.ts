@@ -1,54 +1,69 @@
 import * as THREE from 'three';
+import { createDesk } from './desk';
 import {
-  edgeDistances,
+  buildDoor,
+  buildEasel,
+  buildExit,
+  buildPlaque,
+  buildPortrait,
+  buildShell,
+  buildStatue,
+  disposeGroup,
+  type Door,
+  type Exhibit,
+  type Member,
+  type Target
+} from './furniture';
+import {
+  canStandInDoorway,
+  canStandInHall,
+  canStandInRoom,
   layoutHall,
   layoutRoom,
-  ROOM_HEIGHT,
-  ROOM_WIDTH,
-  wrapText,
-  type Spot
+  PASSAGE_LENGTH,
+  WALL_MARGIN
 } from './geometry';
 
-export type Exhibit = {
-  key: string;
-  kind: 'fact' | 'addition' | 'edit';
-  text: string;
-  caption: string;
-  outdated: boolean;
-  // Shown as a statue
-  emoji: string | null;
+export type Room = {
+  userId: string;
+  member: Member;
+  exhibits: Exhibit[];
+  // On the parchment of the writing desk while it's empty
+  placeholder: string;
 };
 
-type Member = { username: string; avatar_url: string };
+export type MuseumContent = {
+  logoUrl: string;
+  doors: Door[];
+  // The only room there is: the one behind the door opened last
+  room: Room | null;
+};
 
-export type Door = { userId: string; member: Member; factCount: number; pendingCount: number };
-
-export type Place =
-  | { type: 'hall'; logoUrl: string; doors: Door[] }
-  | { type: 'room'; userId: string; member: Member; exhibits: Exhibit[] };
-
-/** What a click does. A door without a user id leads to the hall */
-export type Target = { type: 'exhibit'; key: string } | { type: 'door'; userId: string | null };
+type Callbacks = {
+  onselect: (target: Exclude<Target, { type: 'door' }>) => void;
+  /** Asks for the content of a room, to open its door */
+  onopen: (userId: string) => void;
+  /** Whose room the visitor is in now, null in the hall */
+  onenter: (userId: string | null) => void;
+  /** A click somewhere else while writing */
+  onstopwriting: () => void;
+};
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
 const RUN_SPEED = 10;
-const WALL_MARGIN = 0.8;
+// Long walks after a click go faster
+const MAX_PATH_SPEED = 14;
 const LOOK_SPEED = 0.004;
+const TURN_SPEED = 5;
 // A press that moves less than this is a click, not a drag
 const CLICK_PIXELS = 6;
-
-const PLAQUE_PIXELS = { width: 768, height: 448 };
-const PAPER = { fact: '#f3ead7', addition: '#d5f5df', edit: '#fdeebb' };
-const FRAME = { fact: 0xb8862f, addition: 0x22c55e, edit: 0xf59e0b };
-const OUTDATED_PAPER = '#8f897c';
-const OUTDATED_FRAME = 0x55504a;
-
-// Voxels per side of a statue
-const STATUE_VOXELS = 32;
-const STATUE_HEIGHT = 1;
-const MAX_HALF_THICKNESS = 5;
+const DOOR_SECONDS = 0.7;
+// How far from closed (0) to open (1) a door lets visitors through
+const OPEN_ENOUGH = 0.7;
+const DOOR_REACH = 3;
 const STATUE_TURN_SECONDS = 16;
+const DESK_VIEW_SECONDS = 0.8;
 
 const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
   // Physical keys: ZQSD on an AZERTY keyboard
@@ -62,10 +77,16 @@ const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
   ArrowRight: [1, 0]
 };
 
-/** Throws when the browser has no WebGL */
-export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: Target) => void) {
+/**
+ * One level: the hall, and the room behind the door that was opened last. Rooms are wider than the
+ * space between doors, so two would overlap: a door closes before another one opens.
+ *
+ * Throws when the browser has no WebGL.
+ */
+export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x120d10);
@@ -74,7 +95,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
   sun.position.set(2, 5, 4);
   scene.add(sun);
 
-  const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 300);
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 300);
   camera.rotation.order = 'YXZ';
 
   // Kept until the museum closes: they'd flicker if they loaded again with every vote
@@ -89,81 +110,226 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
     return avatar;
   }
 
-  // Everything in the current place: replaced as a whole when the place or its lore changes
-  let room = new THREE.Group();
-  let statues: THREE.Object3D[] = [];
-  let place: Place | null = null;
-  let floor: THREE.Mesh | null = null;
-  let depth = 0;
-  let walkTarget: THREE.Vector3 | null = null;
+  // The hall and the room, each replaced as a whole when its content changes
+  const level = new THREE.Group();
+  scene.add(level);
+  type HallDoor = ReturnType<typeof buildDoor>;
+  let hall = { json: '', depth: 0, group: new THREE.Group(), doors: new Map<string, HallDoor>() };
+  type BuiltRoom = {
+    json: string;
+    userId: string;
+    depth: number;
+    group: THREE.Group;
+    statues: THREE.Object3D[];
+    desk: ReturnType<typeof createDesk>;
+  };
+  let room: BuiltRoom | null = null;
+
+  // The door opened last. `openness` goes from 0 (closed) to 1
+  let door: { userId: string; openness: number; isOpening: boolean } | null = null;
+  // Opens once `door` is closed
+  let nextDoorId: string | null = null;
+
+  // Where the visitor is, which the camera leaves while writing
+  const visitor = { position: new THREE.Vector3(0, EYE_HEIGHT, -WALL_MARGIN), yaw: 0, pitch: 0 };
+  let insideId: string | null = null;
+  // Points to walk to. Turning is for going through doors
+  let path: THREE.Vector3[] = [];
+  let turnsAlongPath = false;
   const pressedKeys = new Set<string>();
 
-  function show(next: Place) {
-    const layout = next.type === 'hall' ? buildHall(next) : buildRoom(next);
+  let draft = '';
+  let isWriting = false;
+  // From the visitor's eyes (0) to above the desk (1)
+  let deskView = 0;
 
-    disposeGroup(room, new Set(avatars.values()));
-    scene.remove(room);
-    room = layout.group;
-    statues = room.children.filter((object) => object.userData.isStatue);
-    scene.add(room);
-    floor = buildShell(room, layout.depth);
-    walkTarget = null;
-
-    const isSamePlace =
-      place?.type === 'room' && next.type === 'room'
-        ? place.userId === next.userId
-        : place?.type === next.type;
-    if (isSamePlace) {
-      // Same distance from the entrance when the place grows
-      camera.position.z += (layout.depth - depth) / 2;
-    } else {
-      // Out of a room, visitors stand by its door
-      const leftRoom = place?.type === 'room' ? place.userId : null;
-      const doorSpot = layout.doorSpots.get(leftRoom ?? '');
-      camera.rotation.set(0, 0, 0);
-      if (doorSpot) camera.position.set(doorSpot.x * 0.4, EYE_HEIGHT, doorSpot.z + 1);
-      else camera.position.set(0, EYE_HEIGHT, layout.depth / 2 - WALL_MARGIN);
+  function show(content: MuseumContent) {
+    const hallJson = JSON.stringify(content.doors);
+    if (hallJson !== hall.json) {
+      // Doors can move when there are more or fewer of them: whoever is in a room moves along
+      const inRoom = insideId && fromDoor(insideId, visitor.position);
+      const oldYaw = insideId == null ? undefined : hall.doors.get(insideId)?.group.rotation.y;
+      buildHall(content, hallJson);
+      const movedDoor = insideId && hall.doors.get(insideId)?.group;
+      if (inRoom && movedDoor && oldYaw != null) {
+        visitor.position.copy(movedDoor.localToWorld(inRoom));
+        visitor.yaw += movedDoor.rotation.y - oldYaw;
+      }
+      if (room) placeRoom(room);
     }
-    depth = layout.depth;
-    place = next;
+
+    const roomJson = JSON.stringify(content.room);
+    if (content.room && roomJson !== room?.json) {
+      const isFirst = hall.doors.size > 0 && !door;
+      if (room) removeGroup(room.group);
+      room = buildRoom(content.room, roomJson);
+      placeRoom(room);
+      if (insideId === room.userId) keepInRoom(room);
+      // The museum was opened on someone's room: start in front of it
+      if (isFirst) {
+        const start = hall.doors.get(room.userId)?.group;
+        if (start) {
+          visitor.position.copy(start.localToWorld(new THREE.Vector3(0, EYE_HEIGHT, 3.4)));
+          visitor.yaw = start.rotation.y;
+          goThrough(room.userId, 'in');
+        }
+      }
+    }
   }
 
-  type Layout = { group: THREE.Group; depth: number; doorSpots: Map<string, Spot> };
-
-  function buildHall({ doors, logoUrl }: Extract<Place, { type: 'hall' }>): Layout {
-    const { depth, doors: spots } = layoutHall(doors.length);
+  function buildHall({ doors, logoUrl }: MuseumContent, json: string) {
+    removeGroup(hall.group);
+    const layout = layoutHall(doors.length);
     const group = new THREE.Group();
-    group.add(buildPortrait(loadAvatar(logoUrl), 'Hall of lore', depth));
-    doors.forEach(({ userId, member, factCount, pendingCount }, i) => {
-      const facts = `${factCount} ${factCount === 1 ? 'fact' : 'facts'}`;
-      group.add(
-        buildDoor({ type: 'door', userId }, spots[i], {
-          title: member.username,
-          subtitle: pendingCount > 0 ? `${facts} · ${pendingCount} pending` : facts,
-          avatar: loadAvatar(member.avatar_url),
-          glows: pendingCount > 0
-        })
-      );
+    const doorsByUser = new Map<string, HallDoor>();
+    doors.forEach((data, i) => {
+      const built = buildDoor(data, layout.doors[i], loadAvatar(data.member.avatar_url));
+      doorsByUser.set(data.userId, built);
+      group.add(built.group);
     });
-    return { group, depth, doorSpots: new Map(doors.map((door, i) => [door.userId, spots[i]])) };
+    group.add(
+      buildPortrait(loadAvatar(logoUrl), 'Hall of lore', layout.depth),
+      buildShell(layout.depth, {
+        left: layout.doors.filter(({ x }) => x < 0).map(({ z }) => z),
+        right: layout.doors.filter(({ x }) => x > 0).map(({ z }) => z),
+        hasEntrance: false
+      })
+    );
+    level.add(group);
+    group.updateMatrixWorld(true);
+    hall = { json, depth: layout.depth, group, doors: doorsByUser };
   }
 
-  function buildRoom({ exhibits, member }: Extract<Place, { type: 'room' }>): Layout {
+  function buildRoom(content: Room, json: string): BuiltRoom {
+    const { userId, member, exhibits, placeholder } = content;
     const facts = exhibits.filter((exhibit) => exhibit.kind === 'fact');
     const suggestions = exhibits.filter((exhibit) => exhibit.kind !== 'fact');
     const layout = layoutRoom(facts.length, suggestions.length);
-    const group = new THREE.Group();
-    group.add(buildPortrait(loadAvatar(member.avatar_url), member.username, layout.depth));
-    // Behind visitors when they come in
-    const exit = { x: 0, y: 0, z: layout.depth / 2, rotationY: Math.PI };
-    group.add(buildDoor({ type: 'door', userId: null }, exit, { title: 'To the hall' }));
-    facts.forEach((fact, i) => group.add(buildPlaque(fact, layout.facts[i])));
-    facts.forEach((fact, i) => {
+    const statues = facts.flatMap((fact, i) => {
       const statue = fact.emoji && buildStatue(fact, fact.emoji, layout.statues[i]);
-      if (statue) group.add(statue);
+      return statue ? [statue] : [];
     });
-    suggestions.forEach((sug, i) => group.add(buildEasel(sug, layout.suggestions[i])));
-    return { group, depth: layout.depth, doorSpots: new Map() };
+    const desk = createDesk({ placeholder, draft });
+
+    const group = new THREE.Group();
+    group.add(
+      buildShell(layout.depth, { left: [], right: [], hasEntrance: true }),
+      buildExit(userId),
+      buildPortrait(loadAvatar(member.avatar_url), member.username, layout.depth),
+      desk.group,
+      ...facts.map((fact, i) => buildPlaque(fact, layout.facts[i])),
+      ...statues,
+      ...suggestions.map((sug, i) => buildEasel(sug, layout.suggestions[i]))
+    );
+    level.add(group);
+    return { json, userId, depth: layout.depth, group, statues, desk };
+  }
+
+  /** Behind its door */
+  function placeRoom({ group, userId }: BuiltRoom) {
+    const doorGroup = hall.doors.get(userId)?.group;
+    if (!doorGroup) return;
+    group.position.copy(doorGroup.localToWorld(new THREE.Vector3(0, 0, -PASSAGE_LENGTH)));
+    group.rotation.y = doorGroup.rotation.y;
+    group.updateMatrixWorld(true);
+  }
+
+  /** A room gets shorter when a suggestion goes away */
+  function keepInRoom({ group, depth }: BuiltRoom) {
+    const position = group.worldToLocal(visitor.position.clone());
+    position.z = Math.max(position.z, WALL_MARGIN - depth);
+    visitor.position.copy(group.localToWorld(position));
+  }
+
+  function removeGroup(group: THREE.Group) {
+    level.remove(group);
+    disposeGroup(group, new Set(avatars.values()));
+  }
+
+  /** A position as seen from a door: z > 0 is the hall's side */
+  function fromDoor(userId: string, position: THREE.Vector3): THREE.Vector3 | null {
+    return hall.doors.get(userId)?.group.worldToLocal(position.clone()) ?? null;
+  }
+
+  function isInDoorway(): boolean {
+    const position = door && fromDoor(door.userId, visitor.position);
+    return (
+      position != null &&
+      canStandInDoorway(position.x, position.z) &&
+      !canStandInHall(visitor.position.x, visitor.position.z, hall.depth) &&
+      !(room && canStandInRoom(position.x, position.z, room.depth))
+    );
+  }
+
+  function openDoor(userId: string) {
+    if (door?.userId === userId) {
+      door.isOpening = true;
+      nextDoorId = null;
+    } else if (door && door.openness > 0) {
+      if (isInDoorway()) return;
+      door.isOpening = false;
+      nextDoorId = userId;
+    } else {
+      nextDoorId = null;
+      door = { userId, openness: 0, isOpening: true };
+      callbacks.onopen(userId);
+    }
+  }
+
+  function closeDoor() {
+    // Not on the visitor
+    if (door && !isInDoorway()) door.isOpening = false;
+  }
+
+  const isOpen = (userId: string) => door?.userId === userId && door.isOpening;
+
+  /** Opens a door and walks to its other side */
+  function goThrough(userId: string, direction: 'in' | 'out') {
+    const doorGroup = hall.doors.get(userId)?.group;
+    if (!doorGroup) return;
+    openDoor(userId);
+    walkPath(doorPoints(doorGroup, direction), true);
+  }
+
+  /** From one side of a door to the other */
+  function doorPoints(doorGroup: THREE.Group, direction: 'in' | 'out'): THREE.Vector3[] {
+    const points = [1.1, -PASSAGE_LENGTH - 1.1].map((z) =>
+      doorGroup.localToWorld(new THREE.Vector3(0, EYE_HEIGHT, z))
+    );
+    return direction === 'in' ? points : points.reverse();
+  }
+
+  function walkPath(points: THREE.Vector3[], turns: boolean) {
+    path = points;
+    turnsAlongPath = turns;
+  }
+
+  function walkTo(point: THREE.Vector3) {
+    const doorGroup = door && hall.doors.get(door.userId)?.group;
+    const isTargetInRoom = doorGroup && doorGroup.worldToLocal(point.clone()).z < 0;
+    const isInRoom = insideId != null;
+    if (doorGroup && isTargetInRoom !== isInRoom) {
+      walkPath([...doorPoints(doorGroup, isInRoom ? 'out' : 'in'), point], true);
+    } else {
+      walkPath([point], false);
+    }
+  }
+
+  function clickDoor(userId: string) {
+    if (isOpen(userId)) closeDoor();
+    else goThrough(userId, insideId ? 'out' : 'in');
+  }
+
+  /** Opens or closes the closest door within reach */
+  function toggleClosestDoor() {
+    const candidates = insideId ? [insideId] : [...hall.doors.keys()];
+    const closest = candidates
+      .map((userId) => ({ userId, distance: fromDoor(userId, visitor.position)!.setY(0).length() }))
+      .filter(({ distance }) => distance <= DOOR_REACH)
+      .toSorted((a, b) => a.distance - b.distance)[0];
+    if (!closest) return;
+    if (isOpen(closest.userId)) closeDoor();
+    else openDoor(closest.userId);
   }
 
   const raycaster = new THREE.Raycaster();
@@ -176,9 +342,10 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
       1 - ((event.clientY - rect.top) / rect.height) * 2
     );
     raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObject(room, true)[0];
+    const hit = raycaster.intersectObject(level, true)[0];
     if (!hit) return null;
-    return { target: hit.object.userData.target, point: hit.point, isFloor: hit.object === floor };
+    const { target, isFloor } = hit.object.userData;
+    return { target, point: hit.point, isFloor: isFloor === true };
   }
 
   let press: { x: number; y: number; dragged: boolean } | null = null;
@@ -191,6 +358,10 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
 
   function onPointerMove(event: PointerEvent) {
     if (!event.isPrimary) return;
+    if (isWriting) {
+      canvas.style.cursor = 'default';
+      return;
+    }
     if (!press) {
       const hit = pick(event);
       canvas.style.cursor = hit?.target || hit?.isFloor ? 'pointer' : 'grab';
@@ -201,8 +372,9 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
     if (!press.dragged && Math.hypot(dx, dy) < CLICK_PIXELS) return;
     press = { x: event.clientX, y: event.clientY, dragged: true };
     canvas.style.cursor = 'grabbing';
-    camera.rotation.y += dx * LOOK_SPEED;
-    camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x + dy * LOOK_SPEED, -1.2, 1.2);
+    turnsAlongPath = false;
+    visitor.yaw += dx * LOOK_SPEED;
+    visitor.pitch = THREE.MathUtils.clamp(visitor.pitch + dy * LOOK_SPEED, -1.2, 1.2);
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -212,8 +384,13 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
     canvas.style.cursor = 'grab';
     if (!isClick) return;
     const hit = pick(event);
-    if (hit?.target) onSelect(hit.target);
-    else if (hit?.isFloor) walkTarget = hit.point;
+    if (isWriting) {
+      if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
+      return;
+    }
+    if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
+    else if (hit?.target) callbacks.onselect(hit.target);
+    else if (hit?.isFloor) walkTo(hit.point);
   }
 
   function onPointerCancel() {
@@ -225,7 +402,34 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerCancel);
 
-  // ponytail: visitors walk through easels, only walls stop them
+  // ponytail: visitors walk through furniture, only walls and closed doors stop them
+  function canStand(x: number, z: number): boolean {
+    if (canStandInHall(x, z, hall.depth)) return true;
+    if (!door || room?.userId !== door.userId) return false;
+    const position = fromDoor(door.userId, new THREE.Vector3(x, 0, z));
+    if (!position) return false;
+    return (
+      canStandInRoom(position.x, position.z, room.depth) ||
+      (door.openness >= OPEN_ENOUGH && canStandInDoorway(position.x, position.z))
+    );
+  }
+
+  function moveBy(x: number, z: number): boolean {
+    const { position } = visitor;
+    // Slides along walls
+    for (const [dx, dz] of [
+      [x, z],
+      [x, 0],
+      [0, z]
+    ]) {
+      if ((dx === 0 && dz === 0) || !canStand(position.x + dx, position.z + dz)) continue;
+      position.x += dx;
+      position.z += dz;
+      return true;
+    }
+    return false;
+  }
+
   function walk(seconds: number) {
     let right = 0;
     let forward = 0;
@@ -238,18 +442,75 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
     const distance = (isRunning ? RUN_SPEED : WALK_SPEED) * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
     if (step.lengthSq() > 0) {
-      walkTarget = null;
-      step.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, camera.rotation.y);
+      path = [];
+      step.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, visitor.yaw);
       step.multiplyScalar(distance);
-    } else if (walkTarget) {
-      step.subVectors(walkTarget, camera.position).setY(0);
-      if (step.length() <= distance) walkTarget = null;
-      else step.setLength(distance);
+      moveBy(step.x, step.z);
+    } else if (path.length > 0) {
+      step.subVectors(path[0], visitor.position).setY(0);
+      const pathDistance =
+        THREE.MathUtils.clamp(step.length() * 1.5, WALK_SPEED, MAX_PATH_SPEED) * seconds;
+      if (turnsAlongPath && step.length() > 0.05) {
+        const turn = angleBetween(visitor.yaw, Math.atan2(-step.x, -step.z));
+        const share = 1 - Math.exp(-TURN_SPEED * seconds);
+        visitor.yaw += turn * share;
+        visitor.pitch *= 1 - share;
+      }
+      if (step.length() <= pathDistance) path.shift();
+      else step.setLength(pathDistance);
+      const isWaitingForDoor =
+        nextDoorId != null || (door?.isOpening && door.openness < OPEN_ENOUGH);
+      const isMoving = step.length() > 0.001;
+      if (isMoving && !moveBy(step.x, step.z) && !isWaitingForDoor) path = [];
     }
-    const maxX = ROOM_WIDTH / 2 - WALL_MARGIN;
-    const maxZ = depth / 2 - WALL_MARGIN;
-    camera.position.x = THREE.MathUtils.clamp(camera.position.x + step.x, -maxX, maxX);
-    camera.position.z = THREE.MathUtils.clamp(camera.position.z + step.z, -maxZ, maxZ);
+  }
+
+  function updateDoor(seconds: number) {
+    if (!door) return;
+    // Its room is built first
+    const canOpen = room?.userId === door.userId;
+    const change = reducedMotion.matches ? 1 : seconds / DOOR_SECONDS;
+    if (!door.isOpening) door.openness = Math.max(0, door.openness - change);
+    else if (canOpen) door.openness = Math.min(1, door.openness + change);
+
+    const leaf = hall.doors.get(door.userId)?.leaf;
+    if (leaf) leaf.rotation.y = (THREE.MathUtils.smoothstep(door.openness, 0, 1) * Math.PI) / 2;
+    if (door.openness === 0 && nextDoorId) openDoor(nextDoorId);
+  }
+
+  function updateInside() {
+    const position = door && fromDoor(door.userId, visitor.position);
+    const nowInside = door && position && position.z < -PASSAGE_LENGTH / 2 ? door.userId : null;
+    if (nowInside === insideId) return;
+    insideId = nowInside;
+    callbacks.onenter(insideId);
+  }
+
+  function updateCamera(seconds: number) {
+    const change = reducedMotion.matches ? 1 : seconds / DESK_VIEW_SECONDS;
+    const isAtDesk = isWriting && room != null;
+    deskView = THREE.MathUtils.clamp(deskView + (isAtDesk ? change : -change), 0, 1);
+    camera.position.copy(visitor.position);
+    camera.rotation.set(visitor.pitch, visitor.yaw, 0);
+    if (deskView === 0 || !room) return;
+
+    // Far enough to see the whole parchment, whose lower half would be behind the panel
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    const distance = Math.max(0.8, 0.5 / halfWidth);
+    const eye = room.desk.group.localToWorld(
+      new THREE.Vector3(-0.05, 0.95 + distance * 0.85, 0.2 + distance * 0.5)
+    );
+    const look = room.desk.group
+      .localToWorld(new THREE.Vector3(-0.05, 0.95, distance * 0.22))
+      .sub(eye);
+    const share = THREE.MathUtils.smoothstep(deskView, 0, 1);
+    const pitch = Math.asin(look.y / look.length());
+    camera.position.lerp(eye, share);
+    camera.rotation.set(
+      THREE.MathUtils.lerp(visitor.pitch, pitch, share),
+      visitor.yaw + angleBetween(visitor.yaw, Math.atan2(-look.x, -look.z)) * share,
+      0
+    );
   }
 
   const resizeObserver = new ResizeObserver(() => {
@@ -263,14 +524,18 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
   });
   resizeObserver.observe(canvas);
 
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let lastFrame = performance.now();
   renderer.setAnimationLoop((now) => {
     // Capped: a tab coming back from the background shouldn't jump across the room
-    walk(Math.max(0, Math.min((now - lastFrame) / 1000, 0.1)));
+    const seconds = Math.max(0, Math.min((now - lastFrame) / 1000, 0.1));
     lastFrame = now;
+    updateDoor(seconds);
+    if (!isWriting) walk(seconds);
+    updateInside();
+    updateCamera(seconds);
+    room?.desk.update(seconds, isWriting, reducedMotion.matches);
     if (!reducedMotion.matches) {
-      statues.forEach((statue, i) => {
+      room?.statues.forEach((statue, i) => {
         statue.rotation.y = (now / 1000 / STATUE_TURN_SECONDS) * 2 * Math.PI + i;
       });
     }
@@ -279,16 +544,32 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
 
   return {
     show,
-    /** True when the key is one that walks or runs */
+    /** What the quill writes */
+    setDraft(text: string) {
+      draft = text;
+      room?.desk.setDraft(text);
+    },
+    setWriting(writing: boolean) {
+      isWriting = writing;
+    },
+    leaveRoom() {
+      if (insideId) goThrough(insideId, 'out');
+    },
+    /** True when the key does something */
     keyDown(code: string): boolean {
-      if (!(code in MOVE_KEYS) && !code.startsWith('Shift')) return false;
+      if (code === 'KeyE') {
+        // Not again while it's held
+        if (!pressedKeys.has(code)) toggleClosestDoor();
+      } else if (!(code in MOVE_KEYS) && !code.startsWith('Shift')) {
+        return false;
+      }
       pressedKeys.add(code);
       return true;
     },
     keyUp: (code: string) => void pressedKeys.delete(code),
     stopWalking() {
       pressedKeys.clear();
-      walkTarget = null;
+      path = [];
     },
     dispose() {
       renderer.setAnimationLoop(null);
@@ -297,354 +578,14 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, onSelect: (target: T
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
-      disposeGroup(room, new Set());
+      disposeGroup(level, new Set());
       for (const avatar of avatars.values()) avatar.dispose();
       renderer.dispose();
     }
   };
 }
 
-/** Frees the GPU memory of a group, except for the textures to keep */
-function disposeGroup(group: THREE.Group, keep: Set<THREE.Texture>) {
-  group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    object.geometry.dispose();
-    const { map } = object.material;
-    if (map && !keep.has(map)) map.dispose();
-    object.material.dispose();
-    if (object instanceof THREE.InstancedMesh) object.dispose();
-  });
-}
-
-function box(
-  [width, height, depth]: [number, number, number],
-  [x, y, z]: [number, number, number],
-  color: number
-) {
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(width, height, depth),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.7 })
-  );
-  mesh.position.set(x, y, z);
-  return mesh;
-}
-
-/** Walls, ceiling, carpet and floor. Returns the floor, the part visitors click to walk */
-function buildShell(room: THREE.Group, depth: number): THREE.Mesh {
-  const wall = 0x4a2433;
-  const wood = 0x3a2217;
-  const halfWidth = ROOM_WIDTH / 2;
-  for (const side of [-1, 1]) {
-    room.add(
-      box([0.2, ROOM_HEIGHT, depth], [side * (halfWidth + 0.1), ROOM_HEIGHT / 2, 0], wall),
-      box([0.08, 0.3, depth], [side * (halfWidth - 0.04), 0.15, 0], wood),
-      box([0.12, 0.12, depth], [side * (halfWidth - 0.06), ROOM_HEIGHT - 0.06, 0], 0xb8862f),
-      box([ROOM_WIDTH, ROOM_HEIGHT, 0.2], [0, ROOM_HEIGHT / 2, side * (depth / 2 + 0.1)], wall),
-      box([ROOM_WIDTH, 0.3, 0.08], [0, 0.15, side * (depth / 2 - 0.04)], wood)
-    );
-  }
-  room.add(box([ROOM_WIDTH, 0.2, depth], [0, ROOM_HEIGHT + 0.1, 0], 0x2a1d22));
-
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(ROOM_WIDTH, depth),
-    new THREE.MeshStandardMaterial({ map: plankTexture(depth), roughness: 0.6 })
-  );
-  floor.rotation.x = -Math.PI / 2;
-  room.add(floor);
-
-  const carpet = box([2, 0.01, depth - 1.5], [0, 0.005, 0], 0x7f1d2d);
-  // Clicks go through to the floor
-  carpet.raycast = () => {};
-  room.add(carpet);
-  return floor;
-}
-
-function plankTexture(depth: number): THREE.Texture {
-  const { canvas, context } = newCanvas(256, 256);
-  const shades = ['#6b4226', '#744a2b', '#623b21', '#7a4f30'];
-  shades.forEach((shade, i) => {
-    context.fillStyle = shade;
-    context.fillRect(i * 64, 0, 63, 256);
-    context.fillStyle = '#3b2212';
-    context.fillRect(i * 64 + 63, 0, 1, 256);
-    context.fillRect(i * 64, (i * 97) % 256, 64, 2);
-  });
-  const texture = canvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(ROOM_WIDTH / 1.2, depth / 2.4);
-  return texture;
-}
-
-function buildPortrait(picture: THREE.Texture, title: string, depth: number): THREE.Group {
-  const group = new THREE.Group();
-  group.position.set(0, 0, -depth / 2);
-  const image = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.8, 1.8),
-    new THREE.MeshBasicMaterial({ map: picture })
-  );
-  image.position.set(0, 2.3, 0.11);
-
-  const name = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.4, 0.375),
-    new THREE.MeshBasicMaterial({ map: canvasTexture(drawNamePlate(title)) })
-  );
-  name.position.set(0, 0.95, 0.06);
-
-  group.add(box([2.1, 2.1, 0.1], [0, 2.3, 0.05], 0xb8862f), image, name);
-  return group;
-}
-
-function drawNamePlate(title: string, subtitle?: string): HTMLCanvasElement {
-  const width = 1024;
-  const height = subtitle ? 256 : 160;
-  const { canvas, context } = newCanvas(width, height);
-  context.fillStyle = '#b8862f';
-  context.fillRect(0, 0, width, height);
-  context.fillStyle = '#231509';
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.font = `600 ${subtitle ? 112 : 84}px Georgia, serif`;
-  context.fillText(title, width / 2, 84, width - 64);
-  if (subtitle) {
-    context.font = '64px system-ui, sans-serif';
-    context.fillText(subtitle, width / 2, 196, width - 64);
-  }
-  return canvas;
-}
-
-/** A door with its sign above. All of it is clickable */
-function buildDoor(
-  target: Target,
-  spot: Spot,
-  sign: { title: string; subtitle?: string; avatar?: THREE.Texture; glows?: boolean }
-): THREE.Group {
-  const door = new THREE.Group();
-  door.position.set(spot.x, spot.y, spot.z);
-  door.rotation.y = spot.rotationY;
-
-  const frame = box([1.4, 2.2, 0.1], [0, 1.1, 0.05], 0xb8862f);
-  door.add(frame, box([1.16, 2.08, 0.06], [0, 1.04, 0.1], 0x5b3420));
-  for (const y of [0.55, 1.5]) door.add(box([0.84, 0.76, 0.03], [0, y, 0.135], 0x6f4329));
-  const knob = new THREE.Mesh(
-    new THREE.SphereGeometry(0.045, 12, 8),
-    new THREE.MeshStandardMaterial({ color: 0xe0b050, roughness: 0.3 })
-  );
-  knob.position.set(0.5, 1.02, 0.17);
-
-  const plateHeight = sign.subtitle ? 0.45 : 0.28;
-  const plate = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.8, plateHeight),
-    new THREE.MeshBasicMaterial({ map: canvasTexture(drawNamePlate(sign.title, sign.subtitle)) })
-  );
-  plate.position.set(0, 2.3 + plateHeight / 2, 0.03);
-  door.add(knob, plate);
-
-  if (sign.avatar) {
-    const rim = new THREE.Mesh(
-      new THREE.CircleGeometry(0.45, 40),
-      new THREE.MeshStandardMaterial({ color: 0xb8862f, roughness: 0.7 })
-    );
-    rim.position.set(0, 3.27, 0.02);
-    const avatar = new THREE.Mesh(
-      new THREE.CircleGeometry(0.4, 40),
-      new THREE.MeshBasicMaterial({ map: sign.avatar })
-    );
-    avatar.position.set(0, 3.27, 0.03);
-    door.add(rim, avatar);
-  }
-
-  if (sign.glows) {
-    frame.material.color.set(0xffb020);
-    frame.material.emissive.set(0xc97a00);
-    // Light coming from under the door
-    const glow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.4, 1.3),
-      new THREE.MeshBasicMaterial({
-        map: glowTexture(),
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-      })
-    );
-    glow.rotation.x = -Math.PI / 2;
-    glow.position.set(0, 0.02, 0.75);
-    door.add(glow);
-  }
-
-  for (const part of door.children) part.userData.target = target;
-  return door;
-}
-
-/** Amber, fading away from the door */
-function glowTexture(): THREE.Texture {
-  const { canvas, context } = newCanvas(4, 64);
-  const gradient = context.createLinearGradient(0, 0, 0, 64);
-  gradient.addColorStop(0, 'rgba(255, 170, 40, 0.8)');
-  gradient.addColorStop(1, 'rgba(255, 170, 40, 0)');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 4, 64);
-  return canvasTexture(canvas);
-}
-
-/** The framed text of a fact or a suggestion, clickable */
-function buildFramedText(exhibit: Exhibit, width: number): THREE.Group {
-  const group = new THREE.Group();
-  const height = (width * PLAQUE_PIXELS.height) / PLAQUE_PIXELS.width;
-  const frame = box(
-    [width + 0.14, height + 0.14, 0.08],
-    [0, 0, 0],
-    exhibit.outdated ? OUTDATED_FRAME : FRAME[exhibit.kind]
-  );
-  const paper = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, height),
-    // Unlit: the text stays readable everywhere
-    new THREE.MeshBasicMaterial({ map: canvasTexture(drawPlaque(exhibit)) })
-  );
-  paper.position.z = 0.045;
-  const target: Target = { type: 'exhibit', key: exhibit.key };
-  frame.userData.target = paper.userData.target = target;
-  group.add(frame, paper);
-  return group;
-}
-
-function buildPlaque(fact: Exhibit, spot: Spot): THREE.Group {
-  const plaque = buildFramedText(fact, 2.2);
-  plaque.position.set(spot.x, spot.y, spot.z);
-  plaque.rotation.set(0, spot.rotationY, fact.outdated ? 0.09 : 0, 'YXZ');
-  return plaque;
-}
-
-/** The fact's emoji as a voxel statue on a pedestal. Null when this device can't draw the emoji */
-function buildStatue(fact: Exhibit, emoji: string, spot: Spot): THREE.Group | null {
-  const figure = buildVoxelEmoji(emoji, fact.outdated);
-  if (!figure) return null;
-  const statue = new THREE.Group();
-  statue.position.set(spot.x, 0, spot.z);
-  statue.userData.isStatue = true;
-  figure.position.y = spot.y + STATUE_HEIGHT / 2 + 0.02;
-  const stone = fact.outdated ? 0x6b6761 : 0xd8d0c2;
-  statue.add(
-    figure,
-    box([0.42, spot.y - 0.12, 0.42], [0, spot.y / 2, 0], stone),
-    box([0.54, 0.06, 0.54], [0, spot.y - 0.03, 0], stone),
-    box([0.54, 0.08, 0.54], [0, 0.04, 0], stone)
-  );
-  const target: Target = { type: 'exhibit', key: fact.key };
-  for (const part of statue.children) part.userData.target = target;
-  return statue;
-}
-
-/** One box per pixel of the emoji, deeper towards the middle. Outdated facts turn to stone */
-function buildVoxelEmoji(emoji: string, isStone: boolean): THREE.InstancedMesh | null {
-  // Drawn big then scaled down: small emoji fonts are blurry
-  const drawing = newCanvas(256, 256);
-  drawing.context.font =
-    '200px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-  drawing.context.textAlign = 'center';
-  drawing.context.textBaseline = 'middle';
-  drawing.context.fillText(emoji, 128, 138);
-  const { context } = newCanvas(STATUE_VOXELS, STATUE_VOXELS);
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(drawing.canvas, 0, 0, STATUE_VOXELS, STATUE_VOXELS);
-  const { data } = context.getImageData(0, 0, STATUE_VOXELS, STATUE_VOXELS);
-
-  const isSolid = Array.from({ length: STATUE_VOXELS ** 2 }, (_, i) => data[i * 4 + 3] > 127);
-  const solidPixels = isSolid.flatMap((solid, i) => (solid ? [i] : []));
-  if (solidPixels.length === 0) return null;
-  const distances = edgeDistances(isSolid, STATUE_VOXELS);
-
-  const bottom = Math.max(...solidPixels.map((i) => Math.floor(i / STATUE_VOXELS)));
-  const voxel = STATUE_HEIGHT / STATUE_VOXELS;
-  const mesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(voxel, voxel, voxel),
-    new THREE.MeshStandardMaterial({ roughness: 0.6 }),
-    solidPixels.length
-  );
-  const matrix = new THREE.Matrix4();
-  const color = new THREE.Color();
-  solidPixels.forEach((i, instance) => {
-    const x = (i % STATUE_VOXELS) - (STATUE_VOXELS - 1) / 2;
-    // Stands on the pedestal, whatever the empty space under the emoji
-    const y = bottom - Math.floor(i / STATUE_VOXELS) + 0.5 - STATUE_VOXELS / 2;
-    const thickness = 2 * Math.min(distances[i], MAX_HALF_THICKNESS);
-    matrix.makeScale(1, 1, thickness).setPosition(x * voxel, y * voxel, 0);
-    mesh.setMatrixAt(instance, matrix);
-    const [red, green, blue] = data.subarray(i * 4, i * 4 + 3);
-    color.setRGB(red / 255, green / 255, blue / 255, THREE.SRGBColorSpace);
-    if (isStone) {
-      const { l } = color.getHSL({ h: 0, s: 0, l: 0 });
-      color.setHSL(0.1, 0.05, 0.15 + l * 0.5);
-    }
-    mesh.setColorAt(instance, color);
-  });
-  return mesh;
-}
-
-function buildEasel(suggestion: Exhibit, spot: Spot): THREE.Group {
-  const easel = new THREE.Group();
-  easel.position.set(spot.x, 0, spot.z);
-  easel.rotation.y = spot.rotationY;
-  const board = buildFramedText(suggestion, 1.5);
-  board.position.y = spot.y;
-  board.rotation.x = -0.12;
-  easel.add(board, box([1.4, 0.06, 0.36], [0, spot.y - 0.54, -0.04], 0x6b4226));
-  for (const side of [-1, 1]) {
-    const leg = box([0.06, 2, 0.06], [side * 0.45, 1, -0.2], 0x6b4226);
-    leg.rotation.z = side * 0.12;
-    easel.add(leg);
-  }
-  const backLeg = box([0.06, 2, 0.06], [0, 0.95, -0.52], 0x6b4226);
-  backLeg.rotation.x = 0.3;
-  easel.add(backLeg);
-  return easel;
-}
-
-function drawPlaque(exhibit: Exhibit): HTMLCanvasElement {
-  const { width, height } = PLAQUE_PIXELS;
-  const { canvas, context } = newCanvas(width, height);
-  const margin = 36;
-  const captionHeight = 56;
-  context.fillStyle = exhibit.outdated ? OUTDATED_PAPER : PAPER[exhibit.kind];
-  context.fillRect(0, 0, width, height);
-
-  const ink = '#2b2118';
-  const maxWidth = width - 2 * margin;
-  const maxHeight = height - 2 * margin - captionHeight;
-  let fontSize = 76;
-  let lines: string[];
-  let maxLines: number;
-  // The biggest text that fits. What still doesn't at the smallest size is in the panel
-  for (; ; fontSize -= 4) {
-    context.font = `${fontSize}px Georgia, serif`;
-    lines = wrapText(exhibit.text, maxWidth, (text) => context.measureText(text).width);
-    maxLines = Math.floor(maxHeight / (fontSize * 1.3));
-    if (lines.length <= maxLines || fontSize <= 24) break;
-  }
-  if (lines.length > maxLines) {
-    lines = lines.slice(0, maxLines);
-    lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…';
-  }
-  context.fillStyle = ink;
-  context.textBaseline = 'top';
-  lines.forEach((line, i) => context.fillText(line, margin, margin + i * fontSize * 1.3));
-
-  context.globalAlpha = 0.65;
-  context.font = '26px system-ui, sans-serif';
-  context.textBaseline = 'bottom';
-  context.fillText(exhibit.caption, margin, height - margin + 8, maxWidth);
-  return canvas;
-}
-
-function newCanvas(width: number, height: number) {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  return { canvas, context: canvas.getContext('2d')! };
-}
-
-function canvasTexture(canvas: HTMLCanvasElement): THREE.Texture {
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
+/** The shortest turn from one angle to another */
+function angleBetween(from: number, to: number): number {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
 }

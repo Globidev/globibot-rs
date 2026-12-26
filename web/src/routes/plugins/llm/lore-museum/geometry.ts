@@ -1,7 +1,17 @@
-/** Where things go in the lore museum, in meters. Visitors enter at +z and look towards -z */
+/**
+ * Where things go in the lore museum, in meters. The hall and the rooms each have their own
+ * coordinates: the entrance is at z = 0, and visitors come in looking towards -z
+ */
 
 export const ROOM_WIDTH = 9;
 export const ROOM_HEIGHT = 4;
+/** Each wall. Between the hall and a room there are two, back to back */
+export const WALL_THICKNESS = 0.15;
+export const PASSAGE_LENGTH = 2 * WALL_THICKNESS;
+export const DOOR_WIDTH = 1.2;
+export const DOOR_HEIGHT = 2.1;
+/** How close visitors get to walls */
+export const WALL_MARGIN = 0.8;
 
 const COLUMN_SPACING = 3.6;
 const EASEL_SPACING = 2;
@@ -18,7 +28,6 @@ export function layoutRoom(factCount: number, suggestionCount: number) {
   const rows = factCount > MAX_FACTS_IN_ONE_ROW ? 2 : 1;
   const columns = Math.ceil(factCount / (2 * rows));
   const depth = Math.max(10, columns * COLUMN_SPACING + 3, suggestionCount * EASEL_SPACING + 6);
-  const entrance = depth / 2;
 
   const facts = Array.from({ length: factCount }, (_, i): Spot => {
     const side = i % 2 === 0 ? -1 : 1;
@@ -27,7 +36,7 @@ export function layoutRoom(factCount: number, suggestionCount: number) {
     return {
       x: (side * ROOM_WIDTH) / 2,
       y: rows === 1 ? 1.75 : [2.85, 1.25][row],
-      z: entrance - 3 - column * COLUMN_SPACING,
+      z: -3 - column * COLUMN_SPACING,
       rotationY: (-side * Math.PI) / 2
     };
   });
@@ -50,13 +59,16 @@ export function layoutRoom(factCount: number, suggestionCount: number) {
     return {
       x: side * 1.4,
       y: 1.35,
-      z: entrance - 4 - i * EASEL_SPACING,
+      z: -4 - i * EASEL_SPACING,
       rotationY: -side * 0.35
     };
   });
 
   return { depth, facts, statues, suggestions };
 }
+
+/** The writing desk of a room, on the right when coming in */
+export const DESK_SPOT: Spot = { x: 2.2, y: 0, z: -2.9, rotationY: -0.5 };
 
 /** Doors on both sides, the first ones by the entrance */
 export function layoutHall(doorCount: number) {
@@ -67,11 +79,56 @@ export function layoutHall(doorCount: number) {
       x: (side * ROOM_WIDTH) / 2,
       y: 0,
       // Far enough for the first doors to be in view from the entrance
-      z: depth / 2 - 5.4 - Math.floor(i / 2) * DOOR_SPACING,
+      z: -5.4 - Math.floor(i / 2) * DOOR_SPACING,
       rotationY: (-side * Math.PI) / 2
     };
   });
   return { depth, doors };
+}
+
+/** A wall as rectangles, leaving a doorway around each of `openings` (distances along the wall) */
+export function wallPieces(length: number, openings: number[]) {
+  const pieces: { from: number; to: number; bottom: number }[] = [];
+  let from = 0;
+  for (const center of openings.toSorted((a, b) => a - b)) {
+    const left = center - DOOR_WIDTH / 2;
+    const right = center + DOOR_WIDTH / 2;
+    pieces.push({ from, to: left, bottom: 0 }, { from: left, to: right, bottom: DOOR_HEIGHT });
+    from = right;
+  }
+  pieces.push({ from, to: length, bottom: 0 });
+  return pieces;
+}
+
+/** Whether visitors can stand somewhere in the hall */
+export function canStandInHall(x: number, z: number, hallDepth: number): boolean {
+  return (
+    Math.abs(x) <= ROOM_WIDTH / 2 - WALL_MARGIN && z <= -WALL_MARGIN && z >= WALL_MARGIN - hallDepth
+  );
+}
+
+/** Whether they can stand in the doorway, given from the door: z > 0 is the hall's side */
+export function canStandInDoorway(x: number, z: number): boolean {
+  // A bit longer than from margin to margin, to overlap with the hall and the room
+  const reach = WALL_MARGIN + 0.05;
+  return Math.abs(x) <= DOOR_WIDTH / 2 - 0.18 && z <= reach && z >= -PASSAGE_LENGTH - reach;
+}
+
+/** Whether they can stand in the room behind a door, given from the door */
+export function canStandInRoom(x: number, z: number, roomDepth: number): boolean {
+  return canStandInHall(x, z + PASSAGE_LENGTH, roomDepth);
+}
+
+/** The first `count` characters of a wrapped text */
+export function revealLines(lines: string[], count: number): string[] {
+  const shown: string[] = [];
+  for (const line of lines) {
+    if (count <= 0) break;
+    const chars = Array.from(line);
+    shown.push(chars.slice(0, count).join(''));
+    count -= chars.length;
+  }
+  return shown;
 }
 
 /**
