@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseChannel, PLAYER_MARGINS, watchLayout } from './tv';
+import { bottomMargin, CONTROLS_BOTTOM, parseChannel, PLAYER_MARGINS, watchLayout } from './tv';
 
 it('reads the names and the links of channels', () => {
   for (const text of [
@@ -24,7 +24,7 @@ it('leaves room around the player, and only plays when Twitch would', () => {
     [390, 800, true, false, false],
     [800, 380, true, false, false]
   ] as const) {
-    const { player: rect, chat, ...layout } = watchLayout(width, height, wantsChat);
+    const { player: rect, chat, audience, ...layout } = watchLayout(width, height, wantsChat);
     expect(layout.fits).toBe(fits);
     expect(chat !== null).toBe(hasChat);
     if (chat) expect(rect.left + rect.width).toBeLessThan(chat.left);
@@ -32,7 +32,10 @@ it('leaves room around the player, and only plays when Twitch would', () => {
     expect(rect.left).toBeGreaterThanOrEqual(PLAYER_MARGINS.side);
     if (fits) {
       expect(rect.top).toBeGreaterThanOrEqual(PLAYER_MARGINS.top);
-      expect(rect.top + rect.height).toBeLessThanOrEqual(height - PLAYER_MARGINS.bottom + 0.01);
+      expect(rect.top + rect.height).toBeLessThanOrEqual(height - bottomMargin(height) + 0.01);
+      expect(audience.top).toBeGreaterThan(rect.top + rect.height);
+      expect(audience.height).toBeGreaterThan(80);
+      expect(audience.top + audience.height).toBeLessThan(height - CONTROLS_BOTTOM);
     }
   }
 });

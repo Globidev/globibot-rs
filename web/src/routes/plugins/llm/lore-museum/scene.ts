@@ -16,7 +16,9 @@ import {
   type City
 } from './city';
 import { buildDoner, DONER, isWorn } from './accessories';
+import { createAudience } from './audience';
 import { createBossman, createShop } from './bossman';
+import { createCrowd } from './crowd';
 import { createDesk } from './desk';
 import {
   buildDoor,
@@ -81,6 +83,7 @@ type Callbacks = {
   onmove: (pose: Pose) => void;
   /** Whether we're on our vehicle now */
   onride: (isRiding: boolean) => void;
+  own: () => Visitor | null;
   ownMember: () => DiscordMember | null;
   /** The other visitors, asked for with every frame */
   others: () => Visitor[];
@@ -107,7 +110,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.19.0';
+const MUSEUM_VERSION = '0.20.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -178,6 +181,11 @@ const TELEPORT_DISTANCE = 8;
 const OWN_LAYER = 2;
 // Closer to our eyes than this they'd fill the view
 const TOO_CLOSE = 0.6;
+// From the eye, of who watches the TV with us
+const AUDIENCE_DISTANCE = 1.2;
+// Bubbles under the TV: the rest is in the chat
+const MAX_AUDIENCE_CHARS = 60;
+const GAZE_MS = 3000;
 
 const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
   // Physical keys: ZQSD on an AZERTY keyboard
@@ -355,6 +363,15 @@ export function createLoreMuseum(
   let ownSeat: number | null = null;
   // From the visitor's eyes (0) to right in front of the TV (1)
   let tvView = 0;
+  // Where the camera goes for it
+  let tvEye = new THREE.Vector3();
+  const audience = createAudience();
+  scene.add(audience.group);
+  const crowd = createCrowd();
+  // Who's there, and where the others see them
+  let inAudience: { person: Person; position: THREE.Vector3; yaw: number }[] = [];
+  // Who spoke last on the couches: the others turn to them
+  let looked: { userId: string; at: number } | null = null;
 
   function arrive() {
     visitor.position.set(ARRIVAL.x, EYE_HEIGHT, ARRIVAL.z);
@@ -1078,8 +1095,11 @@ export function createLoreMuseum(
       const { group } = character;
       character.wear(pose.accessories);
       character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
+      const isBeside = isWatching && pose.seat != null;
       if (visitor.emote) character.showEmote(visitor.emote);
-      if (visitor.said !== null) character.say(visitor.said);
+      if (visitor.said !== null) character.say(isBeside ? shorten(visitor.said) : visitor.said);
+      if (visitor.emote && pose.seat != null) reactFromCouch(member.user_id, visitor.emote);
+      if (visitor.said && pose.seat != null) lookAt(member.user_id);
       visitor.emote = visitor.said = null;
       if (character.pose !== pose) {
         character.pose = pose;
@@ -1141,7 +1161,8 @@ export function createLoreMuseum(
       }
       character.group.position.set(spot.x, spot.y, spot.z);
       character.group.rotation.y = spot.rotationY;
-      if (lounger.said !== null) character.say(lounger.said);
+      if (lounger.said !== null) character.say(isWatching ? shorten(lounger.said) : lounger.said);
+      if (lounger.said) lookAt(user_id);
       lounger.said = null;
       character.update(seconds, {
         speed: 0,
@@ -1190,14 +1211,24 @@ export function createLoreMuseum(
   screenCamera.rotation.order = 'YXZ';
   // By screen, made when someone first shows on it
   const pictures: THREE.WebGLRenderTarget[] = [];
-  // Us, as others see us: only there while a screen is drawn
+  // Us, as others see us: only there while a screen is drawn, or in the audience of the TV
   let ownCharacter: ReturnType<typeof createCharacter> | null = null;
   let screenDrawnAt = 0;
   let nextScreen = 0;
 
+  function getOwnCharacter(own: DiscordMember) {
+    if (!ownCharacter) {
+      const avatar = loadAvatar(own.avatar_url ?? DEFAULT_AVATAR);
+      ownCharacter = createCharacter(own.user_id, own.username, avatar);
+      ownCharacter.pin(emojisOf(own.user_id));
+      scene.add(ownCharacter.group);
+    }
+    return ownCharacter;
+  }
+
   /** Draws what someone sees on one of the screens of the LAN party */
   function updateScreens(now: number) {
-    if (now - screenDrawnAt < SCREEN_MS || !seesScreens()) return;
+    if (now - screenDrawnAt < SCREEN_MS || tvView > 0 || !seesScreens()) return;
     const seconds = Math.min((now - screenDrawnAt) / 1000, 0.1);
     screenDrawnAt = now;
 
@@ -1217,12 +1248,7 @@ export function createLoreMuseum(
       return;
     }
 
-    if (!ownCharacter) {
-      const avatar = loadAvatar(own.avatar_url ?? DEFAULT_AVATAR);
-      ownCharacter = createCharacter(own.user_id, own.username, avatar);
-      ownCharacter.pin(emojisOf(own.user_id));
-      scene.add(ownCharacter.group);
-    }
+    const ownCharacter = getOwnCharacter(own);
     ownCharacter.wear(settings.accessories);
     ownCharacter.ride(ride?.index ?? null, surroundings?.texture ?? null);
     ownCharacter.group.position.copy(visitor.position).setY(jump.height);
@@ -1378,6 +1404,115 @@ export function createLoreMuseum(
   }
 
   /** Until the screen of the TV is right behind Twitch's player */
+  type Person = Pick<ReturnType<typeof createCharacter>, 'group' | 'watch'>;
+
+  /** On the couches, by seat. Everyone sees them in the same order */
+  function watchers(): { userId: string; seat: number; person: Person }[] {
+    const own = callbacks.own();
+    return [
+      ...(own && isWatching && ownCharacter
+        ? [{ userId: own.member.user_id, seat: ownSeat ?? SEAT_COUNT, person: ownCharacter }]
+        : []),
+      ...[...characters.values()].flatMap((person) =>
+        person.pose.seat == null ? [] : [{ userId: person.userId, seat: person.pose.seat, person }]
+      ),
+      ...callbacks.loungers().flatMap(({ member: { user_id }, seat }) => {
+        const person = seated.get(user_id);
+        return person ? [{ userId: user_id, seat, person }] : [];
+      })
+    ].toSorted((a, b) => a.seat - b.seat);
+  }
+
+  /** Back where the others see them, until `updateAudience` */
+  function leaveAudience() {
+    for (const { person, position, yaw } of inAudience) {
+      person.group.position.copy(position);
+      person.group.rotation.y = yaw;
+      person.group.scale.setScalar(1);
+    }
+  }
+
+  function updateAudience(seconds: number) {
+    const own = callbacks.own();
+    if (own) {
+      // Nobody sees them above our head while we walk, us included
+      const { emote, said } = own;
+      own.emote = own.said = null;
+      if (isWatching) {
+        const character = getOwnCharacter(own.member);
+        if (emote) character.showEmote(emote);
+        if (said !== null) character.say(shorten(said));
+        if (emote) reactFromCouch(own.member.user_id, emote);
+        if (said) lookAt(own.member.user_id);
+      }
+    }
+
+    const { clientWidth: width, clientHeight: height } = canvas;
+    const wantsChat = settings.hasTwitchChat && callbacks.tv() !== null;
+    const { audience: rect, fits } = watchLayout(width, height, wantsChat);
+    // While the camera is nearly there
+    const isShown = tvView > 0.5 && fits;
+    const people = isShown ? watchers() : [];
+    const present = new Set(people.map(({ person }) => person));
+    for (const { person } of inAudience) if (!present.has(person)) person.watch(null);
+    inAudience = people.map(({ person }) => ({
+      person,
+      position: person.group.position.clone(),
+      yaw: person.group.rotation.y
+    }));
+    audience.group.visible = isShown;
+    if (ownCharacter) ownCharacter.group.visible = false;
+    if (!isShown) {
+      audience.stopEffect();
+      return;
+    }
+
+    if (ownCharacter && isWatching) {
+      ownCharacter.wear(settings.accessories);
+      ownCharacter.ride(null, null);
+      ownCharacter.update(seconds, {
+        speed: 0,
+        pitch: 0,
+        isWriting: false,
+        isCrouching: false,
+        isSitting: true,
+        point: null
+      });
+    }
+    audience.update(seconds);
+    audience.layOut(
+      people.length,
+      rect,
+      { width, height },
+      {
+        eye: tvEye,
+        distance: AUDIENCE_DISTANCE,
+        fov: camera.fov,
+        risen: THREE.MathUtils.smoothstep(tvView, 0.5, 1)
+      }
+    );
+    const isLooking = looked !== null && performance.now() - looked.at < GAZE_MS;
+    const spoke = isLooking ? people.findIndex(({ userId }) => userId === looked?.userId) : -1;
+    people.forEach(({ person }, i) => {
+      audience.seat(person.group, i);
+      person.watch({
+        gaze: spoke === -1 ? 0 : audience.gaze(i, spoke),
+        cheer: audience.cheer(i)
+      });
+    });
+  }
+
+  const lookAt = (userId: string) => (looked = { userId, at: performance.now() });
+  const shorten = (text: string) =>
+    text.length > MAX_AUDIENCE_CHARS ? `${text.slice(0, MAX_AUDIENCE_CHARS)}…` : text;
+
+  /** Someone on the couches, maybe not the only one */
+  function reactFromCouch(userId: string, emoji: string) {
+    const watching = callbacks.others().filter(({ pose }) => pose.seat != null).length;
+    const isCrowd = crowd.react(emoji, userId, watching + Number(isWatching), performance.now());
+    if (isCrowd && tvView > 0.5 && !reducedMotion.matches) audience.start(emoji);
+  }
+
   function updateTvView(seconds: number) {
     const before = tvView;
     const change = reducedMotion.matches ? 1 : seconds / TV_VIEW_SECONDS;
@@ -1398,6 +1533,7 @@ export function createLoreMuseum(
       TV.z + distance
     );
     const share = THREE.MathUtils.smoothstep(tvView, 0, 1);
+    tvEye = eye;
     camera.position.lerp(eye, share);
     camera.rotation.set(
       visitor.pitch * (1 - share),
@@ -1434,8 +1570,10 @@ export function createLoreMuseum(
     updateInside();
     sendPose(now);
     updateCamera(seconds);
+    leaveAudience();
     updateCharacters(seconds);
     updateLounge(seconds);
+    updateAudience(seconds);
     updateBossman(seconds);
     hub.showOnTv(callbacks.tv());
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
@@ -1543,6 +1681,7 @@ export function createLoreMuseum(
       for (const { group } of seated.values()) removeCharacter(group);
       if (ownCharacter) removeCharacter(ownCharacter.group);
       if (bossman) removeCharacter(bossman.group);
+      audience.dispose();
       disposeGroup(ownDoner, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();

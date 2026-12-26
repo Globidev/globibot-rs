@@ -21,6 +21,16 @@ const HIP_HEIGHT = 0.68;
 const ARM_LENGTH = 0.58;
 const NAME_HEIGHT = 2.02;
 const EMOTE_SECONDS = 2.5;
+const GESTURE_SECONDS = 1.8;
+// Their arms with some emotes: how high the left and the right one go (1 is straight up), and how
+// much they swing inwards
+const GESTURES: Record<string, { arms: [number, number]; swing: number }> = {
+  '👋': { arms: [0, 1], swing: 0.45 },
+  '❤️': { arms: [0.95, 0.95], swing: 0.1 },
+  '👏': { arms: [0.9, 0.9], swing: 0.5 },
+  '🎉': { arms: [1, 1], swing: 0.25 },
+  '👎': { arms: [0, 0.85], swing: 0.2 }
+};
 const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
@@ -124,8 +134,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const armDirection = new THREE.Quaternion();
   let swing = 0;
   let crouch = 0;
-  let emote: { sprite: THREE.Sprite; age: number } | null = null;
+  let emote: { emoji: string; sprite: THREE.Sprite; age: number } | null = null;
   let bubble: { sprite: THREE.Sprite; secondsLeft: number } | null = null;
+  let audience: { gaze: number; cheer: number } | null = null;
 
   function sit(hipHeight: number, posture: 'sitting' | 'astride' | 'standing') {
     upper.position.y = hipHeight - HIP_HEIGHT;
@@ -135,6 +146,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       leg.rotation.x = { sitting: Math.PI / 2, astride: 0.25, standing: 0 }[posture];
       leg.rotation.z = posture === 'astride' ? (i === 0 ? -0.45 : 0.45) : 0;
     });
+  }
+
+  /** `height` from 0, as it is, to 1, straight up. Positive swings go towards the head */
+  function raise(arm: THREE.Group, height: number, swing: number) {
+    arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, Math.PI, height);
+    arm.rotation.z = swing * height * (arm === leftArm ? 1 : -1);
   }
 
   function removeSprite(sprite: THREE.Sprite | undefined) {
@@ -149,6 +166,15 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     /** To dress them up, or move them after `update` */
     parts: { head, body: upper, leftArm, rightArm },
     isTalking: () => bubble !== null,
+    /**
+     * Seen from behind, under the TV: their name goes on the back of the couch. `gaze` is how far
+     * their head turns, `cheer` goes from 0 to 1. Null when they aren't there
+     */
+    watch(state: { gaze: number; cheer: number } | null) {
+      if (!state && audience) name.position.set(0, NAME_HEIGHT + hatHeight, 0);
+      if (!state) head.rotation.y = 0;
+      audience = state;
+    },
     /** Wears the first of these emojis on their chest */
     pin(emojis: string[]) {
       const wanted = emojis.slice(0, MAX_PINS);
@@ -188,7 +214,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     },
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);
-      emote = { sprite: buildEmote(emoji), age: 0 };
+      emote = { emoji, sprite: buildEmote(emoji), age: 0 };
       upper.add(emote.sprite);
     },
     /** Nothing for an empty text: takes back what they said */
@@ -198,6 +224,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (!text) return;
       bubble = { sprite: buildBubble(text), secondsLeft: 4 + text.length * 0.06 };
       if (isShouting) bubble.sprite.scale.multiplyScalar(1.6);
+      // People are small under the TV
+      if (audience) bubble.sprite.scale.multiplyScalar(1.45);
       upper.add(bubble.sprite);
     },
     update(
@@ -250,6 +278,28 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         head.rotation.x = -0.45;
       }
 
+      if (emote && GESTURES[emote.emoji] && emote.age < GESTURE_SECONDS) {
+        const { arms, swing } = GESTURES[emote.emoji];
+        const share = Math.min(emote.age / 0.2, 1, (GESTURE_SECONDS - emote.age) / 0.3);
+        const inwards = Math.sin(emote.age * 14) * swing;
+        if (arms[0]) raise(leftArm, arms[0] * share, inwards);
+        else leftArm.rotation.z = 0;
+        raise(rightArm, arms[1] * share, inwards);
+      } else leftArm.rotation.z = 0;
+      if (audience) {
+        if (audience.cheer > 0) {
+          raise(leftArm, audience.cheer, 0);
+          raise(rightArm, audience.cheer, 0);
+        }
+        head.rotation.y += (audience.gaze - head.rotation.y) * (1 - Math.exp(-seconds * 8));
+        // In front of the back of the couch, and nearly as high as its top
+        name.position.set(0, 0.89 - upper.position.y, 0.42);
+      }
+      // Above the head, there's less room under the TV
+      const top = audience
+        ? HEAD_HEIGHT + HEAD_SIZE / 2 + hatHeight
+        : NAME_HEIGHT + 0.12 + hatHeight;
+
       const shoulder = rightArm.position.clone().add(upper.position);
       const at = state.point && group.worldToLocal(state.point.at.clone());
       const towards = at?.clone().sub(shoulder).normalize();
@@ -261,7 +311,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       pointer.show(at, hand, eye ?? new THREE.Vector3());
 
       if (bubble) {
-        bubble.sprite.position.y = NAME_HEIGHT + 0.12 + hatHeight;
+        bubble.sprite.position.y = top;
         bubble.secondsLeft -= seconds;
         bubble.sprite.material.opacity = Math.min(1, Math.max(0, bubble.secondsLeft * 2));
         if (bubble.secondsLeft <= 0) {
@@ -279,7 +329,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
       const grown = Math.min(emote.age / 0.2, 1);
       emote.sprite.scale.setScalar(0.5 * grown);
-      emote.sprite.position.y = NAME_HEIGHT + 0.35 + hatHeight + emote.age * 0.12;
+      emote.sprite.position.y = top + 0.23 + emote.age * (audience ? 0.04 : 0.12);
       emote.sprite.material.opacity = Math.min(1, (EMOTE_SECONDS - emote.age) * 2);
     }
   };
@@ -379,7 +429,7 @@ function buildBubble(text: string): THREE.Sprite {
   return bubble;
 }
 
-function buildEmote(emoji: string): THREE.Sprite {
+export function buildEmote(emoji: string): THREE.Sprite {
   const { canvas, context } = newCanvas(128, 128);
   context.font = '96px sans-serif';
   context.textAlign = 'center';

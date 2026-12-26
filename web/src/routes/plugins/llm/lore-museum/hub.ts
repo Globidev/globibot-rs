@@ -26,7 +26,7 @@ import { TV } from './tv';
 import type { Tv } from './visitors.svelte';
 import type { Spot } from './geometry';
 
-const LEATHER = 0x24453d;
+export const LEATHER = 0x24453d;
 const CUSHION = 0x305a50;
 const PILLOWS = [0xd97706, 0xb45309, 0xf5e6c8, 0x9f1239];
 const WOOD = 0x8b5e34;

@@ -88,8 +88,8 @@ type ServerMessage =
   | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
 
-/** Sent as indexes: add new ones at the end. Keys 1 to 6 */
-export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉'];
+/** Sent as indexes: add new ones at the end. Keys 1 to 7 */
+export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎'];
 
 /** Same limit in the llm plugin */
 export const MAX_CHAT_CHARS = 200;
@@ -251,6 +251,7 @@ export function connectVisitors(onlorechange: () => void) {
       ]);
     },
     /** Us, as the others see us. Null until we're in the museum */
+    own: () => visitors.get(ownId ?? -1) ?? null,
     ownMember: () => visitors.get(ownId ?? -1)?.member ?? null,
     others: () => [...visitors.values()].filter(({ id }) => id !== ownId),
     move(pose: Pose) {

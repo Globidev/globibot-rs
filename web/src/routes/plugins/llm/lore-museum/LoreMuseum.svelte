@@ -6,7 +6,7 @@
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
-  import { parseChannel, watchLayout } from './tv';
+  import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
   import { VEHICLES } from './vehicles';
   import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
@@ -78,6 +78,8 @@
   let layout = $derived(
     watchLayout(pageWidth, pageHeight, settings.hasTwitchChat && visitors.tv !== null)
   );
+  // The ones who watch with us, and us, between the player and the buttons
+  let hasAudience = $derived(isWatching && layout.fits);
   let hasRoomForChat = $derived(watchLayout(pageWidth, pageHeight, true).chat !== null);
   let museumDialog: HTMLDialogElement;
   // Whose room we're in, null in the hall
@@ -107,6 +109,7 @@
           },
           onstopwriting: () => (isWriting = false),
           onride: (riding) => (isRiding = riding),
+          own: visitors.own,
           ownMember: visitors.ownMember,
           onmove: visitors.move,
           others: visitors.others,
@@ -154,14 +157,14 @@
   let contentJson = $derived(JSON.stringify(content));
   $effect(() => museum?.show(JSON.parse(contentJson)));
 
-  // Ours float up from the bottom: we don't see our own head
+  // Ours float up from the bottom: we don't see our own head, except in front of the TV
   let ownEmotes = $state<{ id: number; emoji: string }[]>([]);
   let nextEmoteId = 0;
 
   function emote(index: number) {
     museumDialog.focus();
     visitors.emote(index);
-    ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
+    if (!hasAudience) ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
   }
 
   function startChatting() {
@@ -394,7 +397,7 @@
       ></iframe>
     {/if}
     <div
-      style:top="{top + height + 8}px"
+      style:top="{fits ? pageHeight - CONTROLS_BOTTOM : top + height + 8}px"
       style:left="{left}px"
       style:width="{width}px"
       class="absolute flex items-center justify-center gap-2 text-xs *:h-9 {fits
@@ -497,16 +500,19 @@
       <!-- Old messages come back while chatting -->
       <ol
         aria-live="polite"
-        class="flex w-fit max-w-sm flex-col items-start justify-end gap-1 {isWatching
-          ? 'max-h-16 overflow-hidden'
-          : ''}"
+        class="flex w-fit flex-col items-start justify-end gap-1 {hasAudience && !isChatting
+          ? // Next to the emotes. They're also above the heads of whoever said them
+            'absolute bottom-0 left-0 max-h-11 max-w-[calc(50%-11.5rem)] overflow-hidden max-md:sr-only'
+          : isWatching
+            ? 'max-h-16 max-w-sm overflow-hidden'
+            : 'max-w-sm'}"
       >
         {#each visitors.messages.slice(isChatting ? -8 : -4) as { id, member, text, at, discordId } (id)}
           <li
             style:animation-delay={isChatting ? undefined : fadeDelay(at)}
             class="chat-message rounded bg-black/60 px-2 py-1 break-words {isChatting
               ? ''
-              : 'fading'}"
+              : 'fading'} {hasAudience && !isChatting ? 'line-clamp-2 shrink-0' : ''}"
           >
             {#if discordId}
               <span class="icon-[mdi--discord] size-4 align-text-bottom text-indigo-300"></span>
