@@ -34,7 +34,7 @@ export type Door = {
   member: Member;
   factCount: number;
   pendingCount: number;
-  // Pinned around the door. There's room for 6
+  // Pinned around the door, with room for 6. The first ones also on their owner's chest
   emojis: string[];
 };
 
@@ -488,7 +488,7 @@ export function buildStatue(
 }
 
 /** One box per pixel of the emoji, deeper towards the middle. Outdated facts turn to stone */
-function buildVoxelEmoji(
+export function buildVoxelEmoji(
   emoji: string,
   { height, voxels, isStone }: { height: number; voxels: number; isStone: boolean }
 ): THREE.InstancedMesh | null {

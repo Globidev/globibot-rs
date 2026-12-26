@@ -68,7 +68,7 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.8.0';
+const MUSEUM_VERSION = '0.9.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -176,6 +176,7 @@ export function createLoreMuseum(
   let ownDoorId: string | null = null;
 
   type Character = ReturnType<typeof createCharacter> & {
+    userId: string;
     pose: Pose;
     // Where they were when it came, and for how long they've been walking to it
     from: { position: THREE.Vector3; yaw: number };
@@ -221,6 +222,8 @@ export function createLoreMuseum(
         visitor.yaw += movedDoor.rotation.y - oldYaw;
       }
       for (const userId of rooms.keys()) placeRoom(userId);
+      for (const character of characters.values()) character.pin(emojisOf(character.userId));
+      for (const [userId, character] of seated) character.pin(emojisOf(userId));
     }
 
     for (const [userId, room] of rooms) {
@@ -646,6 +649,10 @@ export function createLoreMuseum(
     };
   }
 
+  /** The ones around their door, if they have one */
+  const emojisOf = (userId: string) =>
+    content?.doors.find((door) => door.userId === userId)?.emojis ?? [];
+
   function updateCharacters(seconds: number) {
     // Before the first `show`
     if (hall.doors.size === 0) return;
@@ -667,10 +674,12 @@ export function createLoreMuseum(
         const from = target ?? { position: new THREE.Vector3(), yaw: 0 };
         character = {
           ...createCharacter(member.user_id, member.username, avatar),
+          userId: member.user_id,
           pose,
           from,
           age: GLIDE_SECONDS
         };
+        character.pin(emojisOf(member.user_id));
         character.group.position.copy(from.position);
         character.group.rotation.y = from.yaw;
         characters.set(id, character);
@@ -735,6 +744,7 @@ export function createLoreMuseum(
       let character = seated.get(user_id);
       if (!character) {
         character = createCharacter(user_id, username, loadAvatar(avatar_url ?? DEFAULT_AVATAR));
+        character.pin(emojisOf(user_id));
         seated.set(user_id, character);
         scene.add(character.group);
       }

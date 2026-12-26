@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { box, canvasTexture, fitText, LINE_HEIGHT, newCanvas } from './furniture';
+import {
+  box,
+  buildVoxelEmoji,
+  canvasTexture,
+  disposeGroup,
+  fitText,
+  LINE_HEIGHT,
+  newCanvas
+} from './furniture';
 import { SEAT_HEIGHT } from './geometry';
 
 const HEAD_SIZE = 0.44;
@@ -11,6 +19,7 @@ const EMOTE_SECONDS = 2.5;
 const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
+const MAX_PINS = 4;
 
 /** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
 export function createCharacter(userId: string, username: string, avatar: THREE.Texture) {
@@ -43,6 +52,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   upper.add(leftArm, rightArm, buildName(username));
   group.add(upper, leftLeg, rightLeg);
 
+  let pins = new THREE.Group();
+  let pinned = '';
   let stride = 0;
   let swing = 0;
   let crouch = 0;
@@ -58,6 +69,18 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
 
   return {
     group,
+    /** Wears the first of these emojis on their chest */
+    pin(emojis: string[]) {
+      const wanted = emojis.slice(0, MAX_PINS);
+      if (wanted.join() === pinned) return;
+      pinned = wanted.join();
+      upper.remove(pins);
+      disposeGroup(pins, new Set());
+      pins = buildPins(wanted);
+      upper.add(pins);
+      // For the new ones to get its mark too
+      group.userData.windowMark = undefined;
+    },
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);
       emote = { sprite: buildEmote(emoji), age: 0 };
@@ -135,6 +158,22 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       emote.sprite.material.opacity = Math.min(1, (EMOTE_SECONDS - emote.age) * 2);
     }
   };
+}
+
+/** Two by two, like the emojis around their door */
+function buildPins(emojis: string[]): THREE.Group {
+  const pins = new THREE.Group();
+  emojis.forEach((emoji, i) => {
+    const pin = buildVoxelEmoji(emoji, { height: 0.17, voxels: 16, isStone: false });
+    if (!pin) return;
+    // From the left of who looks at them
+    const side = i % 2 === 0 ? 1 : -1;
+    const row = Math.floor(i / 2);
+    pin.position.set(side * 0.105, 1.18 - row * 0.21, -0.125);
+    pin.rotation.set(0, Math.PI, side * (row === 0 ? 0.14 : -0.1));
+    pins.add(pin);
+  });
+  return pins;
 }
 
 /** Turns around its top */
