@@ -64,7 +64,7 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.6.0';
+const MUSEUM_VERSION = '0.7.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -671,12 +671,11 @@ export function createLoreMuseum(
       }
 
       const { group } = character;
-      if (visitor.emote) {
-        character.showEmote(visitor.emote);
-        // For the emote to get its mark too
-        group.userData.windowMark = undefined;
-      }
-      visitor.emote = null;
+      if (visitor.emote) character.showEmote(visitor.emote);
+      if (visitor.said) character.say(visitor.said);
+      // For what's new above their head to get its mark too
+      if (visitor.emote || visitor.said) group.userData.windowMark = undefined;
+      visitor.emote = visitor.said = null;
       if (character.pose !== pose) {
         character.pose = pose;
         character.from = { position: group.position.clone(), yaw: group.rotation.y };

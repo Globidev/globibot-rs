@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { box, canvasTexture, newCanvas } from './furniture';
+import { box, canvasTexture, fitText, LINE_HEIGHT, newCanvas } from './furniture';
 
 const HEAD_SIZE = 0.44;
 const HEAD_HEIGHT = 1.58;
@@ -46,21 +46,26 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let swing = 0;
   let crouch = 0;
   let emote: { sprite: THREE.Sprite; age: number } | null = null;
+  let bubble: { sprite: THREE.Sprite; secondsLeft: number } | null = null;
 
-  function removeEmote() {
-    if (!emote) return;
-    upper.remove(emote.sprite);
-    emote.sprite.material.map?.dispose();
-    emote.sprite.material.dispose();
-    emote = null;
+  function removeSprite(sprite: THREE.Sprite | undefined) {
+    if (!sprite) return;
+    upper.remove(sprite);
+    sprite.material.map?.dispose();
+    sprite.material.dispose();
   }
 
   return {
     group,
     showEmote(emoji: string) {
-      removeEmote();
+      removeSprite(emote?.sprite);
       emote = { sprite: buildEmote(emoji), age: 0 };
       upper.add(emote.sprite);
+    },
+    say(text: string) {
+      removeSprite(bubble?.sprite);
+      bubble = { sprite: buildBubble(text), secondsLeft: 4 + text.length * 0.06 };
+      upper.add(bubble.sprite);
     },
     update(
       seconds: number,
@@ -86,9 +91,22 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         head.rotation.x = -0.45;
       }
 
+      if (bubble) {
+        bubble.secondsLeft -= seconds;
+        bubble.sprite.material.opacity = Math.min(1, Math.max(0, bubble.secondsLeft * 2));
+        if (bubble.secondsLeft <= 0) {
+          removeSprite(bubble.sprite);
+          bubble = null;
+        }
+      }
+
       if (!emote) return;
       emote.age += seconds;
-      if (emote.age > EMOTE_SECONDS) return removeEmote();
+      if (emote.age > EMOTE_SECONDS) {
+        removeSprite(emote.sprite);
+        emote = null;
+        return;
+      }
       const grown = Math.min(emote.age / 0.2, 1);
       emote.sprite.scale.setScalar(0.5 * grown);
       emote.sprite.position.y = NAME_HEIGHT + 0.35 + emote.age * 0.12;
@@ -128,6 +146,50 @@ function buildName(username: string): THREE.Sprite {
   name.scale.set(1.12, 0.21, 1);
   name.position.y = NAME_HEIGHT;
   return name;
+}
+
+/** What they said, above their name */
+function buildBubble(text: string): THREE.Sprite {
+  const font = 'system-ui, sans-serif';
+  const width = 720;
+  const padding = 28;
+  const measuring = newCanvas(1, 1).context;
+  const { lines, fontSize } = fitText(measuring, text, {
+    font,
+    maxWidth: width - 2 * padding,
+    maxHeight: 420,
+    fontSizes: [44, 32]
+  });
+  const textWidth = Math.max(...lines.map((line) => measuring.measureText(line).width));
+  const boxWidth = Math.min(textWidth + 2 * padding, width);
+  const boxHeight = lines.length * fontSize * LINE_HEIGHT + 2 * padding;
+
+  const { canvas, context } = newCanvas(Math.ceil(boxWidth), Math.ceil(boxHeight) + 24);
+  context.fillStyle = '#ffffff';
+  context.beginPath();
+  context.roundRect(0, 0, boxWidth, boxHeight, 28);
+  context.fill();
+  context.beginPath();
+  context.moveTo(boxWidth / 2 - 20, boxHeight - 1);
+  context.lineTo(boxWidth / 2 + 20, boxHeight - 1);
+  context.lineTo(boxWidth / 2, boxHeight + 24);
+  context.fill();
+  context.fillStyle = '#1f1720';
+  context.font = `${fontSize}px ${font}`;
+  context.textBaseline = 'top';
+  lines.forEach((line, i) =>
+    context.fillText(line, padding, padding + i * fontSize * LINE_HEIGHT + 4)
+  );
+
+  const bubble = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: canvasTexture(canvas), depthWrite: false })
+  );
+  const metersPerPixel = 1.7 / width;
+  bubble.scale.set(canvas.width * metersPerPixel, canvas.height * metersPerPixel, 1);
+  // Grows upwards
+  bubble.center.set(0.5, 0);
+  bubble.position.y = NAME_HEIGHT + 0.12;
+  return bubble;
 }
 
 function buildEmote(emoji: string): THREE.Sprite {

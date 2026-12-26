@@ -3,7 +3,7 @@
   import type { Exhibit } from './furniture';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
-  import { EMOTES, type VisitorConnection } from './visitors.svelte';
+  import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
     content: MuseumContent;
@@ -26,6 +26,11 @@
   // The digit to press for each emote
   const EMOTE_KEYS: Record<number, number> = Object.fromEntries(EMOTES.map((_, i) => [i + 1, i]));
 
+  // How long messages stay in view
+  const CHAT_SECONDS = 12;
+  // Negative for older ones: already gone
+  const fadeDelay = (at: number) => `${at + CHAT_SECONDS * 1000 - Date.now()}ms`;
+
   const CONTROLS = [
     ['WASD, arrows', 'Walk'],
     ['Shift', 'Run'],
@@ -33,6 +38,7 @@
     ['C', 'Crouch'],
     ['E', 'Open or close the nearest door'],
     [`1 to ${EMOTES.length}`, 'React'],
+    ['T, Enter', 'Chat with everyone here'],
     ['Drag', 'Look around'],
     ['Click', 'Walk there, or use what you click']
   ];
@@ -47,6 +53,8 @@
   });
   let isWriting = $state(false);
   let isMenuOpen = $state(false);
+  let isChatting = $state(false);
+  let chatText = $state('');
   let settings = $state(loadSettings());
   let museumDialog: HTMLDialogElement;
   // Whose room we're in, null in the hall
@@ -99,8 +107,20 @@
   let nextEmoteId = 0;
 
   function emote(index: number) {
+    museumDialog.focus();
     visitors.emote(index);
     ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
+  }
+
+  function startChatting() {
+    museum?.stopWalking();
+    isChatting = true;
+  }
+
+  function sendChat() {
+    if (chatText.trim()) visitors.say(chatText);
+    chatText = '';
+    isChatting = false;
   }
 
   function closePanel() {
@@ -116,11 +136,16 @@
   /** Goes back one step. The museum is only left from the menu */
   function goBack() {
     if (isMenuOpen) isMenuOpen = false;
+    else if (isChatting) isChatting = false;
     else if (selected || isWriting) closePanel();
     else openMenu();
   }
 
-  const areKeysForMuseum = () => !isMenuOpen && !selected && !isWriting;
+  const areKeysForMuseum = () => !isMenuOpen && !isChatting && !selected && !isWriting;
+  // The keyboard would be left with a closed form otherwise
+  $effect(() => {
+    if (areKeysForMuseum()) museumDialog.focus();
+  });
 
   function onkeydown(event: KeyboardEvent) {
     // Not left to `cancel`: browsers close dialogs that prevent it twice in a row
@@ -130,6 +155,12 @@
       return;
     }
     if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
+    const isOnButton = event.target instanceof HTMLButtonElement;
+    if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton)) {
+      event.preventDefault();
+      startChatting();
+      return;
+    }
     const digit = /^Digit(\d)$/.exec(event.code);
     if (digit && Number(digit[1]) in EMOTE_KEYS) {
       if (!event.repeat) emote(EMOTE_KEYS[Number(digit[1])]);
@@ -143,6 +174,7 @@
 
 <dialog
   bind:this={museumDialog}
+  tabindex="-1"
   {@attach (dialog) => dialog.showModal()}
   aria-label={insideId && content.rooms[insideId]
     ? `Lore room of ${content.rooms[insideId].member.username}`
@@ -237,18 +269,69 @@
       {#if error}<p class="text-xs text-red-400">⚠ {error}</p>{/if}
     </div>
   {:else if !sceneError}
-    <div
-      class="absolute inset-x-0 bottom-3 mx-auto flex w-fit gap-1 rounded-full bg-black/60 px-2 py-1"
-    >
-      {#each EMOTES as emoji, i (emoji)}
-        <button
-          onclick={() => emote(i)}
-          aria-label="React with {emoji}"
-          class="size-9 cursor-pointer rounded-full text-xl hover:bg-white/20"
+    <div class="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col gap-2 text-sm">
+      <!-- Old messages come back while chatting -->
+      <ol aria-live="polite" class="flex w-fit max-w-sm flex-col items-start gap-1">
+        {#each visitors.messages.slice(-8) as { id, member, text, at } (id)}
+          <li
+            style:animation-delay={isChatting ? undefined : fadeDelay(at)}
+            class="chat-message rounded bg-black/60 px-2 py-1 break-words {isChatting
+              ? ''
+              : 'fading'}"
+          >
+            <span class="font-semibold text-amber-200">{member.username}</span>
+            {text}
+          </li>
+        {/each}
+      </ol>
+      {#if isChatting}
+        <form
+          onsubmit={(event) => {
+            event.preventDefault();
+            sendChat();
+          }}
+          class="pointer-events-auto mx-auto flex w-full max-w-lg gap-2"
         >
-          {emoji}
-        </button>
-      {/each}
+          <input
+            {@attach (input) => input.focus()}
+            bind:value={chatText}
+            maxlength={MAX_CHAT_CHARS}
+            enterkeyhint="send"
+            autocomplete="off"
+            placeholder="Say something to everyone here…"
+            aria-label="Chat message"
+            class="min-w-0 flex-1 rounded-full border border-gray-600 bg-black/80 px-4 py-2 outline-none focus:border-amber-400"
+          />
+          <button
+            type="submit"
+            class="cursor-pointer rounded-full bg-amber-400 px-4 py-2 font-semibold text-amber-950 hover:bg-amber-300"
+          >
+            Send
+          </button>
+        </form>
+      {:else}
+        <div
+          class="pointer-events-auto mx-auto flex w-fit gap-1 rounded-full bg-black/60 px-2 py-1"
+        >
+          {#each EMOTES as emoji, i (emoji)}
+            <button
+              onclick={() => emote(i)}
+              aria-label="React with {emoji}"
+              class="size-9 cursor-pointer rounded-full text-xl hover:bg-white/20"
+            >
+              {emoji}
+            </button>
+          {/each}
+          <button
+            onclick={startChatting}
+            aria-label="Chat"
+            title="Chat (T)"
+            class="grid size-9 cursor-pointer place-items-center rounded-full hover:bg-white/20"
+          >
+            <span class="icon-[mdi--chat-outline] size-5" aria-hidden="true"></span>
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
   {#each ownEmotes as { id, emoji } (id)}
@@ -352,6 +435,16 @@
 </dialog>
 
 <style>
+  .chat-message.fading {
+    animation: fade-out 1s forwards;
+  }
+
+  @keyframes fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+
   .own-emote {
     animation: float-up 1.5s ease-out forwards;
   }
