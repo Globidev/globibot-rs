@@ -16,6 +16,7 @@ use std::{
 
 use axum::{
     Extension,
+    body::Bytes,
     extract::{
         State,
         ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade},
@@ -46,6 +47,13 @@ const MAX_CHAT_CHARS: usize = 200;
 const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
 /// How long someone stays on the couch after their last message on Discord
 const LOUNGE_FOR: Duration = Duration::from_secs(30 * 60);
+/// In meters. Same distance on the website, where voices fade out until there
+const HEARING_DISTANCE: f32 = 14.0;
+/// The website sends 50 a second, of about 70 bytes
+const MAX_VOICE_PACKETS_PER_SECOND: u32 = 50;
+const MAX_VOICE_PACKET_BYTES: usize = 400;
+/// Older ones are skipped for whoever is late: nobody wants to hear them anymore
+const MAX_LATE_VOICE_PACKETS: usize = 64;
 /// Twitch's limit
 const MAX_CHANNEL_CHARS: usize = 25;
 
@@ -55,6 +63,16 @@ pub struct Museum {
     next_id: AtomicU64,
     /// Sent to while `people` is locked, for changes to arrive in order
     messages: broadcast::Sender<Utf8Bytes>,
+    voices: broadcast::Sender<Voice>,
+}
+
+/// 20 ms of someone talking. Only passed on, never kept
+#[derive(Debug, Clone)]
+struct Voice {
+    /// The connections of who is close enough
+    listeners: Arc<[u64]>,
+    /// Who talks, as 4 bytes (little-endian), then an Opus packet
+    packet: Bytes,
 }
 
 #[derive(Debug)]
@@ -163,6 +181,13 @@ struct Pose {
     seat: Option<usize>,
 }
 
+impl Pose {
+    fn hears(&self, other: &Self) -> bool {
+        // Positions in different rooms can't be compared
+        self.place == other.place && (self.x - other.x).hypot(self.z - other.z) < HEARING_DISTANCE
+    }
+}
+
 #[derive(Debug, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum FromVisitor {
@@ -255,6 +280,7 @@ impl Museum {
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
+            voices: broadcast::Sender::new(MAX_LATE_VOICE_PACKETS),
         }
     }
 
@@ -357,6 +383,30 @@ impl Museum {
         }
     }
 
+    /// `opus` comes from the microphone of `id`
+    fn talk(&self, id: u64, opus: &[u8]) {
+        if opus.is_empty() || opus.len() > MAX_VOICE_PACKET_BYTES {
+            return;
+        }
+        let listeners: Arc<[u64]> = {
+            let people = self.people.lock();
+            let Some(speaker) = people.visitors.get(&id) else {
+                return;
+            };
+            let others = people.visitors.values().filter(|other| other.id != id);
+            others
+                .filter(|other| other.pose.hears(&speaker.pose))
+                .map(|other| other.id)
+                .collect()
+        };
+        if listeners.is_empty() {
+            return;
+        }
+        // The website reads it as a number of 32 bits, far more than there are connections
+        let packet = [&(id as u32).to_le_bytes(), opus].concat().into();
+        self.voices.send(Voice { listeners, packet }).ok();
+    }
+
     async fn stay_connected(&self, mut socket: WebSocket, member: DiscordProfile) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         if let Err(why) = self.exchange(id, &member, &mut socket).await {
@@ -373,22 +423,33 @@ impl Museum {
         socket: &mut WebSocket,
     ) -> anyhow::Result<()> {
         let (everyone, mut messages) = self.join(id);
+        let mut voices = self.voices.subscribe();
         send(socket, Message::Text(everyone)).await?;
 
         let mut ping = tokio::time::interval(PING_EVERY);
         let mut last_seen = Instant::now();
         let mut second = Instant::now();
         let mut messages_this_second = 0;
+        let mut voice_packets_this_second = 0;
         let mut last_chat: Option<Instant> = None;
         loop {
             tokio::select! {
                 received = socket.recv() => {
-                    let Some(received) = received else { return Ok(()) };
                     last_seen = Instant::now();
                     if second.elapsed() >= Duration::from_secs(1) {
                         second = Instant::now();
                         messages_this_second = 0;
+                        voice_packets_this_second = 0;
                     }
+                    // Too much of this is only dropped
+                    if let Some(Ok(Message::Binary(opus))) = &received {
+                        voice_packets_this_second += 1;
+                        if voice_packets_this_second <= 2 * MAX_VOICE_PACKETS_PER_SECOND {
+                            self.talk(id, opus);
+                        }
+                        continue;
+                    }
+                    let Some(received) = received else { return Ok(()) };
                     messages_this_second += 1;
                     // Twice as many: a slow network delivers the last second's all at once
                     anyhow::ensure!(
@@ -420,6 +481,15 @@ impl Museum {
                         // It could be one of the missed messages
                         send(socket, Message::Text(ToVisitor::LoreChanged.to_json())).await?;
                     }
+                    Err(RecvError::Closed) => return Ok(()),
+                },
+                voice = voices.recv() => match voice {
+                    Ok(Voice { listeners, packet }) => {
+                        if listeners.contains(&id) {
+                            send(socket, Message::Binary(packet)).await?;
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return Ok(()),
                 },
                 _ = ping.tick() => {
@@ -636,6 +706,34 @@ mod tests {
         assert_eq!(parse(&museum.join(3).0)["tv"]["channel"], "some_channel1");
         tune("");
         assert_eq!(parse(&messages.try_recv().unwrap())["tv"], Value::Null);
+    }
+
+    #[test]
+    fn voices_reach_whoever_is_close() {
+        let museum = museum();
+        let mut voices = museum.voices.subscribe();
+        let enter = |id: u64, pose: Value| {
+            let entered = message(json!({ "type": "move", "pose": pose }));
+            museum.receive(id, &member(), entered);
+        };
+        enter(1, pose(0.0));
+        enter(2, pose(HEARING_DISTANCE - 1.0));
+        enter(3, pose(HEARING_DISTANCE + 1.0));
+        // Right there, but in a room
+        let mut in_room = pose(0.0);
+        in_room["place"] = json!("7");
+        enter(4, in_room);
+
+        museum.talk(1, b"opus");
+        let voice = voices.try_recv().unwrap();
+        assert_eq!(*voice.listeners, [2]);
+        assert_eq!(*voice.packet, *b"\x01\0\0\0opus");
+
+        // Nobody hears them, they aren't in the museum, and too much at once
+        museum.talk(4, b"opus");
+        museum.talk(5, b"opus");
+        museum.talk(1, &[0; MAX_VOICE_PACKET_BYTES + 1]);
+        assert!(voices.try_recv().is_err());
     }
 
     #[test]
