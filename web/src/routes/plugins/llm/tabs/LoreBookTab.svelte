@@ -71,6 +71,7 @@
   let errors = $state<Record<string, string>>({});
 
   let currentUserId = $derived(authStore.user?.user_id ?? '');
+  let query = $derived(searchQuery.trim().toLowerCase());
 
   async function load(): Promise<void> {
     const res = await fetch('/plugin-api/llm/lore');
@@ -170,7 +171,6 @@
   let entries = $derived.by(() => {
     if (data == null) return [];
     const suggestionsByUser = data.suggestions_by_user;
-    const query = searchQuery.trim().toLowerCase();
     return Object.entries(data.lore_by_user)
       .map(([userId, lore]) => ({ userId, lore, suggestions: suggestionsByUser[userId] ?? [] }))
       .filter(
@@ -302,125 +302,6 @@
             </div>
           </header>
 
-          {#if hasLore(lore)}
-            <ul class="flex flex-col gap-2.5">
-              {#each lore.facts as fact (fact.id)}
-                <li class="flex flex-col gap-1">
-                  {#if fact.id in edits}
-                    <form
-                      onsubmit={(e) => {
-                        e.preventDefault();
-                        suggestEdit(userId, fact);
-                      }}
-                      class="flex flex-col gap-2"
-                    >
-                      <textarea
-                        bind:value={edits[fact.id]}
-                        maxlength={Math.max(MAX_ADDITION_CHARS, fact.text.length)}
-                        aria-label="New text for this fact about {name}"
-                        class="w-full rounded border border-gray-700 bg-gray-950 p-2 text-sm text-white outline-none focus:border-indigo-500"
-                      ></textarea>
-                      <div class="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onclick={() => delete edits[fact.id]}
-                          class="btn-ghost"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={!edits[fact.id].trim() || edits[fact.id].trim() === fact.text}
-                          class="btn-primary"
-                        >
-                          Suggest edit
-                        </button>
-                      </div>
-                    </form>
-                  {:else}
-                    <p
-                      data-search-text
-                      class="text-sm leading-relaxed break-words whitespace-pre-wrap {fact.outdated
-                        ? 'text-gray-500'
-                        : 'text-gray-200'}"
-                    >
-                      {fact.text}
-                    </p>
-                    <div class="flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
-                      {#if fact.outdated}
-                        <span class="rounded bg-gray-800 px-1.5 text-gray-400">Outdated</span>
-                      {/if}
-                      {#if fact.suggested_by}
-                        {@render avatar(fact.suggested_by, 'size-4')}
-                        <span>
-                          {fact.suggested_by.username}
-                          {#if fact.source}{SOURCES[fact.source]}{/if}
-                          {#if fact.suggested_at}· {formatDate(fact.suggested_at)}{/if}
-                        </span>
-                      {:else}
-                        <span class="italic">Older lore</span>
-                      {/if}
-                      <span class="ml-auto flex gap-1">
-                        {#if !isMe}
-                          <button
-                            onclick={() => (edits[fact.id] = fact.text)}
-                            title="Suggest new text for this fact"
-                            class="btn-ghost"
-                          >
-                            <span class="icon-[mdi--pencil-outline] size-3.5" aria-hidden="true"
-                            ></span>
-                            Edit
-                          </button>
-                        {/if}
-                        {#if isAdmin}
-                          <button
-                            onclick={() => setOutdated(userId, fact, !fact.outdated)}
-                            title={fact.outdated
-                              ? 'Use it in answers again'
-                              : 'Leave it out of answers, keep it for lookups'}
-                            class="btn-ghost"
-                          >
-                            {fact.outdated ? 'Mark current' : 'Mark outdated'}
-                          </button>
-                        {/if}
-                      </span>
-                    </div>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="text-sm text-gray-500 italic">No lore yet.</p>
-          {/if}
-
-          {#if isMe}
-            <p class="text-xs text-gray-500">Others can suggest facts about you here.</p>
-          {:else}
-            <form
-              onsubmit={(e) => {
-                e.preventDefault();
-                suggestFact(userId);
-              }}
-              class="flex gap-2"
-            >
-              <input
-                bind:value={additions[userId]}
-                maxlength={MAX_ADDITION_CHARS}
-                placeholder="Add a fact about {name}…"
-                aria-label="New fact about {name}"
-                class="min-w-0 flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
-              />
-              <button type="submit" disabled={!additions[userId]?.trim()} class="btn-primary">
-                <span class="icon-[mdi--plus] size-4" aria-hidden="true"></span>
-                Suggest
-              </button>
-            </form>
-          {/if}
-
-          {#if errors[userId]}
-            <p class="text-xs text-red-400">⚠ {errors[userId]}</p>
-          {/if}
-
           {#each suggestions as sug (sug.id)}
             {@const edited = lore.facts.find((fact) => fact.id === sug.fact_id)}
             {@const isAddition = sug.fact_id == null}
@@ -481,6 +362,156 @@
               </div>
             </div>
           {/each}
+
+          {#if hasLore(lore)}
+            {@const outdatedCount = lore.facts.filter((fact) => fact.outdated).length}
+            <!-- Opens by itself when the search matches one of the facts -->
+            <details
+              open={query !== '' && lore.facts.some((f) => f.text.toLowerCase().includes(query))}
+              class="group/facts"
+            >
+              <summary
+                class="flex cursor-pointer list-none items-center gap-2 rounded-md bg-gray-800/60 px-3 py-2 text-sm font-medium text-gray-200 transition-colors select-none hover:bg-gray-800"
+              >
+                <span class="icon-[mdi--book-open-variant-outline] size-4 text-indigo-300" aria-hidden="true"></span>
+                {lore.facts.length}
+                {lore.facts.length === 1 ? 'fact' : 'facts'}
+                {#if outdatedCount > 0}<span class="font-normal text-gray-500"
+                    >· {outdatedCount} outdated</span
+                  >{/if}
+                <span
+                  class="ml-auto icon-[mdi--chevron-down] size-5 text-gray-400 transition-transform group-open/facts:rotate-180"
+                  aria-hidden="true"
+                ></span>
+              </summary>
+              <ul class="mt-2 flex flex-col divide-y divide-gray-800 border-l border-gray-800 pl-3">
+                {#each lore.facts as fact (fact.id)}
+                  <li class="group flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+                    {#if fact.id in edits}
+                      <form
+                        onsubmit={(e) => {
+                          e.preventDefault();
+                          suggestEdit(userId, fact);
+                        }}
+                        class="flex flex-col gap-2"
+                      >
+                        <textarea
+                          bind:value={edits[fact.id]}
+                          maxlength={Math.max(MAX_ADDITION_CHARS, fact.text.length)}
+                          aria-label="New text for this fact about {name}"
+                          class="w-full rounded border border-gray-700 bg-gray-950 p-2 text-sm text-white outline-none focus:border-indigo-500"
+                        ></textarea>
+                        <div class="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onclick={() => delete edits[fact.id]}
+                            class="btn-ghost"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={!edits[fact.id].trim() || edits[fact.id].trim() === fact.text}
+                            class="btn-primary"
+                          >
+                            Suggest edit
+                          </button>
+                        </div>
+                      </form>
+                    {:else}
+                      <p
+                        data-search-text
+                        class="text-sm leading-relaxed break-words whitespace-pre-wrap {fact.outdated
+                          ? 'text-gray-500'
+                          : 'text-gray-200'}"
+                      >
+                        {fact.text}
+                      </p>
+                      <div class="flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
+                        {#if fact.outdated}
+                          <span class="rounded bg-gray-800 px-1.5 text-gray-400">Outdated</span>
+                        {/if}
+                        {#if fact.suggested_by}
+                          {@render avatar(fact.suggested_by, 'size-4')}
+                          <span>
+                            {fact.suggested_by.username}
+                            {#if fact.source}{SOURCES[fact.source]}{/if}
+                            {#if fact.suggested_at}· {formatDate(fact.suggested_at)}{/if}
+                          </span>
+                        {:else}
+                          <span class="italic">Older lore</span>
+                        {/if}
+                        <!-- Shown on hover with a mouse, always on touch screens -->
+                        <span
+                          class="ml-auto flex gap-1 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
+                        >
+                          {#if !isMe}
+                            <button
+                              onclick={() => (edits[fact.id] = fact.text)}
+                              title="Suggest new text for this fact"
+                              aria-label="Suggest new text for this fact"
+                              class="btn-ghost"
+                            >
+                              <span class="icon-[mdi--pencil-outline] size-3.5" aria-hidden="true"
+                              ></span>
+                            </button>
+                          {/if}
+                          {#if isAdmin}
+                            {@const label = fact.outdated
+                              ? 'Mark current: use it in answers again'
+                              : 'Mark outdated: leave it out of answers, keep it for lookups'}
+                            <button
+                              onclick={() => setOutdated(userId, fact, !fact.outdated)}
+                              title={label}
+                              aria-label={label}
+                              class="btn-ghost"
+                            >
+                              <span
+                                class="{fact.outdated
+                                  ? 'icon-[mdi--archive-arrow-up-outline]'
+                                  : 'icon-[mdi--archive-outline]'} size-3.5"
+                                aria-hidden="true"
+                              ></span>
+                            </button>
+                          {/if}
+                        </span>
+                      </div>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {:else}
+            <p class="text-sm text-gray-500 italic">No lore yet.</p>
+          {/if}
+
+          {#if isMe}
+            <p class="text-xs text-gray-500">Others can suggest facts about you here.</p>
+          {:else}
+            <form
+              onsubmit={(e) => {
+                e.preventDefault();
+                suggestFact(userId);
+              }}
+              class="flex gap-2"
+            >
+              <input
+                bind:value={additions[userId]}
+                maxlength={MAX_ADDITION_CHARS}
+                placeholder="Add a fact about {name}…"
+                aria-label="New fact about {name}"
+                class="min-w-0 flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
+              />
+              <button type="submit" disabled={!additions[userId]?.trim()} class="btn-primary">
+                <span class="icon-[mdi--plus] size-4" aria-hidden="true"></span>
+                Suggest
+              </button>
+            </form>
+          {/if}
+
+          {#if errors[userId]}
+            <p class="text-xs text-red-400">⚠ {errors[userId]}</p>
+          {/if}
         </article>
       {/each}
     </div>
