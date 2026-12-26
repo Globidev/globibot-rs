@@ -32,7 +32,7 @@ const STONE = 0xb9b2a6;
 const BLACK = 0x18181b;
 const METAL = 0x9ca3af;
 const LEAVES = 0x3f7d4a;
-const WATER = 0x7cc4e8;
+const WATER = 0x3f93bd;
 const RIG_COLORS = [0xdc2626, 0x2563eb, 0x16a34a, 0x9333ea, 0xea580c, 0x0891b2];
 
 export const SCREEN = { width: 1.15, height: 0.65 };
@@ -67,12 +67,14 @@ export function createHub() {
 
   const screens = RIG_SPOTS.map((spot, i) => createScreen(spot, i));
   group.add(...screens.map((screen) => screen.group));
-  const moving = [createFire(), createFountain(), createFoosball(), createStringLights()];
+  const fountain = createFountain();
+  const moving = [createFire(), fountain, createFoosball(), createStringLights()];
   group.add(...moving.map((part) => part.group));
 
   return {
     group,
     screens,
+    water: fountain.water,
     /** `people` are the ones in the museum, us included */
     update(now: number, people: { x: number; z: number }[]) {
       const seconds = now / 1000;
@@ -146,9 +148,9 @@ function buildFirePit(): THREE.Object3D[] {
     return log;
   });
   return [
-    cylinder(2.4, 2.4, 0.02, [0, 0.01, 0], 0xd6b98c),
-    cylinder(2.15, 2.15, 0.024, [0, 0.012, 0], 0x9a4a34),
-    cylinder(1.95, 1.95, 0.028, [0, 0.014, 0], 0xe5cfa5),
+    cylinder(2.4, 2.4, 0.024, [0, 0.012, 0], 0xd6b98c),
+    cylinder(2.15, 2.15, 0.032, [0, 0.016, 0], 0x9a4a34),
+    cylinder(1.95, 1.95, 0.04, [0, 0.02, 0], 0xe5cfa5),
     mesh(new THREE.TorusGeometry(0.52, 0.12, 8, 24).rotateX(Math.PI / 2), STONE, [0, 0.3, 0]),
     cylinder(0.62, 0.55, 0.3, [0, 0.15, 0], STONE),
     cylinder(0.44, 0.44, 0.02, [0, 0.31, 0], BLACK),
@@ -345,7 +347,7 @@ function createFire(): Moving {
     blending: THREE.AdditiveBlending
   });
   halo.rotation.x = -Math.PI / 2;
-  halo.position.y = 0.04;
+  halo.position.y = 0.05;
 
   const flames = Array.from({ length: 7 }, (_, i) => {
     const isInner = i >= 4;
@@ -372,7 +374,7 @@ function createFire(): Moving {
   };
 }
 
-function createFountain(): Moving {
+function createFountain(): Moving & { water: THREE.Mesh[] } {
   // Its outline, from the ground to the top
   const outline = [
     [FOUNTAIN_RADIUS, 0],
@@ -413,6 +415,7 @@ function createFountain(): Moving {
   const matrix = new THREE.Matrix4();
   return {
     group: place({ x: 0, y: 0, z: 0, rotationY: 0 }, [stone, ...pools, drops]),
+    water: pools,
     update(seconds) {
       for (let i = 0; i < DROP_COUNT; i++) {
         const share = (seconds * 1.1 + i * 0.618) % 1;

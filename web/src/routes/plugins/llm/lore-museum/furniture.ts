@@ -294,9 +294,9 @@ export function buildHall(city: City): THREE.Group {
 
   const carpets = city.sections.map(({ x, direction }) => {
     const [near, far] = [13, city.reach - 1];
-    return box([2, 0.01, far - near], [x, 0.005, (direction * (near + far)) / 2], CARPET);
+    return box([2, 0.02, far - near], [x, 0.01, (direction * (near + far)) / 2], CARPET);
   });
-  const carpet = mergeBoxes([...carpets, box([9, 0.01, 9], [0, 0.005, 0], CARPET)]);
+  const carpet = mergeBoxes([...carpets, box([9, 0.02, 9], [0, 0.01, 0], CARPET)]);
   // Clicks go through to the floor
   for (const mesh of carpet) mesh.raycast = () => {};
   hall.add(...mergeBoxes(walls), floor, roof, ...carpet);

@@ -39,7 +39,7 @@ export function createPreview(
   return {
     wear: character.wear,
     ride(index: number | null) {
-      character.ride(index);
+      character.ride(index, null);
       character.update(0, {
         speed: 0,
         pitch: 0,

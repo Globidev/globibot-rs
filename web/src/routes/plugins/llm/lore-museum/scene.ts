@@ -8,6 +8,7 @@ import {
   isFurnitureAt,
   citySigns,
   layoutCity,
+  streetCells,
   loungeSeat,
   PORTRAIT_SPOT,
   type City
@@ -44,6 +45,7 @@ import {
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { createHub, SCREEN } from './hub';
+import { captureSurroundings, createFloorMirror, makeShiny } from './reflections';
 import { buildVehicle, VEHICLES } from './vehicles';
 import type { Lounger, Pose, Visitor } from './visitors.svelte';
 
@@ -91,7 +93,7 @@ export type Position = {
   username: string;
   avatarUrl: string;
 };
-const MUSEUM_VERSION = '0.15.0';
+const MUSEUM_VERSION = '0.16.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -123,6 +125,12 @@ const POINT_SECONDS = 3;
 const POINT_DISTANCE = 40;
 // On touch screens, where a tap walks
 const LONG_PRESS_MS = 400;
+// Of the pixels of the page, for the mirror on the floor
+const MIRROR_SCALE = 0.5;
+const MIRROR_FADE_SECONDS = 0.4;
+// In the hub, with the fountain and the lounge in view
+const SURROUNDINGS_FROM = new THREE.Vector3(5, 1.5, 5);
+const WINDOW_SHINE = 1.5;
 // From the middle of the LAN party, its screens show what others see
 const LAN = { x: -8, z: -8, reach: 15 };
 // One screen at a time: each is the whole museum drawn once more
@@ -200,6 +208,32 @@ export function createLoreMuseum(
   scene.add(level);
   const hub = createHub();
   scene.add(hub.group);
+  const floorMirror = createFloorMirror();
+  scene.add(floorMirror.mirror);
+  let mirrorStrength = 0;
+  // Null until the hall is there
+  let surroundings: THREE.WebGLRenderTarget | null = null;
+
+  function updateReflections(seconds: number) {
+    if (!surroundings && hall.doors.size > 0) {
+      surroundings = captureSurroundings(renderer, scene, SURROUNDINGS_FROM);
+      for (const pool of hub.water) makeShiny(pool, surroundings.texture, 0.7);
+      shineWindows();
+    }
+    // Rooms have a wooden floor
+    const change = seconds / MIRROR_FADE_SECONDS;
+    const isOn = settings.hasReflections && insideId === null;
+    mirrorStrength = THREE.MathUtils.clamp(mirrorStrength + (isOn ? change : -change), 0, 1);
+    floorMirror.setStrength(mirrorStrength);
+  }
+
+  function shineWindows() {
+    if (!surroundings) return;
+    // Those of a door share their material
+    for (const { panes } of hall.doors.values()) {
+      makeShiny(panes[0], surroundings.texture, WINDOW_SHINE);
+    }
+  }
   type HallDoor = ReturnType<typeof buildDoor>;
   let hall = {
     json: '',
@@ -344,6 +378,8 @@ export function createLoreMuseum(
     level.add(group);
     group.updateMatrixWorld(true);
     hall = { json, city, group, doors: doorsByUser, mapBoard };
+    floorMirror.cover(streetCells(city.streets));
+    shineWindows();
     clearness.clear();
   }
 
@@ -662,7 +698,11 @@ export function createLoreMuseum(
     // Not inside: they stay at the door
     if (insideId !== null || !canStandInHall(hall.city.streets, x, z)) return;
     const index = VEHICLES[settings.vehicle] ? settings.vehicle : 0;
-    const vehicle = buildVehicle(index, colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt);
+    const vehicle = buildVehicle(
+      index,
+      colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt,
+      surroundings?.texture ?? null
+    );
     ride = { index, vehicle, heading: visitor.yaw, speed: 0 };
     scene.add(vehicle.group);
     callbacks.onride(true);
@@ -915,7 +955,7 @@ export function createLoreMuseum(
 
       const { group } = character;
       character.wear(pose.accessories);
-      character.ride(pose.vehicle ?? null);
+      character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
       if (visitor.emote) character.showEmote(visitor.emote);
       if (visitor.said !== null) character.say(visitor.said);
       visitor.emote = visitor.said = null;
@@ -1032,7 +1072,7 @@ export function createLoreMuseum(
       scene.add(ownCharacter.group);
     }
     ownCharacter.wear(settings.accessories);
-    ownCharacter.ride(ride?.index ?? null);
+    ownCharacter.ride(ride?.index ?? null, surroundings?.texture ?? null);
     ownCharacter.group.position.set(x, jump.height, z);
     ownCharacter.group.rotation.y = ride?.heading ?? visitor.yaw;
     ownCharacter.update(seconds, {
@@ -1057,7 +1097,7 @@ export function createLoreMuseum(
       { type: THREE.HalfFloatType, samples: 4 }
     ));
     // They don't see themselves, and screens can't show themselves
-    const hidden = [group, ride?.vehicle.group, ownPointer?.group].filter(
+    const hidden = [group, ride?.vehicle.group, ownPointer?.group, floorMirror.mirror].filter(
       (object) => object?.visible === true
     ) as THREE.Object3D[];
     hidden.push(...hub.screens.map((other) => other.screen));
@@ -1181,6 +1221,7 @@ export function createLoreMuseum(
     const { clientWidth, clientHeight } = canvas;
     if (clientWidth === 0 || clientHeight === 0) return;
     renderer.setSize(clientWidth, clientHeight, false);
+    floorMirror.setSize(clientWidth * MIRROR_SCALE, clientHeight * MIRROR_SCALE);
     camera.aspect = clientWidth / clientHeight;
   });
   resizeObserver.observe(canvas);
@@ -1195,6 +1236,7 @@ export function createLoreMuseum(
     const before = visitor.position.clone();
     if (!isWriting) walk(seconds);
     updateRide(before, seconds);
+    updateReflections(seconds);
     updateMapBoard();
     hub.update(reducedMotion.matches ? 0 : now, positions());
     updatePointing(seconds);
@@ -1215,6 +1257,7 @@ export function createLoreMuseum(
       });
     }
     updateScreens(now);
+    floorMirror.draw(renderer, scene, camera);
     renderer.render(scene, camera);
   });
 
@@ -1296,6 +1339,8 @@ export function createLoreMuseum(
       for (const { group } of seated.values()) removeCharacter(group);
       if (ownCharacter) removeCharacter(ownCharacter.group);
       for (const picture of pictures) picture.dispose();
+      floorMirror.dispose();
+      surroundings?.dispose();
       for (const screen of hub.screens) screen.dispose();
       disposeGroup(hub.group, new Set());
       disposeGroup(level, new Set());

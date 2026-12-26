@@ -10,6 +10,8 @@ export type Settings = {
   accessories: number;
   // Index in `VEHICLES`
   vehicle: number;
+  // On the floor. The museum is drawn twice for them
+  hasReflections: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -17,7 +19,9 @@ export const DEFAULT_SETTINGS: Settings = {
   lookSpeed: 1,
   isLookInverted: false,
   accessories: 0,
-  vehicle: 0
+  vehicle: 0,
+  // Phones have enough to do
+  hasReflections: !window.matchMedia('(pointer: coarse)').matches
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

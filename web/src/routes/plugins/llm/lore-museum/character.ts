@@ -166,8 +166,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
       name.position.y = NAME_HEIGHT + hatHeight;
     },
-    /** Index in `VEHICLES`, null to get off */
-    ride(index: number | null) {
+    /** Index in `VEHICLES`, null to get off. Shiny ones reflect `surroundings` */
+    ride(index: number | null, surroundings: THREE.Texture | null) {
       // Someone's newer version may have more of them
       const wanted = index !== null && VEHICLES[index] ? index : null;
       if (wanted === (riding?.index ?? null)) return;
@@ -175,7 +175,10 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         group.remove(riding.vehicle.group);
         disposeGroup(riding.vehicle.group, new Set());
       }
-      riding = wanted === null ? null : { index: wanted, vehicle: buildVehicle(wanted, shirt) };
+      riding =
+        wanted === null
+          ? null
+          : { index: wanted, vehicle: buildVehicle(wanted, shirt, surroundings) };
       if (riding) group.add(riding.vehicle.group);
     },
     showEmote(emoji: string) {

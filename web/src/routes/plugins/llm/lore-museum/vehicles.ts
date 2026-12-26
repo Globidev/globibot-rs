@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mesh } from './accessories';
 import { box, mergeBoxes } from './furniture';
+import { makeShiny } from './reflections';
 
 type Vehicle = {
   name: string;
@@ -16,6 +17,7 @@ type Vehicle = {
   // How high their hips are, and what their legs do
   hipHeight: number;
   posture: 'sitting' | 'astride' | 'standing';
+  isShiny: boolean;
   build: (color: number) => { body: THREE.Object3D[]; wheels: Wheel[]; legs: THREE.Object3D[] };
 };
 
@@ -39,6 +41,7 @@ export const VEHICLES: Vehicle[] = [
     eyeHeight: 1.43,
     hipHeight: 0.54,
     posture: 'sitting',
+    isShiny: true,
     build: buildTesla
   },
   {
@@ -50,6 +53,7 @@ export const VEHICLES: Vehicle[] = [
     eyeHeight: 1.95,
     hipHeight: 1.1,
     posture: 'astride',
+    isShiny: false,
     build: () => {
       const neck = box([0.24, 0.62, 0.3], [0, 1.28, -0.66], PONY);
       neck.rotation.x = -0.45;
@@ -96,6 +100,7 @@ export const VEHICLES: Vehicle[] = [
     eyeHeight: 1.7,
     hipHeight: 0.85,
     posture: 'sitting',
+    isShiny: true,
     build: (color) => ({
       body: [
         box([1.2, 0.2, 3], [0, 0.45, 0.25], BLACK),
@@ -126,6 +131,7 @@ export const VEHICLES: Vehicle[] = [
     eyeHeight: 1.8,
     hipHeight: 0.83,
     posture: 'standing',
+    isShiny: false,
     build: (color) => {
       const ends = [-1, 1].map((side) => {
         const end = box([0.28, 0.03, 0.2], [0, 0.165, side * 0.5], color);
@@ -241,11 +247,14 @@ function extrude(
   return mesh(mergeVertices(toCreasedNormals(geometry, 0.6)), color, [0, 0, 0]);
 }
 
-/** Moves by itself: call `roll` with how far it went */
-export function buildVehicle(index: number, color: number) {
-  const { body, wheels, legs } = VEHICLES[index].build(color);
+/** Moves by itself: call `roll` with how far it went. Shiny ones reflect `surroundings` */
+export function buildVehicle(index: number, color: number, surroundings: THREE.Texture | null) {
+  const { build, isShiny } = VEHICLES[index];
+  const { body, wheels, legs } = build(color);
   const group = new THREE.Group();
-  group.add(...mergeBoxes(body), ...wheels.map((wheel) => wheel.mesh), ...legs);
+  const parts = mergeBoxes(body);
+  if (isShiny && surroundings) for (const part of parts) makeShiny(part, surroundings, 0.6);
+  group.add(...parts, ...wheels.map((wheel) => wheel.mesh), ...legs);
 
   let distance = 0;
   let swing = 0;

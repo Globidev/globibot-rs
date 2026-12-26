@@ -1,0 +1,142 @@
+// What makes the lore museum shine: a mirror over its floor, and its surroundings on shiny things
+import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { Rect } from './city';
+
+/** See-through, for the tiles under it. Stronger towards the horizon, like polished stone */
+const SHADER = {
+  name: 'FloorMirror',
+  uniforms: {
+    // Set by the reflector
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+    strength: { value: 0 }
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vPosition;
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vPosition = (modelMatrix * vec4(position, 1.0)).xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float strength;
+    varying vec4 vUv;
+    varying vec3 vPosition;
+    void main() {
+      vec2 uv = vUv.xy / vUv.w;
+      // A bit blurry
+      vec3 sum = vec3(0.0);
+      for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+          sum += texture2D(tDiffuse, uv + vec2(x, y) * 0.0022).rgb;
+        }
+      }
+      float facing = abs(normalize(cameraPosition - vPosition).y);
+      float share = 0.1 + 0.5 * pow(1.0 - facing, 3.0);
+      // Already in the colors of the page
+      gl_FragColor = vec4(sum / 9.0, share * strength);
+    }`
+};
+
+/** Draws the scene once more in every frame it's visible in */
+export function createFloorMirror() {
+  const mirror = new Reflector(new THREE.BufferGeometry(), {
+    shader: SHADER,
+    // The blur smooths edges already
+    multisample: 0
+  });
+  // ponytail: a flag meant for headsets, to draw in the same color space as on the page. Otherwise
+  // three.js looks for the shader of every material again when it changes: about 2 ms per frame. If
+  // an update of three.js drops it, reflections get darker: convert them in the shader then
+  const picture = mirror.getRenderTarget() as THREE.WebGLRenderTarget & {
+    isXRRenderTarget: boolean;
+  };
+  picture.isXRRenderTarget = true;
+  picture.texture.colorSpace = THREE.SRGBColorSpace;
+  const material = mirror.material as THREE.ShaderMaterial;
+  material.transparent = true;
+  material.depthWrite = false;
+  mirror.rotation.x = -Math.PI / 2;
+  // Between the floor and the carpets, far enough from both to not flicker in the distance
+  mirror.position.y = 0.01;
+  // Before names, bubbles and glass
+  mirror.renderOrder = -2;
+  mirror.frustumCulled = false;
+  mirror.visible = false;
+  // Clicks are for the floor
+  mirror.raycast = () => {};
+  const drawPicture = mirror.onBeforeRender as unknown as (
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera
+  ) => void;
+  mirror.onBeforeRender = () => {};
+  return {
+    mirror,
+    /** Over these rectangles, which don't overlap */
+    cover(rects: Rect[]) {
+      mirror.geometry.dispose();
+      mirror.geometry = mergeGeometries(
+        rects.map(({ left, right, north, south }) =>
+          new THREE.PlaneGeometry(right - left, south - north).translate(
+            (left + right) / 2,
+            -(north + south) / 2,
+            0
+          )
+        )
+      );
+    },
+    /**
+     * Before the scene is drawn, not while it is like reflectors do: three.js would look for the
+     * shader of every material again, twice in each frame
+     */
+    draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+      if (!mirror.visible) return;
+      camera.updateMatrixWorld();
+      mirror.updateMatrixWorld();
+      drawPicture.call(mirror, renderer, scene, camera);
+    },
+    /** From 0 to 1 */
+    setStrength(strength: number) {
+      material.uniforms.strength.value = strength;
+      mirror.visible = strength > 0.01;
+    },
+    setSize(width: number, height: number) {
+      mirror.getRenderTarget().setSize(Math.ceil(width), Math.ceil(height));
+    },
+    dispose() {
+      mirror.geometry.dispose();
+      mirror.dispose();
+    }
+  };
+}
+
+/** What shiny things reflect: everything around a point, as it is now */
+export function captureSurroundings(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  position: THREE.Vector3
+): THREE.WebGLRenderTarget {
+  const generator = new THREE.PMREMGenerator(renderer);
+  const surroundings = generator.fromScene(scene, 0, 0.1, 100, { size: 256, position });
+  generator.dispose();
+  return surroundings;
+}
+
+export function makeShiny(object: THREE.Object3D, surroundings: THREE.Texture, intensity: number) {
+  object.traverse((part) => {
+    if (!(part instanceof THREE.Mesh)) return;
+    const { material } = part;
+    if (!(material instanceof THREE.MeshStandardMaterial)) return;
+    material.envMap = surroundings;
+    material.envMapIntensity = intensity;
+    material.roughness = 0.12;
+    material.needsUpdate = true;
+  });
+}
