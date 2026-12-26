@@ -10,9 +10,15 @@ const SPACING = 0.85;
 /** What there has to be room for, in meters: from the pictures on the couch to the raised hands */
 const BOTTOM = 0.66;
 const TOP = 2.3;
+/** Right above the heads */
+const HEADS = 1.72;
 const MAX_PIXELS_PER_METER = 130;
 const EFFECT_SECONDS = 4;
 const WAVE_SECONDS = 2.4;
+// Between the couch and the TV
+const AISLE = -0.6;
+// For him to be seen over their heads
+const AISLE_HEIGHT = 0.12;
 const CONFETTI = [0xf43f5e, 0xfbbf24, 0x34d399, 0x38bdf8, 0xa78bfa, 0xffffff];
 
 type Piece = {
@@ -33,6 +39,9 @@ export function createAudience() {
   let width = 0;
   // Of what's under the player
   let top = TOP;
+  // Of the camera, above the floor
+  let eyeHeight = 0;
+  let eyeDistance = 1;
   let effect: { emoji: string; age: number; pieces: Piece[]; group: THREE.Group } | null = null;
 
   const xOf = (index: number) => (index - (count - 1) / 2) * SPACING;
@@ -122,6 +131,27 @@ export function createAudience() {
         eye.z - distance
       );
       group.updateMatrixWorld();
+      eyeHeight = (eye.y - group.position.y) / scale;
+      eyeDistance = distance / scale;
+    },
+    /** Someone who squeezes past, see `deliveryAt`. Gives the room for their bubble */
+    walkPast(person: THREE.Group, seat: number, way: number) {
+      const edge = (width / 2 + 0.5) * Math.sign(way);
+      const x = THREE.MathUtils.lerp(xOf(seat) + SPACING / 2, edge, Math.abs(way));
+      person.position.set(x, AISLE_HEIGHT, AISLE).applyMatrix4(group.matrixWorld);
+      // Towards the right, or towards us
+      person.rotation.y = way === 0 ? Math.PI : -Math.PI / 2;
+      person.scale.copy(group.scale);
+      person.visible = true;
+      // What's further away looks closer to the height of the camera
+      const further = (eyeDistance - AISLE) / eyeDistance;
+      const heightAt = (y: number) => eyeHeight - (eyeHeight - y) * further - AISLE_HEIGHT;
+      return {
+        left: -width / 2 - x,
+        right: width / 2 - x,
+        top: heightAt(top - 0.03),
+        beside: heightAt(HEADS)
+      };
     },
     /** Puts someone on the couch, `index` from the left */
     seat(person: THREE.Group, index: number) {

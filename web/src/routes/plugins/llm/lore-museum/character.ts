@@ -101,7 +101,8 @@ export type Watching = {
   gaze: number;
   cheer: number;
   // How far their bubble can go, in meters from where they sit: Twitch's player is over the rest
-  room: { left: number; right: number; top: number };
+  // `beside` is from what height there's room next to their head: only for who walks past
+  room: { left: number; right: number; top: number; beside?: number };
 };
 
 /** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
@@ -201,7 +202,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
      * their head turns, `cheer` goes from 0 to 1. Null when they aren't there
      */
     watch(state: Watching | null) {
-      badge.visible = state !== null;
+      badge.visible = state !== null && state.room.beside === undefined;
       name.visible = state === null;
       if (!state) head.rotation.y = 0;
       // The couch stays where it is when they jump
@@ -344,23 +345,34 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (bubble) {
         const { sprite, tip, size } = bubble;
         let zoom = 1;
+        let bottom = top;
         if (audience) {
-          const { left, right, top: highest } = audience.room;
+          const { left, right, top: highest, beside } = audience.room;
+          bottom = beside ?? top;
           // Bigger than usual, people are small there
           zoom = Math.min(
             MAX_BUBBLE_ZOOM,
-            Math.max(highest - upper.position.y - top, 0.1) / (size.y + BUBBLE_TIP.height),
+            Math.max(highest - upper.position.y - bottom, 0.1) / (size.y + BUBBLE_TIP.height),
             (right - left) / size.x
           );
           const half = (size.x * zoom) / 2;
-          sprite.position.x = THREE.MathUtils.clamp(0, left + half, right - half);
-          sprite.position.z = tip.position.z = 0;
+          let x = THREE.MathUtils.clamp(0, left + half, right - half);
+          if (beside !== undefined) {
+            const next = half + 0.32;
+            x = next + half < right ? next : -next;
+          }
+          // To the side of who looks at them, whichever way they're turned
+          const yaw = group.rotation.y;
+          sprite.position.x = x * Math.cos(yaw);
+          sprite.position.z = x * Math.sin(yaw);
+          tip.position.z = 0;
         } else sprite.position.x = 0;
         sprite.scale.set(size.x * zoom, size.y * zoom, 1);
         tip.scale.set(BUBBLE_TIP.width * zoom, BUBBLE_TIP.height * zoom, 1);
-        tip.position.y = top;
+        tip.position.y = bottom;
+        tip.visible = audience?.room.beside === undefined;
         // They overlap a little, for no line between them
-        sprite.position.y = top + BUBBLE_TIP.height * zoom * 0.95;
+        sprite.position.y = bottom + BUBBLE_TIP.height * zoom * 0.95;
         bubble.secondsLeft -= seconds;
         tip.material.opacity = sprite.material.opacity = Math.min(
           1,

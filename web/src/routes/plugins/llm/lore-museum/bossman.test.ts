@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { bossmanAt, ROUND_SECONDS } from './bossman';
+import { bossmanAt, deliveryAt, ROUND_SECONDS } from './bossman';
 import { canStandInHall, FOUNTAIN_RADIUS, isFurnitureAt, layoutCity, SHOP_SPOT } from './city';
 
 it('walks the bossman around the hub and back to his shop, without bumping into anything', () => {
@@ -17,4 +17,15 @@ it('walks the bossman around the hub and back to his shop, without bumping into 
     expect(!isInShop && isFurnitureAt(at.x, at.z)).toBe(false);
     before = at;
   }
+});
+
+it('brings doners to everyone in turn', () => {
+  const seats = new Set<number>();
+  for (let round = 0; round < 60; round++) {
+    const ways = [0, 2, 6, 11, 30].map((at) => deliveryAt(round * 90 + at, 5));
+    expect(ways.map(({ way }) => way)).toEqual([-1, -0.5, 0, 0.5, null]);
+    expect(ways.map(({ isServed }) => isServed)).toEqual([false, false, true, true, true]);
+    seats.add(ways[0].seat);
+  }
+  expect([...seats].toSorted()).toEqual([0, 1, 2, 3, 4]);
 });

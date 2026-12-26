@@ -90,6 +90,31 @@ export function bossmanAt(seconds: number) {
   return { x: ROUTE[0].x, z: ROUTE[0].z, yaw: null, round, stop: 0 };
 }
 
+// Of doners to the ones who watch the TV
+const DELIVERY_EVERY_SECONDS = 90;
+const COMING_SECONDS = 4;
+const SERVING_SECONDS = 5;
+const LEAVING_SECONDS = 4;
+
+/**
+ * Also depends on the time only, and on how many `people` are on the couch. `way` goes from -1, on
+ * the left of everyone, to 0, at `seat`, and to 1, on the right. Null when he's not there
+ */
+export function deliveryAt(seconds: number, people: number) {
+  const round = Math.floor(seconds / DELIVERY_EVERY_SECONDS);
+  const at = seconds - round * DELIVERY_EVERY_SECONDS;
+  // Looks random, but it's the same for everyone
+  let mixed = Math.imul(round ^ (round >>> 15), 0x2c1b3c6d);
+  mixed = Math.imul(mixed ^ (mixed >>> 12), 0x297a2d39);
+  const seat = ((mixed ^ (mixed >>> 15)) >>> 0) % Math.max(people, 1);
+  const leavesAt = COMING_SECONDS + SERVING_SECONDS;
+  let way: number | null = 0;
+  if (at < COMING_SECONDS) way = at / COMING_SECONDS - 1;
+  else if (at > leavesAt + LEAVING_SECONDS) way = null;
+  else if (at > leavesAt) way = (at - leavesAt) / LEAVING_SECONDS;
+  return { round, seat, way, isServed: at > COMING_SECONDS + 1.5 };
+}
+
 export function createBossman(userId: string, avatar: THREE.Texture) {
   const character = createCharacter(userId, 'The bossman', avatar);
   const { head, body, leftArm } = character.parts;
@@ -110,6 +135,7 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
   return {
     group: character.group,
     say: character.say,
+    watch: character.watch,
     /** `people` are the ones in the museum, us included */
     update(seconds: number, people: { x: number; z: number }[]) {
       const { group } = character;

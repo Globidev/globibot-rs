@@ -17,7 +17,8 @@ import {
 } from './city';
 import { buildDoner, DONER, isWorn } from './accessories';
 import { createAudience } from './audience';
-import { createBossman, createShop } from './bossman';
+import { createBossman, createShop, deliveryAt } from './bossman';
+import { createCinemaLights } from './cinema';
 import { createCrowd } from './crowd';
 import { createDesk } from './desk';
 import {
@@ -110,7 +111,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.20.1';
+const MUSEUM_VERSION = '0.21.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -217,7 +218,8 @@ export function createLoreMuseum(
   const scene = new THREE.Scene();
   scene.matrixWorldAutoUpdate = false;
   scene.background = new THREE.Color(0x9fd0f2);
-  scene.add(new THREE.HemisphereLight(0xfff1dd, 0x4a3328, 2.2));
+  const sky = new THREE.HemisphereLight(0xfff1dd, 0x4a3328, 2.2);
+  scene.add(sky);
   const sun = new THREE.DirectionalLight(0xffe2b8, 1.2);
   sun.position.set(2, 5, 4);
   scene.add(sun);
@@ -365,8 +367,15 @@ export function createLoreMuseum(
   let tvView = 0;
   // Where the camera goes for it
   let tvEye = new THREE.Vector3();
+  const cinema = createCinemaLights(sky, sun);
+  scene.add(cinema.group);
+  // Who has the last doner of the bossman, while we watch
+  let served: { round: number; userId: string; hasIt: boolean } | null = null;
+  const donerOf = (userId: string) => (served?.hasIt && served.userId === userId ? 1 << DONER : 0);
   const audience = createAudience();
   scene.add(audience.group);
+  // The last one he shouted about
+  let deliveredRound = -1;
   const crowd = createCrowd();
   // Who's there, and where the others see them
   let inAudience: { person: Person; position: THREE.Vector3; yaw: number }[] = [];
@@ -1093,7 +1102,7 @@ export function createLoreMuseum(
       }
 
       const { group } = character;
-      character.wear(pose.accessories);
+      character.wear(pose.accessories | donerOf(member.user_id));
       character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
       const isBeside = isWatching && pose.seat != null;
       if (visitor.emote) character.showEmote(visitor.emote);
@@ -1161,6 +1170,7 @@ export function createLoreMuseum(
       }
       character.group.position.set(spot.x, spot.y, spot.z);
       character.group.rotation.y = spot.rotationY;
+      character.wear(donerOf(user_id));
       if (lounger.said !== null) character.say(isWatching ? shorten(lounger.said) : lounger.said);
       if (lounger.said) lookAt(user_id);
       lounger.said = null;
@@ -1193,6 +1203,8 @@ export function createLoreMuseum(
     if (bot.said !== null) bossman.say(bot.said);
     bot.said = null;
     bossman.update(seconds, positions());
+    // Until `deliver`
+    bossman.group.scale.setScalar(1);
     const { x, z } = bossman.group.position;
     bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
@@ -1404,21 +1416,30 @@ export function createLoreMuseum(
   }
 
   /** Until the screen of the TV is right behind Twitch's player */
-  type Person = Pick<ReturnType<typeof createCharacter>, 'group' | 'watch'>;
+  type Person = Pick<ReturnType<typeof createCharacter>, 'group' | 'watch' | 'showEmote'>;
 
   /** On the couches, by seat. Everyone sees them in the same order */
-  function watchers(): { userId: string; seat: number; person: Person }[] {
+  function watchers(): { userId: string; username: string; seat: number; person: Person }[] {
     const own = callbacks.own();
     return [
       ...(own && isWatching && ownCharacter
-        ? [{ userId: own.member.user_id, seat: ownSeat ?? SEAT_COUNT, person: ownCharacter }]
+        ? [
+            {
+              userId: own.member.user_id,
+              username: own.member.username,
+              seat: ownSeat ?? SEAT_COUNT,
+              person: ownCharacter
+            }
+          ]
         : []),
       ...[...characters.values()].flatMap((person) =>
-        person.pose.seat == null ? [] : [{ userId: person.userId, seat: person.pose.seat, person }]
+        person.pose.seat == null
+          ? []
+          : [{ userId: person.userId, username: person.username, seat: person.pose.seat, person }]
       ),
-      ...callbacks.loungers().flatMap(({ member: { user_id }, seat }) => {
+      ...callbacks.loungers().flatMap(({ member: { user_id, username }, seat }) => {
         const person = seated.get(user_id);
-        return person ? [{ userId: user_id, seat, person }] : [];
+        return person ? [{ userId: user_id, username, seat, person }] : [];
       })
     ].toSorted((a, b) => a.seat - b.seat);
   }
@@ -1461,14 +1482,24 @@ export function createLoreMuseum(
       yaw: person.group.rotation.y
     }));
     audience.group.visible = isShown;
+    cinema.update(seconds, {
+      isDark: isShown && isWatching && settings.hasCinemaLights && callbacks.tv() !== null,
+      eye: tvEye,
+      isStill: reducedMotion.matches
+    });
     if (ownCharacter) ownCharacter.group.visible = false;
     if (!isShown) {
       audience.stopEffect();
+      served = null;
+      bossman?.watch(null);
       return;
     }
 
     if (ownCharacter && isWatching) {
-      ownCharacter.wear(settings.accessories);
+      ownCharacter.wear(
+        settings.accessories |
+          donerOf(people.find(({ person }) => person === ownCharacter)?.userId ?? '')
+      );
       ownCharacter.ride(null, null);
       ownCharacter.update(seconds, {
         speed: 0,
@@ -1501,6 +1532,37 @@ export function createLoreMuseum(
         room: audience.roomAt(i)
       });
     });
+    deliver(people);
+  }
+
+  /** The bossman comes by with a doner for someone, while the TV is on */
+  function deliver(people: ReturnType<typeof watchers>) {
+    if (!bossman || people.length === 0 || callbacks.tv() === null) {
+      served = null;
+      bossman?.watch(null);
+      return;
+    }
+    const { round, seat, way, isServed } = deliveryAt(Date.now() / 1000, people.length);
+    // It stays theirs when people come and go
+    if (served?.round !== round) served = { round, userId: people[seat].userId, hasIt: false };
+    const index = people.findIndex(({ userId }) => userId === served?.userId);
+    if (way === null || index === -1) {
+      bossman.watch(null);
+      if (isServed) served.hasIt = true;
+      return;
+    }
+    const { userId, username, person } = people[index];
+    const room = audience.walkPast(bossman.group, index, way);
+    bossman.watch({ gaze: 0, cheer: 0, room });
+    if (way === 0 && deliveredRound !== round) {
+      deliveredRound = round;
+      bossman.say(`LARGE DONER FOR ${username.toUpperCase()}!`);
+      lookAt(userId);
+    }
+    if (isServed && !served.hasIt) {
+      served.hasIt = true;
+      person.showEmote('🥙');
+    }
   }
 
   const lookAt = (userId: string) => (looked = { userId, at: performance.now() });
@@ -1574,8 +1636,8 @@ export function createLoreMuseum(
     leaveAudience();
     updateCharacters(seconds);
     updateLounge(seconds);
-    updateAudience(seconds);
     updateBossman(seconds);
+    updateAudience(seconds);
     hub.showOnTv(callbacks.tv());
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     updateOwnDoner();
@@ -1683,6 +1745,7 @@ export function createLoreMuseum(
       if (ownCharacter) removeCharacter(ownCharacter.group);
       if (bossman) removeCharacter(bossman.group);
       audience.dispose();
+      cinema.dispose();
       disposeGroup(ownDoner, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();

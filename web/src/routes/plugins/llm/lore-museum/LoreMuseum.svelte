@@ -276,6 +276,21 @@
   }
 </script>
 
+{#snippet toggle(name: string, setting: 'hasCinemaLights' | 'hasTwitchChat')}
+  <button
+    onclick={() => {
+      settings[setting] = !settings[setting];
+      museumDialog.focus();
+    }}
+    aria-pressed={settings[setting]}
+    class="shrink-0 cursor-pointer rounded px-3 {settings[setting]
+      ? 'bg-violet-700 hover:bg-violet-600'
+      : 'bg-black/60 hover:bg-black/80'}"
+  >
+    {name}
+  </button>
+{/snippet}
+
 <svelte:window onblur={() => museum?.stopWalking()} />
 
 <dialog
@@ -478,19 +493,11 @@
           Turn off
         </button>
       {/if}
+      {#if visitors.tv && fits}
+        {@render toggle('Cinema', 'hasCinemaLights')}
+      {/if}
       {#if visitors.tv && hasRoomForChat}
-        <button
-          onclick={() => {
-            settings.hasTwitchChat = !settings.hasTwitchChat;
-            museumDialog.focus();
-          }}
-          aria-pressed={settings.hasTwitchChat}
-          class="shrink-0 cursor-pointer rounded px-3 {settings.hasTwitchChat
-            ? 'bg-violet-700 hover:bg-violet-600'
-            : 'bg-black/60 hover:bg-black/80'}"
-        >
-          Twitch chat
-        </button>
+        {@render toggle('Twitch chat', 'hasTwitchChat')}
       {/if}
       <button
         onclick={() => museum?.standUp()}
