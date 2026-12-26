@@ -21,6 +21,7 @@ use axum::{
     response::Response,
 };
 use globibot_core::{serenity::all::UserId, storage::DiscordProfile};
+use itertools::Itertools;
 use parking_lot::Mutex;
 use tokio::sync::broadcast::{self, error::RecvError};
 
@@ -34,6 +35,10 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The website sends 10 poses a second
 const MAX_MESSAGES_PER_SECOND: u32 = 40;
 const MAX_MESSAGE_BYTES: usize = 1024;
+/// Same limit on the website
+const MAX_CHAT_CHARS: usize = 200;
+/// Faster than anyone types
+const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
 
 #[derive(Debug)]
 pub struct Museum {
@@ -81,6 +86,10 @@ enum FromVisitor {
     Emote {
         emote: u8,
     },
+    /// To everyone in the museum. Not kept: whoever comes later doesn't see it
+    Say {
+        text: String,
+    },
     Leave,
 }
 
@@ -102,6 +111,10 @@ enum ToVisitor<'a> {
     Emoted {
         id: u64,
         emote: u8,
+    },
+    Said {
+        id: u64,
+        text: &'a str,
     },
     Left {
         id: u64,
@@ -171,6 +184,14 @@ impl Museum {
                     self.send(ToVisitor::Emoted { id, emote });
                 }
             }
+            FromVisitor::Say { text } => {
+                // One line, whatever was sent
+                let text = text.split_whitespace().join(" ");
+                let is_sendable = !text.is_empty() && text.chars().count() <= MAX_CHAT_CHARS;
+                if is_sendable && visitors.contains_key(&id) {
+                    self.send(ToVisitor::Said { id, text: &text });
+                }
+            }
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -201,6 +222,7 @@ impl Museum {
         let mut last_seen = Instant::now();
         let mut second = Instant::now();
         let mut messages_this_second = 0;
+        let mut last_chat: Option<Instant> = None;
         loop {
             tokio::select! {
                 received = socket.recv() => {
@@ -218,7 +240,14 @@ impl Museum {
                     );
                     match received? {
                         Message::Text(text) => {
-                            self.receive(id, member, serde_json::from_str(&text)?);
+                            let message = serde_json::from_str(&text)?;
+                            if matches!(message, FromVisitor::Say { .. }) {
+                                if last_chat.is_some_and(|at| at.elapsed() < MIN_BETWEEN_CHATS) {
+                                    continue;
+                                }
+                                last_chat = Some(Instant::now());
+                            }
+                            self.receive(id, member, message);
                         }
                         Message::Close(_) => return Ok(()),
                         // Pings are answered by axum
@@ -329,6 +358,22 @@ mod tests {
             next().unwrap(),
             json!({ "type": "emoted", "id": 2, "emote": 1 })
         );
+
+        let mut say = |text: &str| {
+            museum.receive(
+                2,
+                &member(),
+                message(json!({ "type": "say", "text": text })),
+            );
+            next()
+        };
+        assert_eq!(
+            say(" hi\n there ").unwrap(),
+            json!({ "type": "said", "id": 2, "text": "hi there" })
+        );
+        assert_eq!(say(" \n"), None);
+        assert_eq!(say(&"é".repeat(MAX_CHAT_CHARS + 1)), None);
+        assert!(say(&"é".repeat(MAX_CHAT_CHARS)).is_some());
 
         // Whoever comes later sees them where they are now
         let everyone = parse(&museum.join(3).0);
