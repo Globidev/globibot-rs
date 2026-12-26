@@ -46,6 +46,8 @@ const MAX_CHAT_CHARS: usize = 200;
 const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
 /// How long someone stays on the couch after their last message on Discord
 const LOUNGE_FOR: Duration = Duration::from_secs(30 * 60);
+/// Twitch's limit
+const MAX_CHANNEL_CHARS: usize = 25;
 
 #[derive(Debug)]
 pub struct Museum {
@@ -63,6 +65,23 @@ struct People {
     visitors: BTreeMap<u64, Visitor>,
     // ponytail: not saved, the couches are empty after a restart until people post again
     lounge: Vec<Lounger>,
+    // ponytail: not saved either, someone has to turn it on again after a restart
+    tv: Option<Tv>,
+}
+
+/// What the TV of the lounge shows to everyone
+#[derive(Debug, serde::Serialize)]
+struct Tv {
+    /// On twitch.tv
+    channel: String,
+    member: DiscordProfile,
+}
+
+/// `None` if Twitch can't have it
+fn channel_name(text: &str) -> Option<String> {
+    let is_valid = (1..=MAX_CHANNEL_CHARS).contains(&text.len())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    is_valid.then(|| text.to_ascii_lowercase())
 }
 
 /// Someone who posted on Discord lately
@@ -90,7 +109,11 @@ impl People {
         let seat = match current {
             Some(index) => self.lounge.swap_remove(index).seat,
             None => (0..)
-                .find(|seat| self.lounge.iter().all(|lounger| lounger.seat != *seat))
+                .find(|seat| {
+                    let mut visitors = self.visitors.values();
+                    self.lounge.iter().all(|lounger| lounger.seat != *seat)
+                        && visitors.all(|visitor| visitor.pose.seat != Some(*seat))
+                })
                 .expect("there are more numbers than loungers"),
         };
         self.lounge.push(Lounger {
@@ -135,6 +158,9 @@ struct Pose {
     /// What they point at, relative to `place` too
     #[serde(default)]
     point: Option<[f32; 3]>,
+    /// On the couches, numbered like the ones of [`Lounger`]s
+    #[serde(default)]
+    seat: Option<usize>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -152,6 +178,10 @@ enum FromVisitor {
     Say {
         text: String,
     },
+    /// Changes the channel of the TV for everyone, empty to turn it off
+    Tune {
+        channel: String,
+    },
     Leave,
 }
 
@@ -164,6 +194,10 @@ enum ToVisitor<'a> {
         bot: &'a DiscordProfile,
         visitors: Vec<&'a Visitor>,
         lounge: Vec<&'a Lounger>,
+        tv: Option<&'a Tv>,
+    },
+    Tuned {
+        tv: Option<&'a Tv>,
     },
     Entered {
         visitor: &'a Visitor,
@@ -217,6 +251,7 @@ impl Museum {
                 bot,
                 visitors: BTreeMap::new(),
                 lounge: Vec::new(),
+                tv: None,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -266,12 +301,14 @@ impl Museum {
             bot: &people.bot,
             visitors: people.visitors.values().collect(),
             lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
+            tv: people.tv.as_ref(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
 
     fn receive(&self, id: u64, member: &DiscordProfile, message: FromVisitor) {
-        let visitors = &mut self.people.lock().visitors;
+        let mut people = self.people.lock();
+        let People { visitors, tv, .. } = &mut *people;
         match message {
             FromVisitor::Move { pose } => match visitors.get_mut(&id) {
                 Some(visitor) => {
@@ -299,6 +336,17 @@ impl Museum {
                 let is_sendable = !text.is_empty() && text.chars().count() <= MAX_CHAT_CHARS;
                 if is_sendable && visitors.contains_key(&id) {
                     self.send(ToVisitor::Said { id, text: &text });
+                }
+            }
+            FromVisitor::Tune { channel } => {
+                let channel_name = channel_name(&channel);
+                let is_valid = channel.is_empty() || channel_name.is_some();
+                if is_valid && visitors.contains_key(&id) {
+                    *tv = channel_name.map(|channel| Tv {
+                        channel,
+                        member: member.clone(),
+                    });
+                    self.send(ToVisitor::Tuned { tv: tv.as_ref() });
                 }
             }
             FromVisitor::Leave => {
@@ -350,7 +398,7 @@ impl Museum {
                     match received? {
                         Message::Text(text) => {
                             let message = serde_json::from_str(&text)?;
-                            if matches!(message, FromVisitor::Say { .. }) {
+                            if matches!(message, FromVisitor::Say { .. } | FromVisitor::Tune { .. }) {
                                 if last_chat.is_some_and(|at| at.elapsed() < MIN_BETWEEN_CHATS) {
                                     continue;
                                 }
@@ -485,7 +533,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5] })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {
@@ -554,6 +602,54 @@ mod tests {
         let everyone = parse(&museum.join(2).0);
         assert_eq!(everyone["bot"]["username"], "Bossman");
         assert_eq!(everyone["lounge"], json!([]));
+    }
+
+    #[test]
+    fn anyone_in_the_museum_changes_the_channel() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        assert_eq!(parse(&everyone)["tv"], Value::Null);
+        let tune = |channel: &str| {
+            museum.receive(
+                2,
+                &member(),
+                message(json!({ "type": "tune", "channel": channel })),
+            );
+        };
+        tune("not_in_the_museum");
+        museum.receive(
+            2,
+            &member(),
+            message(json!({ "type": "move", "pose": pose(1.0) })),
+        );
+        assert_eq!(parse(&messages.try_recv().unwrap())["type"], "entered");
+
+        tune("Some_Channel1");
+        let tuned = parse(&messages.try_recv().unwrap());
+        assert_eq!(tuned["type"], "tuned");
+        assert_eq!(tuned["tv"]["channel"], "some_channel1");
+        assert_eq!(tuned["tv"]["member"]["username"], "Alice");
+        for invalid in ["a b", "x&parent=evil.com", "é", &"a".repeat(26)] {
+            tune(invalid);
+        }
+        assert!(messages.try_recv().is_err());
+        assert_eq!(parse(&museum.join(3).0)["tv"]["channel"], "some_channel1");
+        tune("");
+        assert_eq!(parse(&messages.try_recv().unwrap())["tv"], Value::Null);
+    }
+
+    #[test]
+    fn whoever_posts_on_discord_leaves_the_seats_of_visitors() {
+        let museum = museum();
+        let mut seated = pose(1.0);
+        seated["seat"] = json!(0);
+        museum.receive(
+            2,
+            &member(),
+            message(json!({ "type": "move", "pose": seated })),
+        );
+        let mut people = museum.people.lock();
+        assert_eq!(people.lounge(bot(), Instant::now()).seat, 1);
     }
 
     #[test]
