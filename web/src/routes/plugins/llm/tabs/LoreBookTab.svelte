@@ -49,6 +49,8 @@
 
   // Same limit as /add-user-context
   const MAX_ADDITION_CHARS = 500;
+  // Shown around their door in the museum
+  const MAX_DOOR_EMOJIS = 6;
   const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
   const OMEGALUL = 'https://cdn.discordapp.com/emojis/373119675829190656.webp?size=48';
   const SOURCES: Record<LoreSource, string> = {
@@ -188,7 +190,8 @@
         userId,
         member: memberOf(lore),
         factCount: lore.facts.length,
-        pendingCount: data.suggestions_by_user[userId]?.length ?? 0
+        pendingCount: data.suggestions_by_user[userId]?.length ?? 0,
+        emojis: charmsOf(lore)
       }))
       .filter(
         // The open room stays when its only suggestion goes away: someone may be in it
@@ -211,6 +214,12 @@
           }
         : null;
     return { logoUrl: globibotLogo, doors, room };
+  }
+
+  /** The emojis of someone's latest facts, each one once */
+  function charmsOf(lore: UserLore): string[] {
+    const emojis = lore.facts.toReversed().flatMap((f) => (f.emoji && !f.outdated ? [f.emoji] : []));
+    return [...new Set(emojis)].slice(0, MAX_DOOR_EMOJIS);
   }
 
   const factKey = (fact: LoreFact) => `fact-${fact.id}`;

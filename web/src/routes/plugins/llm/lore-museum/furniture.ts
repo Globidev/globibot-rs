@@ -25,7 +25,14 @@ export type Exhibit = {
 
 export type Member = { username: string; avatar_url: string };
 
-export type Door = { userId: string; member: Member; factCount: number; pendingCount: number };
+export type Door = {
+  userId: string;
+  member: Member;
+  factCount: number;
+  pendingCount: number;
+  // Pinned around the door. There's room for 6
+  emojis: string[];
+};
 
 /** What a click does */
 export type Target =
@@ -47,7 +54,11 @@ const OUTDATED_FRAME = 0x55504a;
 // Voxels per side of a statue
 const STATUE_VOXELS = 32;
 const STATUE_HEIGHT = 1;
-const MAX_HALF_THICKNESS = 5;
+// Of statues and charms at their thickest, as a share of their height
+const HALF_THICKNESS = 0.16;
+// The emojis around doors
+const CHARM_VOXELS = 20;
+const CHARM_HEIGHT = 0.24;
 
 /** Frees the GPU memory of a group, except for the textures to keep */
 export function disposeGroup(group: THREE.Group, keep: Set<THREE.Texture>) {
@@ -234,7 +245,7 @@ export function buildNamePlate(width: number, title: string, subtitle?: string):
  * A door of the hall with its sign above. All of it is clickable, `leaf` is what turns to open it
  */
 export function buildDoor(
-  { userId, member, factCount, pendingCount }: Door,
+  { userId, member, factCount, pendingCount, emojis }: Door,
   spot: Spot,
   avatarTexture: THREE.Texture
 ): { group: THREE.Group; leaf: THREE.Group } {
@@ -292,9 +303,29 @@ export function buildDoor(
     group.add(glow);
   }
 
+  group.add(...buildCharms(emojis));
+
   setTarget(group, { type: 'door', userId });
   group.add(threshold);
   return { group, leaf };
+}
+
+/** Small emojis on the wall, down both sides of a door */
+function buildCharms(emojis: string[]): THREE.Object3D[] {
+  return emojis.flatMap((emoji, i) => {
+    const charm = buildVoxelEmoji(emoji, {
+      height: CHARM_HEIGHT,
+      voxels: CHARM_VOXELS,
+      isStone: false
+    });
+    if (!charm) return [];
+    const side = i % 2 === 0 ? -1 : 1;
+    const row = Math.floor(i / 2);
+    // Pinned by hand: not quite straight, nor quite in line
+    charm.position.set(side * (row % 2 === 0 ? 0.94 : 1), 1.85 - row * 0.5, 0.03);
+    charm.rotation.z = side * (row % 2 === 0 ? 0.16 : -0.12);
+    return [charm];
+  });
 }
 
 /** The room's side of its door: a frame and the way back */
@@ -354,7 +385,11 @@ export function buildPlaque(fact: Exhibit, spot: Spot): THREE.Group {
 
 /** The fact's emoji as a voxel statue on a pedestal. Null when this device can't draw the emoji */
 export function buildStatue(fact: Exhibit, emoji: string, spot: Spot): THREE.Group | null {
-  const figure = buildVoxelEmoji(emoji, fact.outdated);
+  const figure = buildVoxelEmoji(emoji, {
+    height: STATUE_HEIGHT,
+    voxels: STATUE_VOXELS,
+    isStone: fact.outdated
+  });
   if (!figure) return null;
   const statue = new THREE.Group();
   statue.position.set(spot.x, 0, spot.z);
@@ -372,7 +407,10 @@ export function buildStatue(fact: Exhibit, emoji: string, spot: Spot): THREE.Gro
 }
 
 /** One box per pixel of the emoji, deeper towards the middle. Outdated facts turn to stone */
-function buildVoxelEmoji(emoji: string, isStone: boolean): THREE.InstancedMesh | null {
+function buildVoxelEmoji(
+  emoji: string,
+  { height, voxels, isStone }: { height: number; voxels: number; isStone: boolean }
+): THREE.InstancedMesh | null {
   // Drawn big then scaled down: small emoji fonts are blurry
   const drawing = newCanvas(256, 256);
   drawing.context.font =
@@ -380,18 +418,19 @@ function buildVoxelEmoji(emoji: string, isStone: boolean): THREE.InstancedMesh |
   drawing.context.textAlign = 'center';
   drawing.context.textBaseline = 'middle';
   drawing.context.fillText(emoji, 128, 138);
-  const { context } = newCanvas(STATUE_VOXELS, STATUE_VOXELS);
+  const { context } = newCanvas(voxels, voxels);
   context.imageSmoothingQuality = 'high';
-  context.drawImage(drawing.canvas, 0, 0, STATUE_VOXELS, STATUE_VOXELS);
-  const { data } = context.getImageData(0, 0, STATUE_VOXELS, STATUE_VOXELS);
+  context.drawImage(drawing.canvas, 0, 0, voxels, voxels);
+  const { data } = context.getImageData(0, 0, voxels, voxels);
 
-  const isSolid = Array.from({ length: STATUE_VOXELS ** 2 }, (_, i) => data[i * 4 + 3] > 127);
+  const isSolid = Array.from({ length: voxels ** 2 }, (_, i) => data[i * 4 + 3] > 127);
   const solidPixels = isSolid.flatMap((solid, i) => (solid ? [i] : []));
   if (solidPixels.length === 0) return null;
-  const distances = edgeDistances(isSolid, STATUE_VOXELS);
+  const distances = edgeDistances(isSolid, voxels);
 
-  const bottom = Math.max(...solidPixels.map((i) => Math.floor(i / STATUE_VOXELS)));
-  const voxel = STATUE_HEIGHT / STATUE_VOXELS;
+  const bottom = Math.max(...solidPixels.map((i) => Math.floor(i / voxels)));
+  const voxel = height / voxels;
+  const maxHalfThickness = Math.round(voxels * HALF_THICKNESS);
   const mesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(voxel, voxel, voxel),
     new THREE.MeshStandardMaterial({ roughness: 0.6 }),
@@ -400,10 +439,10 @@ function buildVoxelEmoji(emoji: string, isStone: boolean): THREE.InstancedMesh |
   const matrix = new THREE.Matrix4();
   const color = new THREE.Color();
   solidPixels.forEach((i, instance) => {
-    const x = (i % STATUE_VOXELS) - (STATUE_VOXELS - 1) / 2;
+    const x = (i % voxels) - (voxels - 1) / 2;
     // Stands on the pedestal, whatever the empty space under the emoji
-    const y = bottom - Math.floor(i / STATUE_VOXELS) + 0.5 - STATUE_VOXELS / 2;
-    const thickness = 2 * Math.min(distances[i], MAX_HALF_THICKNESS);
+    const y = bottom - Math.floor(i / voxels) + 0.5 - voxels / 2;
+    const thickness = 2 * Math.min(distances[i], maxHalfThickness);
     matrix.makeScale(1, 1, thickness).setPosition(x * voxel, y * voxel, 0);
     mesh.setMatrixAt(instance, matrix);
     const [red, green, blue] = data.subarray(i * 4, i * 4 + 3);
