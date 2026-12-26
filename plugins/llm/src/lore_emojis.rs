@@ -66,7 +66,9 @@ async fn pick(plugin: &LlmPlugin, facts: &[(u64, String)]) -> anyhow::Result<usi
         .await
         .context("The model took too long")??;
     let emojis = parse_emojis(&answer);
-    Ok(plugin.lore_book.write().set_emojis(facts, &emojis))
+    let count = plugin.lore_book.write().set_emojis(facts, &emojis);
+    plugin.museum.lore_changed();
+    Ok(count)
 }
 
 fn facts_prompt(facts: &[(u64, String)]) -> String {

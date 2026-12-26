@@ -433,6 +433,9 @@ impl Tool for SuggestLore {
             &self.fact,
             LoreSource::Chat,
         );
+        if suggested.is_ok() {
+            ctx.plugin.museum.lore_changed();
+        }
         ToolOutput::text(suggested.map_or_else(|why| why, |_| SUGGESTED.to_string()))
     }
 }

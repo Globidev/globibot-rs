@@ -166,6 +166,7 @@ impl LlmPlugin {
                                     LoreSource::Nightly,
                                 ) {
                                     Ok(user_id) => {
+                                        self.museum.lore_changed();
                                         suggested_for.push(user_id);
                                         tools::SUGGESTED.to_string()
                                     }

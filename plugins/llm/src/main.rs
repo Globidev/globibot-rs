@@ -7,6 +7,7 @@ mod image_generation;
 mod images;
 mod lore_emojis;
 mod message_search;
+mod museum;
 mod nightly_lore;
 mod openrouter;
 mod personalities;
@@ -37,6 +38,7 @@ use cooldown::Cooldowns;
 use fun::{Vibe, sanitize_llm_output};
 use image_generation::{DailyCounts, ImageSettings};
 use images::{Consent, MessageImages};
+use museum::Museum;
 use openrouter::{
     ContentPart, Message as LlmMessage, Role, TextContentPart, ToolOutput, UrlCitation,
 };
@@ -226,6 +228,7 @@ struct WebServer {
     storage: RedisStorage,
     cookie_key: Key,
     llm_plugin: Arc<LlmPlugin>,
+    museum: Arc<Museum>,
     /// To announce personality switches
     rpc: rpc::ProtocolClient,
 }
@@ -240,6 +243,7 @@ impl WebServer {
         Self {
             storage,
             cookie_key: Key::from(cookie_secret.as_bytes()),
+            museum: Arc::clone(&llm_plugin.museum),
             llm_plugin,
             rpc,
         }
@@ -302,6 +306,7 @@ impl WebServer {
             .route("/lore/accept", axum::routing::post(llm_lore_accept))
             .route("/lore/dismiss", axum::routing::post(llm_lore_dismiss))
             .route("/lore/outdated", axum::routing::post(llm_lore_outdated))
+            .route("/museum", axum::routing::any(museum::web_connect))
             .with_state(self.clone())
             .layer(middleware::from_fn_with_state(self, discord_auth));
 
@@ -508,6 +513,12 @@ async fn llm_lore(State(llm_plugin): State<Arc<LlmPlugin>>) -> impl IntoResponse
     Json(lore_book)
 }
 
+/// The answer to requests that change the lore book. Everyone else on the page loads it again
+async fn changed_lore(llm_plugin: Arc<LlmPlugin>) -> Response {
+    llm_plugin.museum.lore_changed();
+    llm_lore(State(llm_plugin)).await.into_response()
+}
+
 #[derive(Debug, serde::Deserialize)]
 struct LlmLoreSuggestionRequest {
     for_user_id: UserId,
@@ -540,7 +551,7 @@ async fn llm_lore_suggest(
         return (StatusCode::BAD_REQUEST, why).into_response();
     }
 
-    llm_lore(State(llm_plugin)).await.into_response()
+    changed_lore(llm_plugin).await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -569,7 +580,7 @@ async fn llm_lore_vote(
         return (StatusCode::BAD_REQUEST, why).into_response();
     }
 
-    llm_lore(State(llm_plugin)).await.into_response()
+    changed_lore(llm_plugin).await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -600,7 +611,7 @@ async fn llm_lore_accept(
     }
     llm_plugin.lore_emojis_wakeup.notify_one();
 
-    llm_lore(State(llm_plugin)).await.into_response()
+    changed_lore(llm_plugin).await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -626,7 +637,7 @@ async fn llm_lore_dismiss(
         return (StatusCode::BAD_REQUEST, why).into_response();
     }
 
-    llm_lore(State(llm_plugin)).await.into_response()
+    changed_lore(llm_plugin).await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -658,7 +669,7 @@ async fn llm_lore_outdated(
         return (StatusCode::BAD_REQUEST, why).into_response();
     }
 
-    llm_lore(State(llm_plugin)).await.into_response()
+    changed_lore(llm_plugin).await
 }
 
 async fn discord_auth(
@@ -727,6 +738,7 @@ struct LlmPlugin {
     cooldowns: Cooldowns,
 
     lore_book: RwLock<LoreBook>,
+    museum: Arc<Museum>,
     trivia: TriviaRounds,
     tool_traces: Mutex<ToolTraces>,
 
@@ -1446,6 +1458,7 @@ impl LlmPlugin {
             context_window_size: AtomicUsize::new(context_window_size),
             cooldowns: Cooldowns::new(Duration::from_secs(user_cooldown_secs)),
             lore_book: RwLock::new(lore_book),
+            museum: Arc::default(),
             trivia: TriviaRounds::default(),
             tool_traces: Mutex::new(tool_traces),
             image_settings: RwLock::new(image_settings),
@@ -2053,7 +2066,10 @@ impl LlmPlugin {
             LoreSource::Command,
         );
         let content = match suggest_result {
-            Ok(()) => suggested_addition_reply(target_id),
+            Ok(()) => {
+                self.museum.lore_changed();
+                suggested_addition_reply(target_id)
+            }
             Err(why) => why.to_string(),
         };
 
@@ -2094,7 +2110,10 @@ impl LlmPlugin {
                 LoreSource::Command,
             );
             match suggest_result {
-                Ok(()) => suggested_addition_reply(author_id),
+                Ok(()) => {
+                    self.museum.lore_changed();
+                    suggested_addition_reply(author_id)
+                }
                 Err(why) => why.to_string(),
             }
         };
