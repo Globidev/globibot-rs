@@ -46,3 +46,5 @@ opt-level = 3
 # Recompiles only what changed in our own crates: a bit less optimized, much faster to rebuild
 [profile.release]
 incremental = true
+# Thin LTO within each crate is on by default: rebuilding the llm plugin takes 90s with it, 50s without
+lto = "off"
