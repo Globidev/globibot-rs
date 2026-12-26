@@ -97,7 +97,7 @@ describe('citySigns', () => {
   it('points to the names in each section', () => {
     const names = Array.from('ABCDEFGHIJKL');
     const signs = citySigns(layoutCity(doorsOf(12)), names);
-    const fronts = signs.map(({ front }) => front.join(' | '));
+    const fronts = signs.map(({ front }) => front.map(({ text }) => text).join(' | '));
     // North sections are A – B, C – D and E – F from west to east. Then south, G – H to K – L
     expect(fronts).toContain('C – D | 2 rooms');
     // Out of the hub to the west: north is on the right
@@ -106,6 +106,9 @@ describe('citySigns', () => {
     // At the north end of the middle avenue, then of the south one
     expect(fronts).toContain('← A – B | E – F →');
     expect(fronts).toContain('← K – L | G – H →');
+    // Everyone's face is next to their name
+    const lines = signs.flatMap(({ front }) => front);
+    expect(lines.find(({ text }) => text === 'C – D')?.doors).toEqual([2, 3]);
   });
 
   it('skips empty sections', () => {

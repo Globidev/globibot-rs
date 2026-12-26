@@ -8,13 +8,16 @@ export type Settings = {
   isLookInverted: boolean;
   // Bits, see `ACCESSORIES`
   accessories: number;
+  // Index in `VEHICLES`
+  vehicle: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   fov: 65,
   lookSpeed: 1,
   isLookInverted: false,
-  accessories: 0
+  accessories: 0,
+  vehicle: 0
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

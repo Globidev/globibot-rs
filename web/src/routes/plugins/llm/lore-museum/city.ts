@@ -230,39 +230,46 @@ export function distanceAlong({ spot, length }: Wall, door: Spot): number | null
   return Math.abs(away) < 0.01 && along > 0 && along < length ? along : null;
 }
 
-export type Sign = { spot: Spot; front: string[]; back: string[] };
+/** With the people it's about, by index in the list of doors */
+export type SignLine = { text: string; doors: number[] };
+export type Sign = { spot: Spot; front: SignLine[]; back: SignLine[] };
 
 /**
  * What hangs at the crossings: a title and a subtitle on each side, or two directions of which the
  * first is to the left
  */
 export function citySigns({ sections, reach }: City, names: string[]): Sign[] {
-  const LOUNGE = 'The lounge';
+  const LOUNGE: SignLine = { text: 'The lounge', doors: [] };
   const middle = HUB_SIZE / 2 + 1;
   const short = (name: string) => {
     const chars = Array.from(name);
     return chars.length > 12 ? `${chars.slice(0, 11).join('')}…` : name;
   };
-  const label = ({ from, to }: Section) =>
-    to - from > 1 ? `${short(names[from])} – ${short(names[to - 1])}` : short(names[from]);
+  const label = ({ from, to }: Section): SignLine => ({
+    text: to - from > 1 ? `${short(names[from])} – ${short(names[to - 1])}` : short(names[from]),
+    doors: Array.from({ length: to - from }, (_, i) => from + i)
+  });
   const hasDoors = ({ from, to }: Section) => to > from;
-  const toLeft = (text: string) => `← ${text}`;
-  const toRight = (text: string) => `${text} →`;
+  const toLeft = (line: SignLine) => ({ ...line, text: `← ${line.text}` });
+  const toRight = (line: SignLine) => ({ ...line, text: `${line.text} →` });
 
   const atSections = sections.filter(hasDoors).flatMap((section): Sign[] => {
     const { x, direction, from, to } = section;
     // Who comes from the middle looks at the front
     const rotationY = direction === -1 ? 0 : Math.PI;
-    const title = [label(section), `${to - from} ${to - from === 1 ? 'room' : 'rooms'}`];
+    const title = [
+      label(section),
+      { text: `${to - from} ${to - from === 1 ? 'room' : 'rooms'}`, doors: [] }
+    ];
     // Going towards -z, the east is on the right
-    const turn = (dx: number, heading: number, text: string) =>
-      dx * -heading > 0 ? toRight(text) : toLeft(text);
+    const turn = (dx: number, heading: number, line: SignLine) =>
+      dx * -heading > 0 ? toRight(line) : toLeft(line);
     const neighbors = sections
       .filter((other) => other.direction === direction && other.x !== x && hasDoors(other))
       // The other end of the street is past the avenue in the middle
       .filter((other) => x === 0 || other.x === 0)
       .map((other) => turn(other.x - x, direction, label(other)))
-      .toSorted((a, b) => Number(b.startsWith('←')) - Number(a.startsWith('←')));
+      .toSorted((a, b) => Number(b.text.startsWith('←')) - Number(a.text.startsWith('←')));
     return [
       {
         spot: { x, y: 0, z: direction * (x === 0 ? middle : STREET_WIDTH / 2 + 1), rotationY },

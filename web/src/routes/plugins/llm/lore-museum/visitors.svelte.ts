@@ -18,6 +18,8 @@ export type Pose = {
   is_crouching: boolean;
   // Bits, see `ACCESSORIES`
   accessories: number;
+  // What they ride, by index in `VEHICLES`. They look the way it goes
+  vehicle: number | null;
 };
 
 export type Visitor = {

@@ -38,6 +38,16 @@ export function createPreview(
 
   return {
     wear: character.wear,
+    ride(index: number | null) {
+      character.ride(index);
+      character.update(0, {
+        speed: 0,
+        pitch: 0,
+        isWriting: false,
+        isCrouching: false,
+        isSitting: false
+      });
+    },
     dispose() {
       renderer.setAnimationLoop(null);
       disposeGroup(character.group, new Set());

@@ -129,7 +129,7 @@ function buildWall(length: number, height: number, openings: Opening[]): THREE.G
 }
 
 /** One mesh per color: thousands of boxes would take too long to draw one by one */
-function mergeBoxes(boxes: THREE.Object3D[]): THREE.Mesh[] {
+export function mergeBoxes(boxes: THREE.Object3D[]): THREE.Mesh[] {
   const byColor = new Map<number, THREE.BufferGeometry[]>();
   for (const object of boxes) {
     object.updateMatrixWorld(true);
@@ -215,7 +215,8 @@ export function buildPortrait(picture: THREE.Texture, title: string, spot: Spot)
 }
 
 /** Hangs from the roof of the hall, with a plate on each side that has something to say */
-export function buildSign({ spot, front, back }: Sign): THREE.Group {
+/** `avatars` are the ones of everyone with a door */
+export function buildSign({ spot, front, back }: Sign, avatars: THREE.Texture[]): THREE.Group {
   const sign = new THREE.Group();
   const y = 3.6;
   sign.position.set(spot.x, y, spot.z);
@@ -223,19 +224,40 @@ export function buildSign({ spot, front, back }: Sign): THREE.Group {
   const width = 3;
   const height = 0.85;
   const chain = HALL_HEIGHT - y - height / 2;
+  // Under the names
+  const facesHeight = [...front, ...back].some(({ doors }) => doors.length > 0) ? 0.42 : 0;
   sign.add(
     ...mergeBoxes([
-      box([width + 0.1, height, 0.06], [0, 0, 0], DARK_WOOD),
+      box([width + 0.1, height + facesHeight, 0.06], [0, -facesHeight / 2, 0], DARK_WOOD),
       ...[-1.2, 1.2].map((x) => box([0.03, chain, 0.03], [x, (height + chain) / 2, 0], GOLD))
     ])
   );
-  [front, back].forEach(([title, subtitle], i) => {
-    if (!title) return;
-    const isDirections = title.startsWith('←');
-    const plate = buildNamePlate(width, title, subtitle, isDirections ? 88 : 64);
-    plate.position.z = i === 0 ? 0.035 : -0.035;
-    plate.rotation.y = i * Math.PI;
-    sign.add(plate);
+  [front, back].forEach((lines, i) => {
+    if (lines.length === 0) return;
+    const face = new THREE.Group();
+    face.rotation.y = i * Math.PI;
+    const [title, subtitle] = lines;
+    const isDirections = title.text.startsWith('←');
+    const plate = buildNamePlate(width, title.text, subtitle?.text, isDirections ? 88 : 64);
+    const groups = lines.filter(({ doors }) => doors.length > 0);
+    plate.position.set(0, groups.length > 0 ? 0 : -facesHeight / 2, 0.035);
+    face.add(plate);
+    // Two directions share the row, each on its side
+    const share = width / groups.length;
+    groups.forEach(({ doors }, group) => {
+      const pitch = Math.min(0.4, (share - 0.2) / doors.length);
+      doors.forEach((door, j) => {
+        const avatar = new THREE.Mesh(
+          new THREE.CircleGeometry(pitch * 0.44, 24),
+          new THREE.MeshBasicMaterial({ map: avatars[door] })
+        );
+        const middle = (group + 0.5) * share - width / 2;
+        const x = middle + (j - (doors.length - 1) / 2) * pitch;
+        avatar.position.set(x, -(height + facesHeight) / 2 + 0.02, 0.035);
+        face.add(avatar);
+      });
+    });
+    sign.add(face);
   });
   return sign;
 }

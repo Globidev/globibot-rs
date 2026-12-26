@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createCharacter } from './character';
+import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { colorsOf, createCharacter } from './character';
 import {
   ARRIVAL,
   canStandInHall,
@@ -41,6 +42,7 @@ import {
 } from './geometry';
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { buildVehicle, VEHICLES } from './vehicles';
 import type { Lounger, Pose, Visitor } from './visitors.svelte';
 
 export type Room = {
@@ -66,6 +68,9 @@ type Callbacks = {
   onstopwriting: () => void;
   /** Where we are, for the others to see us. Only when it changes, at most every `POSE_MS` */
   onmove: (pose: Pose) => void;
+  /** Whether we're on our vehicle now */
+  onride: (isRiding: boolean) => void;
+  ownMember: () => DiscordMember | null;
   /** The other visitors, asked for with every frame */
   others: () => Visitor[];
   /** Who sits in the lounge, also asked for with every frame */
@@ -76,7 +81,7 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.11.0';
+const MUSEUM_VERSION = '0.12.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -99,6 +104,10 @@ const CLICK_PIXELS = 6;
 const DOOR_SECONDS = 0.7;
 // How far from closed (0) to open (1) a door lets visitors through
 const OPEN_ENOUGH = 0.7;
+const REVERSE_SPEED = 4;
+const BRAKING = 28;
+// Slowing down without braking, in meters per second each second
+const COASTING = 7;
 const DOOR_REACH = 3;
 // Rooms are built when their door is closer than the first, and removed further than the second
 const BUILD_DISTANCE = 26;
@@ -113,7 +122,7 @@ const POSE_MS = 100;
 // Others walk from one pose to the next. A bit longer than between two poses: they don't stop at each
 const GLIDE_SECONDS = 0.14;
 // Further than anyone runs between two poses: they went to the desk or came back online
-const TELEPORT_DISTANCE = 4;
+const TELEPORT_DISTANCE = 8;
 // Closer to our eyes than this they'd fill the view
 const TOO_CLOSE = 0.6;
 
@@ -216,7 +225,16 @@ export function createLoreMuseum(
   // Added to `position`: how high a jump is, and how fast it goes up. Crouched is 1
   let jump = { height: 0, speed: 0 };
   let crouch = 0;
+  // Of the eyes, on a vehicle
+  let extraHeight = 0;
   let insideId: string | null = null;
+  // Our vehicle. We look around freely on it, it goes towards `heading`
+  let ride: {
+    index: number;
+    vehicle: ReturnType<typeof buildVehicle>;
+    heading: number;
+    speed: number;
+  } | null = null;
   // Points to walk to. Turning is for going through doors
   let path: THREE.Vector3[] = [];
   let turnsAlongPath = false;
@@ -283,9 +301,13 @@ export function createLoreMuseum(
       group.add(built.group);
     });
     const names = doors.map(({ member }) => member.username);
+    const faces = doors.map(({ member }) => loadAvatar(member.avatar_url));
     const welcome = {
       spot: { x: 0, y: 0, z: 3.5, rotationY: 0 },
-      front: ['Museum of Lore', `v${MUSEUM_VERSION}`],
+      front: [
+        { text: 'Museum of Lore', doors: [] },
+        { text: `v${MUSEUM_VERSION}`, doors: [] }
+      ],
       back: []
     };
     group.add(
@@ -293,7 +315,7 @@ export function createLoreMuseum(
       buildLounge(),
       buildMapBoard(city),
       buildPortrait(loadAvatar(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
-      ...[welcome, ...citySigns(city, names)].map(buildSign)
+      ...[welcome, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
     );
     level.add(group);
     group.updateMatrixWorld(true);
@@ -563,6 +585,73 @@ export function createLoreMuseum(
     return false;
   }
 
+  function getOn() {
+    const { x, z } = visitor.position;
+    // Not inside: they stay at the door
+    if (insideId !== null || !canStandInHall(hall.city.streets, x, z)) return;
+    const index = VEHICLES[settings.vehicle] ? settings.vehicle : 0;
+    const vehicle = buildVehicle(index, colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt);
+    ride = { index, vehicle, heading: visitor.yaw, speed: 0 };
+    scene.add(vehicle.group);
+    callbacks.onride(true);
+  }
+
+  function getOff() {
+    if (!ride) return;
+    scene.remove(ride.vehicle.group);
+    disposeGroup(ride.vehicle.group, new Set());
+    ride = null;
+    callbacks.onride(false);
+  }
+
+  /** With the keys: `right` steers, `forward` speeds up, brakes and backs up */
+  function drive(right: number, forward: number, seconds: number) {
+    if (!ride) return;
+    const { speed: maxSpeed, acceleration, turnSpeed } = VEHICLES[ride.index];
+    // A bit even when it stands still, to get away from walls
+    const grip = 0.35 + 0.65 * Math.min(Math.abs(ride.speed) / 5, 1);
+    const turn = -Math.sign(right) * turnSpeed * grip * seconds * (ride.speed < -0.1 ? -1 : 1);
+    ride.heading += turn;
+    visitor.yaw += turn;
+
+    const wanted = forward > 0 ? maxSpeed : forward < 0 ? -REVERSE_SPEED : 0;
+    const isBraking = wanted * ride.speed < 0;
+    const rate = isBraking ? BRAKING : forward === 0 ? COASTING : acceleration;
+    const change = THREE.MathUtils.clamp(wanted - ride.speed, -rate * seconds, rate * seconds);
+    ride.speed += change;
+    if (Math.abs(ride.speed) < 0.01) return;
+
+    const distance = ride.speed * seconds;
+    const before = visitor.position.clone();
+    moveBy(-Math.sin(ride.heading) * distance, -Math.cos(ride.heading) * distance);
+    const moved = before.distanceTo(visitor.position);
+    if (moved === 0) ride.speed = 0;
+    // Along a wall
+    else if (moved < Math.abs(distance) * 0.98) ride.speed *= Math.exp(-2 * seconds);
+  }
+
+  function updateRide(before: THREE.Vector3, seconds: number) {
+    if (!ride) return;
+    const { x, z } = visitor.position;
+    if (!canStandInHall(hall.city.streets, x, z)) {
+      // In a doorway
+      getOff();
+      return;
+    }
+    const { group } = ride.vehicle;
+    group.position.set(x, jump.height, z);
+    group.rotation.y = ride.heading;
+    const isBackwards = ride.speed < 0;
+    const moved = before.distanceTo(visitor.position);
+    // Not when it traveled
+    if (moved < TELEPORT_DISTANCE) ride.vehicle.roll(isBackwards ? -moved : moved, seconds);
+    // Back to looking ahead
+    if (moved > 0.5 * seconds && !press?.dragged) {
+      const share = 1 - Math.exp(-3 * seconds);
+      visitor.yaw += angleBetween(visitor.yaw, ride.heading) * share;
+    }
+  }
+
   function walk(seconds: number) {
     let right = 0;
     let forward = 0;
@@ -575,7 +664,10 @@ export function createLoreMuseum(
     const speed = isRunning ? RUN_SPEED : WALK_SPEED;
     const distance = (isCrouching() ? speed / 2 : speed) * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
-    if (step.lengthSq() > 0) {
+    if (ride && (step.lengthSq() > 0 || path.length === 0)) {
+      path = [];
+      drive(right, forward, seconds);
+    } else if (step.lengthSq() > 0) {
       path = [];
       step.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, visitor.yaw);
       step.multiplyScalar(distance);
@@ -583,7 +675,16 @@ export function createLoreMuseum(
     } else if (path.length > 0) {
       step.subVectors(path[0], visitor.position).setY(0);
       const pathDistance =
-        THREE.MathUtils.clamp(step.length() * 1.5, WALK_SPEED, MAX_PATH_SPEED) * seconds;
+        THREE.MathUtils.clamp(
+          step.length() * 1.5,
+          WALK_SPEED,
+          ride ? VEHICLES[ride.index].speed : MAX_PATH_SPEED
+        ) * seconds;
+      if (ride && step.length() > 0.05) {
+        const turn = angleBetween(ride.heading, Math.atan2(-step.x, -step.z));
+        ride.heading += turn * (1 - Math.exp(-TURN_SPEED * seconds));
+        ride.speed = 0;
+      }
       if (turnsAlongPath && step.length() > 0.05) {
         const turn = angleBetween(visitor.yaw, Math.atan2(-step.x, -step.z));
         const share = 1 - Math.exp(-TURN_SPEED * seconds);
@@ -598,7 +699,7 @@ export function createLoreMuseum(
     }
   }
 
-  const isCrouching = () => pressedKeys.has('KeyC');
+  const isCrouching = () => !ride && pressedKeys.has('KeyC');
 
   function updateHeight(seconds: number) {
     if (jump.height > 0 || jump.speed > 0) {
@@ -716,6 +817,7 @@ export function createLoreMuseum(
 
       const { group } = character;
       character.wear(pose.accessories);
+      character.ride(pose.vehicle ?? null);
       if (visitor.emote) character.showEmote(visitor.emote);
       if (visitor.said !== null) character.say(visitor.said);
       visitor.emote = visitor.said = null;
@@ -809,12 +911,17 @@ export function createLoreMuseum(
       x: round(isAtDesk ? DESK_FRONT.x : position.x),
       y: isAtDesk ? 0 : round(jump.height),
       z: round(isAtDesk ? DESK_FRONT.z : position.z),
-      yaw: round(isAtDesk ? DESK_SPOT.rotationY : visitor.yaw - (doorGroup?.rotation.y ?? 0)),
+      yaw: round(
+        isAtDesk
+          ? DESK_SPOT.rotationY
+          : (ride?.heading ?? visitor.yaw) - (doorGroup?.rotation.y ?? 0)
+      ),
       pitch: round(visitor.pitch),
       door: ownDoorId,
       is_writing: isAtDesk,
       is_crouching: !isAtDesk && isCrouching(),
-      accessories: settings.accessories
+      accessories: settings.accessories,
+      vehicle: ride?.index ?? null
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -852,7 +959,10 @@ export function createLoreMuseum(
     const isAtDesk = isWriting && room !== undefined;
     deskView = THREE.MathUtils.clamp(deskView + (isAtDesk ? change : -change), 0, 1);
     camera.position.copy(visitor.position);
-    camera.position.y += jump.height - crouch * CROUCH_DEPTH;
+    const eyeHeight = ride ? VEHICLES[ride.index].eyeHeight : EYE_HEIGHT;
+    const rise = reducedMotion.matches ? 1 : 1 - Math.exp(-10 * seconds);
+    extraHeight += (eyeHeight - EYE_HEIGHT - extraHeight) * rise;
+    camera.position.y += extraHeight + jump.height - crouch * CROUCH_DEPTH;
     camera.rotation.set(visitor.pitch, visitor.yaw, 0);
     const share = THREE.MathUtils.smoothstep(deskView, 0, 1);
     // The desk is always seen the same: its parchment has to fit above the panel
@@ -897,6 +1007,7 @@ export function createLoreMuseum(
     updateDoors(seconds);
     const before = visitor.position.clone();
     if (!isWriting) walk(seconds);
+    updateRide(before, seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateHeight(seconds);
     updateInside();
@@ -920,6 +1031,15 @@ export function createLoreMuseum(
     show,
     setSettings(newSettings: Settings) {
       settings = newSettings;
+      if (!ride || ride.index === settings.vehicle) return;
+      const { heading } = ride;
+      getOff();
+      getOn();
+      if (ride) (ride as { heading: number }).heading = heading;
+    },
+    toggleVehicle() {
+      if (ride) getOff();
+      else getOn();
     },
     /** What the quill writes, by whose room it's in */
     setDrafts(newDrafts: Record<string, string>) {
@@ -936,6 +1056,7 @@ export function createLoreMuseum(
     travel(userId: string | null) {
       path = [];
       ownDoorId = null;
+      getOff();
       const doorGroup = userId === null ? undefined : hall.doors.get(userId)?.group;
       if (!doorGroup) return arrive();
       // Within reach of the door
@@ -961,6 +1082,10 @@ export function createLoreMuseum(
       if (code === 'KeyE') {
         // Not again while it's held
         if (!pressedKeys.has(code)) toggleClosestDoor();
+      } else if (code === 'KeyV') {
+        if (pressedKeys.has(code)) return true;
+        if (ride) getOff();
+        else getOn();
       } else if (code === 'Space') {
         if (jump.height === 0) jump.speed = JUMP_SPEED;
       } else if (!(code in MOVE_KEYS) && code !== 'KeyC' && !code.startsWith('Shift')) {
@@ -981,6 +1106,7 @@ export function createLoreMuseum(
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
+      if (ride) disposeGroup(ride.vehicle.group, new Set());
       for (const { group } of characters.values()) removeCharacter(group);
       for (const { group } of seated.values()) removeCharacter(group);
       disposeGroup(level, new Set());

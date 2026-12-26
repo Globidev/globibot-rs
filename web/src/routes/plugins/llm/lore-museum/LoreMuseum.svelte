@@ -6,6 +6,7 @@
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+  import { VEHICLES } from './vehicles';
   import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
@@ -39,6 +40,7 @@
     ['Shift', 'Run'],
     ['Space', 'Jump'],
     ['C', 'Crouch'],
+    ['V', 'Get on or off your vehicle'],
     ['E', 'Open or close the nearest door'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
@@ -58,6 +60,9 @@
   let isWriting = $state(false);
   let isMenuOpen = $state(false);
   let isMapOpen = $state(false);
+  let isRiding = $state(false);
+  // In the menu, on foot again when an accessory is picked: they're easier to see
+  let isPreviewRiding = $state(false);
   // Counts travels, to fade in after each
   let travels = $state(0);
   let isChatting = $state(false);
@@ -86,6 +91,8 @@
             if (userId !== null) onenter(userId);
           },
           onstopwriting: () => (isWriting = false),
+          onride: (riding) => (isRiding = riding),
+          ownMember: visitors.ownMember,
           onmove: visitors.move,
           others: visitors.others,
           loungers: visitors.loungers
@@ -110,6 +117,7 @@
     const door = untrack(() => content.doors.find(({ userId }) => userId === member.user_id));
     const preview = createPreview(canvas, member, door?.emojis ?? []);
     $effect(() => preview.wear(settings.accessories));
+    $effect(() => preview.ride(isPreviewRiding ? settings.vehicle : null));
     return preview.dispose;
   }
 
@@ -373,6 +381,23 @@
               {emoji}
             </button>
           {/each}
+          {#if !insideId}
+            {@const vehicle = VEHICLES[settings.vehicle] ?? VEHICLES[0]}
+            <button
+              onclick={() => {
+                museumDialog.focus();
+                museum?.toggleVehicle();
+              }}
+              aria-pressed={isRiding}
+              aria-label="Ride: {vehicle.name}"
+              title="{isRiding ? 'Get off' : 'Ride'} (V)"
+              class="ml-1 size-9 cursor-pointer rounded-full text-xl hover:bg-white/20 {isRiding
+                ? 'bg-amber-400/40'
+                : 'bg-white/10'}"
+            >
+              {vehicle.emoji}
+            </button>
+          {/if}
           <button
             onclick={startChatting}
             aria-label="Chat"
@@ -474,13 +499,35 @@
                     type="checkbox"
                     bind:checked={
                       () => isWorn(settings.accessories, i),
-                      () => (settings.accessories = toggleAccessory(settings.accessories, i))
+                      () => {
+                        settings.accessories = toggleAccessory(settings.accessories, i);
+                        isPreviewRiding = false;
+                      }
                     }
                     class="size-4 accent-amber-400"
                   />
                   {name}
                 </label>
               {/each}
+            </div>
+            <div class="flex flex-col gap-1.5 pt-2" role="radiogroup" aria-label="Vehicle">
+              <span class="text-gray-400">Vehicle</span>
+              <div class="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                {#each VEHICLES as { name, emoji }, i (name)}
+                  <label class="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="radio"
+                      name="vehicle"
+                      value={i}
+                      bind:group={settings.vehicle}
+                      onclick={() => (isPreviewRiding = true)}
+                      class="size-4 accent-amber-400"
+                    />
+                    {emoji}
+                    {name}
+                  </label>
+                {/each}
+              </div>
             </div>
           </fieldset>
 
@@ -524,7 +571,11 @@
               </label>
               <button
                 onclick={() =>
-                  (settings = { ...DEFAULT_SETTINGS, accessories: settings.accessories })}
+                  (settings = {
+                    ...DEFAULT_SETTINGS,
+                    accessories: settings.accessories,
+                    vehicle: settings.vehicle
+                  })}
                 class="cursor-pointer self-end text-xs text-gray-400 hover:text-white"
               >
                 Reset settings

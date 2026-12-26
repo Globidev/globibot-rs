@@ -10,6 +10,7 @@ import {
   newCanvas
 } from './furniture';
 import { SEAT_HEIGHT } from './city';
+import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
 
 const HEAD_SIZE = 0.44;
 const HEAD_HEIGHT = 1.58;
@@ -24,13 +25,20 @@ const MAX_PINS = 4;
 // Names and what's above them make room for it
 const HAT_HEIGHT = 0.3;
 
+/** Of their clothes, and of what they ride */
+export function colorsOf(userId: string) {
+  // The first digits are close for accounts made around the same time
+  const hue = (Number(userId.slice(-6)) % 360) / 360;
+  return {
+    shirt: new THREE.Color().setHSL(hue, 0.5, 0.45).getHex(),
+    trousers: new THREE.Color().setHSL(hue, 0.25, 0.2).getHex()
+  };
+}
+
 /** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
 export function createCharacter(userId: string, username: string, avatar: THREE.Texture) {
   const group = new THREE.Group();
-  // The first digits are close for accounts made around the same time
-  const hue = (Number(userId.slice(-6)) % 360) / 360;
-  const shirt = new THREE.Color().setHSL(hue, 0.5, 0.45).getHex();
-  const trousers = new THREE.Color().setHSL(hue, 0.25, 0.2).getHex();
+  const { shirt, trousers } = colorsOf(userId);
 
   // Everything above the hips, goes down when crouching
   const upper = new THREE.Group();
@@ -61,11 +69,22 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let accessories: THREE.Group[] = [];
   let worn = 0;
   let hatHeight = 0;
+  let riding: { index: number; vehicle: BuiltVehicle } | null = null;
   let stride = 0;
   let swing = 0;
   let crouch = 0;
   let emote: { sprite: THREE.Sprite; age: number } | null = null;
   let bubble: { sprite: THREE.Sprite; secondsLeft: number } | null = null;
+
+  function sit(hipHeight: number, posture: 'sitting' | 'astride' | 'standing') {
+    upper.position.y = hipHeight - HIP_HEIGHT;
+    [leftLeg, rightLeg].forEach((leg, i) => {
+      leg.position.y = hipHeight;
+      leg.scale.y = 1;
+      leg.rotation.x = { sitting: Math.PI / 2, astride: 0.25, standing: 0 }[posture];
+      leg.rotation.z = posture === 'astride' ? (i === 0 ? -0.45 : 0.45) : 0;
+    });
+  }
 
   function removeSprite(sprite: THREE.Sprite | undefined) {
     if (!sprite) return;
@@ -98,6 +117,18 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
       name.position.y = NAME_HEIGHT + hatHeight;
     },
+    /** Index in `VEHICLES`, null to get off */
+    ride(index: number | null) {
+      // Someone's newer version may have more of them
+      const wanted = index !== null && VEHICLES[index] ? index : null;
+      if (wanted === (riding?.index ?? null)) return;
+      if (riding) {
+        group.remove(riding.vehicle.group);
+        disposeGroup(riding.vehicle.group, new Set());
+      }
+      riding = wanted === null ? null : { index: wanted, vehicle: buildVehicle(wanted, shirt) };
+      if (riding) group.add(riding.vehicle.group);
+    },
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);
       emote = { sprite: buildEmote(emoji), age: 0 };
@@ -125,7 +156,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       // Comes back to standing straight
       const wantedSwing = Math.min(state.speed / 4, 1) * 0.7;
       swing += (wantedSwing - swing) * (1 - Math.exp(-seconds * 12));
-      const angle = Math.sin(stride) * swing;
+      const angle = riding ? 0 : Math.sin(stride) * swing;
       leftLeg.rotation.x = rightArm.rotation.x = angle;
       rightLeg.rotation.x = leftArm.rotation.x = -angle;
       head.rotation.x = state.pitch * 0.6;
@@ -135,18 +166,21 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       for (const leg of [leftLeg, rightLeg]) {
         leg.position.y = hipHeight;
         leg.scale.y = hipHeight / HIP_HEIGHT;
+        leg.rotation.z = 0;
       }
       if (state.isSitting) {
         // Half a leg above the seat
-        const sittingHeight = SEAT_HEIGHT + 0.1;
-        upper.position.y = sittingHeight - HIP_HEIGHT;
-        for (const leg of [leftLeg, rightLeg]) {
-          leg.position.y = sittingHeight;
-          leg.rotation.x = Math.PI / 2;
-        }
+        sit(SEAT_HEIGHT + 0.1, 'sitting');
         leftArm.rotation.x = rightArm.rotation.x = 0.6;
         // The wall behind the couch would cut it
         if (bubble) bubble.sprite.position.z = -0.5;
+      }
+      if (riding) {
+        const { hipHeight, posture } = VEHICLES[riding.index];
+        sit(hipHeight, posture);
+        // On the wheel or the reins
+        leftArm.rotation.x = rightArm.rotation.x = posture === 'standing' ? 0.3 : 1.1;
+        riding.vehicle.roll(state.speed * seconds, seconds);
       }
       if (state.isWriting) {
         rightArm.rotation.x = 1.05 + Math.sin(performance.now() / 90) * 0.06;

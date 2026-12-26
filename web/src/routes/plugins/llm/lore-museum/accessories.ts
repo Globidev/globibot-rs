@@ -176,7 +176,11 @@ function temples(): THREE.Mesh[] {
   return [-0.228, 0.228].map((x) => box([0.012, 0.02, 0.24], [x, 0.07, -0.12], BLACK));
 }
 
-function mesh(geometry: THREE.BufferGeometry, color: number, position: [number, number, number]) {
+export function mesh(
+  geometry: THREE.BufferGeometry,
+  color: number,
+  position: [number, number, number]
+) {
   const result = new THREE.Mesh(
     geometry,
     new THREE.MeshStandardMaterial({ color, roughness: 0.6 })
