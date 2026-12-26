@@ -81,7 +81,15 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.12.0';
+/** Where someone is in the city. Ours has no id */
+export type Position = {
+  id: number | null;
+  x: number;
+  z: number;
+  username: string;
+  avatarUrl: string;
+};
+const MUSEUM_VERSION = '0.13.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -183,7 +191,8 @@ export function createLoreMuseum(
     json: '',
     city: layoutCity([]) as City,
     group: new THREE.Group(),
-    doors: new Map<string, HallDoor>()
+    doors: new Map<string, HallDoor>(),
+    mapBoard: null as ReturnType<typeof buildMapBoard> | null
   };
   type BuiltRoom = {
     json: string;
@@ -310,16 +319,17 @@ export function createLoreMuseum(
       ],
       back: []
     };
+    const mapBoard = buildMapBoard(city);
     group.add(
       buildHall(city),
       buildLounge(),
-      buildMapBoard(city),
+      mapBoard.group,
       buildPortrait(loadAvatar(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
       ...[welcome, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
     );
     level.add(group);
     group.updateMatrixWorld(true);
-    hall = { json, city, group, doors: doorsByUser };
+    hall = { json, city, group, doors: doorsByUser, mapBoard };
     clearness.clear();
   }
 
@@ -650,6 +660,31 @@ export function createLoreMuseum(
       const share = 1 - Math.exp(-3 * seconds);
       visitor.yaw += angleBetween(visitor.yaw, ride.heading) * share;
     }
+  }
+
+  /** Everyone in the museum, for the maps. We're the first, without an id */
+  function positions(): Position[] {
+    const { x, z } = visitor.position;
+    const others = callbacks.others().flatMap(({ id, member, pose }) => {
+      const at = toScene(pose)?.position;
+      const { username, avatar_url } = member;
+      return at
+        ? [{ id, x: at.x, z: at.z, username, avatarUrl: avatar_url ?? DEFAULT_AVATAR }]
+        : [];
+    });
+    const avatarUrl = callbacks.ownMember()?.avatar_url ?? DEFAULT_AVATAR;
+    return [{ id: null, x, z, username: 'You', avatarUrl }, ...others];
+  }
+
+  function updateMapBoard() {
+    hall.mapBoard?.show(
+      positions().map(({ id, x, z, avatarUrl }) => ({
+        x,
+        z,
+        avatar: loadAvatar(avatarUrl),
+        isOwn: id === null
+      }))
+    );
   }
 
   function walk(seconds: number) {
@@ -1008,6 +1043,7 @@ export function createLoreMuseum(
     const before = visitor.position.clone();
     if (!isWriting) walk(seconds);
     updateRide(before, seconds);
+    updateMapBoard();
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateHeight(seconds);
     updateInside();
@@ -1065,15 +1101,7 @@ export function createLoreMuseum(
       visitor.yaw = doorGroup.rotation.y;
       visitor.pitch = 0;
     },
-    /** Everyone in the museum, for the map. We're the first */
-    positions(): { x: number; z: number; username: string | null }[] {
-      const { x, z } = visitor.position;
-      const others = callbacks.others().flatMap(({ member, pose }) => {
-        const at = toScene(pose)?.position;
-        return at ? [{ x: at.x, z: at.z, username: member.username }] : [];
-      });
-      return [{ x, z, username: null }, ...others];
-    },
+    positions,
     leaveRoom() {
       if (insideId) goThrough(insideId);
     },

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { ARRIVAL, layoutCity } from './city';
   import type { Door } from './furniture';
+  import type { Position } from './scene';
 
-  type Position = { x: number; z: number; username: string | null };
   type Props = {
     doors: Door[];
-    // Where everyone is right now. We're the one without a name
+    // Where everyone is right now. We're the one without an id
     positions: () => Position[];
     // To someone's door, or back to the lounge with null
     ontravel: (userId: string | null) => void;
@@ -136,25 +136,31 @@
       </g>
     {/each}
 
-    {#each people as { x, z, username }, i (i)}
-      <circle
-        cx={x}
-        cy={z}
-        r={username === null ? 2 : 1.6}
-        fill={username === null ? '#dc2626' : '#16a34a'}
-        stroke="white"
-        stroke-width="0.5"
-        class="pointer-events-none"
-      />
-    {/each}
     {#each doors as { userId, member }, i (userId)}
       {#if pointedId === userId}
         {@const { left, right, north } = city.rooms[i]}
         {@render label((left + right) / 2, north, member.username)}
       {/if}
     {/each}
-    {#each people as { x, z, username }, i (i)}
-      {@render label(x, z - 2, username ?? 'You')}
+    <!-- We're the first, drawn last to be on top -->
+    {#each people.toReversed() as { id, x, z, username, avatarUrl } (id)}
+      <g
+        style:transform="translate({x}px, {z}px)"
+        style:transition="transform {POSITIONS_MS}ms linear"
+        class="pointer-events-none motion-reduce:transition-none!"
+      >
+        <circle r="3.2" fill={id === null ? '#dc2626' : '#16a34a'} />
+        <circle r="2.7" fill="white" />
+        <image
+          href={avatarUrl}
+          x="-2.5"
+          y="-2.5"
+          width="5"
+          height="5"
+          style:clip-path="circle(50%)"
+        />
+        {@render label(0, -3.2, username)}
+      </g>
     {/each}
   </svg>
 </div>

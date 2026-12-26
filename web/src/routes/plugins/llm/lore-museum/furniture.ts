@@ -377,8 +377,11 @@ function repeated(canvas: HTMLCanvasElement): THREE.Texture {
   return texture;
 }
 
+/** Someone in the museum, for the maps */
+export type Marker = { x: number; z: number; avatar: THREE.Texture; isOwn: boolean };
+
 /** Travels anywhere when clicked. Its map is the one of `CityMap.svelte`, only simpler */
-export function buildMapBoard({ streets, rooms, bounds }: City): THREE.Group {
+export function buildMapBoard({ streets, rooms, bounds }: City) {
   const board = new THREE.Group();
   board.position.set(MAP_BOARD.x, MAP_BOARD.y, MAP_BOARD.z);
   board.rotation.y = MAP_BOARD.rotationY;
@@ -404,10 +407,6 @@ export function buildMapBoard({ streets, rooms, bounds }: City): THREE.Group {
   for (const street of streets) fill(street, 0);
   context.fillStyle = '#7a3a50';
   for (const room of rooms) fill(room, 0.5);
-  context.fillStyle = '#dc2626';
-  context.beginPath();
-  context.arc(MAP_BOARD.x, MAP_BOARD.z, 14 / scale, 0, 2 * Math.PI);
-  context.fill();
 
   const map = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
@@ -422,7 +421,42 @@ export function buildMapBoard({ streets, rooms, bounds }: City): THREE.Group {
     map
   );
   setTarget(board, { type: 'map' });
-  return board;
+
+  // Reused from one frame to the next
+  const markers: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>[][] = [];
+  const disc = (radius: number, material: THREE.MeshBasicMaterialParameters) => {
+    const mesh = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 24),
+      new THREE.MeshBasicMaterial(material)
+    );
+    // Clicks go to the board
+    mesh.raycast = () => {};
+    board.add(mesh);
+    return mesh;
+  };
+  return {
+    group: board,
+    /** Moves everyone's avatar to where they are now */
+    show(people: Marker[]) {
+      people.forEach(({ x, z, avatar, isOwn }, i) => {
+        const [ring, face] = (markers[i] ??= [disc(0.062, {}), disc(0.05, { map: avatar })]);
+        ring.material.color.set(isOwn ? 0xdc2626 : 0x16a34a);
+        face.material.map = avatar;
+        // From the pixels of the canvas, 512 per meter
+        const pixelX = 512 + (x - (bounds.left + bounds.right) / 2) * scale;
+        const pixelY = 600 + (z - (bounds.north + bounds.south) / 2) * scale;
+        for (const [layer, part] of [ring, face].entries()) {
+          part.visible = true;
+          // Each on its own layer: they often overlap. We're the first, on top
+          const height = (people.length - i) * 0.0004 + layer * 0.0002;
+          part.position.set(pixelX / 512 - 1, 2.75 - pixelY / 512, 0.047 + height);
+        }
+      });
+      for (const parts of markers.slice(people.length)) {
+        for (const part of parts) part.visible = false;
+      }
+    }
+  };
 }
 
 /** Couches for `loungeSeat` */
