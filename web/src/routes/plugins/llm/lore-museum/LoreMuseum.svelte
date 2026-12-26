@@ -6,7 +6,7 @@
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
-  import { parseChannel, playerRect } from './tv';
+  import { parseChannel, watchLayout } from './tv';
   import { VEHICLES } from './vehicles';
   import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
@@ -68,7 +68,6 @@
   let isChannelWrong = $state(false);
   let pageWidth = $state(0);
   let pageHeight = $state(0);
-  let player = $derived(playerRect(pageWidth, pageHeight));
   // In the menu, on foot again when an accessory is picked: they're easier to see
   let isPreviewRiding = $state(false);
   // Counts travels, to fade in after each
@@ -76,6 +75,10 @@
   let isChatting = $state(false);
   let chatText = $state('');
   let settings = $state(loadSettings());
+  let layout = $derived(
+    watchLayout(pageWidth, pageHeight, settings.hasTwitchChat && visitors.tv !== null)
+  );
+  let hasRoomForChat = $derived(watchLayout(pageWidth, pageHeight, true).chat !== null);
   let museumDialog: HTMLDialogElement;
   // Whose room we're in, null in the hall
   let insideId = $state<string | null>(null);
@@ -356,7 +359,8 @@
   </div>
 
   {#if isWatching}
-    {@const { left, top, width, height, fits } = player}
+    {@const { player, fits, chat } = layout}
+    {@const { left, top, width, height } = player}
     {#if visitors.tv && fits}
       {#key visitors.tv.channel}
         <!-- Nothing can be over it, or Twitch stops playing -->
@@ -376,11 +380,26 @@
         ></iframe>
       {/key}
     {/if}
+    {#if visitors.tv && chat}
+      <iframe
+        title="Twitch chat of {visitors.tv.channel}"
+        src="https://www.twitch.tv/embed/{visitors.tv.channel}/chat?{new URLSearchParams({
+          parent: location.hostname
+        })}&darkpopout"
+        style:left="{chat.left}px"
+        style:top="{chat.top}px"
+        style:width="{chat.width}px"
+        style:height="{chat.height}px"
+        class="absolute rounded bg-[#18181b]"
+      ></iframe>
+    {/if}
     <div
       style:top="{top + height + 8}px"
-      class="absolute inset-x-3 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-2 text-xs *:h-9 {fits
+      style:left="{left}px"
+      style:width="{width}px"
+      class="absolute flex items-center justify-center gap-2 text-xs *:h-9 {fits
         ? ''
-        : 'flex-wrap justify-center'}"
+        : 'flex-wrap'}"
     >
       {#if visitors.tv}
         <a
@@ -431,6 +450,20 @@
           class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
         >
           Turn off
+        </button>
+      {/if}
+      {#if visitors.tv && hasRoomForChat}
+        <button
+          onclick={() => {
+            settings.hasTwitchChat = !settings.hasTwitchChat;
+            museumDialog.focus();
+          }}
+          aria-pressed={settings.hasTwitchChat}
+          class="shrink-0 cursor-pointer rounded px-3 {settings.hasTwitchChat
+            ? 'bg-violet-700 hover:bg-violet-600'
+            : 'bg-black/60 hover:bg-black/80'}"
+        >
+          Twitch chat
         </button>
       {/if}
       <button

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseChannel, PLAYER_MARGINS, playerRect } from './tv';
+import { parseChannel, PLAYER_MARGINS, watchLayout } from './tv';
 
 it('reads the names and the links of channels', () => {
   for (const text of [
@@ -15,14 +15,19 @@ it('reads the names and the links of channels', () => {
 });
 
 it('leaves room around the player, and only plays when Twitch would', () => {
-  for (const [width, height, fits] of [
-    [1000, 640, true],
-    [1920, 1080, true],
-    [390, 800, false],
-    [800, 380, false]
+  for (const [width, height, wantsChat, fits, hasChat] of [
+    [1000, 640, false, true, false],
+    [1000, 640, true, true, true],
+    [1920, 1080, true, true, true],
+    // Only the player
+    [800, 640, true, true, false],
+    [390, 800, true, false, false],
+    [800, 380, true, false, false]
   ] as const) {
-    const rect = playerRect(width, height);
-    expect(rect.fits).toBe(fits);
+    const { player: rect, chat, ...layout } = watchLayout(width, height, wantsChat);
+    expect(layout.fits).toBe(fits);
+    expect(chat !== null).toBe(hasChat);
+    if (chat) expect(rect.left + rect.width).toBeLessThan(chat.left);
     expect(rect.width / rect.height).toBeCloseTo(16 / 9);
     expect(rect.left).toBeGreaterThanOrEqual(PLAYER_MARGINS.side);
     if (fits) {

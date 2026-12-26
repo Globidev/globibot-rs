@@ -12,6 +12,8 @@ export type Settings = {
   vehicle: number;
   // On the floor. The museum is drawn twice for them
   hasReflections: boolean;
+  // Next to the TV, when there's room
+  hasTwitchChat: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -21,7 +23,8 @@ export const DEFAULT_SETTINGS: Settings = {
   accessories: 0,
   vehicle: 0,
   // Phones have enough to do
-  hasReflections: !window.matchMedia('(pointer: coarse)').matches
+  hasReflections: !window.matchMedia('(pointer: coarse)').matches,
+  hasTwitchChat: true
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

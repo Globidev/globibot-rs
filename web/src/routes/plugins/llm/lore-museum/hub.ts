@@ -291,7 +291,7 @@ function createScreen(spot: Spot, index: number) {
   };
 }
 
-/** Shows what's on, not the video itself: only whoever sits down gets that, see `playerRect` */
+/** Shows what's on, not the video itself: only whoever sits down gets that, see `watchLayout` */
 function createTv() {
   const { canvas, context } = newCanvas(1024, 576);
   const texture = canvasTexture(canvas);

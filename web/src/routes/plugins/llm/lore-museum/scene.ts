@@ -52,7 +52,7 @@ import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { createHub, SCREEN } from './hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
-import { playerRect, TV } from './tv';
+import { TV, watchLayout } from './tv';
 import { buildVehicle, VEHICLES } from './vehicles';
 import type { Bot, Lounger, Pose, Tv, Visitor } from './visitors.svelte';
 
@@ -90,7 +90,7 @@ type Callbacks = {
   bot: () => Bot | null;
   tv: () => Tv | null;
   takenSeats: () => Set<number>;
-  /** True once the TV fills the view as in `playerRect`, false as soon as it doesn't anymore */
+  /** True once the TV fills the view as in `watchLayout`, false as soon as it doesn't anymore */
   onwatch: (isWatching: boolean) => void;
 };
 
@@ -107,7 +107,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.18.0';
+const MUSEUM_VERSION = '0.19.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1385,12 +1385,18 @@ export function createLoreMuseum(
     if (tvView === 1 && before < 1) callbacks.onwatch(true);
     if (tvView === 0) return;
     const { clientWidth, clientHeight } = canvas;
-    const rect = playerRect(clientWidth, clientHeight);
+    const wantsChat = settings.hasTwitchChat && callbacks.tv() !== null;
+    const { player: rect } = watchLayout(clientWidth, clientHeight, wantsChat);
     const metersPerPixel = TV.height / rect.height;
     const above = clientHeight / 2 - (rect.top + rect.height / 2);
+    const beside = clientWidth / 2 - (rect.left + rect.width / 2);
     const distance =
       (clientHeight * metersPerPixel) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-    const eye = new THREE.Vector3(TV.x, TV.y - above * metersPerPixel, TV.z + distance);
+    const eye = new THREE.Vector3(
+      TV.x + beside * metersPerPixel,
+      TV.y - above * metersPerPixel,
+      TV.z + distance
+    );
     const share = THREE.MathUtils.smoothstep(tvView, 0, 1);
     camera.position.lerp(eye, share);
     camera.rotation.set(
