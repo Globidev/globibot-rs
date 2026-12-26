@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mesh } from './accessories';
 import { box, mergeBoxes } from './furniture';
 
@@ -30,32 +31,15 @@ const MANE = 0xf5e6c8;
 /** Sent by index: add new ones at the end. They look towards -z */
 export const VEHICLES: Vehicle[] = [
   {
-    name: 'Electric car',
+    name: 'Little Tesla',
     emoji: '🚗',
     speed: 18,
     acceleration: 14,
     turnSpeed: 1.9,
-    eyeHeight: 1.35,
-    hipHeight: 0.5,
+    eyeHeight: 1.43,
+    hipHeight: 0.54,
     posture: 'sitting',
-    build: (color) => ({
-      body: [
-        box([1.2, 0.3, 2.5], [0, 0.42, 0], color),
-        // Hood, trunk and doors around the seat
-        box([1.2, 0.22, 0.75], [0, 0.66, -0.87], color),
-        box([1.2, 0.22, 0.6], [0, 0.66, 0.95], color),
-        ...[-0.56, 0.56].map((x) => box([0.08, 0.22, 1.2], [x, 0.66, 0.05], color)),
-        box([0.8, 0.5, 0.12], [0, 0.82, 0.5], BLACK),
-        // Low, for its driver to look over it
-        ...windshield(1.12, 0.77, 1.12, -0.52),
-        // One long light at each end
-        box([1.1, 0.05, 0.03], [0, 0.68, -1.25], 0xf8fafc),
-        box([1.1, 0.05, 0.03], [0, 0.68, 1.26], 0xef4444),
-        steeringWheel(0.92, -0.38)
-      ],
-      wheels: fourWheels(0.24, 0.6, 0.8),
-      legs: []
-    })
+    build: buildTesla
   },
   {
     name: 'Pony',
@@ -157,6 +141,106 @@ export const VEHICLES: Vehicle[] = [
   }
 ];
 
+/** Like the ones for children: their seat and steering wheel come out of the roof */
+function buildTesla(): ReturnType<Vehicle['build']> {
+  const WHITE = 0xf1f2f4;
+  const TINTED = 0x24272c;
+  const [axle, arch] = [0.82, 0.3];
+
+  // From the side, with the front towards +x
+  const bottom = new THREE.Shape();
+  bottom.moveTo(-1.26, 0.2);
+  bottom.quadraticCurveTo(-1.34, 0.45, -1.27, 0.7);
+  bottom.quadraticCurveTo(-1.2, 0.76, -0.95, 0.76);
+  bottom.lineTo(0.6, 0.68);
+  bottom.quadraticCurveTo(1.12, 0.65, 1.28, 0.47);
+  bottom.quadraticCurveTo(1.34, 0.36, 1.28, 0.2);
+  for (const x of [axle, -axle]) bottom.absarc(x, 0.25, arch, -0.17, Math.PI + 0.17, false);
+  const roof = () => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0.74, 0.62);
+    shape.quadraticCurveTo(0.38, 0.99, 0, 1);
+    shape.quadraticCurveTo(-0.55, 1.02, -1.08, 0.7);
+    return shape;
+  };
+  const windows = new THREE.Path();
+  windows.moveTo(0.46, 0.73);
+  windows.quadraticCurveTo(0.24, 0.94, -0.02, 0.94);
+  windows.quadraticCurveTo(-0.46, 0.95, -0.86, 0.78);
+  const sides = roof();
+  sides.holes.push(windows);
+
+  // Rounder at both ends, seen from above
+  const roundEnds = (_: number, z: number) => 1 - Math.max(Math.abs(z) - 0.85, 0) ** 2 * 0.9;
+  const leanIn = (y: number) => 1 - Math.max(y - 0.66, 0) * 0.7;
+  const wheel = steeringWheel(1.13, -0.4);
+  const seat = box([0.42, 0.5, 0.1], [0, 1.14, 0.3], BLACK);
+  seat.rotation.x = 0.2;
+
+  return {
+    body: [
+      extrude(bottom, -0.6, 0.6, WHITE, roundEnds),
+      // Behind the wheels
+      box([0.8, 0.4, 2.3], [0, 0.4, 0], BLACK),
+      extrude(roof(), -0.55, 0.55, TINTED, leanIn),
+      extrude(sides, 0.55, 0.58, WHITE, leanIn),
+      extrude(sides, -0.58, -0.55, WHITE, leanIn),
+      wheel,
+      box([0.07, 0.2, 0.07], [0, 1.03, -0.43], BLACK),
+      seat,
+      ...[-1, 1].flatMap((side) => {
+        const headlight = box([0.3, 0.07, 0.12], [side * 0.37, 0.5, -1.22], TINTED);
+        const beam = box([0.2, 0.025, 0.12], [side * 0.37, 0.485, -1.235], 0xffffff);
+        for (const light of [headlight, beam]) light.rotation.set(0.5, -side * 0.35, side * 0.12);
+        const taillight = box([0.26, 0.09, 0.08], [side * 0.36, 0.64, 1.25], 0xb91c1c);
+        taillight.rotation.y = side * 0.3;
+        return [
+          headlight,
+          beam,
+          taillight,
+          // Mirrors, doors and their handles
+          box([0.14, 0.1, 0.1], [side * 0.66, 0.76, -0.42], WHITE),
+          ...[-0.48, 0.08].map((z) => box([0.01, 0.42, 0.012], [side * 0.6, 0.48, z], METAL)),
+          ...[-0.02, 0.48].map((z) => box([0.02, 0.02, 0.13], [side * 0.6, 0.6, z], METAL)),
+          box([0.04, 0.25, 0.05], [side * 0.525, 0.84, 0.08], TINTED)
+        ];
+      }),
+      box([0.75, 0.07, 0.04], [0, 0.27, -1.29], TINTED),
+      box([0.7, 0.01, 0.05], [0, 0.27, -1.292], METAL),
+      // Its T
+      box([0.09, 0.018, 0.02], [0, 0.44, -1.3], METAL),
+      box([0.018, 0.075, 0.02], [0, 0.405, -1.308], METAL)
+    ],
+    wheels: fourWheels(0.25, 0.51, axle, 0.16, 0x4b4f57),
+    legs: []
+  };
+}
+
+/**
+ * A shape seen from the side, with its front towards +x, made as wide as from `left` to `right`.
+ * `narrow` says how much of that width is left at a height and a depth
+ */
+function extrude(
+  shape: THREE.Shape,
+  left: number,
+  right: number,
+  color: number,
+  narrow: (y: number, z: number) => number
+): THREE.Mesh {
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: right - left,
+    bevelEnabled: false,
+    curveSegments: 16
+  });
+  geometry.rotateY(Math.PI / 2).translate(left, 0, 0);
+  const { position } = geometry.attributes;
+  for (let i = 0; i < position.count; i++) {
+    position.setX(i, position.getX(i) * narrow(position.getY(i), position.getZ(i)));
+  }
+  // With an index, like the boxes it's merged with
+  return mesh(mergeVertices(toCreasedNormals(geometry, 0.6)), color, [0, 0, 0]);
+}
+
 /** Moves by itself: call `roll` with how far it went */
 export function buildVehicle(index: number, color: number) {
   const { body, wheels, legs } = VEHICLES[index].build(color);
@@ -194,20 +278,24 @@ function windshield(width: number, bottom: number, top: number, z: number): THRE
 
 function steeringWheel(y: number, z: number): THREE.Mesh {
   const wheel = mesh(new THREE.TorusGeometry(0.15, 0.02, 6, 20), BLACK, [0, y, z]);
-  wheel.rotation.x = 0.5;
+  wheel.rotation.x = -0.6;
   return wheel;
 }
 
-function fourWheels(radius: number, x: number, z: number, width = 0.16): Wheel[] {
+function fourWheels(radius: number, x: number, z: number, width = 0.16, rims = METAL): Wheel[] {
   return [-x, x].flatMap((wheelX) =>
     [-z, z].map((wheelZ) => {
-      const tire = mesh(new THREE.CylinderGeometry(radius, radius, width, 16), BLACK, [0, 0, 0]);
+      const tire = mesh(new THREE.CylinderGeometry(radius, radius, width, 24), BLACK, [0, 0, 0]);
       tire.rotation.z = Math.PI / 2;
       // Without it, nobody sees it turn
-      const hub = box([width + 0.02, radius, radius / 2.5], [0, 0, 0], METAL);
+      const spokes = [0, 1, 2].map((i) => {
+        const spoke = box([width + 0.02, radius * 1.5, radius / 5], [0, 0, 0], rims);
+        spoke.rotation.x = (i * Math.PI) / 3;
+        return spoke;
+      });
       const wheel = new THREE.Group();
       wheel.position.set(wheelX, radius, wheelZ);
-      wheel.add(tire, hub);
+      wheel.add(...mergeBoxes([tire, ...spokes]));
       return { mesh: wheel, radius };
     })
   );

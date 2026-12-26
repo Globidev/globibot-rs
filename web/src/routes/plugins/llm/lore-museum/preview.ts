@@ -20,8 +20,8 @@ export function createPreview(
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xfff1dd, 0x4a3328, 2.6));
   const camera = new THREE.PerspectiveCamera(32, WIDTH / HEIGHT, 0.1, 10);
-  camera.position.set(0, 1.35, -4.4);
-  camera.lookAt(0, 1.17, 0);
+  camera.position.set(0, 1.35, -5);
+  camera.lookAt(0, 1.02, 0);
 
   const avatar = new THREE.TextureLoader().load(avatar_url ?? DEFAULT_AVATAR);
   avatar.colorSpace = THREE.SRGBColorSpace;
