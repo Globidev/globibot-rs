@@ -124,6 +124,9 @@ struct Pose {
     is_writing: bool,
     #[serde(default)]
     is_crouching: bool,
+    /// Bits, by index in the website's list
+    #[serde(default)]
+    accessories: u32,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -441,7 +444,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5 })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {
