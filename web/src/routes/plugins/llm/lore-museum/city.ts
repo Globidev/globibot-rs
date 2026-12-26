@@ -305,18 +305,18 @@ export const SEAT_WIDTH = 0.9;
 export const SEATS_PER_COUCH = 3;
 export const SEAT_HEIGHT = 0.45;
 
-/**
- * On three sides of the fire, in the north east of the hub. The first two look at who arrives, and
- * fill up first
- */
+/** Around the fire in the north east of the hub, open towards the TV on the north wall */
 export const COUCH_SPOTS: Spot[] = [
-  { x: 5.82, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
-  { x: 8.84, y: 0, z: -HUB_SIZE / 2, rotationY: 0 },
   { x: HUB_SIZE / 2, y: 0, z: -9.3, rotationY: -Math.PI / 2 },
-  { x: HUB_SIZE / 2, y: 0, z: -6.28, rotationY: -Math.PI / 2 },
   { x: 5.82, y: 0, z: -4.6, rotationY: Math.PI },
-  { x: 8.84, y: 0, z: -4.6, rotationY: Math.PI }
+  { x: 4.3, y: 0, z: -8.4, rotationY: Math.PI / 2 },
+  { x: 8.84, y: 0, z: -4.6, rotationY: Math.PI },
+  { x: HUB_SIZE / 2, y: 0, z: -6.28, rotationY: -Math.PI / 2 }
 ];
+export const SEAT_COUNT = COUCH_SPOTS.length * SEATS_PER_COUCH;
+/** Also right behind the couches */
+export const isInLounge = (x: number, z: number) =>
+  x > 3 && x < HUB_SIZE / 2 && z > -HUB_SIZE / 2 && z < -2.8;
 export const FIRE_SPOT: Spot = { x: 7.4, y: 0, z: -8.3, rotationY: 0 };
 
 /** Gaming rigs along two walls, in the north west of the hub */
@@ -391,15 +391,15 @@ export function goAroundFountain(
 export const PORTRAIT_SPOT: Spot = { x: 8, y: 0, z: HUB_SIZE / 2, rotationY: Math.PI };
 
 /**
- * Where someone sits, null when every couch is full. Couches fill up two by two, and characters
- * look towards -z: turned the other way than couches
+ * Where someone sits, null when every couch is full. One by one on each couch, and characters look
+ * towards -z: turned the other way than couches
  */
 export function loungeSeat(seat: number): Spot | null {
   // ponytail: whoever comes when all seats are taken isn't shown, add couches if that happens
-  if (seat >= COUCH_SPOTS.length * SEATS_PER_COUCH) return null;
-  const place = Math.floor(seat / 2);
-  const couch = COUCH_SPOTS[2 * Math.floor(place / SEATS_PER_COUCH) + (seat % 2)];
-  const along = ((place % SEATS_PER_COUCH) - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
+  if (seat >= SEAT_COUNT) return null;
+  const couch = COUCH_SPOTS[seat % COUCH_SPOTS.length];
+  const place = Math.floor(seat / COUCH_SPOTS.length);
+  const along = (place - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
   const fromWall = 0.45;
   const [cos, sin] = [Math.cos(couch.rotationY), Math.sin(couch.rotationY)];
   return {

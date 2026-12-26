@@ -8,6 +8,7 @@ import {
   isFurnitureAt,
   layoutCity,
   loungeSeat,
+  SEAT_COUNT,
   streetCells,
   streetWalls,
   type Rect
@@ -120,10 +121,12 @@ describe('citySigns', () => {
 
 describe('loungeSeat', () => {
   it('gives everyone their own seat in the hub, then runs out', () => {
-    const seats = Array.from({ length: 19 }, (_, i) => loungeSeat(i));
-    expect(seats[18]).toBeNull();
-    const taken = seats.slice(0, 18).map((spot) => spot!);
-    expect(new Set(taken.map(({ x, z }) => `${x.toFixed(2)},${z.toFixed(2)}`)).size).toBe(18);
+    const seats = Array.from({ length: SEAT_COUNT + 1 }, (_, i) => loungeSeat(i));
+    expect(seats[SEAT_COUNT]).toBeNull();
+    const taken = seats.slice(0, SEAT_COUNT).map((spot) => spot!);
+    expect(new Set(taken.map(({ x, z }) => `${x.toFixed(2)},${z.toFixed(2)}`)).size).toBe(
+      SEAT_COUNT
+    );
     for (const { x, z } of taken) expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(12);
     taken.forEach((seat, i) => {
       const others = taken.slice(i + 1).map(({ x, z }) => Math.hypot(x - seat.x, z - seat.z));

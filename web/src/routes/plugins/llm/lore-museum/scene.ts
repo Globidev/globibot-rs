@@ -6,11 +6,13 @@ import {
   canStandInHall,
   goAroundFountain,
   isFurnitureAt,
+  isInLounge,
   citySigns,
   layoutCity,
   streetCells,
   loungeSeat,
   PORTRAIT_SPOT,
+  SEAT_COUNT,
   type City
 } from './city';
 import { buildDoner, DONER, isWorn } from './accessories';
@@ -50,8 +52,9 @@ import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { createHub, SCREEN } from './hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
+import { playerRect, TV } from './tv';
 import { buildVehicle, VEHICLES } from './vehicles';
-import type { Bot, Lounger, Pose, Visitor } from './visitors.svelte';
+import type { Bot, Lounger, Pose, Tv, Visitor } from './visitors.svelte';
 
 export type Room = {
   userId: string;
@@ -69,7 +72,7 @@ export type MuseumContent = {
 };
 
 type Callbacks = {
-  onselect: (target: Exclude<Target, { type: 'door' }>) => void;
+  onselect: (target: Exclude<Target, { type: 'door' | 'couch' }>) => void;
   /** Whose room the visitor is in now, null in the hall */
   onenter: (userId: string | null) => void;
   /** A click somewhere else while writing */
@@ -85,6 +88,10 @@ type Callbacks = {
   loungers: () => Lounger[];
   /** Null until we know it */
   bot: () => Bot | null;
+  tv: () => Tv | null;
+  takenSeats: () => Set<number>;
+  /** True once the TV fills the view as in `playerRect`, false as soon as it doesn't anymore */
+  onwatch: (isWatching: boolean) => void;
 };
 
 /** Where someone is in the city. Ours has no id */
@@ -100,7 +107,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.17.1';
+const MUSEUM_VERSION = '0.18.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -160,6 +167,7 @@ const FILL_MS = 3;
 const PANE_SECONDS = 0.5;
 const STATUE_TURN_SECONDS = 16;
 const DESK_VIEW_SECONDS = 0.8;
+const TV_VIEW_SECONDS = 0.9;
 // To know what's under the mouse
 const HOVER_MS = 100;
 const POSE_MS = 100;
@@ -218,7 +226,7 @@ export function createLoreMuseum(
   scene.add(camera);
 
   function updateOwnDoner() {
-    ownDoner.visible = isWorn(settings.accessories, DONER) && deskView === 0;
+    ownDoner.visible = isWorn(settings.accessories, DONER) && deskView === 0 && tvView === 0;
     const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     ownDoner.position.set(Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
     ownDoner.rotation.set(0.15, 0, 0.12);
@@ -258,7 +266,8 @@ export function createLoreMuseum(
     }
     // Rooms have a wooden floor
     const change = seconds / MIRROR_FADE_SECONDS;
-    const isOn = settings.hasReflections && insideId === null;
+    // Nor is there much of the floor to see around the TV
+    const isOn = settings.hasReflections && insideId === null && !isWatching;
     mirrorStrength = THREE.MathUtils.clamp(mirrorStrength + (isOn ? change : -change), 0, 1);
     floorMirror.setStrength(mirrorStrength);
   }
@@ -341,6 +350,11 @@ export function createLoreMuseum(
   let isWriting = false;
   // From the visitor's eyes (0) to above the desk (1)
   let deskView = 0;
+  // In front of the TV. All seats can be taken: then we stand
+  let isWatching = false;
+  let ownSeat: number | null = null;
+  // From the visitor's eyes (0) to right in front of the TV (1)
+  let tvView = 0;
 
   function arrive() {
     visitor.position.set(ARRIVAL.x, EYE_HEIGHT, ARRIVAL.z);
@@ -563,6 +577,43 @@ export function createLoreMuseum(
     else goThrough(userId);
   }
 
+  /** On the closest free seat, to watch the TV */
+  function sitDown() {
+    if (isWatching || insideId !== null) return;
+    getOff();
+    path = [];
+    pressedKeys.clear();
+    pointing = null;
+    const taken = callbacks.takenSeats();
+    const { position } = visitor;
+    const [closest] = Array.from({ length: SEAT_COUNT }, (_, seat) => ({
+      seat,
+      spot: loungeSeat(seat)!
+    }))
+      .filter(({ seat }) => !taken.has(seat))
+      .map(({ seat, spot }) => ({
+        seat,
+        spot,
+        distance: Math.hypot(spot.x - position.x, spot.z - position.z)
+      }))
+      .toSorted((a, b) => a.distance - b.distance);
+    isWatching = true;
+    if (!closest) return;
+    ownSeat = closest.seat;
+    // In front of the couch, for when we stand up
+    const { x, z, rotationY } = closest.spot;
+    position.set(x - 0.85 * Math.sin(rotationY), EYE_HEIGHT, z - 0.85 * Math.cos(rotationY));
+    visitor.yaw = rotationY;
+    visitor.pitch = 0;
+  }
+
+  function standUp() {
+    if (!isWatching) return;
+    isWatching = false;
+    ownSeat = null;
+    if (tvView === 1) callbacks.onwatch(false);
+  }
+
   /** Opens or closes the closest door within reach */
   function toggleClosestDoor() {
     const candidates = insideId ? [insideId] : [...hall.doors.keys()];
@@ -642,7 +693,7 @@ export function createLoreMuseum(
   let hover: PointerEvent | null = null;
   let hoveredAt = 0;
   function updateCursor(now: number) {
-    if (!hover || press || isWriting || now - hoveredAt < HOVER_MS) return;
+    if (!hover || press || isWriting || isWatching || now - hoveredAt < HOVER_MS) return;
     canvas.style.cursor = pick(hover)?.target ? 'pointer' : 'grab';
     hover = null;
     hoveredAt = now;
@@ -651,7 +702,7 @@ export function createLoreMuseum(
   let press: { x: number; y: number; dragged: boolean } | null = null;
 
   function onPointerDown(event: PointerEvent) {
-    if (!event.isPrimary) return;
+    if (!event.isPrimary || isWatching) return;
     canvas.setPointerCapture(event.pointerId);
     press = { x: event.clientX, y: event.clientY, dragged: false };
     if (event.pointerType === 'mouse') return;
@@ -666,7 +717,7 @@ export function createLoreMuseum(
 
   function onPointerMove(event: PointerEvent) {
     if (!event.isPrimary) return;
-    if (isWriting) {
+    if (isWriting || isWatching) {
       canvas.style.cursor = 'default';
       return;
     }
@@ -690,7 +741,7 @@ export function createLoreMuseum(
     const isClick = press && !press.dragged && event.button === 0;
     press = null;
     canvas.style.cursor = 'grab';
-    if (!isClick) return;
+    if (!isClick || isWatching) return;
     const hit = pick(event);
     if (isWriting) {
       if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
@@ -701,6 +752,7 @@ export function createLoreMuseum(
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
+    else if (hit?.target?.type === 'couch') sitDown();
     else if (hit?.target) callbacks.onselect(hit.target);
     // Without a keyboard, it's the only way to walk
     else if (hit?.isFloor && !isMouse) walkTo(hit.point, hit.roomId);
@@ -1053,7 +1105,7 @@ export function createLoreMuseum(
         pitch: pose.pitch,
         isWriting: pose.is_writing,
         isCrouching: pose.is_crouching,
-        isSitting: false,
+        isSitting: pose.seat != null,
         point: at ? { at, eye: camera.position } : null
       });
 
@@ -1231,6 +1283,8 @@ export function createLoreMuseum(
       : visitor.position.clone();
     if (doorGroup) position.z += PASSAGE_LENGTH;
     const isAtDesk = isWriting && doorGroup !== undefined;
+    const seat = ownSeat === null ? null : loungeSeat(ownSeat);
+    if (seat) position.set(seat.x, 0, seat.z);
     let point: Pose['point'] = null;
     if (pointing) {
       const at = doorGroup ? doorGroup.worldToLocal(pointing.at.clone()) : pointing.at;
@@ -1252,7 +1306,8 @@ export function createLoreMuseum(
       is_crouching: !isAtDesk && isCrouching(),
       accessories: settings.accessories,
       vehicle: ride?.index ?? null,
-      point
+      point,
+      seat: ownSeat
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -1301,6 +1356,7 @@ export function createLoreMuseum(
     const deskFov = DEFAULT_SETTINGS.fov + extraFov;
     camera.fov = THREE.MathUtils.lerp(settings.fov + extraFov, deskFov, share);
     camera.updateProjectionMatrix();
+    updateTvView(seconds);
     if (deskView === 0 || !room) return;
 
     // Far enough to see the whole parchment, whose lower half would be behind the panel
@@ -1317,6 +1373,29 @@ export function createLoreMuseum(
     camera.rotation.set(
       THREE.MathUtils.lerp(visitor.pitch, pitch, share),
       visitor.yaw + angleBetween(visitor.yaw, Math.atan2(-look.x, -look.z)) * share,
+      0
+    );
+  }
+
+  /** Until the screen of the TV is right behind Twitch's player */
+  function updateTvView(seconds: number) {
+    const before = tvView;
+    const change = reducedMotion.matches ? 1 : seconds / TV_VIEW_SECONDS;
+    tvView = THREE.MathUtils.clamp(tvView + (isWatching ? change : -change), 0, 1);
+    if (tvView === 1 && before < 1) callbacks.onwatch(true);
+    if (tvView === 0) return;
+    const { clientWidth, clientHeight } = canvas;
+    const rect = playerRect(clientWidth, clientHeight);
+    const metersPerPixel = TV.height / rect.height;
+    const above = clientHeight / 2 - (rect.top + rect.height / 2);
+    const distance =
+      (clientHeight * metersPerPixel) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    const eye = new THREE.Vector3(TV.x, TV.y - above * metersPerPixel, TV.z + distance);
+    const share = THREE.MathUtils.smoothstep(tvView, 0, 1);
+    camera.position.lerp(eye, share);
+    camera.rotation.set(
+      visitor.pitch * (1 - share),
+      visitor.yaw + angleBetween(visitor.yaw, 0) * share,
       0
     );
   }
@@ -1338,7 +1417,7 @@ export function createLoreMuseum(
     updateRooms(now, seconds);
     updateDoors(seconds);
     const before = visitor.position.clone();
-    if (!isWriting) walk(seconds);
+    if (!isWriting && !isWatching) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
     updateMapBoard();
@@ -1352,6 +1431,7 @@ export function createLoreMuseum(
     updateCharacters(seconds);
     updateLounge(seconds);
     updateBossman(seconds);
+    hub.showOnTv(callbacks.tv());
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {
@@ -1398,6 +1478,7 @@ export function createLoreMuseum(
     },
     /** Straight to someone's door, or to the hub with null */
     travel(userId: string | null) {
+      standUp();
       path = [];
       ownDoorId = null;
       pointing = null;
@@ -1411,14 +1492,21 @@ export function createLoreMuseum(
       visitor.pitch = 0;
     },
     positions,
+    standUp,
     leaveRoom() {
       if (insideId) goThrough(insideId);
     },
     /** True when the key does something */
     keyDown(code: string): boolean {
-      if (code === 'KeyE') {
+      if (isWatching) {
+        if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
+        standUp();
+      } else if (code === 'KeyE') {
         // Not again while it's held
-        if (!pressedKeys.has(code)) toggleClosestDoor();
+        if (pressedKeys.has(code)) return true;
+        const { x, z } = visitor.position;
+        if (insideId === null && isInLounge(x, z)) sitDown();
+        else toggleClosestDoor();
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;
         if (ride) getOff();

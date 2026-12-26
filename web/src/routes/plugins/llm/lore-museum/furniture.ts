@@ -54,7 +54,9 @@ export type Target =
   | { type: 'door'; userId: string }
   | { type: 'desk' }
   | { type: 'map' }
-  | { type: 'shop' };
+  | { type: 'shop' }
+  // To watch the TV
+  | { type: 'couch' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

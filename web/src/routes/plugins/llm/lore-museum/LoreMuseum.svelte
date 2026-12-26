@@ -6,6 +6,7 @@
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+  import { parseChannel, playerRect } from './tv';
   import { VEHICLES } from './vehicles';
   import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
@@ -41,7 +42,7 @@
     ['Space', 'Jump'],
     ['C', 'Crouch'],
     ['V', 'Get on or off your vehicle'],
-    ['E', 'Open or close the nearest door'],
+    ['E', 'Use the nearest door, or sit down at the TV'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['T, Enter', 'Chat with everyone here'],
@@ -61,6 +62,13 @@
   let isMenuOpen = $state(false);
   let isMapOpen = $state(false);
   let isRiding = $state(false);
+  // On the couch, with the TV in full view
+  let isWatching = $state(false);
+  let channelText = $state('');
+  let isChannelWrong = $state(false);
+  let pageWidth = $state(0);
+  let pageHeight = $state(0);
+  let player = $derived(playerRect(pageWidth, pageHeight));
   // In the menu, on foot again when an accessory is picked: they're easier to see
   let isPreviewRiding = $state(false);
   // Counts travels, to fade in after each
@@ -100,7 +108,16 @@
           onmove: visitors.move,
           others: visitors.others,
           loungers: visitors.loungers,
-          bot: visitors.bot
+          bot: visitors.bot,
+          tv: () => visitors.tv,
+          takenSeats: visitors.takenSeats,
+          onwatch: (watching) => {
+            isWatching = watching;
+            channelText = '';
+            isChannelWrong = false;
+            // Twitch's player may have the keyboard
+            museumDialog.focus();
+          }
         };
         const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;
@@ -155,17 +172,29 @@
     isChatting = false;
   }
 
+  function tune() {
+    const channel = parseChannel(channelText);
+    isChannelWrong = channel === null;
+    if (channel === null) return;
+    visitors.tune(channel);
+    channelText = '';
+    museumDialog.focus();
+  }
+
   function closePanel() {
     selectedKey = null;
     isWriting = false;
   }
 
+  // Menus would be over Twitch's player, which it doesn't allow
   function openMenu() {
+    museum?.standUp();
     museum?.stopWalking();
     isMenuOpen = true;
   }
 
   function openMap() {
+    museum?.standUp();
     museum?.stopWalking();
     isMapOpen = true;
   }
@@ -182,6 +211,7 @@
     if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
     else if (isChatting) isChatting = false;
+    else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else openMenu();
   }
@@ -200,6 +230,8 @@
       if (!event.repeat) goBack();
       return;
     }
+    // Typing a channel
+    if (event.target instanceof HTMLInputElement) return;
     if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
     const isOnButton = event.target instanceof HTMLButtonElement;
     if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton)) {
@@ -244,7 +276,12 @@
   }}
   class="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-gray-950 text-left text-white outline-none"
 >
-  <canvas {@attach mountMuseum} class="block size-full touch-none"></canvas>
+  <canvas
+    bind:clientWidth={pageWidth}
+    bind:clientHeight={pageHeight}
+    {@attach mountMuseum}
+    class="block size-full touch-none"
+  ></canvas>
 
   {#if sceneError}
     <p class="absolute inset-0 m-auto h-fit w-fit p-4 text-sm text-red-400">
@@ -255,7 +292,11 @@
   <div
     class="pointer-events-none absolute inset-x-0 top-0 flex flex-col-reverse items-end justify-between gap-3 p-3 sm:flex-row sm:items-start"
   >
-    <p class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting ? 'invisible' : ''}">
+    <p
+      class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting || isWatching
+        ? 'invisible'
+        : ''}"
+    >
       <span class="pointer-coarse:hidden">
         WASD to walk · drag to look around · click to point, or to open doors
       </span>
@@ -314,6 +355,93 @@
     </div>
   </div>
 
+  {#if isWatching}
+    {@const { left, top, width, height, fits } = player}
+    {#if visitors.tv && fits}
+      {#key visitors.tv.channel}
+        <!-- Nothing can be over it, or Twitch stops playing -->
+        <iframe
+          title="{visitors.tv.channel} on Twitch"
+          src="https://player.twitch.tv/?{new URLSearchParams({
+            channel: visitors.tv.channel,
+            parent: location.hostname
+          })}"
+          allow="autoplay; fullscreen"
+          allowfullscreen
+          style:left="{left}px"
+          style:top="{top}px"
+          style:width="{width}px"
+          style:height="{height}px"
+          class="absolute bg-black"
+        ></iframe>
+      {/key}
+    {/if}
+    <div
+      style:top="{top + height + 8}px"
+      class="absolute inset-x-3 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-2 text-xs *:h-9 {fits
+        ? ''
+        : 'flex-wrap justify-center'}"
+    >
+      {#if visitors.tv}
+        <a
+          href="https://www.twitch.tv/{visitors.tv.channel}"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Picked by {visitors.tv.member.username}"
+          class="flex min-w-0 items-center gap-1.5 rounded bg-black/60 px-3 hover:bg-black/80"
+        >
+          <span class="icon-[mdi--twitch] size-4 shrink-0 text-violet-400" aria-hidden="true"
+          ></span>
+          <span class="truncate">
+            {#if fits}{visitors.tv.channel}{:else}Watch {visitors.tv.channel} on Twitch{/if}
+          </span>
+        </a>
+      {/if}
+      <form
+        onsubmit={(event) => {
+          event.preventDefault();
+          tune();
+        }}
+        class="flex min-w-0 gap-1"
+      >
+        <input
+          bind:value={channelText}
+          oninput={() => (isChannelWrong = false)}
+          placeholder="Twitch channel"
+          aria-label="Twitch channel, for everyone"
+          aria-invalid={isChannelWrong}
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          class="w-36 min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {isChannelWrong
+            ? 'border-red-500'
+            : 'border-gray-600'}"
+        />
+        <button
+          type="submit"
+          class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
+        >
+          Play
+        </button>
+      </form>
+      {#if visitors.tv}
+        <button
+          onclick={() => visitors.tune('')}
+          title="Turn the TV off for everyone"
+          class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
+        >
+          Turn off
+        </button>
+      {/if}
+      <button
+        onclick={() => museum?.standUp()}
+        class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
+      >
+        Stand up
+      </button>
+    </div>
+  {/if}
+
   {#if selected || isWriting}
     <div
       class="absolute inset-x-3 bottom-3 mx-auto flex max-h-[70dvh] max-w-xl flex-col gap-3 overflow-y-auto rounded-lg bg-gray-900 p-4 shadow-2xl ring-1 ring-gray-700"
@@ -334,7 +462,12 @@
   {:else if !sceneError}
     <div class="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col gap-2 text-sm">
       <!-- Old messages come back while chatting -->
-      <ol aria-live="polite" class="flex w-fit max-w-sm flex-col items-start gap-1">
+      <ol
+        aria-live="polite"
+        class="flex w-fit max-w-sm flex-col items-start justify-end gap-1 {isWatching
+          ? 'max-h-16 overflow-hidden'
+          : ''}"
+      >
         {#each visitors.messages.slice(isChatting ? -8 : -4) as { id, member, text, at, discordId } (id)}
           <li
             style:animation-delay={isChatting ? undefined : fadeDelay(at)}
@@ -389,7 +522,7 @@
               {emoji}
             </button>
           {/each}
-          {#if !insideId}
+          {#if !insideId && !isWatching}
             {@const vehicle = VEHICLES[settings.vehicle] ?? VEHICLES[0]}
             <button
               onclick={() => {
@@ -420,6 +553,7 @@
   {/if}
   {#each ownEmotes as { id, emoji } (id)}
     <span
+      style:--rise={isWatching ? '-2.5rem' : '-7rem'}
       onanimationend={() => (ownEmotes = ownEmotes.filter((own) => own.id !== id))}
       class="own-emote pointer-events-none absolute inset-x-0 bottom-16 mx-auto w-fit text-5xl"
       aria-hidden="true"
@@ -647,7 +781,7 @@
       transform: translateY(-1rem) scale(1);
     }
     to {
-      transform: translateY(-7rem);
+      transform: translateY(var(--rise));
       opacity: 0;
     }
   }

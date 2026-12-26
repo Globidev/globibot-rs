@@ -233,7 +233,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (state.isSitting) {
         // Half a leg above the seat
         sit(SEAT_HEIGHT + 0.1, 'sitting');
-        leftArm.rotation.x = rightArm.rotation.x = 0.6;
+        leftArm.rotation.x = 0.6;
+        if (!isWorn(worn, DONER)) rightArm.rotation.x = 0.6;
         // The wall behind the couch would cut it
         if (bubble) bubble.sprite.position.z = -0.5;
       }

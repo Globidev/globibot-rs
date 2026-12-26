@@ -19,8 +19,11 @@ import {
   buildVoxelEmoji,
   canvasTexture,
   mergeBoxes,
-  newCanvas
+  newCanvas,
+  setTarget
 } from './furniture';
+import { TV } from './tv';
+import type { Tv } from './visitors.svelte';
 import type { Spot } from './geometry';
 
 const LEATHER = 0x24453d;
@@ -42,20 +45,22 @@ const DROP_COUNT = 90;
 export function createHub() {
   const group = new THREE.Group();
   const solid = [
-    ...COUCH_SPOTS.map((spot, i) => place(spot, buildCouch(i))),
     ...RIG_SPOTS.map((spot, i) => place(spot, buildRig(RIG_COLORS[i % RIG_COLORS.length]))),
     ...TREE_SPOTS.map((spot) => place(spot, buildTree())),
     // In the corners, behind the couches and the desks
     ...[11.3, -11.3].map((x) => place({ x, y: 0, z: -11.4, rotationY: 0 }, buildPlant())),
     place(FIRE_SPOT, buildFirePit()),
-    place({ x: 4.9, y: 0, z: -9.6, rotationY: 0 }, buildSideTable()),
-    place({ x: 4.9, y: 0, z: -7.1, rotationY: 0 }, [pouf(0xb45309)]),
-    place({ x: 5.4, y: 0, z: -6.3, rotationY: 0 }, [pouf(0xd6a35c)])
+    place({ x: 10.73, y: 0, z: -5, rotationY: 0 }, buildSideTable()),
+    place({ x: 6, y: 0, z: -10.4, rotationY: 0 }, [pouf(0xb45309)]),
+    place({ x: 9.3, y: 0, z: -10.2, rotationY: 0 }, [pouf(0xd6a35c)])
   ];
-  group.add(mergeBoxes(solid));
+  const couches = mergeBoxes(COUCH_SPOTS.map((spot, i) => place(spot, buildCouch(i))));
+  setTarget(couches, { type: 'couch' });
+  const tv = createTv();
+  group.add(mergeBoxes(solid), couches, tv.group);
 
   const lounge = buildNamePlate(2.4, 'The lounge', 'Chatting on Discord right now');
-  lounge.position.set(7.2, 2.75, -11.98);
+  lounge.position.set(TV.x, 3.4, -11.98);
   const lan = buildNamePlate(2.4, 'LAN party', 'Live from everyone here');
   lan.position.set(-7.6, 2.75, -11.98);
   group.add(lounge, lan);
@@ -74,6 +79,7 @@ export function createHub() {
   return {
     group,
     screens,
+    showOnTv: tv.show,
     water: fountain.water,
     /** `people` are the ones in the museum, us included */
     update(now: number, people: { x: number; z: number }[]) {
@@ -282,6 +288,54 @@ function createScreen(spot: Spot, index: number) {
       labelTexture.needsUpdate = true;
     },
     dispose: () => idle.dispose()
+  };
+}
+
+/** Shows what's on, not the video itself: only whoever sits down gets that, see `playerRect` */
+function createTv() {
+  const { canvas, context } = newCanvas(1024, 576);
+  const texture = canvasTexture(canvas);
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(TV.width, TV.height),
+    new THREE.MeshBasicMaterial({ map: texture })
+  );
+  screen.position.z = 0.002;
+  const body = mergeBoxes([
+    box([TV.width + 0.08, TV.height + 0.08, 0.1], [0, 0, -0.05], BLACK),
+    // The sound bar
+    box([1.7, 0.1, 0.12], [0, -TV.height / 2 - 0.16, -0.05], 0x27272a)
+  ]);
+  const group = place({ ...TV, rotationY: 0 }, [body, screen]);
+  setTarget(group, { type: 'couch' });
+
+  let shown: Tv | null | undefined;
+  return {
+    group,
+    show(tv: Tv | null) {
+      if (tv === shown) return;
+      shown = tv;
+      context.fillStyle = tv ? '#4c1d95' : '#111115';
+      context.fillRect(0, 0, 1024, 576);
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      const lines = [
+        [tv ? 'ON TWITCH NOW' : 'LOUNGE TV', '600 36px', tv ? '#c4b5fd' : '#71717a', 150],
+        [tv?.channel ?? 'Nothing on', '800 104px', '#ffffff', 262],
+        [tv ? `Picked by ${tv.member.username}` : '', '400 38px', '#ddd6fe', 366],
+        [
+          tv ? 'Take a seat to watch' : 'Take a seat to pick a channel',
+          '600 38px',
+          tv ? '#fcd34d' : '#a1a1aa',
+          470
+        ]
+      ] as const;
+      for (const [text, font, color, y] of lines) {
+        context.font = `${font} system-ui, sans-serif`;
+        context.fillStyle = color;
+        context.fillText(text, 512, y, 940);
+      }
+      texture.needsUpdate = true;
+    }
   };
 }
 

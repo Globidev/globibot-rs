@@ -1,4 +1,4 @@
-/* eslint-disable svelte/prefer-svelte-reactivity -- only `members` is reactive, on purpose */
+/* eslint-disable svelte/prefer-svelte-reactivity -- the maps aren't reactive, on purpose */
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
@@ -22,6 +22,8 @@ export type Pose = {
   vehicle: number | null;
   // What they point at, in the same coordinates as their position. Older versions don't send it
   point?: [number, number, number] | null;
+  // On the couches, see `loungeSeat`. Older versions don't send it
+  seat?: number | null;
 };
 
 export type Visitor = {
@@ -49,6 +51,9 @@ export type Bot = {
   said: string | null;
 };
 
+/** What everyone watches in the lounge, and who picked it */
+export type Tv = { channel: string; member: DiscordMember };
+
 type SentLounger = { member: DiscordMember; seat: number; seconds_left: number };
 
 type SentVisitor = Omit<Visitor, 'emote' | 'said'>;
@@ -70,7 +75,9 @@ type ServerMessage =
       bot?: DiscordMember;
       visitors: SentVisitor[];
       lounge: SentLounger[];
+      tv?: Tv | null;
     }
+  | { type: 'tuned'; tv: Tv | null }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
@@ -100,6 +107,8 @@ export function connectVisitors(onlorechange: () => void) {
   const loungers = new Map<string, Lounger>();
   // Null until we're connected
   let bot: Bot | null = null;
+  // Null when it's off
+  let tv = $state.raw<Tv | null>(null);
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
@@ -134,6 +143,7 @@ export function connectVisitors(onlorechange: () => void) {
     if (message.type === 'everyone') {
       ownId = message.your_id;
       if (message.bot) bot = { member: message.bot, said: null };
+      tv = message.tv ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -159,6 +169,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (!deleted) return;
       messages = messages.filter(({ id }) => id !== deleted.id);
       showSaid(deleted.member.user_id, '');
+    } else if (message.type === 'tuned') {
+      tv = message.tv;
     } else if (message.type === 'lore_changed') {
       onlorechange();
     } else {
@@ -223,6 +235,21 @@ export function connectVisitors(onlorechange: () => void) {
       );
     },
     bot: () => bot,
+    get tv() {
+      return tv;
+    },
+    /** Seats of others, also the ones people on Discord come back to when they leave the museum */
+    takenSeats() {
+      const now = Date.now();
+      const ownUserId = visitors.get(ownId ?? -1)?.member.user_id;
+      const others = [...visitors.values()].filter(({ id }) => id !== ownId);
+      return new Set([
+        ...others.map(({ pose }) => pose.seat ?? -1),
+        ...[...loungers.values()]
+          .filter(({ member, until }) => until > now && member.user_id !== ownUserId)
+          .map(({ seat }) => seat)
+      ]);
+    },
     /** Us, as the others see us. Null until we're in the museum */
     ownMember: () => visitors.get(ownId ?? -1)?.member ?? null,
     others: () => [...visitors.values()].filter(({ id }) => id !== ownId),
@@ -232,6 +259,8 @@ export function connectVisitors(onlorechange: () => void) {
     },
     emote: (index: number) => send({ type: 'emote', emote: index }),
     say: (text: string) => send({ type: 'say', text }),
+    /** Empty to turn the TV off */
+    tune: (channel: string) => send({ type: 'tune', channel }),
     leave() {
       ownPose = null;
       send({ type: 'leave' });
