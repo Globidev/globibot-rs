@@ -42,6 +42,13 @@ export type Lounger = {
   said: string | null;
 };
 
+/** The bot, which has its own character: see `bossman.ts` */
+export type Bot = {
+  member: DiscordMember;
+  // Until the scene shows it above its head
+  said: string | null;
+};
+
 type SentLounger = { member: DiscordMember; seat: number; seconds_left: number };
 
 type SentVisitor = Omit<Visitor, 'emote' | 'said'>;
@@ -56,13 +63,21 @@ export type ChatMessage = {
 };
 
 type ServerMessage =
-  | { type: 'everyone'; your_id: number; visitors: SentVisitor[]; lounge: SentLounger[] }
+  | {
+      type: 'everyone';
+      your_id: number;
+      // Older versions don't send it
+      bot?: DiscordMember;
+      visitors: SentVisitor[];
+      lounge: SentLounger[];
+    }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
   | { type: 'said'; id: number; text: string }
   | { type: 'left'; id: number }
   | { type: 'discord_said'; message_id: string; lounger: SentLounger; text: string }
+  | { type: 'bot_said'; message_id: string; member: DiscordMember; text: string }
   | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
 
@@ -83,6 +98,8 @@ export function connectVisitors(onlorechange: () => void) {
   const visitors = new Map<number, Visitor>();
   // By user
   const loungers = new Map<string, Lounger>();
+  // Null until we're connected
+  let bot: Bot | null = null;
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
@@ -116,6 +133,7 @@ export function connectVisitors(onlorechange: () => void) {
   function receive(message: ServerMessage) {
     if (message.type === 'everyone') {
       ownId = message.your_id;
+      if (message.bot) bot = { member: message.bot, said: null };
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -133,6 +151,9 @@ export function connectVisitors(onlorechange: () => void) {
       const { member } = message.lounger;
       showSaid(member.user_id, message.text);
       keepMessage(member, message.text, message.message_id);
+    } else if (message.type === 'bot_said') {
+      bot = { member: message.member, said: message.text };
+      keepMessage(message.member, message.text, message.message_id);
     } else if (message.type === 'discord_deleted') {
       const deleted = messages.find(({ discordId }) => discordId === message.message_id);
       if (!deleted) return;
@@ -159,10 +180,11 @@ export function connectVisitors(onlorechange: () => void) {
     loungers.set(member.user_id, { member, seat, until, said: null });
   }
 
-  /** Above the head of someone on Discord: on the couch, or walking around the museum */
+  /** Above the head of someone on Discord: on the couch, or walking around, like the bot */
   function showSaid(userId: string, text: string) {
     const lounger = loungers.get(userId);
     if (lounger) lounger.said = text;
+    if (bot?.member.user_id === userId) bot.said = text;
     for (const visitor of visitors.values()) {
       if (visitor.member.user_id === userId) visitor.said = text;
     }
@@ -200,6 +222,7 @@ export function connectVisitors(onlorechange: () => void) {
         ({ member, until }) => until > now && !visiting.has(member.user_id)
       );
     },
+    bot: () => bot,
     /** Us, as the others see us. Null until we're in the museum */
     ownMember: () => visitors.get(ownId ?? -1)?.member ?? null,
     others: () => [...visitors.values()].filter(({ id }) => id !== ownId),

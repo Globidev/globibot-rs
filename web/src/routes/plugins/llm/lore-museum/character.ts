@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { putOn, wearsHat } from './accessories';
+import { DONER, HOLDING_ANGLE, isWorn, putOn, wearsHat } from './accessories';
 import {
   box,
   buildVoxelEmoji,
@@ -144,6 +144,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
 
   return {
     group,
+    /** To dress them up, or move them after `update` */
+    parts: { head, body: upper, leftArm, rightArm },
+    isTalking: () => bubble !== null,
     /** Wears the first of these emojis on their chest */
     pin(emojis: string[]) {
       const wanted = emojis.slice(0, MAX_PINS);
@@ -162,7 +165,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         accessory.removeFromParent();
         disposeGroup(accessory, new Set());
       }
-      accessories = putOn(worn, { head, body: upper, leftArm });
+      accessories = putOn(worn, { head, body: upper, leftArm, rightArm });
       hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
       name.position.y = NAME_HEIGHT + hatHeight;
     },
@@ -187,11 +190,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       upper.add(emote.sprite);
     },
     /** Nothing for an empty text: takes back what they said */
-    say(text: string) {
+    say(text: string, isShouting = false) {
       removeSprite(bubble?.sprite);
       bubble = null;
       if (!text) return;
       bubble = { sprite: buildBubble(text), secondsLeft: 4 + text.length * 0.06 };
+      if (isShouting) bubble.sprite.scale.multiplyScalar(1.6);
       upper.add(bubble.sprite);
     },
     update(
@@ -213,7 +217,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const angle = riding ? 0 : Math.sin(stride) * swing;
       leftLeg.rotation.x = angle;
       // It turned every way if it was pointing
-      rightArm.rotation.set(angle, 0, 0);
+      rightArm.rotation.set(isWorn(worn, DONER) ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
       rightLeg.rotation.x = leftArm.rotation.x = -angle;
       head.rotation.x = state.pitch * 0.6;
       crouch += (Number(state.isCrouching) - crouch) * (1 - Math.exp(-seconds * 15));

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
-  import { ACCESSORIES, isWorn, toggleAccessory } from './accessories';
+  import { ACCESSORIES, DONER, isWorn, toggleAccessory } from './accessories';
   import CityMap from './CityMap.svelte';
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
@@ -80,6 +80,10 @@
       try {
         const callbacks: Parameters<typeof createLoreMuseum>[1] = {
           onselect: (target) => {
+            if (target.type === 'shop') {
+              settings.accessories = toggleAccessory(settings.accessories, DONER);
+              return;
+            }
             created.stopWalking();
             isMapOpen = target.type === 'map';
             isWriting = target.type === 'desk';
@@ -95,7 +99,8 @@
           ownMember: visitors.ownMember,
           onmove: visitors.move,
           others: visitors.others,
-          loungers: visitors.loungers
+          loungers: visitors.loungers,
+          bot: visitors.bot
         };
         const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;

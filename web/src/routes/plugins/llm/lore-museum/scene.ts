@@ -13,6 +13,8 @@ import {
   PORTRAIT_SPOT,
   type City
 } from './city';
+import { buildDoner, DONER, isWorn } from './accessories';
+import { createBossman, createShop } from './bossman';
 import { createDesk } from './desk';
 import {
   buildDoor,
@@ -47,7 +49,7 @@ import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { createHub, SCREEN } from './hub';
 import { captureSurroundings, createFloorMirror, makeShiny } from './reflections';
 import { buildVehicle, VEHICLES } from './vehicles';
-import type { Lounger, Pose, Visitor } from './visitors.svelte';
+import type { Bot, Lounger, Pose, Visitor } from './visitors.svelte';
 
 export type Room = {
   userId: string;
@@ -79,12 +81,10 @@ type Callbacks = {
   others: () => Visitor[];
   /** Who sits in the lounge, also asked for with every frame */
   loungers: () => Lounger[];
+  /** Null until we know it */
+  bot: () => Bot | null;
 };
 
-/**
- * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
- * for new features, the patch for fixes
- */
 /** Where someone is in the city. Ours has no id */
 export type Position = {
   id: number | null;
@@ -93,7 +93,12 @@ export type Position = {
   username: string;
   avatarUrl: string;
 };
-const MUSEUM_VERSION = '0.16.0';
+
+/**
+ * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
+ * for new features, the patch for fixes
+ */
+const MUSEUM_VERSION = '0.17.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -191,6 +196,20 @@ export function createLoreMuseum(
   const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, 0.05, 300);
   camera.rotation.order = 'YXZ';
 
+  // In our own hand: not in the mirror or on the screens, whose cameras only see layer 0
+  const ownDoner = buildDoner();
+  ownDoner.traverse((part) => part.layers.set(1));
+  camera.layers.enable(1);
+  camera.add(ownDoner);
+  scene.add(camera);
+
+  function updateOwnDoner() {
+    ownDoner.visible = isWorn(settings.accessories, DONER) && deskView === 0;
+    const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    ownDoner.position.set(Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
+    ownDoner.rotation.set(0.15, 0, 0.12);
+  }
+
   // Kept until the museum closes: they'd flicker if they loaded again with every vote
   const avatars = new Map<string, THREE.Texture>();
   function loadAvatar(url: string): THREE.Texture {
@@ -208,6 +227,8 @@ export function createLoreMuseum(
   scene.add(level);
   const hub = createHub();
   scene.add(hub.group);
+  const shop = createShop();
+  hub.group.add(shop.group);
   const floorMirror = createFloorMirror();
   scene.add(floorMirror.mirror);
   let mirrorStrength = 0;
@@ -558,7 +579,7 @@ export function createLoreMuseum(
   function pointAt(event: PointerEvent) {
     const hit = pick(event);
     const { origin, direction } = raycaster.ray;
-    const people = [...characters.values(), ...seated.values()]
+    const people = [...characters.values(), ...seated.values(), ...(bossman ? [bossman] : [])]
       .map(({ group }) => group)
       .filter((group) => group.visible);
     const person = raycaster.intersectObjects(people, true)[0];
@@ -1032,6 +1053,28 @@ export function createLoreMuseum(
     }
   }
 
+  let bossman: (ReturnType<typeof createBossman> & { avatarUrl: string }) | null = null;
+
+  function updateBossman(seconds: number) {
+    const bot = callbacks.bot();
+    if (!bot) return;
+    const avatarUrl = bot.member.avatar_url ?? DEFAULT_AVATAR;
+    // Another personality, with its own face
+    if (bossman && bossman.avatarUrl !== avatarUrl) {
+      removeCharacter(bossman.group);
+      bossman = null;
+    }
+    if (!bossman) {
+      bossman = { ...createBossman(bot.member.user_id, loadAvatar(avatarUrl)), avatarUrl };
+      scene.add(bossman.group);
+    }
+    if (bot.said !== null) bossman.say(bot.said);
+    bot.said = null;
+    bossman.update(seconds, positions());
+    const { x, z } = bossman.group.position;
+    bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
+  }
+
   const screenCamera = new THREE.PerspectiveCamera(60, SCREEN.width / SCREEN.height, 0.05, 300);
   screenCamera.rotation.order = 'YXZ';
   // By screen, made when someone first shows on it
@@ -1247,6 +1290,9 @@ export function createLoreMuseum(
     updateCamera(seconds);
     updateCharacters(seconds);
     updateLounge(seconds);
+    updateBossman(seconds);
+    shop.update(reducedMotion.matches ? 0 : now / 1000, []);
+    updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {
       const isOurs = isWriting && userId === insideId;
       const writer = isOurs ? 'us' : writingIn.has(userId) ? 'someone else' : null;
@@ -1338,6 +1384,8 @@ export function createLoreMuseum(
       for (const { group } of characters.values()) removeCharacter(group);
       for (const { group } of seated.values()) removeCharacter(group);
       if (ownCharacter) removeCharacter(ownCharacter.group);
+      if (bossman) removeCharacter(bossman.group);
+      disposeGroup(ownDoner, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();
       surroundings?.dispose();

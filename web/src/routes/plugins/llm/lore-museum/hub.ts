@@ -86,12 +86,12 @@ export function createHub() {
   };
 }
 
-type Moving = {
+export type Moving = {
   group: THREE.Group;
   update: (seconds: number, people: { x: number; z: number }[]) => void;
 };
 
-function place({ x, y, z, rotationY }: Spot, parts: THREE.Object3D[]): THREE.Group {
+export function place({ x, y, z, rotationY }: Spot, parts: THREE.Object3D[]): THREE.Group {
   const group = new THREE.Group();
   group.position.set(x, y, z);
   group.rotation.y = rotationY;
@@ -100,7 +100,7 @@ function place({ x, y, z, rotationY }: Spot, parts: THREE.Object3D[]): THREE.Gro
 }
 
 /** Not in the way of clicks, and lit by itself */
-function glow(geometry: THREE.BufferGeometry, material: THREE.MeshBasicMaterialParameters) {
+export function glow(geometry: THREE.BufferGeometry, material: THREE.MeshBasicMaterialParameters) {
   const result = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial(material));
   result.raycast = () => {};
   return result;
@@ -131,7 +131,7 @@ function buildCouch(index: number): THREE.Object3D[] {
   ];
 }
 
-const cylinder = (
+export const cylinder = (
   top: number,
   bottom: number,
   height: number,

@@ -36,18 +36,25 @@ export function createPreview(
     renderer.render(scene, camera);
   });
 
+  function pose() {
+    character.update(0, {
+      speed: 0,
+      pitch: 0,
+      isWriting: false,
+      isCrouching: false,
+      isSitting: false,
+      point: null
+    });
+  }
+
   return {
-    wear: character.wear,
+    wear(accessories: number) {
+      character.wear(accessories);
+      pose();
+    },
     ride(index: number | null) {
       character.ride(index, null);
-      character.update(0, {
-        speed: 0,
-        pitch: 0,
-        isWriting: false,
-        isCrouching: false,
-        isSitting: false,
-        point: null
-      });
+      pose();
     },
     dispose() {
       renderer.setAnimationLoop(null);

@@ -12,12 +12,13 @@ type Parts = {
   body: THREE.Object3D;
   // From the shoulder down
   leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
 };
 
 type Accessory = {
   name: string;
   // Only one of them at a time
-  place: 'eyes' | 'hat' | 'ears' | 'mouth' | 'neck' | 'wrist' | 'back';
+  place: 'eyes' | 'hat' | 'ears' | 'mouth' | 'neck' | 'wrist' | 'back' | 'hand';
   on: keyof Parts;
   build: () => THREE.Object3D[];
 };
@@ -140,8 +141,49 @@ export const ACCESSORIES: Accessory[] = [
       cape.rotation.x = -0.12;
       return [cape];
     }
+  },
+  {
+    name: 'Doner',
+    place: 'hand',
+    on: 'rightArm',
+    build: () => {
+      const doner = buildDoner();
+      doner.position.set(0, -0.56, 0);
+      // Upright in a raised arm
+      doner.rotation.x = -HOLDING_ANGLE;
+      return [doner];
+    }
   }
 ];
+
+/** From the bossman's shop, or the menu */
+export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
+/** Of the arm that holds something up */
+export const HOLDING_ANGLE = 1.15;
+
+/** Held from around its middle */
+export function buildDoner(): THREE.Group {
+  const doner = new THREE.Group();
+  const filling = [0x7a3f1d, 0x5f9e3a, 0x8f4a22, 0xc93a2b, 0x5f9e3a, 0x7a3f1d, 0xf2ead8].map(
+    (color, i) => {
+      const angle = i * 2.4;
+      const piece = box(
+        [0.05, 0.05, 0.03],
+        [Math.cos(angle) * 0.032, 0.2 + (i % 3) * 0.012, Math.sin(angle) * 0.032],
+        color
+      );
+      piece.rotation.set(angle, angle * 2, 0.4);
+      return piece;
+    }
+  );
+  doner.add(
+    mesh(new THREE.CylinderGeometry(0.068, 0.045, 0.22, 14), 0xf5f5f4, [0, 0.02, 0]),
+    mesh(new THREE.CylinderGeometry(0.069, 0.066, 0.03, 14), 0xdc2626, [0, 0.07, 0]),
+    mesh(new THREE.CylinderGeometry(0.074, 0.062, 0.1, 14), 0xd9a860, [0, 0.15, 0]),
+    ...filling
+  );
+  return doner;
+}
 
 export const isWorn = (worn: number, index: number) => (worn & (1 << index)) !== 0;
 

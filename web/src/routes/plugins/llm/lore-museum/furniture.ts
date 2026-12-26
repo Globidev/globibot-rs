@@ -53,7 +53,8 @@ export type Target =
   | { type: 'exhibit'; key: string }
   | { type: 'door'; userId: string }
   | { type: 'desk' }
-  | { type: 'map' };
+  | { type: 'map' }
+  | { type: 'shop' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

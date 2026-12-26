@@ -326,9 +326,11 @@ export const RIG_SPOTS: Spot[] = [-9.4, -7.6, -5.8].flatMap((along) => [
   { x: -HUB_SIZE / 2, y: 0, z: along, rotationY: Math.PI / 2 }
 ]);
 export const FOOSBALL_SPOT: Spot = { x: -6.8, y: 0, z: -7, rotationY: 0 };
+/** The bossman's, against the west wall in the south of the hub */
+export const SHOP_SPOT: Spot = { x: -HUB_SIZE / 2, y: 0, z: 8, rotationY: Math.PI / 2 };
+export const SHOP_WIDTH = 6.4;
+export const SHOP_DEPTH = 2.5;
 export const TREE_SPOTS: Spot[] = [
-  { x: -10.6, y: 0, z: 10.6, rotationY: 0 },
-  { x: -10.6, y: 0, z: 5.4, rotationY: 1 },
   { x: 10.8, y: 0, z: 10.8, rotationY: 2 },
   { x: 10.6, y: 0, z: 5.4, rotationY: 3 }
 ];
@@ -359,6 +361,7 @@ const FURNITURE: Rect[] = [
   ...COUCH_SPOTS.map((spot) => footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9)),
   ...RIG_SPOTS.map((spot) => footprint(spot, RIG_WIDTH, 0.8)),
   ...TREE_SPOTS.map((spot) => around(spot, 1.3, 1.3)),
+  footprint(SHOP_SPOT, SHOP_WIDTH, SHOP_DEPTH),
   around(FIRE_SPOT, 1.2, 1.2),
   around(FOOSBALL_SPOT, 1.44, 0.8)
 ];
