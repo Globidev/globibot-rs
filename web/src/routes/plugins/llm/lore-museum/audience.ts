@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildEmote } from './character';
+import { buildEmote, CHEER_HEIGHT } from './character';
 import { box, disposeGroup } from './furniture';
 import { LEATHER } from './hub';
 
@@ -7,7 +7,7 @@ import { LEATHER } from './hub';
 // us: the others see everyone on their real couch
 
 const SPACING = 0.85;
-/** What there has to be room for, in meters: from the names on the couch to the raised hands */
+/** What there has to be room for, in meters: from the pictures on the couch to the raised hands */
 const BOTTOM = 0.66;
 const TOP = 2.3;
 const MAX_PIXELS_PER_METER = 130;
@@ -31,6 +31,8 @@ export function createAudience() {
   group.add(couch);
   let count = 0;
   let width = 0;
+  // Of what's under the player
+  let top = TOP;
   let effect: { emoji: string; age: number; pieces: Piece[]; group: THREE.Group } | null = null;
 
   const xOf = (index: number) => (index - (count - 1) / 2) * SPACING;
@@ -106,6 +108,7 @@ export function createAudience() {
         MAX_PIXELS_PER_METER
       );
       width = rect.width / pixelsPerMeter;
+      top = BOTTOM + rect.height / pixelsPerMeter;
       couch.scale.x = rowWidth;
       const pageMetersPerPixel =
         (2 * distance * Math.tan(THREE.MathUtils.degToRad(fov / 2))) / page.height;
@@ -122,7 +125,7 @@ export function createAudience() {
     },
     /** Puts someone on the couch, `index` from the left */
     seat(person: THREE.Group, index: number) {
-      const lift = this.cheer(index) * 0.22;
+      const lift = this.cheer(index) * CHEER_HEIGHT;
       person.position.set(xOf(index), lift, 0).applyMatrix4(group.matrixWorld);
       person.rotation.y = 0;
       person.scale.copy(group.scale);
@@ -140,6 +143,12 @@ export function createAudience() {
       const fade = Math.min(1, (EFFECT_SECONDS - effect.age) * 2);
       return fade * Math.abs(Math.sin(effect.age * 6 + index * 1.7));
     },
+    /** For the bubble of someone, from where they are */
+    roomAt: (index: number) => ({
+      left: -width / 2 - xOf(index),
+      right: width / 2 - xOf(index),
+      top: top - 0.03
+    }),
     /** How far to turn the head to look at someone else: to the left is positive */
     gaze: (from: number, to: number) => THREE.MathUtils.clamp((from - to) * 0.7, -1.1, 1.1),
     start(emoji: string) {

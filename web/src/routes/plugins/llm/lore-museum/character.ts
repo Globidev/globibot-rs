@@ -22,6 +22,10 @@ const ARM_LENGTH = 0.58;
 const NAME_HEIGHT = 2.02;
 const EMOTE_SECONDS = 2.5;
 const GESTURE_SECONDS = 1.8;
+const MAX_BUBBLE_ZOOM = 1.8;
+const BUBBLE_TIP = { width: 0.095, height: 0.057 };
+/** How high they jump under the TV, when everyone cheers */
+export const CHEER_HEIGHT = 0.22;
 // Their arms with some emotes: how high the left and the right one go (1 is straight up), and how
 // much they swing inwards
 const GESTURES: Record<string, { arms: [number, number]; swing: number }> = {
@@ -92,6 +96,14 @@ export function buildPointer(color: number) {
   };
 }
 
+/** How they are under the TV */
+export type Watching = {
+  gaze: number;
+  cheer: number;
+  // How far their bubble can go, in meters from where they sit: Twitch's player is over the rest
+  room: { left: number; right: number; top: number };
+};
+
 /** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
 export function createCharacter(userId: string, username: string, avatar: THREE.Texture) {
   const group = new THREE.Group();
@@ -118,7 +130,13 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     limb([0.19, HIP_HEIGHT, 0.21], [x, HIP_HEIGHT, 0], trousers)
   );
   const name = buildName(username);
-  upper.add(leftArm, rightArm, name);
+  // Instead of the name when they're seen from behind, on the back of the couch
+  const badge = new THREE.Mesh(
+    new THREE.CircleGeometry(0.24, 32),
+    new THREE.MeshBasicMaterial({ map: avatar })
+  );
+  badge.visible = false;
+  upper.add(leftArm, rightArm, name, badge);
   const pointer = buildPointer(shirt);
   group.add(upper, leftLeg, rightLeg, pointer.group);
 
@@ -135,8 +153,14 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let swing = 0;
   let crouch = 0;
   let emote: { emoji: string; sprite: THREE.Sprite; age: number } | null = null;
-  let bubble: { sprite: THREE.Sprite; secondsLeft: number } | null = null;
-  let audience: { gaze: number; cheer: number } | null = null;
+  let bubble: {
+    sprite: THREE.Sprite;
+    // Between it and the head, also when there's no room for the rest right above
+    tip: THREE.Sprite;
+    size: THREE.Vector3;
+    secondsLeft: number;
+  } | null = null;
+  let audience: Watching | null = null;
 
   function sit(hipHeight: number, posture: 'sitting' | 'astride' | 'standing') {
     upper.position.y = hipHeight - HIP_HEIGHT;
@@ -161,18 +185,27 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     sprite.material.dispose();
   }
 
+  function removeBubble() {
+    removeSprite(bubble?.sprite);
+    removeSprite(bubble?.tip);
+    bubble = null;
+  }
+
   return {
     group,
     /** To dress them up, or move them after `update` */
     parts: { head, body: upper, leftArm, rightArm },
     isTalking: () => bubble !== null,
     /**
-     * Seen from behind, under the TV: their name goes on the back of the couch. `gaze` is how far
+     * Seen from behind, under the TV: their picture is on the back of the couch. `gaze` is how far
      * their head turns, `cheer` goes from 0 to 1. Null when they aren't there
      */
-    watch(state: { gaze: number; cheer: number } | null) {
-      if (!state && audience) name.position.set(0, NAME_HEIGHT + hatHeight, 0);
+    watch(state: Watching | null) {
+      badge.visible = state !== null;
+      name.visible = state === null;
       if (!state) head.rotation.y = 0;
+      // The couch stays where it is when they jump
+      else badge.position.set(0, 0.7 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
       audience = state;
     },
     /** Wears the first of these emojis on their chest */
@@ -219,14 +252,14 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     },
     /** Nothing for an empty text: takes back what they said */
     say(text: string, isShouting = false) {
-      removeSprite(bubble?.sprite);
-      bubble = null;
+      removeBubble();
       if (!text) return;
-      bubble = { sprite: buildBubble(text), secondsLeft: 4 + text.length * 0.06 };
-      if (isShouting) bubble.sprite.scale.multiplyScalar(1.6);
-      // People are small under the TV
-      if (audience) bubble.sprite.scale.multiplyScalar(1.45);
-      upper.add(bubble.sprite);
+      const sprite = buildBubble(text);
+      if (isShouting) sprite.scale.multiplyScalar(1.6);
+      const tip = buildBubbleTip();
+      const size = sprite.scale.clone();
+      bubble = { sprite, tip, size, secondsLeft: 4 + text.length * 0.06 };
+      upper.add(sprite, tip);
     },
     update(
       seconds: number,
@@ -264,7 +297,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         leftArm.rotation.x = 0.6;
         if (!isWorn(worn, DONER)) rightArm.rotation.x = 0.6;
         // The wall behind the couch would cut it
-        if (bubble) bubble.sprite.position.z = -0.5;
+        if (bubble) bubble.sprite.position.z = bubble.tip.position.z = -0.5;
       }
       if (riding) {
         const { hipHeight, posture } = VEHICLES[riding.index];
@@ -292,8 +325,6 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
           raise(rightArm, audience.cheer, 0);
         }
         head.rotation.y += (audience.gaze - head.rotation.y) * (1 - Math.exp(-seconds * 8));
-        // In front of the back of the couch, and nearly as high as its top
-        name.position.set(0, 0.89 - upper.position.y, 0.42);
       }
       // Above the head, there's less room under the TV
       const top = audience
@@ -311,12 +342,32 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       pointer.show(at, hand, eye ?? new THREE.Vector3());
 
       if (bubble) {
-        bubble.sprite.position.y = top;
+        const { sprite, tip, size } = bubble;
+        let zoom = 1;
+        if (audience) {
+          const { left, right, top: highest } = audience.room;
+          // Bigger than usual, people are small there
+          zoom = Math.min(
+            MAX_BUBBLE_ZOOM,
+            Math.max(highest - upper.position.y - top, 0.1) / (size.y + BUBBLE_TIP.height),
+            (right - left) / size.x
+          );
+          const half = (size.x * zoom) / 2;
+          sprite.position.x = THREE.MathUtils.clamp(0, left + half, right - half);
+          sprite.position.z = tip.position.z = 0;
+        } else sprite.position.x = 0;
+        sprite.scale.set(size.x * zoom, size.y * zoom, 1);
+        tip.scale.set(BUBBLE_TIP.width * zoom, BUBBLE_TIP.height * zoom, 1);
+        tip.position.y = top;
+        // They overlap a little, for no line between them
+        sprite.position.y = top + BUBBLE_TIP.height * zoom * 0.95;
         bubble.secondsLeft -= seconds;
-        bubble.sprite.material.opacity = Math.min(1, Math.max(0, bubble.secondsLeft * 2));
+        tip.material.opacity = sprite.material.opacity = Math.min(
+          1,
+          Math.max(0, bubble.secondsLeft * 2)
+        );
         if (bubble.secondsLeft <= 0) {
-          removeSprite(bubble.sprite);
-          bubble = null;
+          removeBubble();
         }
       }
 
@@ -402,15 +453,10 @@ function buildBubble(text: string): THREE.Sprite {
   const boxWidth = Math.min(textWidth + 2 * padding, width);
   const boxHeight = lines.length * fontSize * LINE_HEIGHT + 2 * padding;
 
-  const { canvas, context } = newCanvas(Math.ceil(boxWidth), Math.ceil(boxHeight) + 24);
+  const { canvas, context } = newCanvas(Math.ceil(boxWidth), Math.ceil(boxHeight));
   context.fillStyle = '#ffffff';
   context.beginPath();
   context.roundRect(0, 0, boxWidth, boxHeight, 28);
-  context.fill();
-  context.beginPath();
-  context.moveTo(boxWidth / 2 - 20, boxHeight - 1);
-  context.lineTo(boxWidth / 2 + 20, boxHeight - 1);
-  context.lineTo(boxWidth / 2, boxHeight + 24);
   context.fill();
   context.fillStyle = '#1f1720';
   context.font = `${fontSize}px ${font}`;
@@ -427,6 +473,20 @@ function buildBubble(text: string): THREE.Sprite {
   // Grows upwards
   bubble.center.set(0.5, 0);
   return bubble;
+}
+
+function buildBubbleTip(): THREE.Sprite {
+  const { canvas, context } = newCanvas(40, 24);
+  context.fillStyle = '#ffffff';
+  context.moveTo(0, 0);
+  context.lineTo(40, 0);
+  context.lineTo(20, 24);
+  context.fill();
+  const tip = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: canvasTexture(canvas), depthWrite: false })
+  );
+  tip.center.set(0.5, 0);
+  return tip;
 }
 
 export function buildEmote(emoji: string): THREE.Sprite {

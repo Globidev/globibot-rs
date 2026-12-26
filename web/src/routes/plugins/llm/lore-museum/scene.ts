@@ -110,7 +110,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.20.0';
+const MUSEUM_VERSION = '0.20.1';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1497,7 +1497,8 @@ export function createLoreMuseum(
       audience.seat(person.group, i);
       person.watch({
         gaze: spoke === -1 ? 0 : audience.gaze(i, spoke),
-        cheer: audience.cheer(i)
+        cheer: audience.cheer(i),
+        room: audience.roomAt(i)
       });
     });
   }

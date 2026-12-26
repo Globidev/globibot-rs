@@ -29,6 +29,7 @@
     $props();
 
   // The digit to press for each emote
+  const CONTROLS_IDLE_MS = 3000;
   const EMOTE_KEYS: Record<number, number> = Object.fromEntries(EMOTES.map((_, i) => [i + 1, i]));
 
   // How long messages stay in view
@@ -80,6 +81,10 @@
   );
   // The ones who watch with us, and us, between the player and the buttons
   let hasAudience = $derived(isWatching && layout.fits);
+  // The buttons of the TV are over the audience: they leave when the pointer rests
+  let areControlsIdle = $state(false);
+  let controls = $state<HTMLElement>();
+  let idleTimeout: ReturnType<typeof setTimeout>;
   let hasRoomForChat = $derived(watchLayout(pageWidth, pageHeight, true).chat !== null);
   let museumDialog: HTMLDialogElement;
   // Whose room we're in, null in the hall
@@ -119,6 +124,7 @@
           takenSeats: visitors.takenSeats,
           onwatch: (watching) => {
             isWatching = watching;
+            wakeControls();
             channelText = '';
             isChannelWrong = false;
             // Twitch's player may have the keyboard
@@ -128,6 +134,7 @@
         const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;
         return () => {
+          clearTimeout(idleTimeout);
           visitors.leave();
           created.dispose();
         };
@@ -165,6 +172,16 @@
     museumDialog.focus();
     visitors.emote(index);
     if (!hasAudience) ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
+  }
+
+  function wakeControls() {
+    areControlsIdle = false;
+    clearTimeout(idleTimeout);
+    if (!isWatching) return;
+    idleTimeout = setTimeout(() => {
+      if (controls?.matches(':hover, :focus-within')) wakeControls();
+      else areControlsIdle = true;
+    }, CONTROLS_IDLE_MS);
   }
 
   function startChatting() {
@@ -274,6 +291,8 @@
     event.preventDefault();
     goBack();
   }}
+  onpointermove={wakeControls}
+  onpointerdown={wakeControls}
   {onkeydown}
   onkeyup={(event) => {
     museum?.keyUp(event.code);
@@ -397,12 +416,16 @@
       ></iframe>
     {/if}
     <div
+      bind:this={controls}
+      onfocusin={wakeControls}
       style:top="{fits ? pageHeight - CONTROLS_BOTTOM : top + height + 8}px"
       style:left="{left}px"
       style:width="{width}px"
-      class="absolute flex items-center justify-center gap-2 text-xs *:h-9 {fits
+      class="absolute flex items-center justify-center gap-2 text-xs transition-opacity duration-500 *:h-9 {fits
         ? ''
-        : 'flex-wrap'}"
+        : 'flex-wrap'} {areControlsIdle && hasAudience && visitors.tv
+        ? 'pointer-events-none opacity-0'
+        : ''}"
     >
       {#if visitors.tv}
         <a
