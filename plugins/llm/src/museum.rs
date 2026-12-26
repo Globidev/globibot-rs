@@ -55,8 +55,10 @@ pub struct Museum {
     messages: broadcast::Sender<Utf8Bytes>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct People {
+    /// Has its own character there, which the website moves around
+    bot: DiscordProfile,
     /// By connection: someone can visit in two tabs
     visitors: BTreeMap<u64, Visitor>,
     // ponytail: not saved, the couches are empty after a restart until people post again
@@ -159,6 +161,7 @@ enum ToVisitor<'a> {
     /// First, and again after being late. Replaces everything before it
     Everyone {
         your_id: u64,
+        bot: &'a DiscordProfile,
         visitors: Vec<&'a Visitor>,
         lounge: Vec<&'a Lounger>,
     },
@@ -186,6 +189,12 @@ enum ToVisitor<'a> {
         lounger: &'a Lounger,
         text: &'a str,
     },
+    /// The bot did, in the same channel
+    BotSaid {
+        message_id: MessageId,
+        member: &'a DiscordProfile,
+        text: &'a str,
+    },
     DiscordDeleted {
         message_id: MessageId,
     },
@@ -201,17 +210,19 @@ impl ToVisitor<'_> {
     }
 }
 
-impl Default for Museum {
-    fn default() -> Self {
+impl Museum {
+    pub fn new(bot: DiscordProfile) -> Self {
         Self {
-            people: Mutex::default(),
+            people: Mutex::new(People {
+                bot,
+                visitors: BTreeMap::new(),
+                lounge: Vec::new(),
+            }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
         }
     }
-}
 
-impl Museum {
     pub fn lore_changed(&self) {
         self.send(ToVisitor::LoreChanged);
     }
@@ -222,6 +233,17 @@ impl Museum {
         self.send(ToVisitor::DiscordSaid {
             message_id,
             lounger: people.lounge(member, Instant::now()),
+            text,
+        });
+    }
+
+    /// `bot` is how it looks now: its name and avatar change with its personality
+    pub fn bot_said(&self, message_id: MessageId, bot: DiscordProfile, text: &str) {
+        let mut people = self.people.lock();
+        people.bot = bot;
+        self.send(ToVisitor::BotSaid {
+            message_id,
+            member: &people.bot,
             text,
         });
     }
@@ -241,6 +263,7 @@ impl Museum {
         let now = Instant::now();
         let everyone = ToVisitor::Everyone {
             your_id: id,
+            bot: &people.bot,
             visitors: people.visitors.values().collect(),
             lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
         };
@@ -445,6 +468,18 @@ mod tests {
         }
     }
 
+    fn bot() -> DiscordProfile {
+        DiscordProfile {
+            user_id: UserId::new(8),
+            username: "Globibot".to_string(),
+            avatar_url: None,
+        }
+    }
+
+    fn museum() -> Museum {
+        Museum::new(bot())
+    }
+
     fn message(json: Value) -> FromVisitor {
         serde_json::from_value(json).unwrap()
     }
@@ -463,7 +498,8 @@ mod tests {
             user_id: UserId::new(id),
             ..member()
         };
-        let mut people = People::default();
+        let museum = museum();
+        let mut people = museum.people.lock();
         let start = Instant::now();
         let minutes = |minutes: u64| start + Duration::from_secs(minutes * 60);
 
@@ -478,7 +514,7 @@ mod tests {
 
     #[test]
     fn discord_messages_come_with_who_posted_and_go_when_deleted() {
-        let museum = Museum::default();
+        let museum = museum();
         let (_, mut messages) = museum.join(1);
         museum.discord_said(MessageId::new(5), member(), "hi");
         let said = parse(&messages.try_recv().unwrap());
@@ -497,6 +533,27 @@ mod tests {
             parse(&messages.try_recv().unwrap()),
             json!({ "type": "discord_deleted", "message_id": "5" })
         );
+    }
+
+    #[test]
+    fn the_bot_talks_without_sitting_down_and_changes_face() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        assert_eq!(parse(&everyone)["bot"]["username"], "Globibot");
+
+        let bossman = DiscordProfile {
+            username: "Bossman".to_string(),
+            ..bot()
+        };
+        museum.bot_said(MessageId::new(6), bossman, "next!");
+        let said = parse(&messages.try_recv().unwrap());
+        assert_eq!(said["type"], "bot_said");
+        assert_eq!(said["message_id"], "6");
+        assert_eq!(said["member"]["username"], "Bossman");
+        assert_eq!(said["text"], "next!");
+        let everyone = parse(&museum.join(2).0);
+        assert_eq!(everyone["bot"]["username"], "Bossman");
+        assert_eq!(everyone["lounge"], json!([]));
     }
 
     #[test]
@@ -521,7 +578,7 @@ mod tests {
 
     #[test]
     fn visitors_enter_move_and_leave() {
-        let museum = Museum::default();
+        let museum = museum();
         let (everyone, mut messages) = museum.join(1);
         assert_eq!(parse(&everyone)["visitors"], json!([]));
         let mut next = || messages.try_recv().ok().map(|json| parse(&json));

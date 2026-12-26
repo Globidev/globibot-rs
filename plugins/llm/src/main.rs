@@ -69,7 +69,8 @@ use globibot_core::{
     plugin::{HandleEvents, HasEvents, HasRpc, Plugin},
     rpc::{self, FileAttachment},
     serenity::all::{
-        Attachment, Channel, ChannelId, GuildId, Member, Message, ReactionType, RoleId, UserId,
+        Attachment, Channel, ChannelId, GuildId, Member, Message, MessageFlags, ReactionType,
+        RoleId, UserId,
     },
     storage::{self, DiscordProfile, RedisStorage, StorageValue},
 };
@@ -1324,6 +1325,23 @@ async fn load_contexts(
     Ok(contexts)
 }
 
+/// A message as shown in the museum, `None` when there's nothing to show
+fn lounge_text(message: &Message, content_safe: &str) -> Option<String> {
+    museum::discord_text(content_safe).or_else(|| {
+        let is_picture = |attachment: &Attachment| {
+            let content_type = attachment.content_type.as_deref();
+            content_type.is_some_and(|content_type| content_type.starts_with("image/"))
+        };
+        if !message.sticker_items.is_empty() {
+            Some("[sticker]".to_string())
+        } else if message.attachments.iter().any(is_picture) {
+            Some("[picture]".to_string())
+        } else {
+            (!message.attachments.is_empty()).then(|| "[file]".to_string())
+        }
+    })
+}
+
 fn profile_from_member(member: &Member) -> DiscordProfile {
     DiscordProfile {
         user_id: member.user.id,
@@ -1441,6 +1459,7 @@ impl LlmPlugin {
         };
 
         Ok(LlmPlugin {
+            museum: Arc::new(Museum::new(bot_profile.clone())),
             bot_id,
             bot_profile,
             admin_id,
@@ -1464,7 +1483,6 @@ impl LlmPlugin {
             context_window_size: AtomicUsize::new(context_window_size),
             cooldowns: Cooldowns::new(Duration::from_secs(user_cooldown_secs)),
             lore_book: RwLock::new(lore_book),
-            museum: Arc::default(),
             trivia: TriviaRounds::default(),
             tool_traces: Mutex::new(tool_traces),
             image_settings: RwLock::new(image_settings),
@@ -1890,21 +1908,10 @@ impl LlmPlugin {
     }
 
     fn show_in_lounge(&self, message: &Message, user_name: &str, content_safe: &str) {
-        let text = museum::discord_text(content_safe).or_else(|| {
-            let is_picture = |attachment: &Attachment| {
-                let content_type = attachment.content_type.as_deref();
-                content_type.is_some_and(|content_type| content_type.starts_with("image/"))
-            };
-            if !message.sticker_items.is_empty() {
-                Some("[sticker]".to_string())
-            } else if message.attachments.iter().any(is_picture) {
-                Some("[picture]".to_string())
-            } else {
-                (!message.attachments.is_empty()).then(|| "[file]".to_string())
-            }
-        });
         // Nobody wrote it, e.g. the notice of a pinned message
-        let Some(text) = text else { return };
+        let Some(text) = lounge_text(message, content_safe) else {
+            return;
+        };
 
         let lore = self.lore_book.read();
         let member = match lore.lore_by_user.get(&message.author.id) {
@@ -1917,6 +1924,33 @@ impl LlmPlugin {
             },
         };
         self.museum.discord_said(message.id, member, &text);
+    }
+
+    /// Our own message, posted in the lounge's channel
+    async fn show_bot_in_lounge(
+        &self,
+        rpc: &rpc::ProtocolClient,
+        message: &Message,
+    ) -> anyhow::Result<()> {
+        let content_safe = rpc
+            .content_safe(
+                rpc::context::current(),
+                message.content.clone(),
+                Some(self.guild_id),
+            )
+            .await??;
+        // Only an embed, or a command that isn't answered yet
+        let Some(text) = lounge_text(message, &content_safe) else {
+            return Ok(());
+        };
+        let member = rpc
+            .get_member(rpc::context::current(), self.guild_id, self.bot_id)
+            .await??;
+        let profile = member
+            .as_ref()
+            .map_or_else(|| self.bot_profile.clone(), profile_from_member);
+        self.museum.bot_said(message.id, profile, &text);
+        Ok(())
     }
 
     /// How a message is kept in the context: from the guild, or a DM from one of its members.
@@ -2306,6 +2340,17 @@ impl HandleEvents for LlmPlugin {
                 {
                     context.set_latest_embeds(message.id, embed_post_text(&message));
                 }
+            }
+
+            // Ephemeral answers are for one person only
+            Event::MessageCreate { message }
+                if message.author.id == self.bot_id
+                    && self.lounge_channel_id == Some(message.channel_id)
+                    && !message
+                        .flags
+                        .is_some_and(|flags| flags.contains(MessageFlags::EPHEMERAL)) =>
+            {
+                self.show_bot_in_lounge(&rpc, &message).await?
             }
 
             Event::MessageCreate { message } if !message.author.bot => {
