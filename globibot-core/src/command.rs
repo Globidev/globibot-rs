@@ -466,7 +466,10 @@ pub mod __private {
         guild_id: Option<GuildId>,
         definition: Value,
     ) -> Result<(), crate::rpc::CallError> {
-        let ctx = crate::rpc::context::current();
+        let mut ctx = crate::rpc::context::current();
+        // Longer than the default 10s: Discord makes us wait after a few new commands in a row,
+        // e.g. the first time a plugin runs
+        ctx.deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         match guild_id {
             None => rpc.upsert_global_command(ctx, definition).await??,
             Some(guild_id) => {
