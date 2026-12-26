@@ -1,6 +1,8 @@
 //! Who is in the lore museum of the website, so that visitors see each other. Everyone on the lore
 //! book page is connected, for the count on its banner: they become visitors by sending a pose.
 //!
+//! Whoever posted lately in the Discord channel of the lounge sits on its couches.
+//!
 //! Poses are passed around as they are: the browsers know the museum's layout, not the plugin.
 
 use std::{
@@ -20,7 +22,10 @@ use axum::{
     },
     response::Response,
 };
-use globibot_core::{serenity::all::UserId, storage::DiscordProfile};
+use globibot_core::{
+    serenity::all::{MessageId, UserId},
+    storage::DiscordProfile,
+};
 use itertools::Itertools;
 use parking_lot::Mutex;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -39,14 +44,60 @@ const MAX_MESSAGE_BYTES: usize = 1024;
 const MAX_CHAT_CHARS: usize = 200;
 /// Faster than anyone types
 const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
+/// How long someone stays on the couch after their last message on Discord
+const LOUNGE_FOR: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug)]
 pub struct Museum {
-    /// By connection: someone can visit in two tabs
-    visitors: Mutex<BTreeMap<u64, Visitor>>,
+    people: Mutex<People>,
     next_id: AtomicU64,
-    /// Sent to while `visitors` is locked, for changes to arrive in order
+    /// Sent to while `people` is locked, for changes to arrive in order
     messages: broadcast::Sender<Utf8Bytes>,
+}
+
+#[derive(Debug, Default)]
+struct People {
+    /// By connection: someone can visit in two tabs
+    visitors: BTreeMap<u64, Visitor>,
+    // ponytail: not saved, the couches are empty after a restart until people post again
+    lounge: Vec<Lounger>,
+}
+
+/// Someone who posted on Discord lately
+#[derive(Debug, serde::Serialize)]
+struct Lounger {
+    member: DiscordProfile,
+    /// Kept as long as they stay. The website knows where it is, and how many there are
+    seat: usize,
+    #[serde(rename = "seconds_left", serialize_with = "seconds_until")]
+    until: Instant,
+}
+
+fn seconds_until<S: serde::Serializer>(until: &Instant, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u64(until.saturating_duration_since(Instant::now()).as_secs())
+}
+
+impl People {
+    /// Someone posted: they sit down, or stay for longer
+    fn lounge(&mut self, member: DiscordProfile, now: Instant) -> &Lounger {
+        self.lounge.retain(|lounger| lounger.until > now);
+        let current = self
+            .lounge
+            .iter()
+            .position(|lounger| lounger.member.user_id == member.user_id);
+        let seat = match current {
+            Some(index) => self.lounge.swap_remove(index).seat,
+            None => (0..)
+                .find(|seat| self.lounge.iter().all(|lounger| lounger.seat != *seat))
+                .expect("there are more numbers than loungers"),
+        };
+        self.lounge.push(Lounger {
+            member,
+            seat,
+            until: now + LOUNGE_FOR,
+        });
+        self.lounge.last().expect("just pushed")
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -100,6 +151,7 @@ enum ToVisitor<'a> {
     Everyone {
         your_id: u64,
         visitors: Vec<&'a Visitor>,
+        lounge: Vec<&'a Lounger>,
     },
     Entered {
         visitor: &'a Visitor,
@@ -119,6 +171,15 @@ enum ToVisitor<'a> {
     Left {
         id: u64,
     },
+    /// Posted on Discord, in the lounge's channel
+    DiscordSaid {
+        message_id: MessageId,
+        lounger: &'a Lounger,
+        text: &'a str,
+    },
+    DiscordDeleted {
+        message_id: MessageId,
+    },
     /// The lore book is worth loading again
     LoreChanged,
 }
@@ -134,7 +195,7 @@ impl ToVisitor<'_> {
 impl Default for Museum {
     fn default() -> Self {
         Self {
-            visitors: Mutex::default(),
+            people: Mutex::default(),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
         }
@@ -146,6 +207,20 @@ impl Museum {
         self.send(ToVisitor::LoreChanged);
     }
 
+    /// `text` is what [`discord_text`] makes of the message
+    pub fn discord_said(&self, message_id: MessageId, member: DiscordProfile, text: &str) {
+        let mut people = self.people.lock();
+        self.send(ToVisitor::DiscordSaid {
+            message_id,
+            lounger: people.lounge(member, Instant::now()),
+            text,
+        });
+    }
+
+    pub fn discord_deleted(&self, message_id: MessageId) {
+        self.send(ToVisitor::DiscordDeleted { message_id });
+    }
+
     fn send(&self, message: ToVisitor) {
         // Fails when nobody is connected
         self.messages.send(message.to_json()).ok();
@@ -153,16 +228,18 @@ impl Museum {
 
     /// What `id` has to know, and everything that happens after it
     fn join(&self, id: u64) -> (Utf8Bytes, broadcast::Receiver<Utf8Bytes>) {
-        let visitors = self.visitors.lock();
+        let people = self.people.lock();
+        let now = Instant::now();
         let everyone = ToVisitor::Everyone {
             your_id: id,
-            visitors: visitors.values().collect(),
+            visitors: people.visitors.values().collect(),
+            lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
 
     fn receive(&self, id: u64, member: &DiscordProfile, message: FromVisitor) {
-        let mut visitors = self.visitors.lock();
+        let visitors = &mut self.people.lock().visitors;
         match message {
             FromVisitor::Move { pose } => match visitors.get_mut(&id) {
                 Some(visitor) => {
@@ -278,6 +355,63 @@ async fn send(socket: &mut WebSocket, message: Message) -> anyhow::Result<()> {
     Ok(tokio::time::timeout(SEND_TIMEOUT, socket.send(message)).await??)
 }
 
+/// A Discord message as shown in the museum: on one line, without its spoilers, and not too long.
+/// `None` when nothing is left of it.
+pub fn discord_text(content: &str) -> Option<String> {
+    let parts = content.split("||").collect_vec();
+    // The last `||` closes nothing otherwise
+    let is_paired = parts.len() % 2 == 1;
+    let without_spoilers = parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 0 {
+                (*part).to_string()
+            } else if !is_paired && i == parts.len() - 1 {
+                format!("||{part}")
+            } else {
+                "[spoiler]".to_string()
+            }
+        })
+        .join("");
+
+    let text = name_custom_emojis(&without_spoilers)
+        .split_whitespace()
+        .join(" ");
+    if text.chars().count() <= MAX_CHAT_CHARS {
+        return (!text.is_empty()).then_some(text);
+    }
+    let start: String = text.chars().take(MAX_CHAT_CHARS - 1).collect();
+    Some(format!("{start}…"))
+}
+
+/// `<:name:123>` and `<a:name:123>` become `:name:`
+fn name_custom_emojis(text: &str) -> String {
+    let mut named = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        named.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let emoji = rest.find('>').and_then(|end| {
+            let (kind, name_and_id) = rest[1..end].split_once(':')?;
+            let (name, id) = name_and_id.split_once(':')?;
+            let is_emoji = matches!(kind, "" | "a") && id.parse::<u64>().is_ok();
+            is_emoji.then_some((name, end))
+        });
+        match emoji {
+            Some((name, end)) => {
+                named.push_str(&format!(":{name}:"));
+                rest = &rest[end + 1..];
+            }
+            None => {
+                named.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    named + rest
+}
+
 /// Other websites can't connect as our users: browsers leave the `SameSite=Lax` session cookie out
 pub async fn web_connect(
     State(museum): State<Arc<Museum>>,
@@ -312,6 +446,68 @@ mod tests {
 
     fn parse(json: &Utf8Bytes) -> Value {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn loungers_keep_their_seat_until_they_stop_posting() {
+        let member = |id| DiscordProfile {
+            user_id: UserId::new(id),
+            ..member()
+        };
+        let mut people = People::default();
+        let start = Instant::now();
+        let minutes = |minutes: u64| start + Duration::from_secs(minutes * 60);
+
+        assert_eq!(people.lounge(member(1), start).seat, 0);
+        assert_eq!(people.lounge(member(2), start).seat, 1);
+        assert_eq!(people.lounge(member(2), minutes(20)).seat, 1);
+        // 1 left, 2 posted again since
+        assert_eq!(people.lounge(member(3), minutes(31)).seat, 0);
+        assert_eq!(people.lounge(member(4), minutes(31)).seat, 2);
+        assert_eq!(people.lounge.len(), 3);
+    }
+
+    #[test]
+    fn discord_messages_come_with_who_posted_and_go_when_deleted() {
+        let museum = Museum::default();
+        let (_, mut messages) = museum.join(1);
+        museum.discord_said(MessageId::new(5), member(), "hi");
+        let said = parse(&messages.try_recv().unwrap());
+        assert_eq!(said["type"], "discord_said");
+        assert_eq!(said["message_id"], "5");
+        assert_eq!(said["lounger"]["member"]["user_id"], "7");
+        assert_eq!(said["lounger"]["seat"], 0);
+        assert!(said["lounger"]["seconds_left"].as_u64().unwrap() > 29 * 60);
+        assert_eq!(
+            parse(&museum.join(2).0)["lounge"][0]["member"]["username"],
+            "Alice"
+        );
+
+        museum.discord_deleted(MessageId::new(5));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap()),
+            json!({ "type": "discord_deleted", "message_id": "5" })
+        );
+    }
+
+    #[test]
+    fn discord_messages_are_made_readable() {
+        let text = |content: &str| discord_text(content).unwrap();
+        assert_eq!(
+            text("look\n<:pepe:123> <a:dance:4>!"),
+            "look :pepe: :dance:!"
+        );
+        assert_eq!(text("a < b <3 <t:12:R> é<"), "a < b <3 <t:12:R> é<");
+        assert_eq!(
+            text("he ||dies|| and ||she too||"),
+            "he [spoiler] and [spoiler]"
+        );
+        assert_eq!(text("a || b"), "a || b");
+        assert_eq!(text("||x|| a || b"), "[spoiler] a || b");
+        assert_eq!(discord_text(" \n"), None);
+        let long = text(&"é".repeat(MAX_CHAT_CHARS + 1));
+        assert_eq!(long.chars().count(), MAX_CHAT_CHARS);
+        assert!(long.ends_with('…'));
     }
 
     #[test]

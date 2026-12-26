@@ -68,7 +68,9 @@ use globibot_core::{
     interaction::{CommandCtx, CommandInteractionExt},
     plugin::{HandleEvents, HasEvents, HasRpc, Plugin},
     rpc::{self, FileAttachment},
-    serenity::all::{Channel, ChannelId, GuildId, Member, Message, ReactionType, RoleId, UserId},
+    serenity::all::{
+        Attachment, Channel, ChannelId, GuildId, Member, Message, ReactionType, RoleId, UserId,
+    },
     storage::{self, DiscordProfile, RedisStorage, StorageValue},
 };
 use itertools::Itertools;
@@ -717,6 +719,8 @@ struct LlmPlugin {
     nightly_lore_channel_id: Option<ChannelId>,
     /// Where switching the personality on the website is announced
     personality_announce_channel_id: Option<ChannelId>,
+    /// Whoever posts there shows up in the museum's lounge, with their messages
+    lounge_channel_id: Option<ChannelId>,
     /// Where it may join conversations without being pinged
     chime_in: Option<ChimeIn>,
     /// The bot's nickname in the guild, as last seen or set from a personality
@@ -1361,6 +1365,7 @@ impl LlmPlugin {
         let starboard_comment_channel_id = optional_env("LLM_STARBOARD_COMMENT_CHANNEL_ID")?;
         let nightly_lore_channel_id = optional_env("LLM_NIGHTLY_LORE_CHANNEL_ID")?;
         let personality_announce_channel_id = optional_env("LLM_PERSONALITY_ANNOUNCE_CHANNEL_ID")?;
+        let lounge_channel_id = optional_env("LLM_LOUNGE_CHANNEL_ID")?;
         let images_role_id: Option<RoleId> = optional_env("LLM_IMAGES_ROLE_ID")?;
         let bot_role_id: Option<RoleId> = optional_env("LLM_BOT_ROLE_ID")?;
 
@@ -1446,6 +1451,7 @@ impl LlmPlugin {
             starboard_comment_channel_id,
             nightly_lore_channel_id,
             personality_announce_channel_id,
+            lounge_channel_id,
             chime_in,
             nickname: RwLock::new(nickname),
             llm_client,
@@ -1883,6 +1889,36 @@ impl LlmPlugin {
             .await
     }
 
+    fn show_in_lounge(&self, message: &Message, user_name: &str, content_safe: &str) {
+        let text = museum::discord_text(content_safe).or_else(|| {
+            let is_picture = |attachment: &Attachment| {
+                let content_type = attachment.content_type.as_deref();
+                content_type.is_some_and(|content_type| content_type.starts_with("image/"))
+            };
+            if !message.sticker_items.is_empty() {
+                Some("[sticker]".to_string())
+            } else if message.attachments.iter().any(is_picture) {
+                Some("[picture]".to_string())
+            } else {
+                (!message.attachments.is_empty()).then(|| "[file]".to_string())
+            }
+        });
+        // Nobody wrote it, e.g. the notice of a pinned message
+        let Some(text) = text else { return };
+
+        let lore = self.lore_book.read();
+        let member = match lore.lore_by_user.get(&message.author.id) {
+            Some(lore) => lore.member.clone(),
+            // Joined since the plugin started
+            None => DiscordProfile {
+                user_id: message.author.id,
+                username: user_name.to_string(),
+                avatar_url: Some(message.author.face()),
+            },
+        };
+        self.museum.discord_said(message.id, member, &text);
+    }
+
     /// How a message is kept in the context: from the guild, or a DM from one of its members.
     /// `None` for other messages.
     async fn render_message(
@@ -1970,6 +2006,7 @@ impl LlmPlugin {
             user_name: user_name.to_string(),
             images,
             is_dm,
+            content_safe,
         }))
     }
 
@@ -2199,6 +2236,8 @@ struct RenderedMessage {
     user_name: String,
     images: MessageImages,
     is_dm: bool,
+    /// Mentions replaced by names
+    content_safe: String,
 }
 
 impl HandleEvents for LlmPlugin {
@@ -2275,10 +2314,14 @@ impl HandleEvents for LlmPlugin {
                     user_name,
                     images,
                     is_dm,
+                    content_safe,
                 }) = self.render_message(&rpc, &message).await?
                 else {
                     return Ok(());
                 };
+                if self.lounge_channel_id == Some(message.channel_id) {
+                    self.show_in_lounge(&message, &user_name, &content_safe);
+                }
                 let images_consent = stored_message.images_consent;
 
                 if !is_dm {
@@ -2357,6 +2400,9 @@ impl HandleEvents for LlmPlugin {
             } => {
                 if let Some(context) = self.contexts_by_channel.lock().get_mut(&channel_id) {
                     context.delete(message_id);
+                }
+                if self.lounge_channel_id == Some(channel_id) {
+                    self.museum.discord_deleted(message_id);
                 }
             }
 
