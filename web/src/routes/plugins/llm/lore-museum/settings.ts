@@ -1,0 +1,30 @@
+/** Kept in this browser */
+export type Settings = {
+  // Vertical field of view in degrees. Phones held upright get a bit more
+  fov: number;
+  // Times the normal speed
+  lookSpeed: number;
+  // Dragging pulls the view along, instead of turning towards where it goes like in most games
+  isLookInverted: boolean;
+};
+
+export const DEFAULT_SETTINGS: Settings = { fov: 65, lookSpeed: 1, isLookInverted: false };
+
+const STORAGE_KEY = 'lore_museum_settings';
+
+/** The defaults for whatever is missing: nothing saved, older settings, no access to storage */
+export function loadSettings(): Settings {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(settings: Settings) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // They last until the page closes
+  }
+}

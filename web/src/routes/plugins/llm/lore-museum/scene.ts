@@ -27,6 +27,7 @@ import {
   PASSAGE_LENGTH,
   WALL_MARGIN
 } from './geometry';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
 import type { Pose, Visitor } from './visitors.svelte';
 
 export type Room = {
@@ -62,7 +63,7 @@ type Callbacks = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.3.0';
+const MUSEUM_VERSION = '0.4.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -70,6 +71,8 @@ const RUN_SPEED = 10;
 // Long walks after a click go faster
 const MAX_PATH_SPEED = 14;
 const LOOK_SPEED = 0.004;
+// Phones held upright see too little of the walls otherwise
+const PORTRAIT_EXTRA_FOV = 20;
 const TURN_SPEED = 5;
 // A press that moves less than this is a click, not a drag
 const CLICK_PIXELS = 6;
@@ -119,7 +122,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
   sun.position.set(2, 5, 4);
   scene.add(sun);
 
-  const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 300);
+  const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, 0.05, 300);
   camera.rotation.order = 'YXZ';
 
   // Kept until the museum closes: they'd flicker if they loaded again with every vote
@@ -173,6 +176,7 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
   let turnsAlongPath = false;
   const pressedKeys = new Set<string>();
 
+  let settings = DEFAULT_SETTINGS;
   let draft = '';
   let isWriting = false;
   // From the visitor's eyes (0) to above the desk (1)
@@ -409,8 +413,9 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     press = { x: event.clientX, y: event.clientY, dragged: true };
     canvas.style.cursor = 'grabbing';
     turnsAlongPath = false;
-    visitor.yaw += dx * LOOK_SPEED;
-    visitor.pitch = THREE.MathUtils.clamp(visitor.pitch + dy * LOOK_SPEED, -1.2, 1.2);
+    const turn = LOOK_SPEED * settings.lookSpeed * (settings.isLookInverted ? 1 : -1);
+    visitor.yaw += dx * turn;
+    visitor.pitch = THREE.MathUtils.clamp(visitor.pitch + dy * turn, -1.2, 1.2);
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -658,10 +663,16 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     deskView = THREE.MathUtils.clamp(deskView + (isAtDesk ? change : -change), 0, 1);
     camera.position.copy(visitor.position);
     camera.rotation.set(visitor.pitch, visitor.yaw, 0);
+    const share = THREE.MathUtils.smoothstep(deskView, 0, 1);
+    // The desk is always seen the same: its parchment has to fit above the panel
+    const extraFov = camera.aspect < 1 ? PORTRAIT_EXTRA_FOV : 0;
+    const deskFov = DEFAULT_SETTINGS.fov + extraFov;
+    camera.fov = THREE.MathUtils.lerp(settings.fov + extraFov, deskFov, share);
+    camera.updateProjectionMatrix();
     if (deskView === 0 || !room) return;
 
     // Far enough to see the whole parchment, whose lower half would be behind the panel
-    const halfWidth = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(deskFov / 2)) * camera.aspect;
     const distance = Math.max(0.8, 0.5 / halfWidth);
     const eye = room.desk.group.localToWorld(
       new THREE.Vector3(-0.05, 0.95 + distance * 0.85, 0.2 + distance * 0.5)
@@ -669,7 +680,6 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     const look = room.desk.group
       .localToWorld(new THREE.Vector3(-0.05, 0.95, distance * 0.22))
       .sub(eye);
-    const share = THREE.MathUtils.smoothstep(deskView, 0, 1);
     const pitch = Math.asin(look.y / look.length());
     camera.position.lerp(eye, share);
     camera.rotation.set(
@@ -684,9 +694,6 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
     if (clientWidth === 0 || clientHeight === 0) return;
     renderer.setSize(clientWidth, clientHeight, false);
     camera.aspect = clientWidth / clientHeight;
-    // Phones held upright see too little of the walls otherwise
-    camera.fov = camera.aspect < 1 ? 85 : 65;
-    camera.updateProjectionMatrix();
   });
   resizeObserver.observe(canvas);
 
@@ -714,6 +721,9 @@ export function createLoreMuseum(canvas: HTMLCanvasElement, callbacks: Callbacks
 
   return {
     show,
+    setSettings(newSettings: Settings) {
+      settings = newSettings;
+    },
     /** What the quill writes */
     setDraft(text: string) {
       draft = text;

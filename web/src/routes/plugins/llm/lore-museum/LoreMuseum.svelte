@@ -2,6 +2,7 @@
   import { untrack, type Snippet } from 'svelte';
   import type { Exhibit } from './furniture';
   import { createLoreMuseum, type MuseumContent } from './scene';
+  import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { EMOTES, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
@@ -23,10 +24,22 @@
   // The digit to press for each emote
   const EMOTE_KEYS: Record<number, number> = Object.fromEntries(EMOTES.map((_, i) => [i + 1, i]));
 
+  const CONTROLS = [
+    ['WASD, arrows', 'Walk'],
+    ['Shift', 'Run'],
+    ['E', 'Open or close the nearest door'],
+    [`1 to ${EMOTES.length}`, 'React'],
+    ['Drag', 'Look around'],
+    ['Click', 'Walk there, or use what you click']
+  ];
+
   let selectedKey = $state<string | null>(null);
   // Closes by itself when the exhibit is gone, e.g. an accepted suggestion
   let selected = $derived(content.room?.exhibits.find((exhibit) => exhibit.key === selectedKey));
   let isWriting = $state(false);
+  let isMenuOpen = $state(false);
+  let settings = $state(loadSettings());
+  let museumDialog: HTMLDialogElement;
   // Whose room we're in, null in the hall
   let insideId = $state<string | null>(null);
   let sceneError = $state(false);
@@ -62,6 +75,8 @@
     });
   }
 
+  $effect(() => museum?.setSettings({ ...settings }));
+  $effect(() => saveSettings(settings));
   $effect(() => museum?.setDraft(draft));
   $effect(() => museum?.setWriting(isWriting));
   // Compared as text: every vote reloads the whole lore book, mostly unchanged
@@ -82,8 +97,27 @@
     isWriting = false;
   }
 
+  function openMenu() {
+    museum?.stopWalking();
+    isMenuOpen = true;
+  }
+
+  /** Goes back one step. The museum is only left from the menu */
+  function goBack() {
+    if (isMenuOpen) isMenuOpen = false;
+    else if (selected || isWriting) closePanel();
+    else openMenu();
+  }
+
   function onkeydown(event: KeyboardEvent) {
-    if (selected || isWriting || event.ctrlKey || event.metaKey || event.altKey) return;
+    // Not left to `cancel`: browsers close dialogs that prevent it twice in a row
+    if (event.code === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      if (!event.repeat) goBack();
+      return;
+    }
+    if (isMenuOpen || selected || isWriting || event.ctrlKey || event.metaKey || event.altKey)
+      return;
     const digit = /^Digit(\d)$/.exec(event.code);
     if (digit && Number(digit[1]) in EMOTE_KEYS) {
       if (!event.repeat) emote(EMOTE_KEYS[Number(digit[1])]);
@@ -96,16 +130,16 @@
 <svelte:window onblur={() => museum?.stopWalking()} />
 
 <dialog
+  bind:this={museumDialog}
   {@attach (dialog) => dialog.showModal()}
   aria-label={insideId && content.room
     ? `Lore room of ${content.room.member.username}`
     : 'Hall of lore'}
   {onclose}
   oncancel={(event) => {
-    // Escape closes the panel first, then the museum
-    if (!selected && !isWriting) return;
+    // The back button of phones
     event.preventDefault();
-    closePanel();
+    goBack();
   }}
   {onkeydown}
   onkeyup={(event) => museum?.keyUp(event.code)}
@@ -124,11 +158,8 @@
   >
     <p class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting ? 'invisible' : ''}">
       Drag to look around · click the floor<span class="pointer-coarse:hidden"
-        >, WASD or arrow keys to walk, Shift to run · E</span
-      >
-      or click a door to open or close it<span class="pointer-coarse:hidden">
-        &nbsp;· 1 to {EMOTES.length} to react</span
-      >
+        >&nbsp;or use WASD</span
+      > to walk · click doors to open them
     </p>
     <div class="pointer-events-auto flex shrink-0 flex-wrap justify-end gap-2 text-xs text-white">
       {#if visitors.members.length > 1}
@@ -163,10 +194,11 @@
         </button>
       {/if}
       <button
-        onclick={(event) => event.currentTarget.closest('dialog')?.close()}
-        class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+        onclick={openMenu}
+        class="flex cursor-pointer items-center gap-1.5 rounded bg-black/60 px-3 py-2 hover:bg-black/80"
       >
-        Leave
+        <span class="icon-[mdi--menu] size-4" aria-hidden="true"></span>
+        Menu <kbd class="text-gray-400 pointer-coarse:hidden">Esc</kbd>
       </button>
     </div>
   </div>
@@ -212,6 +244,95 @@
       {emoji}
     </span>
   {/each}
+
+  {#if isMenuOpen}
+    <!-- Its own dialog: keeps the focus inside. The view stays visible to try the settings on -->
+    <dialog
+      {@attach (dialog) => dialog.showModal()}
+      onclose={() => (isMenuOpen = false)}
+      onclick={(event) => {
+        // The backdrop
+        if (event.target === event.currentTarget) isMenuOpen = false;
+      }}
+      aria-labelledby="museum-menu-title"
+      class="m-auto w-80 max-w-[calc(100vw-1.5rem)] rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/30"
+    >
+      <div class="flex flex-col gap-4 p-5">
+        <h2
+          id="museum-menu-title"
+          class="text-center font-serif text-xl font-semibold text-amber-100"
+        >
+          The Museum of Lore
+        </h2>
+        <button
+          onclick={() => (isMenuOpen = false)}
+          class="cursor-pointer rounded bg-amber-400 px-3 py-2 font-semibold text-amber-950 hover:bg-amber-300"
+        >
+          Back to the museum
+        </button>
+
+        <div class="flex flex-col gap-3 border-y border-gray-700 py-4">
+          <label class="flex flex-col gap-1">
+            <span class="flex justify-between">
+              Field of view <span class="text-gray-400 tabular-nums">{settings.fov}°</span>
+            </span>
+            <input
+              type="range"
+              min="50"
+              max="100"
+              bind:value={settings.fov}
+              class="accent-amber-400"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="flex justify-between">
+              Look speed
+              <span class="text-gray-400 tabular-nums">{Math.round(settings.lookSpeed * 100)}%</span
+              >
+            </span>
+            <input
+              type="range"
+              min="0.25"
+              max="3"
+              step="0.05"
+              bind:value={settings.lookSpeed}
+              class="accent-amber-400"
+            />
+          </label>
+          <label class="flex cursor-pointer items-center justify-between gap-3">
+            Invert drag direction
+            <input
+              type="checkbox"
+              bind:checked={settings.isLookInverted}
+              class="size-4 accent-amber-400"
+            />
+          </label>
+          <button
+            onclick={() => (settings = { ...DEFAULT_SETTINGS })}
+            class="cursor-pointer self-end text-xs text-gray-400 hover:text-white"
+          >
+            Reset settings
+          </button>
+        </div>
+
+        <dl
+          class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-gray-400 pointer-coarse:hidden"
+        >
+          {#each CONTROLS as [keys, action] (keys)}
+            <dt class="text-gray-200">{keys}</dt>
+            <dd>{action}</dd>
+          {/each}
+        </dl>
+
+        <button
+          onclick={() => museumDialog.close()}
+          class="cursor-pointer rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
+        >
+          Leave the museum
+        </button>
+      </div>
+    </dialog>
+  {/if}
 </dialog>
 
 <style>
