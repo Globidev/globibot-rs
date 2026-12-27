@@ -11,7 +11,8 @@ import {
   HOUSE_FURNITURE,
   HOUSE_HEIGHT,
   PILLAR_SPOTS,
-  POOL,
+  DECKS,
+  POOL_FURNITURE,
   PUB,
   STUDIO,
   TERRACE,
@@ -31,13 +32,12 @@ const WIDTH = HOUSE.right - HOUSE.left;
 const DEPTH = HOUSE.south - HOUSE.north;
 const HALF = HOUSE_HEIGHT / 2;
 
-/** `water` is what shines */
 export function createShell() {
   const group = new THREE.Group();
   const solid = mergeBoxes([...buildWalls(), ...buildWindowFrames(), ...buildTerrace()]);
   const skyline = buildSkyline();
-  // Not around the pool, which shines
-  const shaded = HOUSE_FURNITURE.filter(({ left }) => left !== POOL.left);
+  // Not around the pools, which shine, nor below the slide
+  const shaded = HOUSE_FURNITURE.filter((rect) => !POOL_FURNITURE.includes(rect));
   const walls: Rect[] = [
     { ...HOUSE, south: HOUSE.north },
     { ...HOUSE, right: HOUSE.left },
@@ -46,14 +46,7 @@ export function createShell() {
     { ...STUDIO, left: STUDIO.right }
   ];
   group.add(buildShadows([...shaded, ...walls]));
-  group.add(
-    solid,
-    buildFloor([HOUSE, STUDIO, PUB]),
-    buildDeck(),
-    buildPanes(),
-    ...buildPool(),
-    skyline
-  );
+  group.add(solid, buildFloor([HOUSE, STUDIO, PUB]), buildDeck(), buildPanes(), skyline);
   const ledStrips = [
     // Right under the ceiling, along the north and the west
     [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
@@ -64,8 +57,7 @@ export function createShell() {
     return strip;
   });
   group.add(...ledStrips);
-  const water = group.getObjectByName('water') as THREE.Mesh;
-  return { group, water, skyline };
+  return { group, skyline };
 }
 
 const SHADOW_REACH = 0.45;
@@ -243,7 +235,7 @@ function buildDeck(): THREE.Mesh {
     context.fillRect(i * 32, 0, 30, 256);
   }
   const deck = new THREE.Mesh(
-    turnSurface(setSurface(flatGeometry([TERRACE], 2), 'wood')),
+    turnSurface(setSurface(flatGeometry(DECKS, 2), 'wood')),
     surfaceMaterial({ map: repeated(canvas), roughness: 0.8 })
   );
   deck.userData.isFloor = true;
@@ -251,9 +243,6 @@ function buildDeck(): THREE.Mesh {
 }
 
 function buildTerrace(): THREE.Object3D[] {
-  const { left, right, north, south } = POOL;
-  const [x, z] = [(left + right) / 2, (north + south) / 2];
-  const edge = 0.3;
   const planters = [-17, -5, 1.5].flatMap((at) => [
     box([2.4, 0.5, 0.6], [at, 0.25, TERRACE.south - 0.5], STONE),
     ...Array.from({ length: 6 }, (_, i) =>
@@ -265,45 +254,12 @@ function buildTerrace(): THREE.Object3D[] {
     )
   ]);
   return [
-    // Around the pool, higher than the deck
-    ...[north, south].map((at) => box([right - left + edge, 0.36, edge], [x, 0.18, at], STONE)),
-    ...[left, right].map((at) => box([edge, 0.36, south - north], [at, 0.18, z], STONE)),
     // What the house stands on
     box([TERRACE.right - TERRACE.left, 6, 0.4], [0, -3.02, TERRACE.south], 0x232228),
     box([0.4, 6, 46], [HOUSE.right + 0.2, -3.02, 6], 0x232228),
     box([16.4, 6, 0.4], [STUDIO.left + 8.2, -3.02, STUDIO.south], 0x232228),
     ...planters
   ];
-}
-
-function buildPool(): THREE.Object3D[] {
-  const { left, right, north, south } = POOL;
-  const [width, depth] = [right - left, south - north];
-  const [x, z] = [(left + right) / 2, (north + south) / 2];
-  const water = mesh(new THREE.PlaneGeometry(width, depth), 0x2bb8d6, [x, 0.27, z]);
-  water.rotation.x = -Math.PI / 2;
-  // Lit from below
-  water.material.emissive.set(0x0e7f9e);
-  water.name = 'water';
-
-  // On the deck around it
-  const { canvas, context } = newCanvas(128, 128);
-  const gradient = context.createRadialGradient(64, 64, 20, 64, 64, 64);
-  gradient.addColorStop(0, 'rgba(60, 200, 230, 0.4)');
-  gradient.addColorStop(1, 'rgba(60, 200, 230, 0)');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 128, 128);
-  const halo = glow(new THREE.PlaneGeometry(width + 6, depth + 6), {
-    map: canvasTexture(canvas),
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  });
-  halo.rotation.x = -Math.PI / 2;
-  halo.position.set(x, 0.03, z);
-  const ring = mesh(new THREE.TorusGeometry(0.42, 0.14, 8, 20), 0xff7ac8, [x + 2.6, 0.32, z - 1]);
-  ring.rotation.x = Math.PI / 2;
-  return [water, halo, ring];
 }
 
 const CITY_KINDS = 4;
@@ -355,7 +311,7 @@ function buildSkyline(): THREE.Group {
         new THREE.ConeGeometry(height * 0.32, height, 7),
         [0x12281e, 0x16301f, 0x0f221c][i % 3],
         isSouth
-          ? [along, height / 2 - 4.4, 33 + ((i * 5) % 9)]
+          ? [along, height / 2 - 4.4, 49 + ((i * 5) % 9)]
           : [45 + ((i * 3) % 9), height / 2 - 4.4, along]
       );
       return tree;

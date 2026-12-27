@@ -25,6 +25,7 @@ import {
   SEATS_PER_COUCH,
   STUDIO,
   TABLE_SPOT,
+  POOLS,
   TERRACE,
   TVS
 } from './house';
@@ -148,7 +149,6 @@ export function createLivingRoom() {
     /** Same order as `TVS` */
     tvs,
     showTrivia: danceFloor.showTrivia,
-    water: shell.water,
     skyline: shell.skyline,
     /** `people` are the ones in the house, us included */
     update(now: number, people: { x: number; z: number }[]) {
@@ -170,10 +170,10 @@ const PENDANTS = [
   [PAINT_TABLE.x - 0.9, PAINT_TABLE.z],
   [PAINT_TABLE.x + 0.9, PAINT_TABLE.z]
 ];
-/** From the house to the end of the terrace */
+/** From the house to the edge of the large pool */
 const TERRACE_STRINGS = [-16, -10, -4, 2, 8, 14].map((x) => ({
   from: new THREE.Vector3(x, 4.6, TERRACE.north + 0.6),
-  to: new THREE.Vector3(x + 3, 3.2, TERRACE.south - 0.1)
+  to: new THREE.Vector3(x + 3, 3.2, POOLS[1].north - 0.4)
 }));
 
 /** Text that glows, on whatever is behind it */

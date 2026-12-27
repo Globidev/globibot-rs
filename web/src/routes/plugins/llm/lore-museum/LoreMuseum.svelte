@@ -100,7 +100,7 @@
     ['WASD, arrows', 'Walk'],
     ['Shift', 'Run'],
     ['Space', 'Jump'],
-    ['C', 'Crouch'],
+    ['C', 'Crouch. In the pool: dive, or make a cannonball while in the air'],
     ['V', 'Get on or off your vehicle'],
     [
       'E',
@@ -277,6 +277,7 @@
     snack: null,
     chair: false,
     isSitting: false,
+    attraction: null,
     pizza: false,
     jukebox: false,
     mirror: false,
@@ -1096,6 +1097,14 @@
           `Order a ${reach.pump.toLowerCase()}`,
           houseButton(() => museum?.orderDrink()),
           'R'
+        )}
+      {/if}
+      {#if reach.attraction}
+        {@render mainButton(
+          'icon-[mdi--pool]',
+          reach.attraction === 'slide' ? 'Go down the slide' : 'Dive off the board',
+          houseButton(() => museum?.climb()),
+          keyFor('attraction')
         )}
       {/if}
       {#if reach.isSitting}

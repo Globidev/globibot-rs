@@ -18,6 +18,7 @@ import {
   BEANBAG_SPOTS,
   DECKCHAIR_SPOTS,
   FIRST_BEDROOM_TV,
+  FLOATS,
   loungeSeat,
   POUF_HEIGHT,
   POUF_SPOTS,
@@ -58,6 +59,7 @@ function from(spot: Spot, x: number, z: number, yaw: number, height: number): Ch
 export const CHAIRS: Chair[] = [
   ...BEANBAG_SPOTS.map((spot) => from(spot, 0, 0, 0, 0.42)),
   ...DECKCHAIR_SPOTS.map((spot) => from(spot, 0, -0.05, Math.PI, 0.33)),
+  ...FLOATS.map(({ x, z, yaw }) => ({ x, z, yaw, height: 0.2 })),
   ...RIG_SPOTS.map((spot) => from(spot, RIG_CHAIR.x, RIG_CHAIR.z, RIG_CHAIR.yaw, 0.51)),
   ...[-1, 1].flatMap((side) =>
     DINING_CHAIRS.zs.map((z) =>

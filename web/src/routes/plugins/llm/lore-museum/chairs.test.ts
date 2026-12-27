@@ -3,6 +3,7 @@ import { bedroomAreas, bedroomRect, CHOICES, isAtBedroomTv } from './bedrooms';
 import { bedroomChairs, CHAIRS, chairAt, chairNear } from './chairs';
 import { MUSEUM_Z } from './city';
 import { canStandOnFloors, isFurnitureAt } from './floors';
+import { isInPool } from './pool';
 
 it('can sit down on every chair from next to it', () => {
   // The hub of the museum has benches
@@ -15,7 +16,9 @@ it('can sit down on every chair from next to it', () => {
       const distance = 0.6 + 0.45 * (i % 2);
       const angle = (i * Math.PI) / 32;
       return { x: chair.x + distance * Math.cos(angle), z: chair.z + distance * Math.sin(angle) };
-    }).filter(({ x, z }) => canStandOnFloors(areas, x, z) && !isFurnitureAt(x, z));
+    }).filter(
+      ({ x, z }) => canStandOnFloors(areas, x, z) && (!isFurnitureAt(x, z) || isInPool({ x, z }))
+    );
     expect(around.some((from) => chairNear(from, []) === chair)).toBe(true);
     // As it's sent
     const sent = { x: Math.round(chair.x * 100) / 100, z: Math.round(chair.z * 100) / 100 };

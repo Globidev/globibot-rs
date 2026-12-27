@@ -14,6 +14,7 @@ const order: Order = {
 };
 
 it('finds a way from everywhere to everywhere in the house', () => {
+  const blocked: unknown[] = [];
   for (const from of HOUSE_ZONES) {
     for (const to of HOUSE_ZONES) {
       let at: { x: number; z: number } = findWay(from, from)[0] ?? from;
@@ -27,7 +28,7 @@ it('finds a way from everywhere to everywhere in the house', () => {
             (by) => canStandOnFloors([], x + by, z) || canStandOnFloors([], x, z + by)
           );
           const isFree = canStand && !isFurnitureAt(x, z);
-          expect([from.name, to.name, x, z, isFree]).toEqual([from.name, to.name, x, z, true]);
+          if (!isFree) blocked.push([from.name, to.name, x, z]);
         }
         at = next;
       }
@@ -38,6 +39,7 @@ it('finds a way from everywhere to everywhere in the house', () => {
       ]);
     }
   }
+  expect(blocked).toEqual([]);
 });
 
 it('cooks, brings it wherever they are, and goes back to his round', () => {

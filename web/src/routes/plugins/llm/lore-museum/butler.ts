@@ -131,6 +131,7 @@ const ROUTE: (RoutePoint & { lines?: string[] })[] = [
     seconds: 12,
     lines: [
       'The pool is heated. By what, I have chosen not to ask.',
+      'Kindly do not splash. This suit is dry clean only.',
       'A fine view. I dust the skyline on Thursdays.',
       'Do not feed the pigeon. That square metre is all he needs, and he fills it.'
     ]
@@ -163,6 +164,8 @@ const ADVICE = [
   'Do sit down in the cinema. Whoever holds the remote holds the power.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',
+  'One may swim in the pool now. There is a slide, a diving board, and a bridge to dive under. I shall hold the towels.',
+  'A proper cannonball starts from the diving board. Curl up in the air with the C key, then apologise to everyone.',
   'Should someone displease you, the G key is customary. I saw nothing.',
   'Hold the G key for gentler ways to greet someone. I am partial to none of them.',
   'Eating a whole doner makes one run about like a startled horse. Kindly finish it outside.'

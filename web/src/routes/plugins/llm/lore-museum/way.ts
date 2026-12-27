@@ -44,15 +44,15 @@ export function findWay(from: Point, to: Point): Point[] {
     return best;
   };
 
-  const start = closest(
-    isFree.flatMap((isIt, cell) => (isIt ? [cell] : [])),
-    from
-  );
-  // Everything that can be reached, the closest first. By cell, where they come from
+  const freeCells = isFree.flatMap((isIt, cell) => (isIt ? [cell] : []));
+  const start = closest(freeCells, from);
+  const goal = closest(freeCells, to);
+  // What can be reached, the closest first, until the goal is. By cell, where they come from
   const before = new Map([[start, start]]);
   // Grows while it's read
   const next = [start];
   for (const cell of next) {
+    if (cell === goal) break;
     const column = cell % COLUMNS;
     for (const [side, neighbor] of [
       [-1, cell - 1],

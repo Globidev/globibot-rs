@@ -122,7 +122,20 @@ import { createPets, PETS, type Following } from './pets';
 import { bedroomChairs, chairAt, chairNear, CHAIRS, type Chair } from './chairs';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
-import { beep, playSlap, createElevatorMusic } from './sounds';
+import { beep, playSlap, createElevatorMusic, playSplash } from './sounds';
+import {
+  attractionNear,
+  ATTRACTIONS,
+  canSwimTo,
+  FLOAT_HEIGHT,
+  isInPool,
+  isSwimmingAt,
+  rideAttraction,
+  swim,
+  WATER_LEVEL,
+  type Attraction
+} from './pool';
+import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
@@ -318,6 +331,8 @@ export type Reach = {
   /** A free one, to sit down */
   chair: boolean;
   isSitting: boolean;
+  /** The slide or the board of the pool */
+  attraction: Attraction | null;
   pizza: boolean;
   jukebox: boolean;
   mirror: boolean;
@@ -345,6 +360,7 @@ export type Use =
   | 'race'
   | 'trivia'
   | 'takeChair'
+  | 'attraction'
   | 'pet'
   | 'butler'
   | 'door';
@@ -364,7 +380,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.26.0';
+const MUSEUM_VERSION = '1.27.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -395,6 +411,8 @@ const BED_VIEW_SECONDS = 0.6;
 // Doorways are lower than the hall
 const MAX_JUMP_IN_DOORWAY = 0.3;
 const CROUCH_DEPTH = 0.75;
+// How fast people swim, as a share of how fast they walk
+const SWIMMING = 0.7;
 const CROUCH_SECONDS = 0.15;
 const LOOK_SPEED = 0.004;
 // Phones held upright see too little of the walls otherwise
@@ -685,6 +703,11 @@ export function createLoreMuseum(
     beep(PET_SOUNDS[pet], volume);
   });
   scene.add(pets.group);
+  const pool = createPool((size, at) => {
+    const volume = 0.5 * (0.3 + size) * (1 - at.distanceTo(visitor.position) / 25);
+    if (settings.hasArcadeSounds && volume > 0) playSplash(volume, size);
+  });
+  house.group.add(pool.group);
   const jukebox = createJukebox();
   house.group.add(jukebox.group);
   const whiteboard = createWhiteboard();
@@ -736,8 +759,8 @@ export function createLoreMuseum(
       scene.updateMatrixWorld();
       light('museum', SURROUNDINGS_FROM);
       surroundings = captureSurroundings(renderer, scene, SURROUNDINGS_FROM);
-      for (const pool of [...museumHub.water, house.water])
-        makeShiny(pool, surroundings.texture, 0.7);
+      for (const water of [...museumHub.water, pool.water])
+        makeShiny(water, surroundings.texture, 0.7);
       shineWindows();
     }
     // Rooms have a wooden floor
@@ -806,6 +829,11 @@ export function createLoreMuseum(
   // Added to `position`: how high a jump is, and how fast it goes up. Crouched is 1
   let jump = { height: 0, speed: 0 };
   let crouch = 0;
+  // In the pool, or in the air above it
+  let isSwimming = false;
+  // On the slide or the board. Then how fast we fly off it
+  let attraction: { name: Attraction; age: number; heading: number } | null = null;
+  let leap: { x: number; z: number } | null = null;
   // Of the eyes, on a vehicle
   let extraHeight = 0;
   let insideId: string | null = null;
@@ -1519,7 +1547,7 @@ export function createLoreMuseum(
   };
 
   function takeChair(chair = freeChair()) {
-    if (!chair || ownChair) return;
+    if (!chair || ownChair || attraction) return;
     getOff();
     path = [];
     pressedKeys.clear();
@@ -1662,7 +1690,7 @@ export function createLoreMuseum(
     // The room was given up
     if (ownBed && !bedrooms[bedroomNumber ?? -1]) getUp();
 
-    const isFree = !isPlaying() && !isWatching && !isWriting && !ownBed && !isOnGrid;
+    const isFree = !isPlaying() && !isWatching && !isWriting && !ownBed && !isOnGrid && !attraction;
     const close = isFree
       ? callbacks
           .others()
@@ -1705,6 +1733,7 @@ export function createLoreMuseum(
       snack: isFree ? snackName() : null,
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
+      attraction: isFree ? closeAttraction() : null,
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       mirror: isFree && isAtMirror(),
@@ -1719,6 +1748,8 @@ export function createLoreMuseum(
 
   const isAtMirror = () =>
     insideId === null && closestMirror(mirrors, visitor.position, TRY_ON_DISTANCE) !== undefined;
+  const closeAttraction = () =>
+    insideId === null && !isSwimming ? attractionNear(visitor.position) : null;
   const isAtJukebox = () =>
     insideId === null && isNearJukebox(visitor.position.x, visitor.position.z);
 
@@ -1743,6 +1774,7 @@ export function createLoreMuseum(
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
     if (laneAt(x, z) !== null && insideId === null) return 'trivia';
+    if (closeAttraction()) return 'attraction';
     if (freeChair()) return 'takeChair';
     if (nearPet !== null) return 'pet';
     if (isNearButler()) return 'butler';
@@ -1750,6 +1782,7 @@ export function createLoreMuseum(
   }
 
   function doUse(use: Use) {
+    if (attraction) return;
     if (use === 'leaveChair') leaveChair();
     else if (use === 'tuck') touch('tuck_in');
     else if (use === 'bed') lieDown();
@@ -1765,6 +1798,7 @@ export function createLoreMuseum(
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
     else if (use === 'race') callbacks.onselect({ type: 'race' });
     else if (use === 'trivia') callbacks.onselect({ type: 'trivia' });
+    else if (use === 'attraction') climb();
     else if (use === 'takeChair') takeChair();
     else if (use === 'pet') petIt();
     else if (use === 'butler') butler.ask();
@@ -2144,7 +2178,8 @@ export function createLoreMuseum(
   }
 
   const isBlocked = ({ x, z }: { x: number; z: number }) =>
-    isFurnitureAt(x, z) ||
+    // Only vehicles stay out of the pool
+    (isFurnitureAt(x, z) && (ride !== null || !isInPool({ x, z }))) ||
     bedroomThings.some((r) => x > r.left && x < r.right && z > r.north && z < r.south);
 
   function moveBy(x: number, z: number): boolean {
@@ -2162,6 +2197,7 @@ export function createLoreMuseum(
       if (isShutIn && !elevatorRide.isShut(to)) continue;
       // Whoever is in it already can get out
       if (isBlocked(to) && !isBlocked(position)) continue;
+      if (isSwimming && !canSwimTo(to, jump)) continue;
       position.x = to.x;
       position.z = to.z;
       return true;
@@ -2174,6 +2210,7 @@ export function createLoreMuseum(
     const { x, z } = visitor.position;
     // Not inside: they stay at the door
     if (insideId !== null || !canStandOnFloors(areas, x, z)) return;
+    if (attraction || isSwimming) return;
     const index = VEHICLES[wanted] ? wanted : 0;
     const vehicle = buildVehicle(
       index,
@@ -2293,6 +2330,20 @@ export function createLoreMuseum(
     return [{ id: null, x, z, username: 'You', avatarUrl, goingTo }, ...others];
   }
 
+  function updatePool(seconds: number, now: number) {
+    const { x, z } = visitor.position;
+    const people = [...characters].map(([id, { group, pose }]) => ({
+      id,
+      x: group.position.x,
+      y: group.position.y,
+      z: group.position.z,
+      isBall: pose.is_crouching
+    }));
+    const y = ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height;
+    const own = { id: null, x, y, z, isBall: isCrouching() };
+    pool.update(seconds, now, camera.position, [own, ...people], reducedMotion.matches);
+  }
+
   function updateMapBoard() {
     hall.mapBoard?.show(
       positions()
@@ -2311,7 +2362,8 @@ export function createLoreMuseum(
     const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
     const boost = energy > 0 ? ENERGY_SPEED : 1;
     const speed = (isRunning ? RUN_SPEED : WALK_SPEED) * boost;
-    const distance = (isCrouching() ? speed / 2 : speed) * seconds;
+    const slowness = isSwimming ? SWIMMING : isCrouching() ? 0.5 : 1;
+    const distance = speed * slowness * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
     if (ride && (step.lengthSq() > 0 || path.length === 0)) {
       path = [];
@@ -2350,10 +2402,72 @@ export function createLoreMuseum(
     }
   }
 
-  const isCrouching = () => !ride && pressedKeys.has('KeyC');
+  // Also how people sit on the slide
+  const isCrouching = () =>
+    !ride && (pressedKeys.has('KeyC') || (attraction?.name === 'slide' && jump.height > 0.5));
+
+  /** Up the slide, or the diving board */
+  function climb() {
+    const name = closeAttraction();
+    if (!name || attraction) return;
+    getOff();
+    leaveChair();
+    const { start, yaw } = ATTRACTIONS[name];
+    attraction = { name, age: 0, heading: yaw };
+    visitor.position.set(start.x, EYE_HEIGHT, start.z);
+    visitor.yaw = yaw;
+    visitor.pitch = 0;
+  }
+
+  function updateAttraction(seconds: number) {
+    if (!attraction) return;
+    path = [];
+    const { position } = visitor;
+    const before = rideAttraction(attraction.name, attraction.age)!;
+    attraction.age += seconds;
+    const at = rideAttraction(attraction.name, attraction.age);
+    // They traveled
+    if (Math.hypot(position.x - before.x, position.z - before.z) > 2) attraction = null;
+    else if (!at) {
+      const { up, x, z } = ATTRACTIONS[attraction.name].leap;
+      jump = { height: before.y, speed: up };
+      leap = { x, z };
+      attraction = null;
+    } else {
+      jump = { height: at.y, speed: 0 };
+      position.x = at.x;
+      position.z = at.z;
+      const [dx, dz] = [at.x - before.x, at.z - before.z];
+      // Along the slide, but we can look around. Ladders are in the way of nobody's eyes
+      if (attraction.name === 'board' || dx * dx + dz * dz < 1e-6 || at.y > before.y) return;
+      const heading = Math.atan2(-dx, -dz);
+      visitor.yaw += angleBetween(attraction.heading, heading);
+      attraction.heading = heading;
+    }
+  }
+
+  /** After we moved: whether we're in the pool now, or climbed out of it */
+  function updateSwimming() {
+    const { x, z } = visitor.position;
+    const isDry = insideId !== null || ownChair !== null || ride !== null || attraction !== null;
+    const isIn = !isDry && isSwimmingAt({ x, z }, isSwimming, jump);
+    if (isSwimming && !isIn && jump.height < 0) {
+      // Our eyes come up slower
+      extraHeight += jump.height;
+      jump = { height: 0, speed: 0 };
+    }
+    isSwimming = isIn;
+  }
 
   function updateHeight(seconds: number) {
-    if (jump.height > 0 || jump.speed > 0) {
+    if (attraction) {
+      // It has its own height
+    } else if (isSwimming) {
+      const isInAir = jump.height > WATER_LEVEL;
+      if (leap && isInAir) moveBy(leap.x * seconds, leap.z * seconds);
+      else leap = null;
+      jump = swim(jump, visitor.position, pressedKeys.has('KeyC') && !isInAir, seconds);
+    } else if (jump.height > 0 || jump.speed > 0) {
       const maxHeight = doorwayId() ? MAX_JUMP_IN_DOORWAY : Infinity;
       const height = Math.min(jump.height + jump.speed * seconds, maxHeight);
       const speed = jump.speed - GRAVITY * seconds;
@@ -3214,7 +3328,9 @@ export function createLoreMuseum(
     updateRace(now);
     updateTouches(seconds);
     const isFree = !isWriting && !isWatching && !isPlaying() && !ownBed;
-    if (isFree && fallAge === null && !isOnGrid) walk(seconds);
+    updateAttraction(seconds);
+    if (isFree && fallAge === null && !isOnGrid && !attraction) walk(seconds);
+    updateSwimming();
     updateRide(before, seconds);
     updateReflections(seconds);
     updateMapBoard();
@@ -3254,6 +3370,7 @@ export function createLoreMuseum(
     });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
+    updatePool(seconds, now);
     pub.update(seconds, reducedMotion.matches ? 0 : now, visitor.position);
     updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {
@@ -3364,6 +3481,7 @@ export function createLoreMuseum(
     positions,
     sip,
     takeSlice,
+    climb,
     takeChair: () => takeChair(),
     leaveChair,
     sitDown: () => sitDown(closeTv()),
@@ -3419,7 +3537,11 @@ export function createLoreMuseum(
         if (ride) getOff();
         else getOn();
       } else if (code === 'Space') {
-        if (jump.height === 0) jump.speed = JUMP_SPEED;
+        // Out of the water too, like a dolphin
+        const canJump = isSwimming
+          ? Math.abs(jump.height - FLOAT_HEIGHT) < 0.15
+          : jump.height === 0;
+        if (canJump && !attraction) jump.speed = JUMP_SPEED;
       } else if (!(code in MOVE_KEYS) && code !== 'KeyC' && !code.startsWith('Shift')) {
         return false;
       }

@@ -2,17 +2,33 @@ let audio: AudioContext | null = null;
 
 /** Noise that's over at once */
 export function playSlap(volume = 0.35) {
+  playNoise(volume, 0.016, null);
+}
+
+/** Someone falls in the pool. `size` is from 0 to 1 */
+export function playSplash(volume: number, size: number) {
+  playNoise(volume, 0.08 + 0.14 * size, 1800 - 900 * size);
+}
+
+/** Fades out in some times `fade` seconds. Only below `highest`, in hertz */
+function playNoise(volume: number, fade: number, highest: number | null) {
   audio ??= new AudioContext();
-  const buffer = audio.createBuffer(1, audio.sampleRate * 0.12, audio.sampleRate);
+  const buffer = audio.createBuffer(1, audio.sampleRate * fade * 7.5, audio.sampleRate);
   const samples = buffer.getChannelData(0);
   for (let i = 0; i < samples.length; i++) {
-    samples[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audio.sampleRate * 0.016));
+    samples[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audio.sampleRate * fade));
   }
   const source = audio.createBufferSource();
   source.buffer = buffer;
   const gain = audio.createGain();
   gain.gain.value = volume;
-  source.connect(gain).connect(audio.destination);
+  if (highest === null) source.connect(gain);
+  else {
+    const filter = audio.createBiquadFilter();
+    filter.frequency.value = highest;
+    source.connect(filter).connect(gain);
+  }
+  gain.connect(audio.destination);
   source.start();
 }
 

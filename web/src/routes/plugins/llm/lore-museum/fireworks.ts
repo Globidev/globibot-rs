@@ -35,7 +35,7 @@ function rocketAt(index: number) {
     top: new THREE.Vector3(
       side === 0 ? along : side * away,
       11 + random(index, 3) * 22,
-      side === 0 ? away : along * 0.6
+      side === 0 ? away + 16 : along * 0.6
     ),
     size: 12 + random(index, 4) * 11,
     color: COLORS[Math.floor(random(index, 5) * COLORS.length)],

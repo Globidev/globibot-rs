@@ -19,7 +19,7 @@
     HOUSE_AREAS,
     HOUSE_FURNITURE,
     HOUSE_ZONES,
-    POOL,
+    POOLS,
     PUB,
     STUDIO,
     TERRACE
@@ -188,7 +188,9 @@
         {#each HOUSE_FURNITURE as furniture, i (i)}
           {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
         {/each}
-        {@render rect(POOL, '#2bb8d6')}
+        {#each POOLS as pool, i (i)}
+          {@render rect(pool, '#2bb8d6')}
+        {/each}
         {#each HOUSE_ZONES as zone (zone.name)}
           <!-- The way there without a pointer is to walk -->
           <text

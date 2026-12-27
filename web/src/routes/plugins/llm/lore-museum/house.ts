@@ -11,7 +11,7 @@ import type { Mirror } from './mirrors';
 
 export const HOUSE: Rect = { left: -24, right: 24, north: -15, south: 15 };
 export const HOUSE_HEIGHT = 5.2;
-export const TERRACE: Rect = { left: -20, right: 20, north: 15, south: 29 };
+export const TERRACE: Rect = { left: -20, right: 20, north: 15, south: 45 };
 /** Between the house and the terrace, always open */
 export const TERRACE_DOOR = { left: -3, right: 3 };
 /** West of the terrace, with its door in the east */
@@ -64,7 +64,7 @@ export const HOUSE_ZONES = [
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
   { name: 'Pub', x: -23.8, z: 22, yaw: Math.PI / 2 },
-  { name: 'Pool', x: 10, z: 22, yaw: Math.PI }
+  { name: 'Pool', x: 1.5, z: 27.6, yaw: Math.PI }
 ];
 export type HouseZone = (typeof HOUSE_ZONES)[number];
 
@@ -197,13 +197,44 @@ export const HOUSE_MIRROR: Mirror = {
 };
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };
-export const POOL: Rect = { left: 5, right: 16.5, north: 19.4, south: 25.4 };
-export const DECKCHAIR_SPOTS: Spot[] = [-13.6, -11.8, -10, -8.2].map((x) => ({
-  x,
-  y: 0,
-  z: 25.6,
-  rotationY: 0
-}));
+/** They're one below the bridge */
+export const POOLS: Rect[] = [
+  { left: 5, right: 16.5, north: 19.4, south: 25.4 },
+  { left: -6, right: 18, north: 28.8, south: 41 }
+];
+/** Between them, for the Grand Prix to go around the first one. People swim below it */
+export const BRIDGE: Rect = { left: 5, right: 16.5, north: 25.4, south: 28.8 };
+/** What's left of the terrace around the pools */
+export const DECKS: Rect[] = [
+  { ...TERRACE, south: POOLS[0].north },
+  { ...TERRACE, right: POOLS[0].left, north: POOLS[0].north, south: POOLS[1].north },
+  { ...TERRACE, left: POOLS[0].right, north: POOLS[0].north, south: POOLS[1].north },
+  BRIDGE,
+  { ...TERRACE, right: POOLS[1].left, north: POOLS[1].north, south: POOLS[1].south },
+  { ...TERRACE, left: POOLS[1].right, north: POOLS[1].north, south: POOLS[1].south },
+  { ...TERRACE, north: POOLS[1].south }
+];
+/** On the water, to sit in */
+export const FLOATS: { x: number; z: number; yaw: number; animal: 'duck' | 'flamingo' | null }[] = [
+  { x: 13.4, z: 21.4, yaw: 0.6, animal: null },
+  { x: 0.5, z: 32, yaw: -0.5, animal: 'flamingo' },
+  { x: 3.6, z: 36.8, yaw: 0.8, animal: 'duck' },
+  { x: 14, z: 33, yaw: 1.4, animal: null }
+];
+export const DECKCHAIR_SPOTS: Spot[] = [
+  ...[-13.6, -11.8, -10, -8.2].map((x) => ({ x, y: 0, z: 25.6, rotationY: 0 })),
+  // Looking at the pool from its other end
+  ...[-4.5, -2.7, -0.9].map((x) => ({ x, y: 0, z: 43, rotationY: Math.PI }))
+];
+
+export const POOL_FURNITURE: Rect[] = [
+  // Only who walks gets in, see `pool.ts`
+  ...POOLS,
+  // The slide and the diving board
+  { left: -14.3, right: -7.7, north: 31.8, south: 38.3 },
+  { left: -7.7, right: -6.2, north: 31.8, south: 33 },
+  { left: 9.4, right: 10.6, north: 41.4, south: 43.5 }
+];
 
 export const HOUSE_FURNITURE: Rect[] = [
   ...TVS.flatMap(({ couches }) => couches).map((spot) =>
@@ -241,11 +272,7 @@ export const HOUSE_FURNITURE: Rect[] = [
     0.2,
     DIVIDER.south - DIVIDER.north
   ),
-  around(
-    { x: (POOL.left + POOL.right) / 2, z: (POOL.north + POOL.south) / 2 },
-    POOL.right - POOL.left,
-    POOL.south - POOL.north
-  )
+  ...POOL_FURNITURE
 ];
 
 /**
