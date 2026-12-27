@@ -227,15 +227,26 @@ function shoesOn(part: BodyPart, outfit: Outfit, { shoes, skin }: OutfitColors) 
   }
 }
 
+/** Short, on the top and the back of the head. Thin enough for hats to go over it */
+const buildHair = (hair: number) =>
+  mergeBoxes(
+    madeOf('fabric', [
+      box([0.447, 0.1, 0.4435], [0, 0.1735, 0.0018], hair),
+      box([0.447, 0.2, 0.2], [0, 0.1235, 0.1235], hair),
+      box([0.447, 0.34, 0.1], [0, 0.0535, 0.1735], hair)
+    ])
+  );
+
 /** One mesh for each part of the body */
 export function buildClothes(outfit: Outfit, colors: OutfitColors) {
   const parts: BodyPart[] = ['body', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
-  return parts.flatMap((part) => {
+  const dressed = parts.flatMap((part) => {
     const boxes = [shirtOn, jacketOn, trousersOn, shoesOn].flatMap((on) =>
       on(part, outfit, colors)
     );
     return boxes.length > 0 ? [{ part, clothes: mergeBoxes(madeOf('fabric', boxes)) }] : [];
   });
+  return [...dressed, { part: 'head' as const, clothes: buildHair(colors.hair) }];
 }
 
 /** On the body. The front is towards -z */

@@ -329,13 +329,13 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const paint = (part: THREE.Object3D, color: number) =>
         ((part as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set(color);
       paint(chest, colors.shirt);
-      paint(skull, colors.hair);
+      paint(skull, colors.skin);
       for (const arm of [leftArm, rightArm])
         paint(arm.children[0], hasBareArms(outfit) ? colors.skin : colors.shirt);
       for (const leg of [leftLeg, rightLeg])
         paint(leg.children[0], hasBareLegs(outfit) ? colors.skin : colors.trousers);
 
-      const on = { body: upper, leftArm, rightArm, leftLeg, rightLeg };
+      const on = { head, body: upper, leftArm, rightArm, leftLeg, rightLeg };
       // Whatever was sent: only emojis
       const pins = buildPins(emojisIn(outfit.emojis.join('')), pinsAt(outfit));
       clothes = [pins];
