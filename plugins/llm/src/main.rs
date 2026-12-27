@@ -20,6 +20,7 @@ mod museum;
 mod new_year;
 mod nightly_lore;
 mod openrouter;
+mod orders;
 mod personalities;
 mod reminders;
 mod settings;

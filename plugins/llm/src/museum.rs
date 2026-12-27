@@ -47,6 +47,7 @@ use crate::{
     grand_prix::{self, BestLaps, Race},
     house_trivia::{self, Trivia},
     karaoke::{self, Karaoke},
+    orders::{self, Orders},
 };
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
@@ -131,6 +132,7 @@ struct People {
     is_trivia_wanted: bool,
     race: Option<Race>,
     best_laps: BestLaps,
+    orders: Orders,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -363,6 +365,18 @@ enum FromVisitor {
         has_bonus: bool,
     },
     LeaveRace,
+    /// Of the bossman's shop, by index in the website's menu
+    OrderFood {
+        dish: u8,
+        sauce: u8,
+    },
+    /// He's in front of them with it
+    TakeOrder,
+    CancelOrder,
+    /// Nobody came for it
+    BinOrder {
+        number: u32,
+    },
     Leave,
 }
 
@@ -393,6 +407,10 @@ enum ToVisitor<'a> {
         has_touches: bool,
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
+        orders: orders::View<'a>,
+    },
+    OrdersChanged {
+        orders: orders::View<'a>,
     },
     /// `None` once it's over
     RaceChanged {
@@ -519,6 +537,7 @@ impl Museum {
                 is_trivia_wanted: false,
                 race: None,
                 best_laps,
+                orders: Orders::new(Instant::now()),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -759,6 +778,27 @@ impl Museum {
         }
     }
 
+    fn serve(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let People {
+            visitors, orders, ..
+        } = people;
+        let now = Instant::now();
+        let has_changed = match message {
+            FromVisitor::OrderFood { dish, sauce } => {
+                visitors.contains_key(&id) && orders.order(id, member, (*dish, *sauce), now)
+            }
+            FromVisitor::TakeOrder => orders.take(id, now).is_some(),
+            FromVisitor::BinOrder { number } => orders.bin(*number, now).is_some(),
+            FromVisitor::CancelOrder | FromVisitor::Leave => orders.cancel(id, now),
+            _ => false,
+        };
+        if has_changed {
+            self.send(ToVisitor::OrdersChanged {
+                orders: orders.view(now),
+            });
+        }
+    }
+
     fn sing(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
         let People {
             visitors,
@@ -857,6 +897,7 @@ impl Museum {
             has_touches: true,
             race: people.race.as_ref().map(|race| race.view(now)),
             best_laps: people.best_laps.view(),
+            orders: people.orders.view(now),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -866,6 +907,7 @@ impl Museum {
         self.play_at_tables(id, member, &message, &mut people);
         self.sing(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
+        self.serve(id, member, &message, &mut people);
         let People {
             visitors,
             tv,
@@ -1036,7 +1078,11 @@ impl Museum {
             | FromVisitor::StartRace
             | FromVisitor::PassGate { .. }
             | FromVisitor::FinishLap { .. }
-            | FromVisitor::LeaveRace => {}
+            | FromVisitor::LeaveRace
+            | FromVisitor::OrderFood { .. }
+            | FromVisitor::TakeOrder
+            | FromVisitor::CancelOrder
+            | FromVisitor::BinOrder { .. } => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -1565,6 +1611,29 @@ mod tests {
                 assert!(parse(&changed.unwrap())["race"].is_null());
             }
         }
+    }
+
+    #[test]
+    fn orders_leave_with_who_made_them() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        let order = json!({ "type": "order_food", "dish": 4, "sauce": 0 });
+        // Only once they're in the house
+        send(order.clone());
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(0.0) }));
+        messages.try_recv().unwrap();
+        send(order);
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["orders"]["queue"][0]["customer"], 1);
+        assert_eq!(parse(&museum.join(3).0)["orders"], changed["orders"]);
+        // He didn't even start
+        send(json!({ "type": "take_order" }));
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "leave" }));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["orders"]["queue"], json!([]));
     }
 
     #[test]
