@@ -20,6 +20,8 @@ export type Settings = {
   isTheater: boolean;
   // Of the others, from 0 to 1
   voiceVolume: number;
+  // Says the scores of the darts out loud
+  hasAnnouncer: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -33,7 +35,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hasTwitchChat: true,
   hasCinemaLights: true,
   isTheater: false,
-  voiceVolume: 1
+  voiceVolume: 1,
+  hasAnnouncer: true
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

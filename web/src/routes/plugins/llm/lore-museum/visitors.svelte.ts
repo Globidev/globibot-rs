@@ -1,6 +1,7 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- the maps aren't reactive, on purpose */
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { Bedroom, Bedrooms } from './bedrooms';
+import type { DartsGame } from './darts';
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
 export type Pose = {
@@ -80,7 +81,9 @@ type ServerMessage =
       lounge: SentLounger[];
       tv?: Tv | null;
       bedrooms?: Bedrooms;
+      darts?: DartsGame;
     }
+  | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
   | { type: 'tuned'; tv: Tv | null }
   | { type: 'entered'; visitor: SentVisitor }
@@ -124,8 +127,10 @@ export function connectVisitors(onlorechange: () => void) {
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
   let bedrooms = $state.raw<Bedrooms>({});
+  // Null until we're connected, or when the plugin doesn't have them yet
+  let darts = $state.raw<DartsGame | null>(null);
   let nextMessageId = 0;
-  let ownId: number | null = null;
+  let ownId = $state<number | null>(null);
   let ownPose: Pose | null = null;
   let socket: WebSocket;
   let hasConnected = false;
@@ -154,6 +159,8 @@ export function connectVisitors(onlorechange: () => void) {
     socket.onclose = () => {
       visitors.clear();
       updateMembers();
+      // We aren't one of the players when we come back
+      darts = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -164,6 +171,7 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.bot) bot = { member: message.bot, said: null };
       tv = message.tv ?? null;
       bedrooms = message.bedrooms ?? {};
+      darts = message.darts ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -189,6 +197,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (!deleted) return;
       messages = messages.filter(({ id }) => id !== deleted.id);
       showSaid(deleted.member.user_id, '');
+    } else if (message.type === 'darts_changed') {
+      darts = message.darts;
     } else if (message.type === 'tuned') {
       tv = message.tv;
     } else if (message.type === 'bedroom_changed') {
@@ -301,6 +311,18 @@ export function connectVisitors(onlorechange: () => void) {
     giveUpBedroom: () => send({ type: 'give_up_bedroom' }),
     decorateBedroom: (name: string, choices: number[], pictures: (string | null)[]) =>
       send({ type: 'decorate_bedroom', name, choices, pictures }),
+    get ownId() {
+      return ownId;
+    },
+    get darts() {
+      return darts;
+    },
+    joinDarts: () => send({ type: 'join_darts' }),
+    /** From the middle of the board, see `Dart` */
+    throwDart: (x: number, y: number) => send({ type: 'throw_dart', x, y }),
+    skipDartsTurn: () => send({ type: 'skip_darts_turn' }),
+    newDartsGame: () => send({ type: 'new_darts_game' }),
+    leaveDarts: () => send({ type: 'leave_darts' }),
     leave() {
       ownPose = null;
       send({ type: 'leave' });

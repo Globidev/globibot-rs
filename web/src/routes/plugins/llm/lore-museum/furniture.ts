@@ -56,6 +56,8 @@ export type Target =
   | { type: 'desk' }
   | { type: 'map' }
   | { type: 'shop' }
+  // To play
+  | { type: 'darts' }
   // To watch the TV
   | { type: 'couch' }
   // To claim the one we're in, or decorate ours

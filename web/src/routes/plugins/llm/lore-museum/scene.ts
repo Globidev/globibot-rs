@@ -32,6 +32,7 @@ import {
 } from './floors';
 import {
   ARRIVAL,
+  DARTS_SPOT,
   HOUSE,
   isInLounge,
   loungeSeat,
@@ -83,6 +84,7 @@ import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from
 import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
 import { createButler } from './butler';
+import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createFireworks } from './fireworks';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildGallery } from './gallery';
@@ -118,6 +120,13 @@ type Callbacks = {
   onenter: (userId: string | null) => void;
   /** Which bedroom we're in now, null outside of them */
   onbedroom: (number: number | null) => void;
+  /** Whether we're close enough to the darts to play */
+  onneardarts: (isNear: boolean) => void;
+  /** Ours, with where it lands: see `Dart` */
+  onthrow: (x: number, y: number) => void;
+  darts: () => DartsGame | null;
+  /** Our connection, by which games know us */
+  ownId: () => number | null;
   /** We walked into the elevator or out of it, or a button was pressed in it */
   onelevator: (cabin: { floor: Floor; goingTo: Floor | null } | null) => void;
   /** A click somewhere else while writing */
@@ -172,7 +181,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.3.0';
+const MUSEUM_VERSION = '1.4.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -199,6 +208,7 @@ const REVERSE_SPEED = 4;
 const BRAKING = 28;
 // Slowing down without braking, in meters per second each second
 const COASTING = 7;
+const DARTS_VIEW_SECONDS = 0.6;
 const POINT_SECONDS = 3;
 // How far, when there is nothing there
 const POINT_DISTANCE = 40;
@@ -320,7 +330,8 @@ export function createLoreMuseum(
   scene.add(camera);
 
   function updateOwnDoner() {
-    ownDoner.visible = isWorn(settings.accessories, DONER) && deskView === 0 && tvView === 0;
+    ownDoner.visible =
+      isWorn(settings.accessories, DONER) && deskView === 0 && tvView === 0 && dartsView === 0;
     const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     ownDoner.position.set(Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
     ownDoner.rotation.set(0.15, 0, 0.12);
@@ -794,6 +805,16 @@ export function createLoreMuseum(
 
   const raycaster = new THREE.Raycaster();
   raycaster.layers.enable(DETAILS_LAYER);
+  function rayOf(event: PointerEvent): THREE.Ray {
+    const rect = canvas.getBoundingClientRect();
+    const pointer = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      1 - ((event.clientY - rect.top) / rect.height) * 2
+    );
+    raycaster.setFromCamera(pointer, camera);
+    return raycaster.ray;
+  }
+
   /** What's under the pointer, and whose room that is in: null for the hall */
   function pick(event: PointerEvent): {
     target?: Target;
@@ -801,12 +822,7 @@ export function createLoreMuseum(
     isFloor: boolean;
     roomId: string | null;
   } | null {
-    const rect = canvas.getBoundingClientRect();
-    const pointer = new THREE.Vector2(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      1 - ((event.clientY - rect.top) / rect.height) * 2
-    );
-    raycaster.setFromCamera(pointer, camera);
+    rayOf(event);
     let closest: { hit: THREE.Intersection; roomId: string | null } | null = null;
     const places: [string | null, THREE.Group][] = [
       [null, hall.group],
@@ -848,6 +864,98 @@ export function createLoreMuseum(
     pointing = { at, secondsLeft: POINT_SECONDS };
   }
 
+  const darts = createDarts();
+  house.group.add(darts.group);
+  // Where the pointer aims from, and for how long it has been held. Null when nothing is held
+  let aim: { event: PointerEvent; held: number | null } | null = null;
+  // Until the plugin answers, or for a while
+  let thrownFor = Infinity;
+  let throwsSeen = -1;
+  // From 0 to 1, how close our eyes are to the board
+  let dartsView = 0;
+  let wasNearDarts = false;
+  let aimedAt: { x: number; y: number } | null = null;
+
+  const dartsPlayer = () => {
+    const ownId = callbacks.ownId();
+    const index = callbacks.darts()?.players.findIndex(({ id }) => id === ownId) ?? -1;
+    return index === -1 ? null : index;
+  };
+  const isOurThrow = () => {
+    const game = callbacks.darts();
+    return (
+      game !== null &&
+      game.winner === null &&
+      dartsPlayer() !== null &&
+      game.turn === callbacks.ownId()
+    );
+  };
+
+  function updateDarts(seconds: number) {
+    const game = callbacks.darts();
+    darts.show(game, callbacks.ownId());
+    darts.update(seconds);
+    const index = dartsPlayer();
+    const { x, z } = visitor.position;
+    const isNear = insideId === null && index === null && isNearDarts(x, z);
+    if (isNear !== wasNearDarts) callbacks.onneardarts(isNear);
+    wasNearDarts = isNear;
+
+    if (game && game.throws !== throwsSeen) {
+      // Time to see it fly and land
+      thrownFor = throwsSeen === -1 ? Infinity : 0;
+      throwsSeen = game.throws;
+    }
+    thrownFor += seconds;
+    const isOurs = isOurThrow() && !isWriting;
+    // The last one of the others stays in view first
+    const isReady = isOurs && thrownFor > (game?.is_turn_over ? 1.6 : 0.6);
+    // Pressed too early: starts once they can throw
+    if (!isReady && aim?.held) aim.held = 0;
+    if (index !== null) {
+      if (ride) getOff();
+      path = [];
+      const spot = standingSpot(index, isOurs || game?.winner === callbacks.ownId());
+      const share = 1 - Math.exp(-5 * seconds);
+      visitor.position.x += (spot.x - x) * share;
+      visitor.position.z += (spot.z - z) * share;
+      if (dartsIndex === null) {
+        visitor.yaw = DARTS_SPOT.rotationY;
+        visitor.pitch = 0;
+      }
+    }
+    dartsIndex = index;
+
+    aimedAt = null;
+    if (isReady && aim && dartsView > 0.9) {
+      if (aim.held !== null) aim.held += seconds;
+      const isTouch = aim.event.pointerType !== 'mouse';
+      const wanted = darts.aimAt(rayOf(aim.event), isTouch);
+      const off = sway(performance.now() / 1000, aim.held);
+      // Fingers only aim while they're down
+      if (wanted && (!isTouch || aim.held !== null)) {
+        aimedAt = { x: wanted.x + off.x, y: wanted.y + off.y };
+      }
+    }
+    const at = darts.showAim(aimedAt);
+    if (at) pointing = { at, secondsLeft: 0.3 };
+  }
+  let dartsIndex: number | null = null;
+
+  /** Closer to the board for our throw */
+  function updateDartsView(seconds: number) {
+    const change = reducedMotion.matches ? 1 : seconds / DARTS_VIEW_SECONDS;
+    dartsView = THREE.MathUtils.clamp(dartsView + (isOurThrow() ? change : -change), 0, 1);
+    if (dartsView === 0) return;
+    const share = THREE.MathUtils.smoothstep(dartsView, 0, 1);
+    camera.position.lerp(darts.eye(camera.fov, camera.aspect), share);
+    camera.rotation.set(
+      visitor.pitch * (1 - share),
+      visitor.yaw + angleBetween(visitor.yaw, DARTS_SPOT.rotationY) * share,
+      0
+    );
+  }
+
   function updatePointing(seconds: number) {
     if (pointing) {
       pointing.secondsLeft -= seconds;
@@ -857,7 +965,8 @@ export function createLoreMuseum(
       ownPointer = buildPointer(colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt);
       scene.add(ownPointer.group);
     }
-    ownPointer?.show(pointing?.at ?? null, null, camera.position);
+    // We see the marker on the board instead
+    ownPointer?.show(aimedAt ? null : (pointing?.at ?? null), null, camera.position);
   }
 
   // The last move of the mouse, until we know what's under it
@@ -875,6 +984,10 @@ export function createLoreMuseum(
   function onPointerDown(event: PointerEvent) {
     if (!event.isPrimary || isWatching) return;
     canvas.setPointerCapture(event.pointerId);
+    if (isOurThrow()) {
+      if (event.button === 0) aim = { event, held: 0 };
+      return;
+    }
     press = { x: event.clientX, y: event.clientY, dragged: false };
     if (event.pointerType === 'mouse') return;
     const pressed = press;
@@ -890,6 +1003,11 @@ export function createLoreMuseum(
     if (!event.isPrimary) return;
     if (isWriting || isWatching) {
       canvas.style.cursor = 'default';
+      return;
+    }
+    if (isOurThrow()) {
+      aim = { event, held: aim?.held ?? null };
+      canvas.style.cursor = 'none';
       return;
     }
     if (!press) {
@@ -909,6 +1027,15 @@ export function createLoreMuseum(
 
   function onPointerUp(event: PointerEvent) {
     if (!event.isPrimary) return;
+    if (aim?.held != null) {
+      if (aimedAt) {
+        callbacks.onthrow(aimedAt.x, aimedAt.y);
+        // Until the plugin answers
+        thrownFor = -2;
+      }
+      aim.held = null;
+      return;
+    }
     const isClick = press && !press.dragged && event.button === 0;
     press = null;
     canvas.style.cursor = 'grab';
@@ -920,6 +1047,8 @@ export function createLoreMuseum(
     }
     const isMouse = event.pointerType === 'mouse';
     if (isMouse) pointAt(event);
+    // Players stay where they are
+    if (dartsPlayer() !== null) return;
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
@@ -931,6 +1060,7 @@ export function createLoreMuseum(
 
   function onPointerCancel() {
     press = null;
+    aim = null;
   }
 
   canvas.addEventListener('pointerdown', onPointerDown);
@@ -1624,6 +1754,7 @@ export function createLoreMuseum(
     camera.fov = THREE.MathUtils.lerp(settings.fov + extraFov, deskFov, share);
     camera.updateProjectionMatrix();
     updateTvView(seconds);
+    updateDartsView(seconds);
     if (deskView === 0 || !room) return;
 
     // Far enough to see the whole parchment, whose lower half would be behind the panel
@@ -1881,7 +2012,8 @@ export function createLoreMuseum(
     updateRooms(now, seconds);
     updateDoors(seconds);
     const before = visitor.position.clone();
-    if (!isWriting && !isWatching) walk(seconds);
+    updateDarts(seconds);
+    if (!isWriting && !isWatching && dartsPlayer() === null) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
     updateMapBoard();
@@ -1993,6 +2125,8 @@ export function createLoreMuseum(
     },
     /** True when the key does something */
     keyDown(code: string): boolean {
+      // Players only look around
+      if (dartsPlayer() !== null) return false;
       if (isWatching) {
         if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
         standUp();
@@ -2002,6 +2136,7 @@ export function createLoreMuseum(
         const { x, z } = visitor.position;
         if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
         else if (insideId === null && isInLounge(x, z)) sitDown();
+        else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;

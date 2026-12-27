@@ -12,6 +12,7 @@
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
+  import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
@@ -50,12 +51,13 @@
     ['Space', 'Jump'],
     ['C', 'Crouch'],
     ['V', 'Get on or off your vehicle'],
-    ['E', 'Use the nearest door, sit down at the TV, claim or decorate a bedroom'],
+    ['E', 'Use the nearest door, sit down at the TV, play darts, claim or decorate a bedroom'],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['T, Enter', 'Chat with everyone here'],
     ['Hold F', 'Talk to the people near you'],
+    ['Hold, then release', 'At the darts: steady your hand, then throw'],
     ['Drag', 'Look around'],
     ['Click', 'Point there, or use what you click']
   ];
@@ -143,6 +145,37 @@
     return left <= 10 ? `${left}` : null;
   });
 
+  let isNearDarts = $state(false);
+  let isPlayingDarts = $derived(
+    visitors.darts?.players.some(({ id }) => id === visitors.ownId) ?? false
+  );
+  let dartsCall = $derived(visitors.darts && callOf(visitors.darts));
+  // Only what's thrown while we play, once
+  let announcedThrows: number | undefined;
+  $effect(() => {
+    const throws = visitors.darts?.throws;
+    if (throws === announcedThrows) return;
+    announcedThrows = throws;
+    if (!dartsCall || !isPlayingDarts || !untrack(() => settings.hasAnnouncer)) return;
+    const speech = new SpeechSynthesisUtterance(dartsCall);
+    speech.lang = 'en-GB';
+    // Once it's in the board
+    setTimeout(() => {
+      speechSynthesis.cancel();
+      speechSynthesis.speak(speech);
+    }, 350);
+  });
+  // Someone does nothing: the others can go on without them
+  let canSkipTurn = $state(false);
+  $effect(() => {
+    const { turn, throws, winner } = visitors.darts ?? {};
+    void throws;
+    canSkipTurn = false;
+    if (!isPlayingDarts || turn === visitors.ownId || winner !== null) return;
+    const timeout = setTimeout(() => (canSkipTurn = true), SKIP_AFTER_MS + 500);
+    return () => clearTimeout(timeout);
+  });
+
   // ponytail: loaded once, what's starred while we're here shows up on the next visit
   let starboard = $state.raw<StarboardPost[]>([]);
   loadStarboard().then((posts) => (starboard = posts));
@@ -168,6 +201,10 @@
               else if (ownBedroomNumber === null) claimBedroom();
               return;
             }
+            if (target.type === 'darts') {
+              if (visitors.darts) visitors.joinDarts();
+              return;
+            }
             created.stopWalking();
             isMapOpen = target.type === 'map';
             isWriting = target.type === 'desk';
@@ -183,6 +220,10 @@
             bedroomNumber = number;
             wantsToDecorate = false;
           },
+          onneardarts: (isNear) => (isNearDarts = isNear),
+          onthrow: visitors.throwDart,
+          darts: () => visitors.darts,
+          ownId: () => visitors.ownId,
           onelevator: (newCabin) => (cabin = newCabin),
           onstopwriting: () => (isWriting = false),
           onride: (riding) => (isRiding = riding),
@@ -255,6 +296,12 @@
     if (!hasAudience) ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
   }
 
+  /** The keyboard goes back to the house */
+  const dartsButton = (action: () => void) => () => {
+    action();
+    museumDialog.focus();
+  };
+
   /** The free one we're in. We decorate it right away */
   function claimBedroom() {
     if (bedroomNumber === null || bedroom) return;
@@ -319,6 +366,7 @@
   function travel(to: Destination) {
     isMapOpen = false;
     closePanel();
+    if (isPlayingDarts) visitors.leaveDarts();
     museum?.travel(to);
     travels++;
   }
@@ -332,6 +380,7 @@
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
+    else if (isPlayingDarts) visitors.leaveDarts();
     else openMenu();
   }
 
@@ -382,14 +431,14 @@
   }
 </script>
 
-{#snippet mainButton(icon: string, name: string, onclick: () => void)}
+{#snippet mainButton(icon: string, name: string, onclick: () => void, hasKey = true)}
   <button
     {onclick}
     class="flex cursor-pointer items-center gap-1.5 rounded bg-amber-400 px-3 py-2 font-semibold text-amber-950 hover:bg-amber-300"
   >
     <span class="{icon} size-4" aria-hidden="true"></span>
     {name}
-    {#if isInOwnBedroom || ownBedroomNumber === null}
+    {#if hasKey}
       <kbd class="pointer-coarse:hidden">E</kbd>
     {/if}
   </button>
@@ -461,7 +510,9 @@
     class="pointer-events-none absolute inset-x-0 top-0 flex flex-col-reverse items-end justify-between gap-3 p-3 sm:flex-row sm:items-start"
   >
     <p
-      class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting || isWatching
+      class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting ||
+      isWatching ||
+      isPlayingDarts
         ? 'invisible'
         : ''}"
     >
@@ -531,9 +582,20 @@
           {@render mainButton(
             'icon-[mdi--key-variant]',
             ownBedroomNumber === null ? 'Claim this room' : 'Move here with everything you have',
-            claimBedroom
+            claimBedroom,
+            ownBedroomNumber === null
           )}
         {/if}
+      {/if}
+      {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
+        {@render mainButton(
+          'icon-[mdi--bullseye-arrow]',
+          visitors.darts.players.length === 0 ? 'Play darts' : 'Join the darts',
+          () => {
+            visitors.joinDarts();
+            museumDialog.focus();
+          }
+        )}
       {/if}
       {#if !isWriting}
         <button
@@ -770,6 +832,53 @@
       {#if voices.notice}
         <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
       {/if}
+      {#if isPlayingDarts && visitors.darts}
+        {@const { players, turn, winner } = visitors.darts}
+        <div
+          class="mx-auto flex max-w-full flex-col items-center gap-1.5 rounded-lg bg-black/70 p-2 text-xs"
+        >
+          <p role="status" class="text-sm font-semibold text-amber-200">
+            {#if dartsCall}{dartsCall} ·{/if}
+            {#if winner !== null}
+              {players.find(({ id }) => id === winner)?.member.username} wins
+            {:else if turn === visitors.ownId}
+              Your throw: hold to steady your hand, release to throw
+            {:else}
+              {players.find(({ id }) => id === turn)?.member.username} throws
+            {/if}
+          </p>
+          <ul class="flex flex-wrap justify-center gap-1.5">
+            {#each players as { id, member, left } (id)}
+              <li
+                aria-current={id === turn}
+                class="flex items-center gap-1.5 rounded px-2 py-1 {id === (winner ?? turn)
+                  ? 'bg-amber-400 text-amber-950'
+                  : 'bg-white/10'}"
+              >
+                <span class="max-w-24 truncate">{member.username}</span>
+                <span class="text-sm font-bold tabular-nums">{left}</span>
+              </li>
+            {/each}
+          </ul>
+          <div
+            class="pointer-events-auto flex flex-wrap justify-center gap-1.5 *:cursor-pointer *:rounded *:bg-white/10 *:px-2 *:py-1 *:hover:bg-white/20"
+          >
+            {#if canSkipTurn}
+              <button onclick={dartsButton(visitors.skipDartsTurn)}>Skip their turn</button>
+            {/if}
+            <button onclick={dartsButton(visitors.newDartsGame)}>
+              {winner === null ? 'Start over' : 'Play again'}
+            </button>
+            <button
+              onclick={dartsButton(() => (settings.hasAnnouncer = !settings.hasAnnouncer))}
+              aria-pressed={settings.hasAnnouncer}
+            >
+              Announcer {settings.hasAnnouncer ? 'on' : 'off'}
+            </button>
+            <button onclick={dartsButton(visitors.leaveDarts)}>Leave the game</button>
+          </div>
+        </div>
+      {/if}
       {#if isChatting}
         <form
           onsubmit={(event) => {
@@ -810,7 +919,7 @@
               {emoji}
             </button>
           {/each}
-          {#if !insideId && !isWatching}
+          {#if !insideId && !isWatching && !isPlayingDarts}
             {@const vehicle = VEHICLES[settings.vehicle] ?? VEHICLES[0]}
             <button
               onclick={() => {

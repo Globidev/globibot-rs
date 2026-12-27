@@ -33,6 +33,7 @@ export const HOUSE_ZONES = [
   { name: 'Cinema', x: 0, z: -7, yaw: 0 },
   { name: 'LAN party', x: -16, z: -8, yaw: 0 },
   { name: 'Arcade', x: -16, z: 7, yaw: Math.PI / 2 },
+  { name: 'Darts', x: -20.5, z: -1.7, yaw: Math.PI / 2 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
@@ -86,6 +87,8 @@ export const ARCADE_SPOTS: Spot[] = [1.4, 2.8, 4.2, 5.6].map((z) => ({
   z,
   rotationY: Math.PI / 2
 }));
+/** The middle of the board, between the LAN hall and the arcade */
+export const DARTS_SPOT: Spot = { x: HOUSE.left, y: 0, z: -1.7, rotationY: Math.PI / 2 };
 /** The bossman's, against the east wall */
 export const SHOP_SPOT: Spot = { x: HOUSE.right, y: 0, z: -6, rotationY: -Math.PI / 2 };
 export const SHOP_WIDTH = 6.4;
