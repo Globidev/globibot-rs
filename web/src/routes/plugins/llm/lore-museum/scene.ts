@@ -74,6 +74,8 @@ import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
+import { buildGallery } from './gallery';
+import type { StarboardPost } from './starboard';
 import { buildVehicle, VEHICLES } from './vehicles';
 import {
   isAsleep,
@@ -153,7 +155,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.1.0';
+const MUSEUM_VERSION = '1.2.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -307,16 +309,17 @@ export function createLoreMuseum(
     ownDoner.rotation.set(0.15, 0, 0.12);
   }
 
-  // Kept until the museum closes: they'd flicker if they loaded again with every vote
-  const avatars = new Map<string, THREE.Texture>();
-  function loadAvatar(url: string): THREE.Texture {
-    let avatar = avatars.get(url);
-    if (!avatar) {
-      avatar = new THREE.TextureLoader().load(url);
-      avatar.colorSpace = THREE.SRGBColorSpace;
-      avatars.set(url, avatar);
+  // Avatars and pictures of the starboard. Kept until the museum closes: they'd flicker if they
+  // loaded again with every vote
+  const textures = new Map<string, THREE.Texture>();
+  function loadTexture(url: string): THREE.Texture {
+    let texture = textures.get(url);
+    if (!texture) {
+      texture = new THREE.TextureLoader().load(url);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      textures.set(url, texture);
     }
-    return avatar;
+    return texture;
   }
 
   // The hall and the rooms, each replaced as a whole when its content changes
@@ -324,12 +327,13 @@ export function createLoreMuseum(
   scene.add(level);
   const house = createLivingRoom();
   scene.add(house.group);
+  let gallery = new THREE.Group();
   const shop = createShop();
   house.group.add(shop.group);
   const museumHub = createMuseumHub();
   scene.add(museumHub.group);
   const houseLamps = house.lamps.map((lamp) => lamp.clone());
-  const upstairs = createUpstairs(house.skyline, loadAvatar);
+  const upstairs = createUpstairs(house.skyline, loadTexture);
   scene.add(upstairs.group);
   light('house', new THREE.Vector3());
   const elevator = createElevator();
@@ -536,12 +540,12 @@ export function createLoreMuseum(
     const group = new THREE.Group();
     const doorsByUser = new Map<string, HallDoor>();
     doors.forEach((data, i) => {
-      const built = buildDoor(data, city.doors[i], loadAvatar(data.member.avatar_url));
+      const built = buildDoor(data, city.doors[i], loadTexture(data.member.avatar_url));
       doorsByUser.set(data.userId, built);
       group.add(built.group);
     });
     const names = doors.map(({ member }) => member.username);
-    const faces = doors.map(({ member }) => loadAvatar(member.avatar_url));
+    const faces = doors.map(({ member }) => loadTexture(member.avatar_url));
     const welcomes = [
       { title: 'The Movie Night Gaming House', x: ARRIVAL.x, z: ARRIVAL.z - 5 },
       { title: 'Museum of Lore', x: 0, z: MUSEUM_Z + 3.5 }
@@ -557,7 +561,7 @@ export function createLoreMuseum(
     group.add(
       buildHall(city),
       mapBoard.group,
-      buildPortrait(loadAvatar(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
+      buildPortrait(loadTexture(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
       ...[...welcomes, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
     );
     level.add(group);
@@ -579,7 +583,7 @@ export function createLoreMuseum(
     group.add(
       buildShell(layout.depth),
       buildExit(userId),
-      buildPortrait(loadAvatar(member.avatar_url), member.username, {
+      buildPortrait(loadTexture(member.avatar_url), member.username, {
         x: 0,
         y: 0,
         z: -layout.depth,
@@ -640,7 +644,7 @@ export function createLoreMuseum(
 
   function removeGroup(group: THREE.Group) {
     level.remove(group);
-    disposeGroup(group, new Set(avatars.values()));
+    disposeGroup(group, new Set(textures.values()));
   }
 
   /** A position as seen from a door: z > 0 is the hall's side */
@@ -1080,7 +1084,7 @@ export function createLoreMuseum(
         .map(({ id, x, z, avatarUrl }) => ({
           x,
           z,
-          avatar: loadAvatar(avatarUrl),
+          avatar: loadTexture(avatarUrl),
           isOwn: id === null
         }))
     );
@@ -1238,7 +1242,7 @@ export function createLoreMuseum(
       const target = toScene(pose);
       let character = characters.get(id);
       if (!character) {
-        const avatar = loadAvatar(member.avatar_url ?? DEFAULT_AVATAR);
+        const avatar = loadTexture(member.avatar_url ?? DEFAULT_AVATAR);
         const from = target ?? { position: new THREE.Vector3(), yaw: 0 };
         character = {
           ...createCharacter(member.user_id, member.username, avatar),
@@ -1321,7 +1325,7 @@ export function createLoreMuseum(
       const { user_id, username, avatar_url } = lounger.member;
       let character = seated.get(user_id);
       if (!character) {
-        character = createCharacter(user_id, username, loadAvatar(avatar_url ?? DEFAULT_AVATAR));
+        character = createCharacter(user_id, username, loadTexture(avatar_url ?? DEFAULT_AVATAR));
         character.pin(emojisOf(user_id));
         seated.set(user_id, character);
         scene.add(character.group);
@@ -1357,7 +1361,7 @@ export function createLoreMuseum(
       bossman = null;
     }
     if (!bossman) {
-      bossman = { ...createBossman(bot.member.user_id, loadAvatar(avatarUrl)), avatarUrl };
+      bossman = { ...createBossman(bot.member.user_id, loadTexture(avatarUrl)), avatarUrl };
       scene.add(bossman.group);
     }
     if (bot.said !== null) bossman.say(bot.said);
@@ -1390,7 +1394,7 @@ export function createLoreMuseum(
 
   function getOwnCharacter(own: DiscordMember) {
     if (!ownCharacter) {
-      const avatar = loadAvatar(own.avatar_url ?? DEFAULT_AVATAR);
+      const avatar = loadTexture(own.avatar_url ?? DEFAULT_AVATAR);
       ownCharacter = createCharacter(own.user_id, own.username, avatar);
       ownCharacter.pin(emojisOf(own.user_id));
       scene.add(ownCharacter.group);
@@ -1473,7 +1477,7 @@ export function createLoreMuseum(
 
   function removeCharacter(group: THREE.Group) {
     scene.remove(group);
-    disposeGroup(group, new Set(avatars.values()));
+    disposeGroup(group, new Set(textures.values()));
   }
 
   let sentPose = '';
@@ -1863,6 +1867,13 @@ export function createLoreMuseum(
 
   return {
     show,
+    showStarboard(posts: StarboardPost[]) {
+      house.group.remove(gallery);
+      disposeGroup(gallery, new Set(textures.values()));
+      gallery = buildGallery(posts, loadTexture);
+      house.group.add(gallery);
+      upstairs.setPosts(posts);
+    },
     showBedrooms(bedrooms: Bedrooms) {
       const before = upstairs.count;
       upstairs.show(bedrooms);
@@ -1973,7 +1984,7 @@ export function createLoreMuseum(
       for (const screen of house.screens) screen.dispose();
       for (const { group } of [house, museumHub, elevator]) disposeGroup(group, new Set());
       disposeGroup(level, new Set());
-      for (const avatar of avatars.values()) avatar.dispose();
+      for (const texture of textures.values()) texture.dispose();
       renderer.dispose();
     }
   };

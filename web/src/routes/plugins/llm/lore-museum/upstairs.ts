@@ -12,8 +12,10 @@ import {
   DOOR_EVERY,
   doorOf,
   inBedroom,
+  isFromStarboard,
   LANDING,
   optionOf,
+  POSTER_KEYS,
   STATUE_SPOT,
   THING_SPOTS,
   type Bedroom,
@@ -35,9 +37,11 @@ import {
   setLayer,
   setTarget
 } from './furniture';
+import { buildStarred } from './gallery';
 import { buildFloor } from './house-shell';
 import { buildNeon, buildPlant, buildPoster, glow, place, POSTERS } from './living-room';
 import { DEFAULT_AVATAR } from './preview';
+import type { StarboardPost } from './starboard';
 
 const { width: WIDTH, depth: DEPTH, height: HEIGHT } = BEDROOM;
 const BACK = -BEDROOM_WALL - DEPTH;
@@ -64,7 +68,7 @@ type Room = {
 /** `skyline` is the one around the house: it's the same city */
 export function createUpstairs(
   skyline: THREE.Object3D,
-  loadAvatar: (url: string) => THREE.Texture
+  loadTexture: (url: string) => THREE.Texture
 ) {
   const group = new THREE.Group();
   const city = skyline.clone();
@@ -77,16 +81,18 @@ export function createUpstairs(
   let count = 0;
   let corridor = new THREE.Group();
   const rooms = new Map<number, Room>();
-  const avatars = new Set<THREE.Texture>();
-  const avatarOf = ({ member }: Bedroom) => {
-    const avatar = loadAvatar(member.avatar_url ?? DEFAULT_AVATAR);
-    avatars.add(avatar);
-    return avatar;
+  let posts = new Map<string, StarboardPost>();
+  // Avatars and pictures: they'd flicker with every change of a room otherwise
+  const kept = new Set<THREE.Texture>();
+  const keepTexture = (url: string) => {
+    const texture = loadTexture(url);
+    kept.add(texture);
+    return texture;
   };
 
   function remove(old: THREE.Group) {
     group.remove(old);
-    disposeGroup(old, avatars);
+    disposeGroup(old, kept);
   }
 
   const lightOf = (number: number) => {
@@ -98,6 +104,10 @@ export function createUpstairs(
     group,
     get count() {
       return count;
+    },
+    /** What can hang in the rooms */
+    setPosts(newPosts: StarboardPost[]) {
+      posts = new Map(newPosts.map((post) => [post.id, post]));
     },
     show(newBedrooms: Bedrooms) {
       bedrooms = newBedrooms;
@@ -123,7 +133,9 @@ export function createUpstairs(
         if (old) old.group.visible = isSeen;
         if (!isSeen || isBuilding) continue;
         const bedroom = bedrooms[number];
-        const json = JSON.stringify(bedroom ?? null);
+        // The ones that aren't on the starboard anymore are gone from here too
+        const pictures = (bedroom?.pictures ?? []).map((id) => (id && posts.get(id)) || null);
+        const json = JSON.stringify([bedroom ?? null, pictures]);
         if (old?.json === json) {
           if (old.statue) {
             old.statue.rotation.y = (seconds / STATUE_TURN_SECONDS) * 2 * Math.PI;
@@ -132,7 +144,7 @@ export function createUpstairs(
         }
         isBuilding = true;
         if (old) remove(old.group);
-        const room = buildRoom(number, bedroom, bedroom ? avatarOf(bedroom) : null);
+        const room = buildRoom(number, bedroom, pictures, keepTexture);
         rooms.set(number, { json, ...room });
         group.add(room.group);
       }
@@ -169,7 +181,7 @@ export function createUpstairs(
       });
     },
     dispose() {
-      disposeGroup(group, avatars);
+      disposeGroup(group, kept);
     }
   };
 }
@@ -271,7 +283,13 @@ function windowFrame(width: number): THREE.Object3D[] {
 }
 
 /** Everything is placed from its door */
-function buildRoom(number: number, bedroom: Bedroom | undefined, avatar: THREE.Texture | null) {
+function buildRoom(
+  number: number,
+  bedroom: Bedroom | undefined,
+  pictures: (StarboardPost | null)[],
+  loadTexture: (url: string) => THREE.Texture
+) {
+  const avatar = bedroom ? loadTexture(bedroom.member.avatar_url ?? DEFAULT_AVATAR) : null;
   const light = new THREE.Color(bedroom ? colorOf(bedroom, 'light') : FREE.light);
   const walls = bedroom ? colorOf(bedroom, 'walls') : FREE.walls;
   const fabric = bedroom ? colorOf(bedroom, 'fabric') : 0;
@@ -324,6 +342,12 @@ function buildRoom(number: number, bedroom: Bedroom | undefined, avatar: THREE.T
       group.add(place({ ...BED_SPOT, x: BED_SPOT.x + 0.04, y: 2.5 }, [neon]));
     }
     for (const poster of buildPosters(bedroom, avatar)) group.add(poster);
+    for (const [i, key] of POSTER_KEYS.entries()) {
+      const post = pictures[i];
+      if (!post || !isFromStarboard(bedroom, key)) continue;
+      const spot = { ...POSTER_SPOTS[key], y: 1.9 };
+      group.add(place(spot, [buildStarred(post, loadTexture, 1.12, 1.2)]));
+    }
     const { emoji = '' } = optionOf(bedroom, 'statue');
     const figure =
       choiceOf(bedroom, 'statue') !== 0 &&
@@ -413,16 +437,18 @@ function buildDoorSign(bedroom: Bedroom | undefined, avatar: THREE.Texture | nul
   return [plate, box([0.7, 0.7, 0.06], [1.35, 1.65, 0.04], 0xb8862f), picture];
 }
 
+const POSTER_SPOTS = {
+  posterLeft: { x: -2.3, y: 1.75, z: BACK + 0.04, rotationY: 0 },
+  posterRight: { x: 2.3, y: 1.75, z: BACK + 0.04, rotationY: 0 },
+  posterDoor: { x: -1.75, y: 1.75, z: -BEDROOM_WALL - 0.04, rotationY: Math.PI }
+};
+
+/** Without the ones from the starboard */
 function buildPosters(bedroom: Bedroom, avatar: THREE.Texture): THREE.Object3D[] {
-  const spots = {
-    posterLeft: { x: -2.3, y: 1.75, z: BACK + 0.04, rotationY: 0 },
-    posterRight: { x: 2.3, y: 1.75, z: BACK + 0.04, rotationY: 0 },
-    posterDoor: { x: -1.75, y: 1.75, z: -BEDROOM_WALL - 0.04, rotationY: Math.PI }
-  } as const;
-  return Object.entries(spots).flatMap(([key, spot]) => {
-    const choice = choiceOf(bedroom, key as ChoiceKey);
-    if (choice === 0) return [];
-    // The last one is their portrait
+  return POSTER_KEYS.flatMap((key) => {
+    const choice = choiceOf(bedroom, key);
+    if (choice === 0 || isFromStarboard(bedroom, key)) return [];
+    // After them comes their portrait
     const poster = POSTERS[choice - 1];
     const parts = poster
       ? buildPoster(poster)
@@ -432,7 +458,7 @@ function buildPosters(bedroom: Bedroom, avatar: THREE.Texture): THREE.Object3D[]
             glow(new THREE.PlaneGeometry(1.14, 1.14), { map: avatar, color: 0xd8d8d8 })
           ])
         ];
-    const result = place(spot, parts);
+    const result = place(POSTER_SPOTS[key], parts);
     result.scale.setScalar(0.8);
     return [result];
   });

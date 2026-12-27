@@ -1,23 +1,69 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { CHOICES, choiceOf, MAX_BEDROOM_NAME_CHARS, type Bedroom, type Option } from './bedrooms';
+  import {
+    CHOICES,
+    choiceOf,
+    isFromStarboard,
+    MAX_BEDROOM_NAME_CHARS,
+    POSTER_KEYS,
+    type Bedroom,
+    type Option
+  } from './bedrooms';
+  import { pictureUrl, type StarboardPost } from './starboard';
 
   type Props = {
     bedroom: Bedroom;
+    // The latest first
+    starboard: StarboardPost[];
     // Right away: everyone sees it change
-    ondecorate: (name: string, choices: number[]) => void;
+    ondecorate: (name: string, choices: number[], pictures: (string | null)[]) => void;
     ongiveup: () => void;
     onclose: () => void;
   };
-  const { bedroom, ondecorate, ongiveup, onclose }: Props = $props();
+  const { bedroom, starboard, ondecorate, ongiveup, onclose }: Props = $props();
 
   // Ours from now on: what comes back from the server is always a bit late
   let name = $state(untrack(() => bedroom.name));
   let choices = $state(untrack(() => CHOICES.map(({ key }) => choiceOf(bedroom, key))));
+  let pictures = $state(untrack(() => POSTER_KEYS.map((_, i) => bedroom.pictures?.[i] ?? null)));
   let isGivingUp = $state(false);
 
-  const decorate = () => ondecorate(name, [...choices]);
+  const decorate = () => ondecorate(name, [...choices], [...pictures]);
 </script>
+
+{#snippet starboardPicker(wall: number)}
+  <div class="grid max-h-52 grid-cols-3 gap-1.5 overflow-y-auto rounded bg-black/40 p-1.5">
+    {#each starboard as post (post.id)}
+      <button
+        onclick={() => {
+          pictures[wall] = post.id;
+          decorate();
+        }}
+        title={[post.author, post.text].filter(Boolean).join(': ')}
+        aria-label={[`Post of ${post.author}`, post.text].filter(Boolean).join(': ')}
+        aria-pressed={pictures[wall] === post.id}
+        class="h-16 cursor-pointer overflow-hidden rounded bg-[#f3ead7] text-[#2b2118] hover:brightness-110 {pictures[
+          wall
+        ] === post.id
+          ? 'ring-2 ring-amber-400'
+          : ''}"
+      >
+        {#if post.image}
+          <img
+            src={pictureUrl(post, true)}
+            alt=""
+            loading="lazy"
+            class="size-full bg-gray-800 object-cover"
+          />
+        {:else}
+          <span class="line-clamp-3 p-1 font-serif text-xs break-words">{post.text}</span>
+        {/if}
+      </button>
+    {:else}
+      <p class="col-span-3 p-2 text-xs text-gray-400">Nothing from the starboard yet.</p>
+    {/each}
+  </div>
+{/snippet}
 
 <section
   aria-label="Decorate your room"
@@ -69,6 +115,11 @@
             </button>
           {/each}
         </div>
+        {#each POSTER_KEYS as poster, wall (poster)}
+          {#if poster === key && isFromStarboard({ choices }, poster)}
+            {@render starboardPicker(wall)}
+          {/if}
+        {/each}
       </div>
     {/each}
     <div class="flex flex-wrap items-center gap-2 border-t border-gray-700 pt-3 text-xs">

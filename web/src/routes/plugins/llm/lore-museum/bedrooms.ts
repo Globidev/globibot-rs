@@ -39,6 +39,8 @@ export type Bedroom = {
   name: string;
   // Indexes in the options of `CHOICES`. See `choiceOf` for the missing ones
   choices: number[];
+  // Posts of the starboard, for each of `POSTER_KEYS`. Older versions don't send them
+  pictures?: (string | null)[];
 };
 /** The claimed ones, by number */
 export type Bedrooms = Record<number, Bedroom>;
@@ -151,8 +153,10 @@ const POSTERS: Option[] = [
   { name: 'Sleepless on the Couch', emoji: '🛋️' },
   { name: 'Attack of the Tomatoes', emoji: '🍅' },
   { name: 'Duck Hard', emoji: '🦆' },
-  { name: 'Your own portrait', emoji: '🖼️' }
+  { name: 'Your own portrait', emoji: '🖼️' },
+  { name: 'From the starboard', emoji: '⭐' }
 ];
+const STARBOARD_POSTER = POSTERS.length - 1;
 
 /** Everything is sent as indexes: add new choices and options at the end */
 export const CHOICES = [
@@ -267,6 +271,13 @@ export function choiceOf({ choices }: Pick<Bedroom, 'choices'>, key: ChoiceKey):
 export function optionOf(bedroom: Pick<Bedroom, 'choices'>, key: ChoiceKey): Option {
   return CHOICES.find((choice) => choice.key === key)!.options[choiceOf(bedroom, key)];
 }
+
+/** In the order of `pictures` */
+export const POSTER_KEYS = ['posterLeft', 'posterRight', 'posterDoor'] as const;
+export const isFromStarboard = (
+  bedroom: Pick<Bedroom, 'choices'>,
+  key: (typeof POSTER_KEYS)[number]
+) => choiceOf(bedroom, key) === STARBOARD_POSTER;
 
 const HALF_WIDTH = BEDROOM.width / 2;
 /** As seen from the door, with their back against a wall. The bed's is its headboard */

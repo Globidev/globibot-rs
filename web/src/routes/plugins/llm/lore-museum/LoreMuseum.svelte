@@ -8,6 +8,8 @@
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
   import { createLoreMuseum, type Destination, type MuseumContent } from './scene';
+  import { loadStarboard, type StarboardPost } from './starboard';
+  import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
@@ -122,6 +124,12 @@
   let isInOwnBedroom = $derived(bedroomNumber !== null && bedroomNumber === ownBedroomNumber);
   let wantsToDecorate = $state(false);
   let isDecorating = $derived(wantsToDecorate && isInOwnBedroom);
+  // ponytail: loaded once, what's starred while we're here shows up on the next visit
+  let starboard = $state.raw<StarboardPost[]>([]);
+  loadStarboard().then((posts) => (starboard = posts));
+  // The one we look at up close
+  let starredId = $state<string | null>(null);
+  let starred = $derived(starboard.find(({ id }) => id === starredId));
   let error = $derived(errors[selected?.userId ?? insideId ?? '']);
   let sceneError = $state(false);
   let museum = $state.raw<ReturnType<typeof createLoreMuseum>>();
@@ -145,6 +153,7 @@
             isMapOpen = target.type === 'map';
             isWriting = target.type === 'desk';
             selectedKey = target.type === 'exhibit' ? target.key : null;
+            starredId = target.type === 'starred' ? target.id : null;
           },
           onenter: (userId) => {
             insideId = userId;
@@ -206,6 +215,7 @@
     return preview.dispose;
   }
 
+  $effect(() => museum?.showStarboard(starboard));
   $effect(() => museum?.showBedrooms(visitors.bedrooms));
   $effect(() => museum?.setSettings({ ...settings }));
   $effect(() => saveSettings(settings));
@@ -297,6 +307,7 @@
   function goBack() {
     if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
+    else if (starred) starredId = null;
     else if (isChatting) isChatting = false;
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
@@ -305,7 +316,7 @@
   }
 
   const areKeysForMuseum = () =>
-    !isMenuOpen && !isMapOpen && !isChatting && !selected && !isWriting;
+    !isMenuOpen && !isMapOpen && !starred && !isChatting && !selected && !isWriting;
   // The keyboard would be left with a closed form otherwise
   $effect(() => {
     if (areKeysForMuseum()) museumDialog.focus();
@@ -661,6 +672,7 @@
   {#if isDecorating && bedroom}
     <BedroomPanel
       {bedroom}
+      {starboard}
       ondecorate={visitors.decorateBedroom}
       ongiveup={() => {
         visitors.giveUpBedroom();
@@ -834,6 +846,10 @@
       <div class="arriving pointer-events-none absolute inset-0 bg-black" aria-hidden="true"></div>
     {/if}
   {/key}
+
+  {#if starred}
+    <StarredView post={starred} onclose={() => (starredId = null)} />
+  {/if}
 
   {#if isMapOpen}
     <dialog

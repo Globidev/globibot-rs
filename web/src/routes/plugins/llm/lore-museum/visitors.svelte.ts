@@ -299,8 +299,8 @@ export function connectVisitors(onlorechange: () => void) {
     /** Moves us out of the one we have */
     claimBedroom: (number: number) => send({ type: 'claim_bedroom', number }),
     giveUpBedroom: () => send({ type: 'give_up_bedroom' }),
-    decorateBedroom: (name: string, choices: number[]) =>
-      send({ type: 'decorate_bedroom', name, choices }),
+    decorateBedroom: (name: string, choices: number[], pictures: (string | null)[]) =>
+      send({ type: 'decorate_bedroom', name, choices, pictures }),
     leave() {
       ownPose = null;
       send({ type: 'leave' });

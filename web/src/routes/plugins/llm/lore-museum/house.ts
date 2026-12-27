@@ -36,6 +36,7 @@ export const HOUSE_ZONES = [
   { name: 'Dance floor', x: 0, z: 4.4 },
   { name: 'Doner', x: 18, z: -6 },
   { name: 'Dining', x: 16, z: 6 },
+  { name: 'Hall of Fame', x: 17.5, z: -12.4 },
   { name: 'Terrace', x: -8, z: 22 },
   { name: 'Pool', x: 10, z: 22 }
 ];

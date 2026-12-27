@@ -59,7 +59,9 @@ export type Target =
   // To watch the TV
   | { type: 'couch' }
   // To claim the one we're in, or decorate ours
-  | { type: 'bedroom' };
+  | { type: 'bedroom' }
+  // To see it bigger
+  | { type: 'starred'; id: string };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;
