@@ -104,7 +104,7 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Do what the button showing E says: sit down, play a game, draw on the whiteboard, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
+      'Do what the button showing E says: sit down, play a game, draw on the whiteboard, try things on at a mirror, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
     ],
     [
       'R',
@@ -279,6 +279,7 @@
     isSitting: false,
     pizza: false,
     jukebox: false,
+    mirror: false,
     tv: false,
     energy: 0,
     use: null
@@ -327,6 +328,12 @@
   // With the TV or the karaoke there's enough to listen to
   let isMusicQuiet = $derived((isWatching && screen?.onTv != null) || hasKaraoke);
   let wantsMusic = $state(false);
+  // What we wear, while we look at it in a mirror
+  let wantsOutfit = $state(false);
+  let isTryingOn = $derived(wantsOutfit && reach.mirror && !isDecorating);
+  $effect(() => {
+    if (!reach.mirror) wantsOutfit = false;
+  });
   let isPickingMusic = $derived(wantsMusic && reach.jukebox && visitors.music !== null);
   // Not again when we come back
   $effect(() => {
@@ -402,6 +409,10 @@
             }
             if (target.type === 'jukebox') {
               if (reach.jukebox && visitors.music) wantsMusic = !wantsMusic;
+              return;
+            }
+            if (target.type === 'mirror') {
+              if (reach.mirror) wantsOutfit = !wantsOutfit;
               return;
             }
             if (target.type === 'whiteboard') {
@@ -783,6 +794,7 @@
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
+    else if (isTryingOn) wantsOutfit = false;
     else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
     else if (isPlayingDarts) visitors.leaveDarts();
@@ -1210,6 +1222,14 @@
           keyFor('whiteboard')
         )}
       {/if}
+      {#if reach.mirror && !isTryingOn}
+        {@render mainButton(
+          'icon-[mdi--hanger]',
+          'Try things on',
+          houseButton(() => (wantsOutfit = true)),
+          keyFor('mirror')
+        )}
+      {/if}
       {#if reach.jukebox && visitors.music && !isPickingMusic}
         {@render mainButton(
           'icon-[mdi--music]',
@@ -1560,6 +1580,37 @@
         museumDialog.focus();
       }}
     />
+  {/if}
+
+  {#if isTryingOn}
+    <div
+      role="group"
+      aria-label="What you wear"
+      class="absolute top-16 right-3 flex max-h-[60dvh] w-44 flex-col gap-1.5 overflow-y-auto rounded-lg bg-gray-900/90 p-3 text-sm shadow-2xl ring-1 ring-[#b8862f]"
+    >
+      {#each ACCESSORIES as { name }, i (name)}
+        {#if !isSnack(i)}
+          {@const worn = isWorn(settings.accessories, i)}
+          <button
+            onclick={houseButton(
+              () => (settings.accessories = toggleAccessory(settings.accessories, i))
+            )}
+            aria-pressed={worn}
+            class="cursor-pointer rounded px-2 py-1 text-left {worn
+              ? 'bg-amber-400 font-semibold text-amber-950'
+              : 'bg-white/10 hover:bg-white/20'}"
+          >
+            {name}
+          </button>
+        {/if}
+      {/each}
+      <button
+        onclick={houseButton(() => (wantsOutfit = false))}
+        class="cursor-pointer rounded px-2 py-1 text-gray-400 hover:text-white"
+      >
+        Done
+      </button>
+    </div>
   {/if}
 
   {#if selected || isWriting}

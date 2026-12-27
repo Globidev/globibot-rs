@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Rect } from './city';
+import { DETAILS_LAYER } from './furniture';
+import type { Mirror } from './mirrors';
 
 /** See-through, for the tiles under it. Stronger towards the horizon, like polished stone */
 const SHADER = {
@@ -56,16 +58,44 @@ export function usePageColors(picture: THREE.WebGLRenderTarget) {
   picture.texture.colorSpace = THREE.SRGBColorSpace;
 }
 
-/** Draws the scene once more in every frame it's visible in */
-export function createFloorMirror() {
-  const mirror = new Reflector(new THREE.BufferGeometry(), {
-    shader: SHADER,
+/** Like glass that nothing is in front of when it's not strong */
+const WALL_SHADER = {
+  ...SHADER,
+  name: 'WallMirror',
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float strength;
+    varying vec4 vUv;
+    void main() {
+      vec3 seen = texture2D(tDiffuse, vUv.xy / vUv.w).rgb;
+      gl_FragColor = vec4(mix(vec3(0.42, 0.48, 0.53), seen * vec3(0.95, 0.98, 0.97), strength), 1.0);
+    }`
+};
+
+/** Only draws its picture when it's told to */
+function createReflector(geometry: THREE.BufferGeometry, shader: typeof SHADER) {
+  const mirror = new Reflector(geometry, {
+    shader,
     // The blur smooths edges already
     multisample: 0
     // Missing from its types
   }) as Reflector & { getReflectionCamera: (camera: THREE.Camera) => THREE.Camera };
   usePageColors(mirror.getRenderTarget());
-  const material = mirror.material as THREE.ShaderMaterial;
+  mirror.visible = false;
+  // Clicks are for what's behind
+  mirror.raycast = () => {};
+  const drawPicture = mirror.onBeforeRender as unknown as (
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera
+  ) => void;
+  mirror.onBeforeRender = () => {};
+  return { mirror, material: mirror.material as THREE.ShaderMaterial, drawPicture };
+}
+
+/** Draws the scene once more in every frame it's visible in */
+export function createFloorMirror() {
+  const { mirror, material, drawPicture } = createReflector(new THREE.BufferGeometry(), SHADER);
   material.transparent = true;
   material.depthWrite = false;
   mirror.rotation.x = -Math.PI / 2;
@@ -74,15 +104,6 @@ export function createFloorMirror() {
   // Before names, bubbles and glass
   mirror.renderOrder = -2;
   mirror.frustumCulled = false;
-  mirror.visible = false;
-  // Clicks are for the floor
-  mirror.raycast = () => {};
-  const drawPicture = mirror.onBeforeRender as unknown as (
-    renderer: THREE.WebGLRenderer,
-    scene: THREE.Scene,
-    camera: THREE.Camera
-  ) => void;
-  mirror.onBeforeRender = () => {};
   return {
     mirror,
     /** Over these rectangles, which don't overlap */
@@ -114,6 +135,52 @@ export function createFloorMirror() {
     setStrength(strength: number) {
       material.uniforms.strength.value = strength;
       mirror.visible = strength > 0.01;
+    },
+    setSize(width: number, height: number) {
+      mirror.getRenderTarget().setSize(Math.ceil(width), Math.ceil(height));
+    },
+    dispose() {
+      mirror.geometry.dispose();
+      mirror.dispose();
+    }
+  };
+}
+
+/**
+ * There's one, which hangs wherever someone is close to a mirror: it draws the scene once more in
+ * every frame it's seen in
+ */
+export function createWallMirror() {
+  const { mirror, material, drawPicture } = createReflector(
+    new THREE.PlaneGeometry(1, 1),
+    WALL_SHADER
+  );
+  // The one on the floor is too blurry for it
+  mirror.layers.set(DETAILS_LAYER);
+  const view = new THREE.Frustum();
+  return {
+    mirror,
+    /** `strength` is from 0 to 1 */
+    hang({ x, y, z, rotationY, width, height }: Mirror, strength: number) {
+      mirror.position.set(x, y, z);
+      mirror.rotation.y = rotationY;
+      mirror.scale.set(width, height, 1);
+      mirror.updateMatrixWorld();
+      material.uniforms.strength.value = strength;
+    },
+    isSeenBy(camera: THREE.Camera) {
+      view.setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      );
+      return view.intersectsObject(mirror);
+    },
+    /** Before the scene is drawn, see `createFloorMirror` */
+    draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+      // Not what's in our hand: our character holds it already
+      const { layers } = mirror.getReflectionCamera(camera);
+      layers.set(0);
+      layers.enable(DETAILS_LAYER);
+      drawPicture.call(mirror, renderer, scene, camera);
     },
     setSize(width: number, height: number) {
       mirror.getRenderTarget().setSize(Math.ceil(width), Math.ceil(height));

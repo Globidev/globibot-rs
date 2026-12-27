@@ -7,6 +7,7 @@
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
+import type { Mirror } from './mirrors';
 
 export const HOUSE: Rect = { left: -24, right: 24, north: -15, south: 15 };
 export const HOUSE_HEIGHT = 5.2;
@@ -185,6 +186,15 @@ export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
 /** With its back to the western pillar, towards the dance floor */
 export const JUKEBOX_SPOT: Spot = { x: PILLAR_SPOTS[0].x, y: 0, z: 0.82, rotationY: 0 };
 export const JUKEBOX = { width: 1.04, depth: 0.56 };
+/** On its legs in front of the other pillar */
+export const HOUSE_MIRROR: Mirror = {
+  x: PILLAR_SPOTS[1].x,
+  y: 1.15,
+  z: 0.98,
+  rotationY: 0,
+  width: 0.95,
+  height: 2
+};
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };
 export const POOL: Rect = { left: 5, right: 16.5, north: 19.4, south: 25.4 };
@@ -214,6 +224,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(BILLIARDS_SPOT, 2.8, 1.6),
   around(TABLE_SPOT, 1.3, 4),
   footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
+  around(HOUSE_MIRROR, HOUSE_MIRROR.width + 0.1, 0.42),
   around(POPCORN_SPOT, 0.8, 0.7),
   around(PERCH_SPOT, 0.46, 0.46),
   around(PAINT_TABLE, PAINT_TABLE.width, PAINT_TABLE.depth),

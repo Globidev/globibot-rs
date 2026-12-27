@@ -3,6 +3,7 @@ import { BEDROOMS_Z } from './bedrooms';
 import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } from './city';
 import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
+import { SHARED_FURNITURE } from './shared-rooms';
 
 /** From top to bottom, sent as indexes */
 export const FLOORS = ['bedrooms', 'house', 'museum'] as const;
@@ -71,14 +72,27 @@ const CABIN_WALLS = FLOORS.flatMap((floor) => {
     ])
   ];
 });
-const FURNITURE = [...HOUSE_FURNITURE, ...MUSEUM_FURNITURE, ...CABIN_WALLS];
+const ALL_FURNITURE = [
+  ...HOUSE_FURNITURE,
+  ...MUSEUM_FURNITURE,
+  ...SHARED_FURNITURE,
+  ...CABIN_WALLS
+];
+// Only what's on the same floor is looked at: finding a way asks thousands of times
+const furnitureOf = (floor: Floor) =>
+  ALL_FURNITURE.filter(({ left, north }) => floorAt({ x: left, z: north }) === floor);
+const FURNITURE: Record<Floor, Rect[]> = {
+  bedrooms: furnitureOf('bedrooms'),
+  house: furnitureOf('house'),
+  museum: furnitureOf('museum')
+};
 
 /**
  * Without the fountain, see `goAroundFountain`, and what's in the bedrooms. Or closer to it than
  * `margin`
  */
 export const isFurnitureAt = (x: number, z: number, margin = 0) =>
-  FURNITURE.some(
+  FURNITURE[floorAt({ x, z }) ?? 'house'].some(
     ({ left, right, north, south }) =>
       x > left - margin && x < right + margin && z > north - margin && z < south + margin
   );

@@ -1,10 +1,12 @@
 /**
- * The floor above the house: a corridor away from the elevator, towards +z, with rooms on both
- * sides. Everyone can claim one and decorate it. In meters.
+ * The floor above the house: a hall in front of the elevator, and three wings with rooms on both
+ * sides of their corridor. Everyone can claim one and decorate it, but the first two of each wing
+ * are for everyone, see `shared-rooms.ts`. In meters.
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
 import type { TvPlace } from './house';
+import type { Mirror } from './mirrors';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
 /** Far from the other floors on the same ground, see `MUSEUM_Z` */
@@ -17,14 +19,28 @@ export const BEDROOM_DOOR = { width: 1.5, height: 2.3 };
 /** From one door to the next */
 export const DOOR_EVERY = BEDROOM.width + 0.2;
 
-/** In front of the elevator */
+/** The hall in front of the elevator */
 export const LANDING: Rect = {
-  left: -6,
-  right: 6,
+  left: -10,
+  right: 10,
   north: BEDROOMS_Z,
-  south: BEDROOMS_Z + 9
+  south: BEDROOMS_Z + 20
 };
 export const CORRIDOR_WIDTH = 5;
+const LANDING_MIDDLE = (LANDING.north + LANDING.south) / 2;
+/** On the other sides of the hall. `spot` is where the corridor starts, it goes towards its +z */
+export const WINGS: { name: string; spot: Spot }[] = [
+  { name: 'South wing', spot: { x: 0, y: 0, z: LANDING.south, rotationY: 0 } },
+  {
+    name: 'West wing',
+    spot: { x: LANDING.left, y: 0, z: LANDING_MIDDLE, rotationY: -Math.PI / 2 }
+  },
+  { name: 'East wing', spot: { x: LANDING.right, y: 0, z: LANDING_MIDDLE, rotationY: Math.PI / 2 } }
+];
+/** Two rooms for everyone come first in each wing: they stay in place when bedrooms are added */
+export const SHARED_WIDTH = 8;
+/** From where a corridor starts to its first bedroom */
+export const SHARED_LENGTH = SHARED_WIDTH + 0.2;
 
 /** Same limit in the llm plugin */
 export const MAX_BEDROOMS = 40;
@@ -55,59 +71,84 @@ export function bedroomCount(bedrooms: Bedrooms): number {
   return Math.min(count, MAX_BEDROOMS);
 }
 
-/** West (-1) or east (1) of the corridor */
-const sideOf = (number: number) => (number % 2 === 0 ? -1 : 1);
+/** From a point in front of something to where that is */
+export function inFrontOf(spot: Spot, x: number, z: number) {
+  const [cos, sin] = [Math.cos(spot.rotationY), Math.sin(spot.rotationY)];
+  return { x: spot.x + x * cos + z * sin, z: spot.z - x * sin + z * cos };
+}
 
-/** In the wall of the corridor, seen from it: the room is towards its -z */
-export function doorOf(number: number): Spot {
-  const side = sideOf(number);
-  return {
+/** From a spot as seen from another one */
+export const placedFrom = (spot: Spot, { x, y, z, rotationY }: Spot): Spot => ({
+  ...inFrontOf(spot, x, z),
+  y,
+  rotationY: spot.rotationY + rotationY
+});
+
+/** In the wall of a corridor, seen from it: the room is towards its -z. `side` is -1 or 1 */
+export const doorIn = (wing: number, side: number, along: number): Spot =>
+  placedFrom(WINGS[wing].spot, {
     x: (side * CORRIDOR_WIDTH) / 2,
     y: 0,
-    z: LANDING.south + (Math.floor(number / 2) + 0.5) * DOOR_EVERY,
+    z: along,
     rotationY: (-side * Math.PI) / 2
-  };
+  });
+
+/** Pairs facing each other go to one wing after the other */
+export function doorOf(number: number): Spot {
+  const pair = Math.floor(number / 2);
+  const place = Math.floor(pair / WINGS.length);
+  const along = SHARED_LENGTH + (place + 0.5) * DOOR_EVERY;
+  return doorIn(pair % WINGS.length, number % 2 === 0 ? -1 : 1, along);
 }
 
 /** From a spot as seen from its door */
-export function inBedroom(number: number, { x, y, z, rotationY }: Spot): Spot {
-  const door = doorOf(number);
-  const side = sideOf(number);
-  return { x: door.x - side * z, y, z: door.z + side * x, rotationY: door.rotationY + rotationY };
-}
+export const inBedroom = (number: number, spot: Spot): Spot => placedFrom(doorOf(number), spot);
 
-/** Behind a door, from one distance to another. Negative ones are in the corridor */
-function behindDoor(number: number, width: number, from: number, to: number): Rect {
-  const { x, z } = doorOf(number);
-  const xs = [from, to].map((distance) => x + sideOf(number) * distance);
+/** In front of a spot, from one distance to another */
+function rectFrom(spot: Spot, width: number, from: number, to: number): Rect {
+  const corners = [from, to].flatMap((z) =>
+    [-1, 1].map((x) => inFrontOf(spot, (x * width) / 2, z))
+  );
   return {
-    left: Math.min(...xs),
-    right: Math.max(...xs),
-    north: z - width / 2,
-    south: z + width / 2
+    left: Math.min(...corners.map(({ x }) => x)),
+    right: Math.max(...corners.map(({ x }) => x)),
+    north: Math.min(...corners.map(({ z }) => z)),
+    south: Math.max(...corners.map(({ z }) => z))
   };
 }
-export const bedroomRect = (number: number) =>
-  behindDoor(number, BEDROOM.width, BEDROOM_WALL, BEDROOM_WALL + BEDROOM.depth);
+/** Behind a door, without its walls */
+export const roomRect = (door: Spot, width: number) =>
+  rectFrom(door, width, -BEDROOM_WALL, -BEDROOM_WALL - BEDROOM.depth);
+export const bedroomRect = (number: number) => roomRect(doorOf(number), BEDROOM.width);
+/** Between the corridor and a room */
+export const doorway = (door: Spot) => rectFrom(door, BEDROOM_DOOR.width, 0, -BEDROOM_WALL);
 
-export const corridorOf = (count: number): Rect => ({
-  left: -CORRIDOR_WIDTH / 2,
-  right: CORRIDOR_WIDTH / 2,
-  north: LANDING.south,
-  south: LANDING.south + (count / 2) * DOOR_EVERY + 2
-});
+/** How long the corridor of a wing is */
+export function wingLength(wing: number, count: number): number {
+  const pairs = Math.max(0, Math.ceil((count / 2 - wing) / WINGS.length));
+  return SHARED_LENGTH + pairs * DOOR_EVERY + 2;
+}
+export const corridorsOf = (count: number): Rect[] =>
+  WINGS.map(({ spot }, wing) => rectFrom(spot, CORRIDOR_WIDTH, 0, wingLength(wing, count)));
 
 const numbersOf = (count: number) => Array.from({ length: count }, (_, number) => number);
 
+const SHARED_DOORS = WINGS.flatMap((_, wing) =>
+  [-1, 1].map((side) => doorIn(wing, side, SHARED_WIDTH / 2 + 0.1))
+);
+
 /** Where people walk: they overlap where one leads to the other */
 export function bedroomAreas(count: number): Rect[] {
-  const corridor = corridorOf(count);
+  const rooms = [
+    ...SHARED_DOORS.map((door) => ({ door, width: SHARED_WIDTH })),
+    ...numbersOf(count).map((number) => ({ door: doorOf(number), width: BEDROOM.width }))
+  ];
   return [
     LANDING,
-    { ...corridor, north: corridor.north - 2 },
-    ...numbersOf(count).flatMap((number) => [
-      bedroomRect(number),
-      behindDoor(number, 2.4, -2, BEDROOM_WALL + 2)
+    ...WINGS.map(({ spot }, wing) => rectFrom(spot, CORRIDOR_WIDTH, -2, wingLength(wing, count))),
+    ...rooms.flatMap(({ door, width }) => [
+      roomRect(door, width),
+      rectFrom(door, 2.4, 2, -BEDROOM_WALL - 2)
     ])
   ];
 }
@@ -115,11 +156,11 @@ export function bedroomAreas(count: number): Rect[] {
 /** The number of the room someone is in, its doorway included */
 export function bedroomAt({ x, z }: { x: number; z: number }, count: number): number | null {
   const number = numbersOf(count).find((number) => {
-    const { left, right, north, south } = behindDoor(
-      number,
+    const { left, right, north, south } = rectFrom(
+      doorOf(number),
       BEDROOM.width,
       0,
-      BEDROOM_WALL + BEDROOM.depth
+      -BEDROOM_WALL - BEDROOM.depth
     );
     return x > left && x < right && z > north && z < south;
   });
@@ -144,7 +185,8 @@ const THINGS: Option[] = [
   { name: 'Popcorn machine', emoji: '🍿' },
   { name: 'Mini fridge', emoji: '🧃' },
   { name: 'Telescope', emoji: '🔭' },
-  { name: 'Sleeping cat', emoji: '🐈' }
+  { name: 'Sleeping cat', emoji: '🐈' },
+  { name: 'Mirror', emoji: '🪞' }
 ];
 const POSTERS: Option[] = [
   NOTHING,
@@ -340,12 +382,6 @@ const TV_REACH = 1.5;
 export const tvSpot = (bedroom: Pick<Bedroom, 'choices'>): Spot | undefined =>
   spotsOf(bedroom, 'TV and console')[0];
 
-/** From a point in front of something to where that is */
-export const inFrontOf = (spot: Spot, x: number, z: number) => ({
-  x: spot.x + x * Math.cos(spot.rotationY) + z * Math.sin(spot.rotationY),
-  z: spot.z - x * Math.sin(spot.rotationY) + z * Math.cos(spot.rotationY)
-});
-
 export function bedroomTv(number: number, bedroom: Bedroom | undefined): TvPlace | null {
   const spot = bedroom && tvSpot(bedroom);
   if (!spot) return null;
@@ -365,6 +401,16 @@ export function isAtBedroomTv(
   const poufs = inFrontOf(inBedroom(number, spot), 0, BEDROOM_TV.poufs[0].z);
   return Math.hypot(poufs.x - x, poufs.z - z) < TV_REACH;
 }
+
+/** Of what's called "Mirror", from where it stands */
+export const BEDROOM_MIRROR = { x: 0, y: 1.1, z: 0.09, rotationY: 0, width: 0.9, height: 1.9 };
+export const bedroomMirrors = (bedrooms: Bedrooms): Mirror[] =>
+  Object.entries(bedrooms).flatMap(([number, bedroom]) =>
+    spotsOf(bedroom, 'Mirror').map((spot) => ({
+      ...BEDROOM_MIRROR,
+      ...placedFrom(inBedroom(Number(number), spot), BEDROOM_MIRROR)
+    }))
+  );
 
 export const STATUE_SPOT: Spot = { x: 0.6, y: 0, z: -6.6, rotationY: 0 };
 

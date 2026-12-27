@@ -150,6 +150,8 @@ const ADVICE = [
   'You may sing on the stage. There is an option called "death metal". I would rather you did not.',
   'The claw machine allows three tries a day. Dignity allows fewer.',
   'Bedrooms are upstairs. Claim one before someone paints it pink.',
+  'There are three wings upstairs, with a library, a bathroom and a gymnasium. I have seen the first two used.',
+  'Stand before any mirror to try on a hat. Do be honest with yourself.',
   'If you see someone lying in bed, do tuck them in. It is what separates us from the animals.',
   'The darts are to the west. Kindly throw them in that direction only.',
   'Take the elevator down for the Museum of Lore. Everything in it is true, allegedly.',

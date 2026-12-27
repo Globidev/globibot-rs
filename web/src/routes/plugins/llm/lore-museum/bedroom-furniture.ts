@@ -2,8 +2,8 @@
 // z = 0 and faces +z
 import * as THREE from 'three';
 import { mesh } from './accessories';
-import { BED } from './bedrooms';
-import { box, buildVoxelEmoji, canvasTexture } from './furniture';
+import { BED, BEDROOM_MIRROR } from './bedrooms';
+import { box, buildVoxelEmoji, canvasTexture, setTarget } from './furniture';
 import {
   buildBeanbag,
   buildCabinet,
@@ -21,9 +21,10 @@ import {
 const BLACK = 0x18181b;
 const METAL = 0x9ca3af;
 const WHITE = 0xece7dd;
+const GOLD = 0xb8862f;
 
 /** `solid` can be merged with everything else, `apart` can't: it glows or is see-through */
-type Built = { solid?: THREE.Object3D[]; apart?: THREE.Object3D[] };
+export type Built = { solid?: THREE.Object3D[]; apart?: THREE.Object3D[] };
 
 function screen(width: number, height: number, game: number, position: [number, number, number]) {
   const map = canvasTexture(drawGame(game));
@@ -93,9 +94,46 @@ const THINGS: ((color: number) => Built)[] = [
       ],
       apart: cat ? [cat] : []
     };
-  }
+  },
+  () => buildMirror(BEDROOM_MIRROR)
 ];
 export const buildThing = (index: number, color: number): Built => THINGS[index]?.(color) ?? {};
+
+/** What a mirror looks like from far away. Its middle is at `y`, right in front of `z` */
+export function buildMirror({
+  y,
+  z,
+  width,
+  height
+}: Record<'y' | 'z' | 'width' | 'height', number>) {
+  const glass = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({ color: 0x6b7a87 })
+  );
+  // The mirror that moves from one to the other is right at `z`
+  glass.position.set(0, y, z - 0.012);
+  setTarget(glass, { type: 'mirror' });
+  const [x, top] = [width / 2 + 0.03, height / 2 + 0.03];
+  const depth = 0.05;
+  return {
+    solid: [
+      box([width + 0.12, height + 0.12, 0.02], [0, y, z - 0.03], DARK_WOOD),
+      ...[-1, 1].flatMap((side) => [
+        box([0.06, height + 0.12, depth], [side * x, y, z - 0.01], GOLD),
+        box([width, 0.06, depth], [0, y + side * top, z - 0.01], GOLD)
+      ])
+    ],
+    apart: [glass]
+  };
+}
+
+/** On its own legs, away from walls */
+export function buildStandingMirror(mirror: Parameters<typeof buildMirror>[0]) {
+  const { solid, apart } = buildMirror(mirror);
+  const foot = (side: number) =>
+    box([0.07, 0.06, 0.42], [side * (mirror.width / 2 + 0.03), 0.03, mirror.z], GOLD);
+  return { solid: [...solid, foot(-1), foot(1)], apart };
+}
 
 /** From things built around their middle to things against a wall */
 const inward =
@@ -105,7 +143,7 @@ const inward =
     return part;
   };
 
-function buildBookshelf(): THREE.Object3D[] {
+export function buildBookshelf(): THREE.Object3D[] {
   const COLORS = [0x9f1239, 0x1d4ed8, 0xd97706, 0x166534, 0x6b21a8, 0xe7e5e4, 0x0f766e];
   const shelves = [0.08, 0.55, 1.02, 1.49, 1.96];
   const books = shelves.slice(0, 4).flatMap((y, row) =>
@@ -205,7 +243,7 @@ function buildPiano(): THREE.Object3D[] {
   ];
 }
 
-function buildTelescope(): THREE.Object3D[] {
+export function buildTelescope(): THREE.Object3D[] {
   const legs = [0, 1, 2].map((i) => {
     const leg = cylinder(0.014, 0.018, 1.1, [0, 0, 0], WOOD);
     const angle = (i * 2 * Math.PI) / 3;

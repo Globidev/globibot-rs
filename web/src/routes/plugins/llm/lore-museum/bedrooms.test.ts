@@ -8,13 +8,19 @@ import {
   bedroomRect,
   CHOICES,
   choiceOf,
+  corridorsOf,
   doorOf,
   inBedroom,
   isNearBed,
+  LANDING,
   MAX_BEDROOMS,
+  roomRect,
+  SHARED_WIDTH,
   type Bedroom
 } from './bedrooms';
 import { canStandOnFloors, floorAt, inFrontOfCabin, isFurnitureAt } from './floors';
+import { closestMirror, distanceBefore, TRY_ON_DISTANCE } from './mirrors';
+import { SHARED_MIRRORS, SHARED_ROOMS, SHARED_ZONES, sharedDoorOf } from './shared-rooms';
 
 const bedroom = (choices: number[]): Bedroom => ({
   member: { user_id: '1', username: 'Alice', avatar_url: null },
@@ -74,16 +80,37 @@ describe('the bedrooms', () => {
         expect(points.some(([px, pz]) => Math.hypot(px - x, pz - z) < 0.3)).toBe(true);
       }
     }
+    // So can the ones for everyone
+    for (const zone of SHARED_ZONES) {
+      expect(points.some(([x, z]) => Math.hypot(x - zone.x, z - zone.z) < 0.3)).toBe(true);
+      expect(bedroomAt(zone, count)).toBeNull();
+    }
+    // Close enough to see oneself in every mirror
+    for (const mirror of SHARED_MIRRORS) {
+      const isClose = ([x, z]: number[]) =>
+        (distanceBefore(mirror, { x, z }) ?? Infinity) < TRY_ON_DISTANCE;
+      expect(points.some(isClose)).toBe(true);
+    }
     expect(bedroomAt(start, count)).toBeNull();
     // Through the wall next to a door
-    const { x, z } = doorOf(0);
-    expect(isFree(x, z + 1.2)).toBe(false);
+    const { x, z } = inBedroom(0, { x: 1.2, y: 0, z: 0, rotationY: 0 });
+    expect(isFree(x, z)).toBe(false);
   });
 
-  it("don't overlap", () => {
-    const [first, across, second] = [0, 1, 2].map(bedroomRect);
-    expect(first.south).toBeLessThan(second.north);
-    expect(first.right).toBeLessThan(across.left);
+  it("don't overlap, nor with the other rooms and the corridors", () => {
+    const rects = [
+      LANDING,
+      ...corridorsOf(MAX_BEDROOMS),
+      ...SHARED_ROOMS.map((room) => roomRect(sharedDoorOf(room), SHARED_WIDTH)),
+      ...Array.from({ length: MAX_BEDROOMS }, (_, number) => bedroomRect(number))
+    ];
+    rects.forEach((a, i) => {
+      for (const b of rects.slice(i + 1)) {
+        const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const depth = Math.min(a.south, b.south) - Math.max(a.north, b.north);
+        expect(Math.min(width, depth)).toBeLessThan(0.001);
+      }
+    });
   });
 
   it('understand choices from other versions of the website', () => {
@@ -111,4 +138,14 @@ it('has two places in each bed, with room for whoever tucks them in', () => {
     const { x, z } = doorOf(number);
     expect(isNearBed(number, { x, z })).toBe(false);
   }
+});
+
+it('finds the closest mirror, from its front only', () => {
+  const mirror = { x: 2, y: 1, z: 0, rotationY: Math.PI / 2, width: 2, height: 2 };
+  expect(distanceBefore(mirror, { x: 5, z: 1 })).toBeCloseTo(3);
+  expect(distanceBefore(mirror, { x: 5, z: 5 })).toBeCloseTo(5);
+  expect(distanceBefore(mirror, { x: 1, z: 0 })).toBeNull();
+  const further = { ...mirror, x: 1 };
+  expect(closestMirror([further, mirror], { x: 4, z: 0 }, 5)?.mirror).toBe(mirror);
+  expect(closestMirror([mirror], { x: 9, z: 0 }, 5)).toBeUndefined();
 });

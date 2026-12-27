@@ -16,7 +16,8 @@ import {
   bedroomAreas,
   bedroomAt,
   bedroomFurniture,
-  corridorOf,
+  bedroomMirrors,
+  corridorsOf,
   BEDROOM_TV,
   bedPlaces,
   bedroomTv,
@@ -42,6 +43,7 @@ import {
   DANCE_FLOOR,
   DARTS_SPOT,
   HOUSE,
+  HOUSE_MIRROR,
   loungeSeat,
   MICROPHONE,
   PUB,
@@ -126,7 +128,15 @@ import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
-import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
+import { closestMirror, TRY_ON_DISTANCE } from './mirrors';
+import {
+  captureSurroundings,
+  createFloorMirror,
+  createWallMirror,
+  makeShiny,
+  usePageColors
+} from './reflections';
+import { SHARED_MIRRORS } from './shared-rooms';
 import { watchLayout, watchOptions } from './tv';
 import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
@@ -310,6 +320,7 @@ export type Reach = {
   isSitting: boolean;
   pizza: boolean;
   jukebox: boolean;
+  mirror: boolean;
   tv: boolean;
   /** For how many more seconds we're faster, after a meal */
   energy: number;
@@ -326,6 +337,7 @@ export type Use =
   | 'couch'
   | 'arcade'
   | 'table'
+  | 'mirror'
   | 'whiteboard'
   | 'jukebox'
   | 'darts'
@@ -352,7 +364,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.25.0';
+const MUSEUM_VERSION = '1.26.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -406,6 +418,10 @@ const POINT_DISTANCE = 40;
 const LONG_PRESS_MS = 400;
 // Of the pixels of the page, for the mirror on the floor
 const MIRROR_SCALE = 0.5;
+// The ones on walls aren't blurry. They fade out before nobody is close enough to them
+const WALL_MIRROR_SCALE = 1.5;
+const MIRROR_REACH = 8;
+const MIRROR_FADE_DISTANCE = 1.5;
 const MIRROR_FADE_SECONDS = 0.4;
 // In the museum, with the fountain in view
 const SURROUNDINGS_FROM = new THREE.Vector3(5, 1.5, MUSEUM_Z + 5);
@@ -708,6 +724,10 @@ export function createLoreMuseum(
   const floorMirror = createFloorMirror();
   scene.add(floorMirror.mirror);
   let mirrorStrength = 0;
+  const wallMirror = createWallMirror();
+  scene.add(wallMirror.mirror);
+  const HOUSE_MIRRORS = [HOUSE_MIRROR, ...SHARED_MIRRORS];
+  let mirrors = HOUSE_MIRRORS;
   // Null until the hall is there
   let surroundings: THREE.WebGLRenderTarget | null = null;
 
@@ -883,7 +903,7 @@ export function createLoreMuseum(
       TERRACE,
       PUB,
       LANDING,
-      corridorOf(upstairs.count),
+      ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets)
     ]);
   }
@@ -1687,6 +1707,7 @@ export function createLoreMuseum(
       isSitting: ownChair !== null,
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
+      mirror: isFree && isAtMirror(),
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
       energy: Math.ceil(energy),
       use: isFree ? useAction() : null
@@ -1696,6 +1717,8 @@ export function createLoreMuseum(
     shownReach = json;
   }
 
+  const isAtMirror = () =>
+    insideId === null && closestMirror(mirrors, visitor.position, TRY_ON_DISTANCE) !== undefined;
   const isAtJukebox = () =>
     insideId === null && isNearJukebox(visitor.position.x, visitor.position.z);
 
@@ -1715,6 +1738,7 @@ export function createLoreMuseum(
     if (nearTable !== null) return 'table';
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
+    if (isAtMirror()) return 'mirror';
     if (wasNearDarts) return 'darts';
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
@@ -1735,6 +1759,7 @@ export function createLoreMuseum(
     else if (use === 'table' && nearTable !== null)
       callbacks.onselect({ type: 'table', table: nearTable });
     else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
+    else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -2700,6 +2725,52 @@ export function createLoreMuseum(
     return ownCharacter;
   }
 
+  /** The way `eye` sees us now. Whoever draws it shows it, and hides it again */
+  function poseOwnCharacter(own: DiscordMember, seconds: number, eye: THREE.Vector3) {
+    const character = getOwnCharacter(own);
+    character.wear(settings.accessories);
+    character.ride(ride?.index ?? null, surroundings?.texture ?? null);
+    const lift = ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height;
+    character.group.position.copy(visitor.position).setY(lift);
+    character.group.rotation.y = ride?.heading ?? bodyYaw();
+    character.speak(callbacks.isTalking());
+    character.update(seconds, {
+      speed,
+      pitch: visitor.pitch,
+      isWriting: false,
+      isCrouching: isCrouching(),
+      isSitting: ownChair !== null,
+      point: pointing && { at: pointing.at, eye }
+    });
+    character.group.updateMatrixWorld();
+    return character;
+  }
+
+  /** What the closest mirror shows, us included. After everything else has moved */
+  function updateWallMirror(seconds: number) {
+    // In bed we're somewhere else than our character
+    const isFree = insideId === null && tvView === 0 && !ownBed;
+    const closest = isFree && closestMirror(mirrors, camera.position, MIRROR_REACH);
+    wallMirror.mirror.visible = false;
+    if (!closest) return;
+    const { mirror, distance } = closest;
+    wallMirror.hang(mirror, Math.min(1, (MIRROR_REACH - distance) / MIRROR_FADE_DISTANCE));
+    if (!wallMirror.isSeenBy(camera)) return;
+    const own = callbacks.ownMember();
+    // As if whoever is in the mirror looked at us
+    const ownCharacter = own && poseOwnCharacter(own, seconds, camera.position);
+    // Our character has its own vehicle, and what the floor mirrors is only right from our eyes
+    const hidden = [ride?.vehicle.group, floorMirror.mirror].filter(
+      (object) => object?.visible === true
+    ) as THREE.Object3D[];
+    for (const object of hidden) object.visible = false;
+    if (ownCharacter) ownCharacter.group.visible = ownVanishing <= 0;
+    wallMirror.draw(renderer, scene, camera);
+    if (ownCharacter) ownCharacter.group.visible = false;
+    for (const object of hidden) object.visible = true;
+    wallMirror.mirror.visible = true;
+  }
+
   /** Draws what someone sees on one of the screens of the LAN party */
   function updateScreens(now: number) {
     if (now - screenDrawnAt < SCREEN_MS || tvView > 0 || cinema.group.visible || !seesScreens())
@@ -2723,22 +2794,7 @@ export function createLoreMuseum(
       return;
     }
 
-    const ownCharacter = getOwnCharacter(own);
-    ownCharacter.wear(settings.accessories);
-    ownCharacter.ride(ride?.index ?? null, surroundings?.texture ?? null);
-    const lift = ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height;
-    ownCharacter.group.position.copy(visitor.position).setY(lift);
-    ownCharacter.group.rotation.y = ride?.heading ?? bodyYaw();
-    ownCharacter.update(seconds, {
-      speed,
-      pitch: visitor.pitch,
-      isWriting: false,
-      isCrouching: isCrouching(),
-      isSitting: ownChair !== null,
-      point: pointing && { at: pointing.at, eye: group.position }
-    });
-    ownCharacter.group.visible = ownVanishing <= 0;
-    ownCharacter.group.updateMatrixWorld();
+    const ownCharacter = poseOwnCharacter(own, seconds, group.position);
 
     const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
     const eyeHeight = vehicle?.eyeHeight ?? EYE_HEIGHT;
@@ -2763,7 +2819,7 @@ export function createLoreMuseum(
     ) as THREE.Object3D[];
     hidden.push(...house.screens.map((other) => other.screen));
     for (const object of hidden) object.visible = false;
-    ownCharacter.group.visible = true;
+    ownCharacter.group.visible = ownVanishing <= 0;
     renderer.setRenderTarget(picture);
     light(floor, group.position);
     upstairs.group.updateMatrixWorld();
@@ -3136,6 +3192,7 @@ export function createLoreMuseum(
     if (clientWidth === 0 || clientHeight === 0) return;
     renderer.setSize(clientWidth, clientHeight, false);
     floorMirror.setSize(clientWidth * MIRROR_SCALE, clientHeight * MIRROR_SCALE);
+    wallMirror.setSize(clientWidth * WALL_MIRROR_SCALE, clientHeight * WALL_MIRROR_SCALE);
     camera.aspect = clientWidth / clientHeight;
   });
   resizeObserver.observe(canvas);
@@ -3212,6 +3269,7 @@ export function createLoreMuseum(
     // Once, instead of each time something is drawn
     scene.updateMatrixWorld();
     updateScreens(now);
+    updateWallMirror(seconds);
     floorMirror.draw(renderer, scene, camera);
     renderer.render(scene, camera);
   });
@@ -3230,6 +3288,7 @@ export function createLoreMuseum(
       const before = upstairs.count;
       upstairs.show(bedrooms);
       chairs = [...CHAIRS, ...bedroomChairs(bedrooms)];
+      mirrors = [...HOUSE_MIRRORS, ...bedroomMirrors(bedrooms)];
       // It's gone, maybe with the room
       if (isWatching && !placeOfTv(watchedTv)) standUp();
       bedroomThings = Object.entries(bedrooms).flatMap(([number, bedroom]) =>
@@ -3397,6 +3456,7 @@ export function createLoreMuseum(
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();
+      wallMirror.dispose();
       surroundings?.dispose();
       upstairs.dispose();
       for (const screen of house.screens) screen.dispose();

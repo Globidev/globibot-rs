@@ -12,6 +12,7 @@ import {
 } from './bedrooms';
 import { BENCH_SPOTS } from './city';
 import type { Spot } from './geometry';
+import { SHARED_SEATS } from './shared-rooms';
 import {
   BAR,
   BEANBAG_SPOTS,
@@ -79,6 +80,8 @@ export const CHAIRS: Chair[] = [
   // Two on each bench
   ...BENCH_SPOTS.flatMap((spot) => [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))),
   ...POUF_SPOTS.map((spot) => from(spot, 0, 0, 0, POUF_HEIGHT)),
+  // Upstairs, for everyone
+  ...SHARED_SEATS,
   // The couches
   ...TVS.flatMap((_, tv) =>
     seatsOf(tv).map((seat) => {

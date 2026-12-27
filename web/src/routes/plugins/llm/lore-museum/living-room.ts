@@ -13,6 +13,7 @@ import {
   FIRE_SPOT,
   HOUSE,
   HOUSE_HEIGHT,
+  HOUSE_MIRROR,
   PAINT_TABLE,
   POPCORN_SPOT,
   POUF_HEIGHT,
@@ -28,6 +29,7 @@ import {
   TVS
 } from './house';
 import { buildPendant, createLamps, createShell } from './house-shell';
+import { buildStandingMirror } from './bedroom-furniture';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
 import type { Clip } from './clips';
@@ -84,13 +86,16 @@ export function createLivingRoom() {
     setTarget(merged, { type: 'couch', tv: i });
     return merged;
   });
+  const mirror = buildStandingMirror({ ...HOUSE_MIRROR, z: 0 });
+  const mirrorSpot = { ...HOUSE_MIRROR, y: 0 };
   const pizzas = mergeBoxes([place(TABLE_SPOT, buildPizzas())]);
   setTarget(pizzas, { type: 'pizza' });
   const tvs = TVS.map((_, i) => createTv(i));
   const lamps = createLamps();
   group.add(
     shell.group,
-    mergeBoxes(solid),
+    mergeBoxes([...solid, place(mirrorSpot, mirror.solid)]),
+    place(mirrorSpot, mirror.apart),
     ...couches,
     pizzas,
     ...tvs.map((tv) => tv.group),
@@ -299,7 +304,7 @@ export function glow(geometry: THREE.BufferGeometry, material: THREE.MeshBasicMa
   return result;
 }
 
-function buildCouch(index: number): THREE.Object3D[] {
+export function buildCouch(index: number): THREE.Object3D[] {
   const width = SEATS_PER_COUCH * SEAT_WIDTH;
   const pillows = [-1, 1].map((side) => {
     const pillow = box(

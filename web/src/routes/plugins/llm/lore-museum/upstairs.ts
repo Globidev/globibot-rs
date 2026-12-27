@@ -4,29 +4,37 @@ import { madeOf, setSurface, surfaceMaterial, turnSurface, type Surface } from '
 import {
   BED_SPOT,
   BEDROOM,
-  BEDROOM_TV,
   BEDROOM_DOOR,
+  BEDROOM_TV,
   BEDROOM_WALL,
   bedroomCount,
-  bedroomRect,
   choiceOf,
-  corridorOf,
+  CHOICES,
+  CORRIDOR_WIDTH,
+  corridorsOf,
   DOOR_EVERY,
   doorOf,
+  doorway,
   inBedroom,
+  inFrontOf,
   isFromStarboard,
   LANDING,
   optionOf,
+  placedFrom,
   POSTER_KEYS,
+  roomRect,
+  SHARED_LENGTH,
+  SHARED_WIDTH,
   STATUE_SPOT,
   THING_SPOTS,
   tvSpot,
+  wingLength,
+  WINGS,
   type Bedroom,
   type Bedrooms,
   type ChoiceKey
 } from './bedrooms';
 import { buildBed, buildRug, buildThing } from './bedroom-furniture';
-import type { Rect } from './city';
 import { buildShelf, type ClawPlayers, type Plushie } from './claw';
 import {
   box,
@@ -42,9 +50,18 @@ import {
   setTarget
 } from './furniture';
 import { buildStarred } from './gallery';
+import type { Spot } from './geometry';
 import { buildFloor } from './house-shell';
 import { buildNeon, buildPlant, buildPoster, buildPouf, glow, place, POSTERS } from './living-room';
 import { DEFAULT_AVATAR } from './preview';
+import { buildPiece } from './shared-room-furniture';
+import {
+  LANDING_PIECES,
+  SHARED_ROOMS,
+  sharedDoorOf,
+  wingRooms,
+  type SharedRoom
+} from './shared-rooms';
 import type { StarboardPost } from './starboard';
 
 const { width: WIDTH, depth: DEPTH, height: HEIGHT } = BEDROOM;
@@ -57,6 +74,11 @@ const DARK_WOOD = 0x3a2519;
 const FRAME = 0x17181c;
 const FREE = { walls: 0x9a978f, light: 0xffd9ae };
 const CARDBOARD = 0xb08a5a;
+
+const HALF = HEIGHT / 2;
+const LANDING_MIDDLE = (LANDING.north + LANDING.south) / 2;
+// By index in the floors people choose from
+const CHECKERS = 3;
 
 // Rooms further than this are only seen as a slit
 const SEEN_DISTANCE = 26;
@@ -85,6 +107,8 @@ export function createUpstairs(
   let count = 0;
   let corridor = new THREE.Group();
   const rooms = new Map<number, Room>();
+  // Null until someone is close
+  const sharedRooms: (THREE.Group | null)[] = SHARED_ROOMS.map(() => null);
   let posts = new Map<string, StarboardPost>();
   let clawPlayers: ClawPlayers = {};
   // Avatars and pictures: they'd flicker with every change of a room otherwise
@@ -122,9 +146,9 @@ export function createUpstairs(
       if (newCount === count) return;
       count = newCount;
       remove(corridor);
-      corridor = buildCorridor(count);
+      corridor = buildCorridors(count);
       group.add(corridor);
-      city.position.z = (LANDING.north + corridorOf(count).south) / 2;
+      city.position.z = LANDING_MIDDLE;
       for (const [number, room] of rooms) {
         if (number < count) continue;
         remove(room.group);
@@ -134,8 +158,19 @@ export function createUpstairs(
     /** Builds what's new around `eye`, one room at a time, and shows only what can be seen */
     update(seconds: number, eye: THREE.Vector3) {
       let isBuilding = false;
+      const isClose = ({ x, z }: Spot) => Math.hypot(x - eye.x, z - eye.z) < SEEN_DISTANCE;
+      SHARED_ROOMS.forEach((room, i) => {
+        const isSeen = isClose(sharedDoorOf(room));
+        const built = sharedRooms[i];
+        if (built) built.visible = isSeen;
+        if (!isSeen || built || isBuilding) return;
+        isBuilding = true;
+        const newRoom = buildSharedRoom(room);
+        sharedRooms[i] = newRoom;
+        group.add(newRoom);
+      });
       for (let number = 0; number < count; number++) {
-        const isSeen = Math.abs(doorOf(number).z - eye.z) < SEEN_DISTANCE;
+        const isSeen = isClose(doorOf(number));
         const old = rooms.get(number);
         if (old) old.group.visible = isSeen;
         if (!isSeen || isBuilding) continue;
@@ -159,25 +194,28 @@ export function createUpstairs(
     },
     /** Moves the lamps of the house up here: to the closest rooms, and above whoever is there */
     light(lamps: THREE.PointLight[], eye: THREE.Vector3) {
-      const { south } = corridorOf(count);
-      const halls = [LANDING.north + 4.5];
-      for (let z = LANDING.south + DOOR_EVERY; z < south; z += DOOR_EVERY * 2) halls.push(z);
-      const spots = [
-        ...closest(
-          halls.map((z) => ({ x: 0, y: 2.8, z, color: 0xffb878, intensity: 34, reach: 12 })),
-          eye,
-          2
-        ),
-        ...closest(
-          Array.from({ length: count }, (_, number) => {
-            const { x, z } = inBedroom(number, { x: 0, y: 0, z: -DEPTH / 2, rotationY: 0 });
-            const intensity = bedrooms[number] ? 24 : 10;
-            return { x, y: 2.6, z, color: lightOf(number), intensity, reach: 7.5 };
-          }),
-          eye,
-          lamps.length - 2
+      const halls = [
+        ...[-1, 1].map((side) => ({ x: side * 5.5, z: LANDING_MIDDLE })),
+        ...WINGS.flatMap(({ spot }, wing) =>
+          hallLamps(wing, count).map((z) => inFrontOf(spot, 0, z))
         )
-      ];
+      ].map((at) => ({ ...at, y: 2.8, color: 0xffb878, intensity: 34, reach: 12 }));
+      const inRoom = { x: 0, y: 0, z: -DEPTH / 2, rotationY: 0 };
+      const insides = [
+        ...SHARED_ROOMS.map((room) => ({
+          ...placedFrom(sharedDoorOf(room), inRoom),
+          color: room.light,
+          intensity: 26,
+          reach: 8.5
+        })),
+        ...Array.from({ length: count }, (_, number) => ({
+          ...inBedroom(number, inRoom),
+          color: lightOf(number),
+          intensity: bedrooms[number] ? 24 : 10,
+          reach: 7.5
+        }))
+      ].map((inside) => ({ ...inside, y: 2.6 }));
+      const spots = [...closest(halls, eye, 3), ...closest(insides, eye, lamps.length - 3)];
       lamps.forEach((lamp, i) => {
         const spot = spots[i];
         lamp.intensity = spot?.intensity ?? 0;
@@ -204,79 +242,192 @@ const closest = <T extends { x: number; z: number }>(spots: T[], eye: THREE.Vect
 const colorOf = (bedroom: Bedroom, key: 'walls' | 'light' | 'fabric') =>
   optionOf(bedroom, key).color ?? 0xffffff;
 
-function buildCorridor(count: number): THREE.Group {
-  const { left, right, north, south } = corridorOf(count);
-  const half = HEIGHT / 2;
-  const depth = south - north;
-  const { width: doorWidth, height: doorHeight } = BEDROOM_DOOR;
-  const pier = (DOOR_EVERY - doorWidth) / 2;
-  const landingWidth = LANDING.right - LANDING.left;
-  const landingDepth = LANDING.south - LANDING.north;
-  const landingZ = (LANDING.north + LANDING.south) / 2;
-  const stub = LANDING.right - right;
+/** The wall of a corridor around a door, seen from it */
+function buildDoorway(door: Spot, slot: number): THREE.Object3D {
+  const { width, height } = BEDROOM_DOOR;
+  const pier = (slot - width) / 2;
+  return place(door, [
+    ...[-1, 1].flatMap((side) => [
+      box([pier, HEIGHT, 0.1], [side * (width / 2 + pier / 2), HALF, -0.05], CORRIDOR_WALL),
+      box([pier, 0.14, 0.04], [side * (width / 2 + pier / 2), 0.07, 0.02], DARK_WOOD),
+      box([0.1, height, 0.3], [side * (width / 2 + 0.01), height / 2, -0.1], WOOD)
+    ]),
+    box([width, HEIGHT - height, 0.1], [0, (HEIGHT + height) / 2, -0.05], CORRIDOR_WALL),
+    box([width + 0.12, 0.1, 0.3], [0, height + 0.03, -0.1], WOOD)
+  ]);
+}
 
-  const doors = Array.from({ length: count }, (_, number) =>
-    place(doorOf(number), [
-      ...[-1, 1].flatMap((side) => [
-        box([pier, HEIGHT, 0.1], [side * (doorWidth / 2 + pier / 2), half, -0.05], CORRIDOR_WALL),
-        box([pier, 0.14, 0.04], [side * (doorWidth / 2 + pier / 2), 0.07, 0.02], DARK_WOOD),
-        box([0.1, doorHeight, 0.3], [side * (doorWidth / 2 + 0.01), doorHeight / 2, -0.1], WOOD)
-      ]),
-      box(
-        [doorWidth, HEIGHT - doorHeight, 0.1],
-        [0, (HEIGHT + doorHeight) / 2, -0.05],
-        CORRIDOR_WALL
-      ),
-      box([doorWidth + 0.12, 0.1, 0.3], [0, doorHeight + 0.03, -0.1], WOOD)
-    ])
-  );
-  const windows = [
-    { x: 0, z: south, width: right - left, rotationY: 0 },
-    { x: LANDING.left, z: landingZ, width: landingDepth, rotationY: Math.PI / 2 },
-    { x: LANDING.right, z: landingZ, width: landingDepth, rotationY: Math.PI / 2 }
-  ].map(({ x, z, width, rotationY }) => place({ x, y: 0, z, rotationY }, windowFrame(width)));
-  const lastWall = south - (doorOf(count - 1).z + DOOR_EVERY / 2);
+/** From where its corridor starts, towards +z */
+function buildWing(wing: number, count: number): THREE.Object3D[] {
+  const length = wingLength(wing, count);
+  const half = CORRIDOR_WIDTH / 2;
+  // After the last doors
+  const rest = (length - SHARED_LENGTH) % DOOR_EVERY;
+  return [
+    ...[-1, 1].map((side) =>
+      box([0.1, HEIGHT, rest], [side * (half + 0.05), HALF, length - rest / 2], WOOD)
+    ),
+    place({ x: 0, y: 0, z: length, rotationY: 0 }, windowFrame(CORRIDOR_WIDTH)),
+    box([CORRIDOR_WIDTH + 0.4, 0.2, length], [0, HEIGHT + 0.1, length / 2], DARK_WOOD),
+    // The long carpet, up to the middle of the hall
+    box([1.7, 0.012, length + 6], [0, 0.02, length / 2 - 4], 0x5b2333),
+    box([1.4, 0.012, length + 5.7], [0, 0.026, length / 2 - 4], 0x7a2f45),
+    // Above the way in, for its sign
+    box([CORRIDOR_WIDTH, 0.72, 0.16], [0, HEIGHT - 0.36, 0], WOOD),
+    ...[-1, 1].map((side) =>
+      place({ x: side * 1.9, y: 0, z: length - 0.6, rotationY: side }, buildPlant())
+    )
+  ];
+}
+
+// See-through, in the middle of the ceiling of the hall
+const SKYLIGHT = 6.4;
+
+/** The hall, seen from the middle of its floor */
+function buildHall(): THREE.Object3D[] {
+  const width = LANDING.right - LANDING.left;
+  const half = width / 2;
+  const beside = half - CORRIDOR_WIDTH / 2;
+  const at = CORRIDOR_WIDTH / 2 + beside / 2;
+  // Next to the elevator
+  const shaft = 7;
+  const [hole, border] = [SKYLIGHT / 2, half - SKYLIGHT / 2];
+  const ceiling = (size: [number, number], x: number, z: number) =>
+    box([size[0], 0.2, size[1]], [x, HEIGHT + 0.1, z], DARK_WOOD);
+  return [
+    // On both sides of each corridor
+    ...WINGS.flatMap(({ spot }) =>
+      [-1, 1].map((side) =>
+        place({ ...spot, z: spot.z - LANDING_MIDDLE }, [
+          // Right in front of the walls of the rooms behind it
+          box([beside, HEIGHT, 0.1], [side * at, HALF, 0.03], CORRIDOR_WALL),
+          box([beside, 0.14, 0.04], [side * at, 0.07, -0.03], DARK_WOOD)
+        ])
+      )
+    ),
+    box([shaft, HEIGHT, 0.2], [0, HALF, -half - 0.1], CORRIDOR_WALL),
+    ...[-1, 1].map((side) =>
+      place(
+        { x: side * (shaft / 2 + (half - shaft / 2) / 2), y: 0, z: -half, rotationY: 0 },
+        windowFrame(half - shaft / 2)
+      )
+    ),
+    ceiling([width + 0.4, border], 0, -half + border / 2),
+    ceiling([width + 0.4, border], 0, half - border / 2),
+    ceiling([border, SKYLIGHT], -half + border / 2, 0),
+    ceiling([border, SKYLIGHT], half - border / 2, 0),
+    ...[-1, 1].flatMap((side) => [
+      box([SKYLIGHT + 0.3, 0.7, 0.15], [0, HEIGHT + 0.2, side * hole], WOOD),
+      box([0.15, 0.7, SKYLIGHT + 0.3], [side * hole, HEIGHT + 0.2, 0], WOOD)
+    ]),
+    ...glassRoof(SKYLIGHT, SKYLIGHT).map((part) => {
+      part.position.y += 0.4;
+      return part;
+    })
+  ];
+}
+
+/** The bars between its panes */
+function glassRoof(width: number, depth: number): THREE.Object3D[] {
+  const count = Math.round(width / 1.6);
+  return [
+    ...Array.from({ length: count + 1 }, (_, i) =>
+      box([0.07, 0.1, depth], [-width / 2 + (i * width) / count, HEIGHT + 0.05, 0], FRAME)
+    ),
+    ...[-depth / 2, 0, depth / 2].map((z) => box([width, 0.08, 0.07], [0, HEIGHT + 0.05, z], FRAME))
+  ];
+}
+
+/** Everything but what's in the rooms */
+function buildCorridors(count: number): THREE.Group {
+  const pieces = LANDING_PIECES.map(([name, at]) => ({ at, ...buildPiece(name) }));
   const result = new THREE.Group();
   result.add(
     mergeBoxes([
-      ...doors,
-      ...windows,
-      // Around the landing
-      box([landingWidth, HEIGHT, 0.2], [0, half, LANDING.north - 0.1], CORRIDOR_WALL),
-      ...[-1, 1].flatMap((side) => [
-        box([stub, HEIGHT, 0.2], [side * (right + stub / 2), half, LANDING.south - 0.1], 0x8a5f3c),
-        box([0.1, HEIGHT, lastWall], [side * (right + 0.05), half, south - lastWall / 2], WOOD)
-      ]),
-      box([landingWidth + 0.4, 0.2, landingDepth], [0, HEIGHT + 0.1, landingZ], DARK_WOOD),
-      box([right - left + 0.4, 0.2, depth], [0, HEIGHT + 0.1, (north + south) / 2], DARK_WOOD),
-      // The long carpet
-      box([1.7, 0.012, depth + 4], [0, 0.02, (north + south) / 2 - 2.4], 0x5b2333),
-      box([1.4, 0.012, depth + 3.7], [0, 0.026, (north + south) / 2 - 2.4], 0x7a2f45),
-      ...[
-        [-5.3, LANDING.north + 0.7],
-        [5.3, LANDING.north + 0.7],
-        [-1.9, south - 0.6],
-        [1.9, south - 0.6]
-      ].map(([x, z]) => place({ x, y: 0, z, rotationY: x }, buildPlant()))
+      place({ x: 0, y: 0, z: LANDING_MIDDLE, rotationY: 0 }, buildHall()),
+      ...WINGS.map(({ spot }, wing) => place(spot, buildWing(wing, count))),
+      ...SHARED_ROOMS.map((room) => buildDoorway(sharedDoorOf(room), SHARED_LENGTH)),
+      ...Array.from({ length: count }, (_, number) => buildDoorway(doorOf(number), DOOR_EVERY)),
+      ...pieces.map(({ at, solid = [] }) => place(at, solid))
     ]),
-    buildFloor([LANDING, corridorOf(count)])
+    buildFloor([LANDING, ...corridorsOf(count)]),
+    ...pieces.map(({ at, apart = [] }) => place(at, apart))
   );
-  const lamps = Array.from({ length: Math.ceil(depth / DOOR_EVERY) + 1 }, (_, i) => {
-    const lamp = glow(new THREE.CircleGeometry(0.22, 24), { color: 0xffe0b0 });
-    lamp.rotation.x = Math.PI / 2;
-    lamp.position.set(0, HEIGHT - 0.01, LANDING.north + 5 + i * DOOR_EVERY);
-    return lamp;
+  WINGS.forEach(({ name, spot }, wing) => {
+    // Towards the hall
+    const sign = buildNamePlate(2.4, name, wingRooms(wing).join(' · '));
+    const lamps = hallLamps(wing, count).map((z) => {
+      const lamp = glow(new THREE.CircleGeometry(0.22, 24), { color: 0xffe0b0 });
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(0, HEIGHT - 0.01, z);
+      return lamp;
+    });
+    sign.position.set(0, HEIGHT - 0.36, -0.09);
+    sign.rotation.y = Math.PI;
+    result.add(place(spot, [sign, ...lamps]));
   });
   const help = buildNamePlate(2.6, 'Bedrooms', 'Walk into a free one to claim it');
   result.add(
-    ...lamps,
     // Towards whoever comes out of the elevator
-    place({ x: -4.25, y: 1.9, z: LANDING.south - 0.22, rotationY: Math.PI }, [help]),
-    place({ x: 4.25, y: 2, z: LANDING.south - 0.22, rotationY: Math.PI }, [
+    place({ x: -5.7, y: 1.95, z: LANDING.south - 0.05, rotationY: Math.PI }, [help]),
+    place({ x: 5.7, y: 2.1, z: LANDING.south - 0.05, rotationY: Math.PI }, [
       buildNeon('SWEET DREAMS', 3, '#8b5cf6', '#ede6ff')
     ])
   );
   return result;
+}
+
+/** Along the corridor of a wing */
+const hallLamps = (wing: number, count: number) =>
+  Array.from(
+    { length: Math.floor(wingLength(wing, count) / DOOR_EVERY) },
+    (_, i) => SHARED_WIDTH / 2 + i * DOOR_EVERY
+  );
+
+/** One of the rooms for everyone. Everything is placed from its door */
+function buildSharedRoom(room: SharedRoom): THREE.Group {
+  const door = sharedDoorOf(room);
+  const pieces = room.pieces.map(([name, at]) => ({ at, ...buildPiece(name) }));
+  const isTiled = room.floor === CHECKERS;
+  const middle = -BEDROOM_WALL - DEPTH / 2;
+  const solid = mergeBoxes([
+    ...madeOf(
+      isTiled ? 'tiles' : 'plaster',
+      buildRoomWalls(room.walls, SHARED_WIDTH, !room.hasGlassRoof)
+    ),
+    ...(room.hasGlassRoof
+      ? [place({ x: 0, y: 0, z: middle, rotationY: 0 }, glassRoof(SHARED_WIDTH, DEPTH))]
+      : []),
+    ...pieces.map(({ at, solid = [] }) => place(at, solid))
+  ]);
+  solid.material.emissive = new THREE.Color(room.light);
+  solid.material.emissiveIntensity = 0.045;
+  const sign = buildNamePlate(1.9, room.name);
+  sign.position.set(0, BEDROOM_DOOR.height + 0.32, 0.03);
+  const group = place(door, [
+    solid,
+    sign,
+    ...lightStrips(SHARED_WIDTH, new THREE.Color(room.light)),
+    ...pieces.map(({ at, apart = [] }) => place(at, apart))
+  ]);
+  setLayer(group, DETAILS_LAYER);
+  const result = new THREE.Group();
+  const choices = CHOICES.map(({ key }) => (key === 'floor' ? room.floor : 0));
+  result.add(group, buildRoomFloor(door, SHARED_WIDTH, { choices }));
+  return result;
+}
+
+/** Under the ceiling of a room, seen from its door */
+function lightStrips(width: number, color: THREE.Color): THREE.Mesh[] {
+  return [
+    [width - 0.1, 0.04, 0, BACK + 0.04],
+    [0.04, DEPTH - 0.1, -width / 2 + 0.04, BACK / 2],
+    [0.04, DEPTH - 0.1, width / 2 - 0.04, BACK / 2]
+  ].map(([width, depth, x, z]) => {
+    const strip = glow(new THREE.BoxGeometry(width, 0.04, depth), { color });
+    strip.position.set(x, HEIGHT - 0.08, z);
+    return strip;
+  });
 }
 
 /** From floor to ceiling */
@@ -315,7 +466,7 @@ function buildRoom(
   );
 
   const solid = mergeBoxes([
-    ...madeOf('plaster', buildRoomWalls(walls)),
+    ...madeOf('plaster', buildRoomWalls(walls, WIDTH)),
     ...(bedroom
       ? [
           place(BED_SPOT, madeOf('fabric', buildBed(choiceOf(bedroom, 'bed'), fabric))),
@@ -332,18 +483,9 @@ function buildRoom(
   solid.material.emissive = light;
   solid.material.emissiveIntensity = bedroom ? 0.045 : 0.02;
 
-  const strips = [
-    [WIDTH - 0.1, 0.04, 0, BACK + 0.04],
-    [0.04, DEPTH - 0.1, -WIDTH / 2 + 0.04, BACK / 2],
-    [0.04, DEPTH - 0.1, WIDTH / 2 - 0.04, BACK / 2]
-  ].map(([width, depth, x, z]) => {
-    const strip = glow(new THREE.BoxGeometry(width, 0.04, depth), { color: light });
-    strip.position.set(x, HEIGHT - 0.08, z);
-    return strip;
-  });
   const group = place(doorOf(number), [
     solid,
-    ...strips,
+    ...lightStrips(WIDTH, light),
     ...buildDoorSign(bedroom, avatar),
     // Inside, next to the door
     place({ x: 1.5, y: 0, z: -BEDROOM_WALL, rotationY: Math.PI }, buildShelf(plushies)),
@@ -390,24 +532,24 @@ function buildRoom(
   }
   // Not in the mirror of the corridor
   setLayer(group, DETAILS_LAYER);
-  const floor = buildRoomFloor(number, bedroom ?? { choices: [] });
+  const floor = buildRoomFloor(doorOf(number), WIDTH, bedroom ?? { choices: [] });
   const result = new THREE.Group();
   result.add(group, floor);
   return { group: result, statue };
 }
 
-function buildRoomWalls(color: number): THREE.Object3D[] {
+function buildRoomWalls(color: number, roomWidth: number, hasCeiling = true): THREE.Object3D[] {
   const half = HEIGHT / 2;
   const middle = -BEDROOM_WALL - DEPTH / 2;
   const { width: doorWidth, height: doorHeight } = BEDROOM_DOOR;
-  const side = (WIDTH - doorWidth) / 2;
+  const side = (roomWidth - doorWidth) / 2;
   const { width, bottom, top } = WINDOW;
-  const beside = (WIDTH - width) / 2;
+  const beside = (roomWidth - width) / 2;
   const back = BACK - 0.05;
   return [
     ...[-1, 1].flatMap((way) => [
-      box([0.1, HEIGHT, DEPTH + 0.2], [way * (WIDTH / 2 + 0.05), half, middle], color),
-      box([0.03, 0.12, DEPTH], [way * (WIDTH / 2 - 0.015), 0.06, middle], DARK_WOOD),
+      box([0.1, HEIGHT, DEPTH + 0.2], [way * (roomWidth / 2 + 0.05), half, middle], color),
+      box([0.03, 0.12, DEPTH], [way * (roomWidth / 2 - 0.015), 0.06, middle], DARK_WOOD),
       box([side, HEIGHT, 0.1], [way * (doorWidth / 2 + side / 2), half, -0.15], color),
       box([beside, HEIGHT, 0.1], [way * (width / 2 + beside / 2), half, back], color),
       box([0.07, top - bottom, 0.14], [way * (width / 2), (top + bottom) / 2, back], FRAME)
@@ -418,7 +560,9 @@ function buildRoomWalls(color: number): THREE.Object3D[] {
     box([0.05, top - bottom, 0.08], [0, (top + bottom) / 2, back], FRAME),
     box([width, 0.07, 0.1], [0, top, back], FRAME),
     box([width + 0.2, 0.06, 0.24], [0, bottom, back + 0.08], WOOD),
-    box([WIDTH + 0.2, 0.2, DEPTH + 0.2], [0, HEIGHT + 0.1, middle], 0x2b2624)
+    ...(hasCeiling
+      ? [box([roomWidth + 0.2, 0.2, DEPTH + 0.2], [0, HEIGHT + 0.1, middle], 0x2b2624)]
+      : [])
   ];
 }
 
@@ -481,7 +625,7 @@ function buildPosters(bedroom: Bedroom, avatar: THREE.Texture): THREE.Object3D[]
   });
 }
 
-function buildRoomFloor(number: number, bedroom: Pick<Bedroom, 'choices'>): THREE.Mesh {
+function buildRoomFloor(door: Spot, width: number, bedroom: Pick<Bedroom, 'choices'>): THREE.Mesh {
   const { canvas, context } = newCanvas(256, 256);
   const { color } = optionOf(bedroom, 'floor');
   let surface: Surface = 'stone';
@@ -503,17 +647,8 @@ function buildRoomFloor(number: number, bedroom: Pick<Bedroom, 'choices'>): THRE
       context.fillRect(column * 64, row * 64, 64, 64);
     }
   }
-  const { left, right, north, south } = bedroomRect(number);
-  // Up to the corridor, through the doorway
-  const door = doorOf(number);
-  const sill: Rect = {
-    left: Math.min(door.x, door.x < 0 ? right : left),
-    right: Math.max(door.x, door.x < 0 ? right : left),
-    north: door.z - BEDROOM_DOOR.width / 2,
-    south: door.z + BEDROOM_DOOR.width / 2
-  };
   const floor = new THREE.Mesh(
-    turnSurface(setSurface(flatGeometry([{ left, right, north, south }, sill], 2), surface)),
+    turnSurface(setSurface(flatGeometry([roomRect(door, width), doorway(door)], 2), surface)),
     surfaceMaterial({ map: repeated(canvas), roughness: 0.7 })
   );
   floor.userData.isFloor = true;

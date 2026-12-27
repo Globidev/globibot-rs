@@ -3,9 +3,11 @@
   import {
     bedroomCount,
     bedroomRect,
-    corridorOf,
+    corridorsOf,
     LANDING,
     optionOf,
+    roomRect,
+    SHARED_WIDTH,
     type Bedrooms
   } from './bedrooms';
   import { layoutCity, type Rect } from './city';
@@ -23,6 +25,7 @@
     TERRACE
   } from './house';
   import type { Destination, Position } from './scene';
+  import { SHARED_ROOMS, SHARED_ZONES, sharedDoorOf } from './shared-rooms';
 
   type Props = {
     doors: Door[];
@@ -36,28 +39,19 @@
 
   const POSITIONS_MS = 250;
 
-  // The bedrooms are shown with the elevator on the left: their corridor is long
-  const sideways = ({ left, right, north, south }: Rect): Rect => ({
-    left: north,
-    right: south,
-    north: -right,
-    south: -left
-  });
-
   let city = $derived(layoutCity(doors));
   // The one we're on at first
   let floor = $state<Floor>(untrack(() => floorAt(positions()[0]) ?? 'house'));
   let count = $derived(bedroomCount(bedrooms));
+  let upstairs = $derived.by((): Rect => {
+    const [south, west, east] = corridorsOf(count);
+    return { left: west.left, right: east.right, north: LANDING.north, south: south.south };
+  });
   let bounds = $derived(
     {
       museum: city.bounds,
       house: { left: PUB.left, right: STUDIO.right, north: HOUSE.north, south: TERRACE.south },
-      bedrooms: sideways({
-        left: bedroomRect(0).left,
-        right: bedroomRect(1).right,
-        north: LANDING.north,
-        south: corridorOf(count).south
-      })
+      bedrooms: upstairs
     }[floor]
   );
   // In a part of the map 50 m wide, for both floors to have markers of the same size
@@ -211,12 +205,34 @@
           </text>
         {/each}
       {:else if floor === 'bedrooms'}
-        {#each [LANDING, corridorOf(count)] as area, i (i)}
-          {@render rect(sideways(area), '#6f4a2f')}
+        {#each [LANDING, ...corridorsOf(count)] as area, i (i)}
+          {@render rect(area, '#6f4a2f')}
+        {/each}
+        {#each SHARED_ROOMS as room, i (room.name)}
+          {@const { left, right, north, south } = roomRect(sharedDoorOf(room), SHARED_WIDTH)}
+          <g
+            onclick={() => ontravel({ zone: SHARED_ZONES[i] })}
+            class="cursor-pointer hover:brightness-125"
+            aria-hidden="true"
+          >
+            {@render rect({ left, right, north, south }, '#8a6a35')}
+            {#each room.name.split(' ') as word, line (line)}
+              <text
+                x={(left + right) / 2}
+                y={(north + south) / 2 + 0.4 + (line - (room.name.split(' ').length - 1) / 2) * 1.4}
+                text-anchor="middle"
+                font-size="1.2"
+                font-weight="600"
+                fill="#fde9c8"
+              >
+                {word}
+              </text>
+            {/each}
+          </g>
         {/each}
         {#each { length: count }, number (number)}
           {@const bedroom = bedrooms[number]}
-          {@const { left, right, north, south } = sideways(bedroomRect(number))}
+          {@const { left, right, north, south } = bedroomRect(number)}
           {@const walls = bedroom && optionOf(bedroom, 'walls').color?.toString(16)}
           <!-- The way there without a pointer is to walk -->
           <g
@@ -303,9 +319,8 @@
       {/if}
       <!-- We're the first, drawn last to be on top -->
       {#each on(floor).toReversed() as { id, x, z, username, avatarUrl } (id)}
-        {@const [left, top] = floor === 'bedrooms' ? [z, -x] : [x, z]}
         <g
-          style:transform="translate({left}px, {top}px)"
+          style:transform="translate({x}px, {z}px)"
           style:transition="transform {POSITIONS_MS}ms linear"
           class="pointer-events-none motion-reduce:transition-none!"
         >
