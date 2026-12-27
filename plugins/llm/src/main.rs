@@ -2,6 +2,7 @@ mod arcade;
 mod bedrooms;
 mod billiards;
 mod chime_in;
+mod claw;
 mod commands;
 mod context;
 mod cooldown;
@@ -38,6 +39,7 @@ use axum::{
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 use bedrooms::{BEDROOMS_KEY, Bedrooms};
 use chime_in::{Candidate, ChimeIn};
+use claw::CLAW_KEY;
 use commands::{
     AddToLore, AddUserContext, Hype, Llm, LlmCommands, LoreTrivia, ModelCommand, PersonalityChoice,
     PersonalityCommand, Roast, Tldr,
@@ -170,6 +172,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the arcade's high scores")?
             .unwrap_or_default();
+        let claw = storage
+            .get_opt::<claw::Players>(CLAW_KEY)
+            .await
+            .context("Failed to load the plushies of the claw machine")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -184,6 +191,7 @@ async fn main() -> anyhow::Result<()> {
             bedrooms,
             darts_records,
             arcade,
+            claw,
             storage.clone(),
         )
     })
@@ -271,6 +279,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_claw = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let players = museum.changed_claw().await;
+                if let Err(err) = storage.set(CLAW_KEY, &players).await {
+                    tracing::error!("Failed to save the plushies of the claw machine: {err:?}");
+                }
+            }
+        }
+    };
+
     let museum = Arc::clone(&plugin.inner.museum);
     let foosball = museum.run_foosball();
 
@@ -306,6 +327,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_darts_records => {
             tracing::info!("Darts saving task has shut down");
+        },
+        _ = save_claw => {
+            tracing::info!("Claw machine saving task has shut down");
         },
         _ = foosball => {
             tracing::info!("Foosball task has shut down");
@@ -1469,6 +1493,7 @@ impl LlmPlugin {
         bedrooms: Bedrooms,
         darts_records: darts::Records,
         arcade: Arcade,
+        claw: claw::Players,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1563,6 +1588,7 @@ impl LlmPlugin {
                 bedrooms,
                 darts_records,
                 arcade,
+                claw,
             )),
             bot_id,
             bot_profile,

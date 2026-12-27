@@ -41,6 +41,7 @@ use crate::{
     arcade::{Arcade, HighScores},
     bedrooms::{Bedroom, Bedrooms},
     billiards::{self, Billiards},
+    claw::{self, Claw, Plushie},
     darts::{self, Darts},
     foosball::{self, Foosball},
 };
@@ -83,6 +84,7 @@ pub struct Museum {
     bedrooms_changed: Notify,
     darts_records_changed: Notify,
     arcade_changed: Notify,
+    claw_changed: Notify,
     foosball_started: Notify,
 }
 
@@ -110,6 +112,7 @@ struct People {
     arcade: Arcade,
     billiards: Billiards,
     foosball: Foosball,
+    claw: Claw,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -280,6 +283,13 @@ enum FromVisitor {
     },
     NewFoosballGame,
     LeaveFoosball,
+    /// In meters from the middle of the machine. See [`Claw::drop`] for the rest
+    DropClaw {
+        x: f32,
+        z: f32,
+        prize: Option<Plushie>,
+        accuracy: f64,
+    },
     Leave,
 }
 
@@ -299,6 +309,7 @@ enum ToVisitor<'a> {
         arcade: HighScores<'a>,
         billiards: billiards::View<'a>,
         foosball: foosball::View<'a>,
+        claw: claw::View<'a>,
     },
     DartsChanged {
         darts: darts::View<'a>,
@@ -310,6 +321,15 @@ enum ToVisitor<'a> {
     },
     FoosballChanged {
         foosball: foosball::View<'a>,
+    },
+    ClawDropped {
+        /// Who plays
+        id: u64,
+        x: f32,
+        z: f32,
+        prize: Option<&'a Plushie>,
+        is_won: bool,
+        claw: claw::View<'a>,
     },
     /// Many times a second
     FoosballMoved {
@@ -377,6 +397,7 @@ impl Museum {
         bedrooms: Bedrooms,
         darts: darts::Records,
         arcade: Arcade,
+        claw: claw::Players,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -389,6 +410,7 @@ impl Museum {
                 arcade,
                 billiards: Billiards::default(),
                 foosball: Foosball::default(),
+                claw: Claw::new(claw),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -396,6 +418,7 @@ impl Museum {
             bedrooms_changed: Notify::new(),
             darts_records_changed: Notify::new(),
             arcade_changed: Notify::new(),
+            claw_changed: Notify::new(),
             foosball_started: Notify::new(),
         }
     }
@@ -417,6 +440,12 @@ impl Museum {
     pub async fn changed_arcade(&self) -> Arcade {
         self.arcade_changed.notified().await;
         self.people.lock().arcade.clone()
+    }
+
+    /// Same for the plushies and the tries
+    pub async fn changed_claw(&self) -> claw::Players {
+        self.claw_changed.notified().await;
+        self.people.lock().claw.players.clone()
     }
 
     /// Moves the ball while someone plays. Never returns
@@ -551,6 +580,7 @@ impl Museum {
             arcade: people.arcade.high_scores(),
             billiards: people.billiards.view(),
             foosball: people.foosball.view(),
+            claw: people.claw.view(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -564,6 +594,7 @@ impl Museum {
             bedrooms,
             darts,
             arcade,
+            claw,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -654,6 +685,30 @@ impl Museum {
                     self.arcade_changed.notify_one();
                     self.send(ToVisitor::ArcadeChanged {
                         arcade: arcade.high_scores(),
+                    });
+                }
+            }
+            FromVisitor::DropClaw {
+                x,
+                z,
+                prize,
+                accuracy,
+            } => {
+                let is_valid = visitors.contains_key(&id) && x.is_finite() && z.is_finite();
+                let is_won = is_valid
+                    .then(|| {
+                        claw.drop(member.user_id, prize.as_ref(), accuracy, claw::today(), now)
+                    })
+                    .flatten();
+                if let Some(is_won) = is_won {
+                    self.claw_changed.notify_one();
+                    self.send(ToVisitor::ClawDropped {
+                        id,
+                        x: x.clamp(-1.0, 1.0),
+                        z: z.clamp(-1.0, 1.0),
+                        prize: prize.as_ref(),
+                        is_won,
+                        claw: claw.view(),
                     });
                 }
             }
@@ -899,6 +954,7 @@ mod tests {
             Bedrooms::default(),
             darts::Records::default(),
             Arcade::default(),
+            claw::Players::default(),
         )
     }
 
@@ -1134,6 +1190,35 @@ mod tests {
         let everyone = parse(&museum.join(3).0);
         assert_eq!(everyone["billiards"]["players"], json!([]));
         assert_eq!(everyone["foosball"]["players"], json!([null, null]));
+    }
+
+    #[tokio::test]
+    async fn everyone_sees_the_claw_go_down() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let prize = json!({ "emoji": "🐈", "from": "7" });
+        let drop = json!({ "type": "drop_claw", "x": 0.2, "z": 5, "prize": prize, "accuracy": 1 });
+        send(drop.clone());
+        // Not from outside of the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(drop.clone());
+        let dropped = parse(&messages.try_recv().unwrap());
+        assert_eq!(dropped["type"], "claw_dropped");
+        assert_eq!((&dropped["id"], &dropped["z"]), (&json!(2), &json!(1.0)));
+        assert_eq!(dropped["prize"], prize);
+        let user = member().user_id.to_string();
+        assert_eq!(dropped["claw"][&user]["tries"], 1);
+        let won = usize::from(dropped["is_won"] == true);
+        let plushies = dropped["claw"][&user]["plushies"].as_array().unwrap();
+        assert_eq!(plushies.len(), won);
+        // It isn't back up yet
+        send(drop);
+        assert!(messages.try_recv().is_err());
+        museum.changed_claw().await;
+        assert_eq!(parse(&museum.join(3).0)["claw"], dropped["claw"]);
     }
 
     #[test]
