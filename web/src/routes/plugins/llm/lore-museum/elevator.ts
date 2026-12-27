@@ -157,7 +157,8 @@ function buildCabin(title: string, isOnFloor: boolean) {
     FLOORS.map((floor) => FLOOR_NAMES[floor]).join(' · '),
     56
   );
-  outside.position.set(0, height + 0.35, d + 0.08);
+  // Right above the doors: the ceiling of the bedrooms is low
+  outside.position.set(0, 2.62, d + 0.08);
 
   const leaves = [-1, 1].map((way) => {
     const leaf = mergeBoxes([
