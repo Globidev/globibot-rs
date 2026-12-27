@@ -62,6 +62,8 @@ export type Target =
   | { type: 'darts' }
   | { type: 'arcade'; cabinet: number }
   | { type: 'table'; table: TableName }
+  // To join the Grand Prix
+  | { type: 'race' }
   // To start the trivia
   | { type: 'trivia' }
   // To sing

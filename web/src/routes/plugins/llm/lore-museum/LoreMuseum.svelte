@@ -17,6 +17,7 @@
   import type { TableName } from './table-game';
   import KaraokePanel from './KaraokePanel.svelte';
   import { MICROPHONE } from './house';
+  import GrandPrixPanel from './GrandPrixPanel.svelte';
   import TriviaPanel from './TriviaPanel.svelte';
   import { MIN_PEOPLE } from './trivia';
   import TablePanel from './TablePanel.svelte';
@@ -211,6 +212,16 @@
       visitors.karaoke?.songs.length === 0 &&
       content.doors.filter(({ factCount }) => factCount > 0).length >= MIN_PEOPLE
   );
+  let isNearStart = $state(false);
+  let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
+  let canJoinRace = $derived(
+    visitors.bestLaps !== null &&
+      !(isRacing && visitors.race?.phase !== 'over') &&
+      visitors.race?.phase !== 'racing'
+  );
+  function joinRace() {
+    if (canJoinRace) visitors.joinRace(settings.vehicle);
+  }
   let isTriviaShown = $derived(visitors.trivia !== null && stagePlace !== null && !isWatching);
   let isPickingSong = $state(false);
   let isSongQueued = $derived(
@@ -290,6 +301,10 @@
               if (visitors.darts) visitors.joinDarts();
               return;
             }
+            if (target.type === 'race') {
+              joinRace();
+              return;
+            }
             if (target.type === 'trivia') {
               if (canStartTrivia) visitors.startTrivia();
               return;
@@ -332,6 +347,10 @@
           onneartable: (table) => (nearTable = table),
           karaoke: () => visitors.karaoke,
           trivia: () => visitors.trivia,
+          race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
+          onnearstart: (isNear) => (isNearStart = isNear),
+          onracegate: visitors.passGate,
+          onleaverace: visitors.leaveRace,
           onstage: (place) => {
             stagePlace = place;
             if (!place?.isNear) isPickingSong = false;
@@ -775,6 +794,9 @@
           }
         )}
       {/if}
+      {#if isNearStart && canJoinRace && !isPickingSong}
+        {@render mainButton('icon-[mdi--flag-checkered]', 'Race', houseButton(joinRace))}
+      {/if}
       {#if stagePlace?.isOnDanceFloor && canStartTrivia && !isPickingSong}
         {@render mainButton(
           'icon-[mdi--head-question]',
@@ -803,6 +825,16 @@
       </button>
     </div>
   </div>
+
+  {#if visitors.race && (isRacing || isNearStart) && !isWatching}
+    <GrandPrixPanel
+      race={visitors.race}
+      bestLaps={visitors.bestLaps ?? {}}
+      ownId={visitors.ownId}
+      onstart={houseButton(visitors.startRace)}
+      onleave={houseButton(visitors.leaveRace)}
+    />
+  {/if}
 
   {#if isTriviaShown && visitors.trivia}
     <TriviaPanel trivia={visitors.trivia} ownId={visitors.ownId} />

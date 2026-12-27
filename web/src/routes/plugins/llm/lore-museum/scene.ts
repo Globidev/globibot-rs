@@ -82,6 +82,16 @@ import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { STAGE_HEARING_DISTANCE } from './voice.svelte';
 import { createStage } from './stage';
+import {
+  createDrive,
+  gridSpot,
+  isNearStart,
+  type BestLaps,
+  type LapEvent,
+  type RaceNow
+} from './grand-prix';
+import { createRaceTrack } from './race-track';
+import { beep } from './sounds';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createLivingRoom, SCREEN } from './living-room';
@@ -148,6 +158,13 @@ type Callbacks = {
   /** Whether we hear the stage, and whether we're close enough to sing */
   onstage: (place: { isNear: boolean; isOnDanceFloor: boolean } | null) => void;
   trivia: () => TriviaNow | null;
+  race: () => { race: RaceNow | null; bestLaps: BestLaps };
+  /** We're at the start, or not anymore */
+  onnearstart: (isNear: boolean) => void;
+  /** We went through a gate */
+  onracegate: (event: LapEvent) => void;
+  /** Without our vehicle there's no race for us */
+  onleaverace: () => void;
   /** See `Shoot` in the plugin */
   onshoot: (direction: [number, number], power: number) => void;
   billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
@@ -212,7 +229,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.10.0';
+const MUSEUM_VERSION = '1.11.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1114,6 +1131,83 @@ export function createLoreMuseum(
     stage.update(seconds, reducedMotion.matches ? 0 : now / 1000, callbacks.karaoke(), audience);
   }
 
+  const raceTrack = createRaceTrack();
+  house.group.add(raceTrack.group);
+  let wasNearStart = false;
+  // Ours, from the green light to the end
+  let ownDrive: ReturnType<typeof createDrive> | null = null;
+  let isOnGrid = false;
+  let countedDown = 0;
+
+  /** Before we walk or drive */
+  function updateRace(now: number) {
+    const { race, bestLaps } = callbacks.race();
+    raceTrack.show(race, bestLaps);
+    const { x, z } = visitor.position;
+    const isNear = insideId === null && isNearStart(x, z) && !isPlaying();
+    if (isNear !== wasNearStart) callbacks.onnearstart(isNear);
+    wasNearStart = isNear;
+
+    const ownId = callbacks.ownId();
+    const index = race?.racers.findIndex(({ id }) => id === ownId) ?? -1;
+    const wasRacing = isOnGrid || ownDrive !== null;
+    const isIn = race !== null && race.phase !== 'over' && race.racers[index]?.total_ms === null;
+    if (!isIn) {
+      isOnGrid = false;
+      ownDrive = null;
+    } else if (wasRacing && !ride) {
+      // Off it, whatever they do instead
+      callbacks.onleaverace();
+      isOnGrid = false;
+      ownDrive = null;
+      hasLeftRace = true;
+    } else if (race.phase === 'ready' && !hasLeftRace) {
+      if (!isOnGrid) {
+        getOff();
+        getOn(race.vehicle);
+      }
+      isOnGrid = true;
+      path = [];
+      const spot = gridSpot(index);
+      visitor.position.x = spot.x;
+      visitor.position.z = spot.z;
+      if (ride) {
+        ride.heading = -Math.PI / 2;
+        ride.speed = 0;
+      }
+      const left = Math.ceil((race.until - now) / 1000);
+      if (left !== countedDown && left <= 3 && left > 0) playRaceSound([440, 440, 0.15]);
+      countedDown = left;
+    } else if (isOnGrid) {
+      isOnGrid = false;
+      ownDrive = createDrive(race.startedAt);
+      playRaceSound([880, 880, 0.5]);
+    }
+    if (!isIn) hasLeftRace = false;
+
+    const event = ownDrive?.update({ x, z }, now) ?? null;
+    if (event) {
+      playRaceSound(event.lap ? [660, 1320, 0.3] : [990, 990, 0.05]);
+      callbacks.onracegate(event);
+    }
+    const best = race && bestLaps[race.vehicle];
+    raceTrack.update(
+      reducedMotion.matches ? 0 : now / 1000,
+      ownDrive?.next ?? null,
+      ownDrive && race && best?.best[0]
+        ? {
+            vehicle: race.vehicle,
+            path: best.ghost,
+            share: (now - ownDrive.lapStartedAt) / best.best[0].ms
+          }
+        : null
+    );
+  }
+  let hasLeftRace = false;
+  const playRaceSound = (sound: [number, number, number]) => {
+    if (settings.hasArcadeSounds) beep(sound, 0.03);
+  };
+
   // Since when we fall through the dance floor, in seconds
   let fallAge: number | null = null;
   let wasRevealed = false;
@@ -1399,11 +1493,12 @@ export function createLoreMuseum(
     return false;
   }
 
-  function getOn() {
+  /** `wanted` is an index of `VEHICLES` */
+  function getOn(wanted = settings.vehicle) {
     const { x, z } = visitor.position;
     // Not inside: they stay at the door
     if (insideId !== null || !canStandOnFloors(areas, x, z)) return;
-    const index = VEHICLES[settings.vehicle] ? settings.vehicle : 0;
+    const index = VEHICLES[wanted] ? wanted : 0;
     const vehicle = buildVehicle(
       index,
       colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt,
@@ -2294,7 +2389,9 @@ export function createLoreMuseum(
     updateArcade(seconds);
     updateTables(seconds);
     updateStage(seconds, now);
-    if (!isWriting && !isWatching && !isPlaying() && fallAge === null) walk(seconds);
+    updateRace(now);
+    const isFree = !isWriting && !isWatching && !isPlaying();
+    if (isFree && fallAge === null && !isOnGrid) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
     updateMapBoard();
@@ -2362,7 +2459,8 @@ export function createLoreMuseum(
     goTo: (floor: Floor) => elevatorRide.press(visitor.position, floor),
     setSettings(newSettings: Settings) {
       settings = newSettings;
-      if (!ride || ride.index === settings.vehicle) return;
+      // Races have their own
+      if (!ride || ride.index === settings.vehicle || isOnGrid || ownDrive) return;
       const { heading } = ride;
       getOff();
       getOn();
@@ -2446,6 +2544,7 @@ export function createLoreMuseum(
         else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });
         else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
         else if (isNearStage) callbacks.onselect({ type: 'stage' });
+        else if (wasNearStart) callbacks.onselect({ type: 'race' });
         else if (laneAt(x, z) !== null && insideId === null) callbacks.onselect({ type: 'trivia' });
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
@@ -2477,6 +2576,7 @@ export function createLoreMuseum(
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       if (ride) disposeGroup(ride.vehicle.group, new Set());
+      raceTrack.dispose();
       if (ownPointer) disposeGroup(ownPointer.group, new Set());
       for (const { group } of characters.values()) removeCharacter(group);
       for (const { group } of seated.values()) removeCharacter(group);

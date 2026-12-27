@@ -5,6 +5,7 @@ import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Karaoke, KaraokeNow } from './karaoke';
+import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
@@ -99,9 +100,13 @@ type ServerMessage =
       karaoke?: Karaoke;
       // Undefined from older versions, which don't have it
       trivia?: Trivia | null;
+      race?: Race | null;
+      best_laps?: BestLaps;
     }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'trivia_changed'; trivia: Trivia | null }
+  | { type: 'race_changed'; race: Race | null }
+  | { type: 'best_laps_changed'; best_laps: BestLaps }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
@@ -166,6 +171,9 @@ export function connectVisitors(onlorechange: () => void) {
   let karaoke = $state.raw<KaraokeNow | null>(null);
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
+  let race = $state.raw<RaceNow | null>(null);
+  // Null when the plugin doesn't know about races
+  let bestLaps = $state.raw<BestLaps | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
   // The last one we saw
   let clawDrop = $state.raw<ClawDrop | null>(null);
@@ -208,6 +216,8 @@ export function connectVisitors(onlorechange: () => void) {
       karaoke = null;
       trivia = null;
       hasTrivia = false;
+      race = null;
+      bestLaps = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -226,6 +236,8 @@ export function connectVisitors(onlorechange: () => void) {
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
+      race = raceNow(message.race ?? null);
+      bestLaps = message.best_laps ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -258,6 +270,10 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'race_changed') {
+      race = raceNow(message.race);
+    } else if (message.type === 'best_laps_changed') {
+      bestLaps = message.best_laps;
     } else if (message.type === 'trivia_changed') {
       trivia = untilNow(message.trivia);
     } else if (message.type === 'karaoke_changed') {
@@ -292,6 +308,15 @@ export function connectVisitors(onlorechange: () => void) {
 
   const untilNow = (sent: Trivia | null): TriviaNow | null =>
     sent && { ...sent, until: performance.now() + sent.left_ms };
+
+  function raceNow(sent: Race | null): RaceNow | null {
+    if (!sent) return null;
+    const now = performance.now();
+    // Always the same for a race: our times start there
+    const startedAt =
+      sent.phase === 'racing' && race?.phase === 'racing' ? race.startedAt : now - sent.elapsed_ms;
+    return { ...sent, until: now + sent.left_ms, startedAt };
+  }
 
   function sit({ member, seat, seconds_left }: SentLounger) {
     // Our clock can be late: whoever had the seat is gone
@@ -420,6 +445,21 @@ export function connectVisitors(onlorechange: () => void) {
     /** Whether the plugin knows about it */
     get hasTrivia() {
       return hasTrivia;
+    },
+    get race() {
+      return race;
+    },
+    get bestLaps() {
+      return bestLaps;
+    },
+    joinRace: (vehicle: number) => send({ type: 'join_race', vehicle }),
+    startRace: () => send({ type: 'start_race' }),
+    leaveRace: () => send({ type: 'leave_race' }),
+    passGate({ gates, lap }: LapEvent) {
+      send({ type: 'pass_gate', gates });
+      if (lap) {
+        send({ type: 'finish_lap', ms: lap.ms, path: lap.path, has_bonus: lap.hasBonus });
+      }
     },
     startTrivia: () => send({ type: 'start_trivia' }),
     get karaoke() {
