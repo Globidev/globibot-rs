@@ -1,11 +1,9 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import {
-    ACCESSORIES,
     DONER,
     FIRST_SNACK,
     heldSnack,
-    isSnack,
     isWorn,
     SECOND_DONER,
     toggleAccessory
@@ -17,7 +15,9 @@
   import CityMap from './CityMap.svelte';
   import { FLOOR_NAMES, FLOORS, type Floor } from './floors';
   import type { Exhibit } from './furniture';
+  import { PLAIN_OUTFIT } from './outfits';
   import { createPreview } from './preview';
+  import WardrobePanel from './WardrobePanel.svelte';
   import {
     createLoreMuseum,
     type Destination,
@@ -104,7 +104,7 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Do what the button showing E says: sit down, play a game, draw on the whiteboard, try things on at a mirror, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
+      'Do what the button showing E says: sit down, play a game, draw on the whiteboard, change clothes at a mirror, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
     ],
     [
       'R',
@@ -329,11 +329,12 @@
   // With the TV or the karaoke there's enough to listen to
   let isMusicQuiet = $derived((isWatching && screen?.onTv != null) || hasKaraoke);
   let wantsMusic = $state(false);
-  // What we wear, while we look at it in a mirror
-  let wantsOutfit = $state(false);
-  let isTryingOn = $derived(wantsOutfit && reach.mirror && !isDecorating);
+  // The wardrobe: at a mirror until we walk away, or anywhere from the menu
+  let wantsOutfit = $state<'mirror' | 'anywhere' | null>(null);
+  let isTryingOn = $derived(wantsOutfit !== null && !isDecorating && !isWatching);
+  let ownUserId = $derived(authStore.user?.user_id);
   $effect(() => {
-    if (!reach.mirror) wantsOutfit = false;
+    if (!reach.mirror && wantsOutfit === 'mirror') wantsOutfit = null;
   });
   let isPickingMusic = $derived(wantsMusic && reach.jukebox && visitors.music !== null);
   // Not again when we come back
@@ -413,7 +414,7 @@
               return;
             }
             if (target.type === 'mirror') {
-              if (reach.mirror) wantsOutfit = !wantsOutfit;
+              if (reach.mirror) wantsOutfit = wantsOutfit ? null : 'mirror';
               return;
             }
             if (target.type === 'whiteboard') {
@@ -531,6 +532,7 @@
           onride: (riding) => (isRiding = riding),
           own: visitors.own,
           ownMember: visitors.ownMember,
+          outfits: () => visitors.outfits,
           onmove: visitors.move,
           others: visitors.others,
           loungers: visitors.loungers,
@@ -574,8 +576,11 @@
   function mountPreview(canvas: HTMLCanvasElement) {
     const member = untrack(() => visitors.ownMember());
     if (!member) return;
-    const door = untrack(() => content.doors.find(({ userId }) => userId === member.user_id));
-    const preview = createPreview(canvas, member, door?.emojis ?? []);
+    const preview = createPreview(canvas, member);
+    $effect(() => {
+      const outfit = visitors.outfits?.[member.user_id] ?? PLAIN_OUTFIT;
+      preview.dress(outfit, starboard.find(({ id }) => id === outfit.picture) ?? null);
+    });
     $effect(() => preview.wear(settings.accessories));
     $effect(() => preview.ride(isPreviewRiding ? settings.vehicle : null));
     return preview.dispose;
@@ -795,7 +800,7 @@
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
-    else if (isTryingOn) wantsOutfit = false;
+    else if (isTryingOn) wantsOutfit = null;
     else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
     else if (isPlayingDarts) visitors.leaveDarts();
@@ -1234,8 +1239,8 @@
       {#if reach.mirror && !isTryingOn}
         {@render mainButton(
           'icon-[mdi--hanger]',
-          'Try things on',
-          houseButton(() => (wantsOutfit = true)),
+          'Change clothes',
+          houseButton(() => (wantsOutfit = 'mirror')),
           keyFor('mirror')
         )}
       {/if}
@@ -1347,7 +1352,7 @@
       bind:isOn={settings.hasMusic}
       isSomeoneTalking={() =>
         voices.isTalking || visitors.others().some(({ id }) => voices.isHeard(id))}
-      hasSidePanel={isDecorating}
+      hasSidePanel={isDecorating || isTryingOn}
       onaction={() => museumDialog.focus()}
     />
   {/if}
@@ -1591,35 +1596,21 @@
     />
   {/if}
 
-  {#if isTryingOn}
-    <div
-      role="group"
-      aria-label="What you wear"
-      class="absolute top-16 right-3 flex max-h-[60dvh] w-44 flex-col gap-1.5 overflow-y-auto rounded-lg bg-gray-900/90 p-3 text-sm shadow-2xl ring-1 ring-[#b8862f]"
-    >
-      {#each ACCESSORIES as { name }, i (name)}
-        {#if !isSnack(i)}
-          {@const worn = isWorn(settings.accessories, i)}
-          <button
-            onclick={houseButton(
-              () => (settings.accessories = toggleAccessory(settings.accessories, i))
-            )}
-            aria-pressed={worn}
-            class="cursor-pointer rounded px-2 py-1 text-left {worn
-              ? 'bg-amber-400 font-semibold text-amber-950'
-              : 'bg-white/10 hover:bg-white/20'}"
-          >
-            {name}
-          </button>
-        {/if}
-      {/each}
-      <button
-        onclick={houseButton(() => (wantsOutfit = false))}
-        class="cursor-pointer rounded px-2 py-1 text-gray-400 hover:text-white"
-      >
-        Done
-      </button>
-    </div>
+  {#if isTryingOn && ownUserId}
+    <WardrobePanel
+      userId={ownUserId}
+      outfit={visitors.outfits?.[ownUserId] ?? PLAIN_OUTFIT}
+      onwear={visitors.outfits && visitors.wearOutfit}
+      accessories={settings.accessories}
+      onaccessories={(worn) => (settings.accessories = worn)}
+      {starboard}
+      loreEmojis={content.doors.find(({ userId }) => userId === ownUserId)?.emojis ?? []}
+      mountPreview={wantsOutfit === 'anywhere' ? mountPreview : null}
+      onclose={() => {
+        wantsOutfit = null;
+        museumDialog.focus();
+      }}
+    />
   {/if}
 
   {#if selected || isWriting}
@@ -1963,32 +1954,21 @@
 
         <div class="grid gap-4 border-y border-gray-700 py-4 sm:grid-cols-2 sm:gap-8">
           <fieldset class="flex flex-col gap-2">
-            <legend class="sr-only">Accessories</legend>
+            <legend class="sr-only">Your character</legend>
             <canvas
               {@attach mountPreview}
               aria-label="Your character, as others see it"
               class="mx-auto"
             ></canvas>
-            <div class="grid grid-cols-2 gap-x-4 gap-y-1.5">
-              {#each ACCESSORIES as { name }, i (name)}
-                {#if !isSnack(i)}
-                  <label class="flex cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      bind:checked={
-                        () => isWorn(settings.accessories, i),
-                        () => {
-                          settings.accessories = toggleAccessory(settings.accessories, i);
-                          isPreviewRiding = false;
-                        }
-                      }
-                      class="size-4 accent-amber-400"
-                    />
-                    {name}
-                  </label>
-                {/if}
-              {/each}
-            </div>
+            <button
+              onclick={() => {
+                isMenuOpen = false;
+                wantsOutfit = 'anywhere';
+              }}
+              class="cursor-pointer rounded bg-white/10 px-3 py-2 hover:bg-white/20"
+            >
+              Change clothes
+            </button>
             <div class="flex flex-col gap-1.5 pt-2" role="radiogroup" aria-label="Vehicle">
               <span class="text-gray-400">Vehicle</span>
               <div class="grid grid-cols-2 gap-x-4 gap-y-1.5">

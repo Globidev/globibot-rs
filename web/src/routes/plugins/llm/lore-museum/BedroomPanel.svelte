@@ -9,7 +9,8 @@
     type Bedroom,
     type Option
   } from './bedrooms';
-  import { pictureUrl, type StarboardPost } from './starboard';
+  import type { StarboardPost } from './starboard';
+  import StarboardPicker from './StarboardPicker.svelte';
 
   type Props = {
     bedroom: Bedroom;
@@ -30,40 +31,6 @@
 
   const decorate = () => ondecorate(name, [...choices], [...pictures]);
 </script>
-
-{#snippet starboardPicker(wall: number)}
-  <div class="grid max-h-52 grid-cols-3 gap-1.5 overflow-y-auto rounded bg-black/40 p-1.5">
-    {#each starboard as post (post.id)}
-      <button
-        onclick={() => {
-          pictures[wall] = post.id;
-          decorate();
-        }}
-        title={[post.author, post.text].filter(Boolean).join(': ')}
-        aria-label={[`Post of ${post.author}`, post.text].filter(Boolean).join(': ')}
-        aria-pressed={pictures[wall] === post.id}
-        class="h-16 cursor-pointer overflow-hidden rounded bg-[#f3ead7] text-[#2b2118] hover:brightness-110 {pictures[
-          wall
-        ] === post.id
-          ? 'ring-2 ring-amber-400'
-          : ''}"
-      >
-        {#if post.image}
-          <img
-            src={pictureUrl(post, true)}
-            alt=""
-            loading="lazy"
-            class="size-full bg-gray-800 object-cover"
-          />
-        {:else}
-          <span class="line-clamp-3 p-1 font-serif text-xs break-words">{post.text}</span>
-        {/if}
-      </button>
-    {:else}
-      <p class="col-span-3 p-2 text-xs text-gray-400">Nothing from the starboard yet.</p>
-    {/each}
-  </div>
-{/snippet}
 
 <section
   aria-label="Decorate your room"
@@ -117,7 +84,14 @@
         </div>
         {#each POSTER_KEYS as poster, wall (poster)}
           {#if poster === key && isFromStarboard({ choices }, poster)}
-            {@render starboardPicker(wall)}
+            <StarboardPicker
+              posts={starboard}
+              picked={pictures[wall]}
+              onpick={(id) => {
+                pictures[wall] = id;
+                decorate();
+              }}
+            />
           {/if}
         {/each}
       </div>

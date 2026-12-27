@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { createCharacter } from './character';
+import type { Print } from './clothes';
 import { disposeGroup } from './furniture';
+import type { Outfit } from './outfits';
+import { pictureUrl, type StarboardPost } from './starboard';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
 const WIDTH = 260;
@@ -9,8 +12,7 @@ const HEIGHT = 200;
 /** How others see us, turning around slowly */
 export function createPreview(
   canvas: HTMLCanvasElement,
-  { user_id, username, avatar_url }: DiscordMember,
-  emojis: string[]
+  { user_id, username, avatar_url }: DiscordMember
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -23,10 +25,10 @@ export function createPreview(
   camera.position.set(0, 1.35, -5);
   camera.lookAt(0, 1.02, 0);
 
-  const avatar = new THREE.TextureLoader().load(avatar_url ?? DEFAULT_AVATAR);
+  const loader = new THREE.TextureLoader();
+  const avatar = loader.load(avatar_url ?? DEFAULT_AVATAR);
   avatar.colorSpace = THREE.SRGBColorSpace;
   const character = createCharacter(user_id, username, avatar);
-  character.pin(emojis);
   scene.add(character.group);
 
   const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -47,7 +49,23 @@ export function createPreview(
     });
   }
 
+  let printed: { id: string; print: Print } | null = null;
+
   return {
+    /** `picture` is the one of the outfit */
+    dress(outfit: Outfit, picture: StarboardPost | null) {
+      if (picture?.id !== printed?.id) {
+        printed?.print.texture.dispose();
+        printed = null;
+      }
+      if (picture?.image && !printed) {
+        const texture = loader.load(pictureUrl(picture, true));
+        texture.colorSpace = THREE.SRGBColorSpace;
+        printed = { id: picture.id, print: { texture, ...picture.image } };
+      }
+      character.dress(outfit, printed?.print ?? null);
+      pose();
+    },
     wear(accessories: number) {
       character.wear(accessories);
       pose();

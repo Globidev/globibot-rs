@@ -1,0 +1,251 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { ACCESSORIES, isSnack, isWorn, toggleAccessory } from './accessories';
+  import { colorsOf } from './character';
+  import {
+    emojisIn,
+    MAX_EMOJIS,
+    OUTFIT_CHOICES,
+    outfitChoice,
+    PLAIN_OUTFIT,
+    type Outfit,
+    type OutfitKey,
+    type OutfitOption
+  } from './outfits';
+  import type { StarboardPost } from './starboard';
+  import StarboardPicker from './StarboardPicker.svelte';
+
+  type Props = {
+    userId: string;
+    outfit: Outfit;
+    // Null when the plugin doesn't keep outfits yet: there are only accessories then
+    onwear: ((outfit: Outfit) => void) | null;
+    accessories: number;
+    onaccessories: (worn: number) => void;
+    // The latest first
+    starboard: StarboardPost[];
+    // Of their lore
+    loreEmojis: string[];
+    // Shows them, when there's no mirror
+    mountPreview: ((canvas: HTMLCanvasElement) => void) | null;
+    onclose: () => void;
+  };
+  const {
+    userId,
+    outfit,
+    onwear,
+    accessories,
+    onaccessories,
+    starboard,
+    loreEmojis,
+    mountPreview,
+    onclose
+  }: Props = $props();
+
+  // Ours from now on: what comes back from the server is always a bit late
+  let choices = $state(untrack(() => OUTFIT_CHOICES.map(({ key }) => outfitChoice(outfit, key))));
+  let emojis = $state.raw(untrack(() => outfit.emojis));
+  let picture = $state(untrack(() => outfit.picture));
+  let isPickingPicture = $state(false);
+  let pictures = $derived(starboard.filter(({ image }) => image));
+
+  const wear = () => onwear?.({ choices: [...choices], emojis, picture });
+  function pin(wanted: string[]) {
+    emojis = wanted.slice(0, MAX_EMOJIS);
+    wear();
+  }
+  function reset() {
+    choices = OUTFIT_CHOICES.map(() => 0);
+    ({ emojis, picture } = PLAIN_OUTFIT);
+    isPickingPicture = false;
+    wear();
+  }
+
+  // Each kind of clothes with its color
+  const SECTIONS: { title: string; keys: OutfitKey[] }[] = [
+    { title: 'Shirt', keys: ['shirt', 'shirtColor'] },
+    { title: 'Jacket', keys: ['jacket', 'jacketColor'] },
+    { title: 'Trousers', keys: ['trousers', 'trousersColor'] },
+    { title: 'Shoes', keys: ['shoes', 'shoesColor'] },
+    { title: 'Skin', keys: ['skin'] },
+    { title: 'Hair', keys: ['hair'] }
+  ];
+  const indexOf = (key: OutfitKey) => OUTFIT_CHOICES.findIndex((choice) => choice.key === key);
+  // Colors of nothing
+  const isShown = (key: OutfitKey) =>
+    !(key === 'jacketColor' && choices[indexOf('jacket')] === 0) &&
+    !(
+      key === 'shoesColor' &&
+      OUTFIT_CHOICES[indexOf('shoes')].options[choices[indexOf('shoes')]].name === 'Barefoot'
+    );
+  const own = $derived(colorsOf(userId));
+  const ownColor = (key: OutfitKey) =>
+    ({
+      skin: own.skin,
+      hair: own.hair,
+      shirtColor: own.shirt,
+      jacketColor: own.jacket,
+      trousersColor: own.trousers,
+      shoesColor: own.shoes
+    })[key as 'skin'];
+  const css = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
+</script>
+
+{#snippet option(key: OutfitKey)}
+  {@const i = indexOf(key)}
+  {@const { name: title, options } = OUTFIT_CHOICES[i]}
+  <div class="flex flex-wrap gap-1.5" role="group" aria-label={title}>
+    {#each options as OutfitOption[] as { name, color }, index (name)}
+      {@const swatch = color ?? ownColor(key)}
+      <button
+        onclick={() => {
+          choices[i] = index;
+          wear();
+        }}
+        title={name}
+        aria-label={name}
+        aria-pressed={choices[i] === index}
+        style:background-color={swatch === undefined ? undefined : css(swatch)}
+        class="cursor-pointer rounded {swatch === undefined
+          ? choices[i] === index
+            ? 'bg-amber-400 px-2 py-1 font-semibold text-amber-950'
+            : 'bg-white/10 px-2 py-1 hover:bg-white/20'
+          : `size-6 ring-offset-2 ring-offset-gray-900 hover:brightness-125 ${
+              choices[i] === index ? 'ring-2 ring-amber-400' : ''
+            }`}"
+      >
+        {swatch === undefined ? name : ''}
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+<section
+  aria-label="What you wear"
+  class="absolute inset-x-3 bottom-16 flex max-h-[45dvh] flex-col rounded-lg bg-gray-900/95 text-sm shadow-2xl ring-1 ring-[#b8862f] sm:top-16 sm:right-3 sm:bottom-3 sm:left-auto sm:max-h-none sm:w-80"
+>
+  <header class="flex items-center justify-between border-b border-gray-700 px-4 py-3">
+    <h2 class="font-semibold">Your wardrobe</h2>
+    <button onclick={onclose} class="cursor-pointer text-xs text-gray-400 hover:text-white">
+      Done
+    </button>
+  </header>
+  {#if mountPreview}
+    <canvas
+      {@attach mountPreview}
+      aria-label="Your character, as others see it"
+      class="mx-auto shrink-0"
+    ></canvas>
+  {/if}
+  <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4">
+    {#if onwear}
+      {#each SECTIONS as { title, keys } (title)}
+        <div class="flex flex-col gap-2">
+          <h3 class="text-gray-400">{title}</h3>
+          {#each keys as key (key)}
+            {#if isShown(key)}{@render option(key)}{/if}
+          {/each}
+        </div>
+      {/each}
+
+      <div class="flex flex-col gap-2">
+        <label class="flex flex-col gap-1.5">
+          <span class="text-gray-400">Emojis on your chest, {MAX_EMOJIS} at most</span>
+          <input
+            value={emojis.join('')}
+            oninput={(event) => {
+              if ((event as Event as InputEvent).isComposing) return;
+              pin(emojisIn(event.currentTarget.value));
+              event.currentTarget.value = emojis.join('');
+            }}
+            placeholder="Paste or type some"
+            autocomplete="off"
+            class="rounded border border-gray-600 bg-black/60 px-3 py-2 text-lg outline-none placeholder:text-sm focus:border-amber-400"
+          />
+        </label>
+        {#if loreEmojis.length > 0}
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="From your lore">
+            <span class="text-xs text-gray-400">From your lore:</span>
+            {#each new Set(loreEmojis) as emoji (emoji)}
+              {@const isOn = emojis.includes(emoji)}
+              <button
+                onclick={() => pin(isOn ? emojis.filter((e) => e !== emoji) : [...emojis, emoji])}
+                disabled={!isOn && emojis.length >= MAX_EMOJIS}
+                aria-pressed={isOn}
+                class="grid size-7 cursor-pointer place-items-center rounded text-base disabled:cursor-default disabled:opacity-40 {isOn
+                  ? 'bg-amber-400'
+                  : 'bg-white/10 enabled:hover:bg-white/20'}"
+              >
+                {emoji}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <h3 class="text-gray-400">Picture of the starboard</h3>
+        <div class="flex gap-1.5">
+          <button
+            onclick={() => (isPickingPicture = !isPickingPicture)}
+            aria-expanded={isPickingPicture}
+            class="cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
+          >
+            {picture ? 'Pick another' : 'Pick one'}
+          </button>
+          {#if picture}
+            <button
+              onclick={() => {
+                picture = null;
+                wear();
+              }}
+              class="cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
+            >
+              Take it off
+            </button>
+          {/if}
+        </div>
+        {#if isPickingPicture}
+          <StarboardPicker
+            posts={pictures}
+            picked={picture}
+            onpick={(id) => {
+              picture = id;
+              wear();
+            }}
+          />
+        {/if}
+        {#if picture}{@render option('print')}{/if}
+      </div>
+    {/if}
+
+    <div class="flex flex-col gap-2">
+      <h3 class="text-gray-400">Accessories</h3>
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Accessories">
+        {#each ACCESSORIES as { name }, i (name)}
+          {#if !isSnack(i)}
+            {@const worn = isWorn(accessories, i)}
+            <button
+              onclick={() => onaccessories(toggleAccessory(accessories, i))}
+              aria-pressed={worn}
+              class="cursor-pointer rounded px-2 py-1 {worn
+                ? 'bg-amber-400 font-semibold text-amber-950'
+                : 'bg-white/10 hover:bg-white/20'}"
+            >
+              {name}
+            </button>
+          {/if}
+        {/each}
+      </div>
+    </div>
+
+    {#if onwear}
+      <button
+        onclick={reset}
+        class="cursor-pointer self-start text-xs text-gray-400 hover:text-white"
+      >
+        Back to plain clothes
+      </button>
+    {/if}
+  </div>
+</section>

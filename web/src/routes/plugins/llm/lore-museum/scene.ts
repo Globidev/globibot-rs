@@ -105,6 +105,8 @@ import {
   PASSAGE_LENGTH,
   WALL_MARGIN
 } from './geometry';
+import type { Print } from './clothes';
+import { PLAIN_OUTFIT, type Outfit, type Outfits } from './outfits';
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { STAGE_HEARING_DISTANCE } from './voice.svelte';
@@ -171,7 +173,7 @@ import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './
 import { createFireworks } from './fireworks';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildGallery } from './gallery';
-import type { StarboardPost } from './starboard';
+import { pictureUrl, type StarboardPost } from './starboard';
 import { buildVehicle, VEHICLES } from './vehicles';
 import {
   isAsleep,
@@ -275,6 +277,7 @@ type Callbacks = {
   onride: (isRiding: boolean) => void;
   own: () => Visitor | null;
   ownMember: () => DiscordMember | null;
+  outfits: () => Outfits | null;
   /** The other visitors, asked for with every frame */
   others: () => Visitor[];
   /** Who sits in the lounge, also asked for with every frame */
@@ -380,7 +383,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.27.0';
+const MUSEUM_VERSION = '1.28.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -658,6 +661,7 @@ export function createLoreMuseum(
   // Avatars and pictures of the starboard. Kept until the museum closes: they'd flicker if they
   // loaded again with every vote
   const textures = new Map<string, THREE.Texture>();
+  let starboardPosts = new Map<string, StarboardPost>();
   function loadTexture(url: string): THREE.Texture {
     let texture = textures.get(url);
     if (!texture) {
@@ -955,8 +959,6 @@ export function createLoreMuseum(
         arrive('museum');
       }
       for (const userId of rooms.keys()) placeRoom(userId);
-      for (const character of characters.values()) character.pin(emojisOf(character.userId));
-      for (const [userId, character] of seated) character.pin(emojisOf(userId));
     }
 
     for (const [userId, room] of rooms) {
@@ -2548,9 +2550,25 @@ export function createLoreMuseum(
     };
   }
 
-  /** The ones around their door, if they have one */
-  const emojisOf = (userId: string) =>
-    content?.doors.find((door) => door.userId === userId)?.emojis ?? [];
+  // Pictures of the starboard on clothes, by post
+  const prints = new Map<string, Print>();
+  /** Null without any, or until the starboard is there */
+  function printOf({ picture }: Outfit): Print | null {
+    if (!picture) return null;
+    const post = starboardPosts.get(picture);
+    if (!post?.image) return null;
+    let print = prints.get(picture);
+    if (!print) {
+      print = { texture: loadTexture(pictureUrl(post, true)), ...post.image };
+      prints.set(picture, print);
+    }
+    return print;
+  }
+  /** Again and again: it only does something when they change clothes */
+  function dress(character: ReturnType<typeof createCharacter>, userId: string) {
+    const outfit = callbacks.outfits()?.[userId] ?? PLAIN_OUTFIT;
+    character.dress(outfit, printOf(outfit));
+  }
 
   function updateCharacters(seconds: number) {
     // Before the first `show`
@@ -2579,7 +2597,6 @@ export function createLoreMuseum(
           from,
           age: GLIDE_SECONDS
         };
-        character.pin(emojisOf(member.user_id));
         character.group.position.copy(from.position);
         character.group.rotation.y = from.yaw;
         characters.set(id, character);
@@ -2587,6 +2604,7 @@ export function createLoreMuseum(
       }
 
       const { group } = character;
+      dress(character, member.user_id);
       character.wear(pose.accessories | donerOf(member.user_id));
       character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
       const isBeside = watchesWithUs(pose.seat);
@@ -2658,12 +2676,12 @@ export function createLoreMuseum(
       let character = seated.get(user_id);
       if (!character) {
         character = createCharacter(user_id, username, loadTexture(avatar_url ?? DEFAULT_AVATAR));
-        character.pin(emojisOf(user_id));
         seated.set(user_id, character);
         scene.add(character.group);
       }
       character.group.position.set(spot.x, spot.y, spot.z);
       character.group.rotation.y = spot.rotationY;
+      dress(character, user_id);
       character.wear(donerOf(user_id));
       if (lounger.said !== null)
         character.say(watchesWithUs(lounger.seat) ? shorten(lounger.said) : lounger.said);
@@ -2833,9 +2851,9 @@ export function createLoreMuseum(
     if (!ownCharacter) {
       const avatar = loadTexture(own.avatar_url ?? DEFAULT_AVATAR);
       ownCharacter = createCharacter(own.user_id, own.username, avatar);
-      ownCharacter.pin(emojisOf(own.user_id));
       scene.add(ownCharacter.group);
     }
+    dress(ownCharacter, own.user_id);
     return ownCharacter;
   }
 
@@ -3394,6 +3412,7 @@ export function createLoreMuseum(
   return {
     show,
     showStarboard(posts: StarboardPost[]) {
+      starboardPosts = new Map(posts.map((post) => [post.id, post]));
       house.group.remove(gallery);
       disposeGroup(gallery, new Set(textures.values()));
       gallery = buildGallery(posts, loadTexture);

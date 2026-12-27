@@ -7,6 +7,7 @@ import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
+import type { Outfit, Outfits } from './outfits';
 import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
@@ -126,6 +127,7 @@ type ServerMessage =
       /** Only the first TV. Same for `clips` */
       tv?: Tv | null;
       bedrooms?: Bedrooms;
+      outfits?: Outfits;
       darts?: DartsGame;
       arcade?: HighScores;
       billiards?: BilliardsGame;
@@ -166,6 +168,7 @@ type ServerMessage =
   | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
+  | { type: 'outfit_changed'; user_id: string; outfit: Outfit }
   | { type: 'tuned'; screen?: number; tv: Tv | null }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
@@ -217,6 +220,8 @@ export function connectVisitors(onlorechange: () => void) {
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
   let bedrooms = $state.raw<Bedrooms>({});
+  // Null when the plugin doesn't keep them yet
+  let outfits = $state.raw<Outfits | null>(null);
   // Null until we're connected, or when the plugin doesn't have them yet
   let darts = $state.raw<DartsGame | null>(null);
   let nextMessageId = 0;
@@ -320,6 +325,7 @@ export function connectVisitors(onlorechange: () => void) {
         screenNow(sent.tv, sent.clips && { ...sent.clips, receivedAt: performance.now() })
       );
       bedrooms = message.bedrooms ?? {};
+      outfits = message.outfits ?? null;
       darts = message.darts ?? null;
       arcade = message.arcade ?? null;
       billiards = message.billiards ?? null;
@@ -433,6 +439,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.bedroom) changed[message.number] = message.bedroom;
       else delete changed[message.number];
       bedrooms = changed;
+    } else if (message.type === 'outfit_changed') {
+      outfits = { ...outfits, [message.user_id]: message.outfit };
     } else if (message.type === 'lore_changed') {
       onlorechange();
     } else if (message.type === 'touched') {
@@ -609,6 +617,11 @@ export function connectVisitors(onlorechange: () => void) {
     get bedrooms() {
       return bedrooms;
     },
+    /** By user */
+    get outfits() {
+      return outfits;
+    },
+    wearOutfit: (outfit: Outfit) => send({ type: 'dress', outfit }),
     /** Moves us out of the one we have */
     claimBedroom: (number: number) => send({ type: 'claim_bedroom', number }),
     giveUpBedroom: () => send({ type: 'give_up_bedroom' }),

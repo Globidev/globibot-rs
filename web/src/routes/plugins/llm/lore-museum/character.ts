@@ -20,6 +20,16 @@ import {
   setLayer
 } from './furniture';
 import { SEAT_HEIGHT } from './house';
+import {
+  buildClothes,
+  buildPrint,
+  colorsIn,
+  hasBareArms,
+  hasBareLegs,
+  pinsAt,
+  type Print
+} from './clothes';
+import { emojisIn, type Outfit } from './outfits';
 import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
 import type { TouchName } from './touches';
 import type { Rest } from './visitors.svelte';
@@ -50,17 +60,23 @@ const GESTURES: Record<string, { arms: [number, number]; swing: number }> = {
 const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
-const MAX_PINS = 4;
 // Names and what's above them make room for it
 const HAT_HEIGHT = 0.3;
 
-/** Of their clothes, and of what they ride */
+/** Of the clothes they have from the start, and of what they ride */
 export function colorsOf(userId: string) {
   // The first digits are close for accounts made around the same time
   const hue = (Number(userId.slice(-6)) % 360) / 360;
+  const color = (saturation: number, lightness: number) =>
+    new THREE.Color().setHSL(hue, saturation, lightness).getHex();
+  const trousers = color(0.25, 0.2);
   return {
-    shirt: new THREE.Color().setHSL(hue, 0.5, 0.45).getHex(),
-    trousers: new THREE.Color().setHSL(hue, 0.25, 0.2).getHex()
+    shirt: color(0.5, 0.45),
+    trousers,
+    jacket: color(0.35, 0.3),
+    hair: trousers,
+    skin: color(0.4, 0.75),
+    shoes: 0x4b5563
   };
 }
 
@@ -133,11 +149,13 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const group = new THREE.Group();
   // To lie down whichever way they're turned
   group.rotation.order = 'YXZ';
-  const { shirt, trousers } = colorsOf(userId);
+  const own = colorsOf(userId);
+  const { shirt, trousers } = own;
 
   // Everything above the hips, goes down when crouching
   const upper = new THREE.Group();
-  upper.add(box([0.44, 0.64, 0.24], [0, HIP_HEIGHT + 0.32, 0], shirt));
+  const chest = box([0.44, 0.64, 0.24], [0, HIP_HEIGHT + 0.32, 0], shirt);
+  upper.add(chest);
   const head = new THREE.Group();
   head.position.y = HEAD_HEIGHT;
   const face = new THREE.Mesh(
@@ -146,7 +164,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   );
   face.position.z = -HEAD_SIZE / 2 - 0.002;
   face.rotation.y = Math.PI;
-  head.add(box([HEAD_SIZE, HEAD_SIZE, HEAD_SIZE], [0, 0, 0], trousers), face);
+  const skull = box([HEAD_SIZE, HEAD_SIZE, HEAD_SIZE], [0, 0, 0], trousers);
+  head.add(skull, face);
   upper.add(head);
 
   const [leftArm, rightArm] = [-0.29, 0.29].map((x) =>
@@ -171,8 +190,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const pointer = buildPointer(shirt);
   group.add(upper, leftLeg, rightLeg, pointer.group, blanket);
 
-  let pins = new THREE.Group();
-  let pinned = '';
+  let dressed: Outfit | null = null;
+  let printed: Print | null = null;
+  let clothes: THREE.Object3D[] = [];
   let accessories: THREE.Group[] = [];
   let worn = 0;
   let hatHeight = 0;
@@ -291,15 +311,43 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (state) badge.position.set(0, 1.1 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
       audience = state;
     },
-    /** Wears the first of these emojis on their chest */
-    pin(emojis: string[]) {
-      const wanted = emojis.slice(0, MAX_PINS);
-      if (wanted.join() === pinned) return;
-      pinned = wanted.join();
-      upper.remove(pins);
-      disposeGroup(pins, new Set());
-      pins = buildPins(wanted);
+    /** `print` is the picture of the outfit, once it's known */
+    dress(outfit: Outfit, print: Print | null) {
+      if (outfit === dressed && print === printed) return;
+      for (const piece of clothes) {
+        piece.removeFromParent();
+        // The picture is kept for others, and for the next time
+        piece.traverse((part) => {
+          if (!(part instanceof THREE.Mesh)) return;
+          part.geometry.dispose();
+          part.material.dispose();
+          if (part instanceof THREE.InstancedMesh) part.dispose();
+        });
+      }
+      [dressed, printed] = [outfit, print];
+      const colors = colorsIn(outfit, own);
+      const paint = (part: THREE.Object3D, color: number) =>
+        ((part as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set(color);
+      paint(chest, colors.shirt);
+      paint(skull, colors.hair);
+      for (const arm of [leftArm, rightArm])
+        paint(arm.children[0], hasBareArms(outfit) ? colors.skin : colors.shirt);
+      for (const leg of [leftLeg, rightLeg])
+        paint(leg.children[0], hasBareLegs(outfit) ? colors.skin : colors.trousers);
+
+      const on = { body: upper, leftArm, rightArm, leftLeg, rightLeg };
+      // Whatever was sent: only emojis
+      const pins = buildPins(emojisIn(outfit.emojis.join('')), pinsAt(outfit));
+      clothes = [pins];
       upper.add(pins);
+      for (const { part, clothes: piece } of buildClothes(outfit, colors)) {
+        on[part].add(piece);
+        clothes.push(piece);
+      }
+      if (!print) return;
+      const picture = buildPrint(outfit, print);
+      upper.add(picture);
+      clothes.push(picture);
     },
     /** Bits, see `ACCESSORIES` */
     wear(wanted: number) {
@@ -602,7 +650,7 @@ function nextHabit(last: Habit, isTvOn: boolean): Habit {
 }
 
 /** Two by two, like the emojis around their door */
-function buildPins(emojis: string[]): THREE.Group {
+function buildPins(emojis: string[], z: number): THREE.Group {
   const pins = new THREE.Group();
   emojis.forEach((emoji, i) => {
     const pin = buildVoxelEmoji(emoji, { height: 0.17, voxels: 16, isStone: false });
@@ -610,7 +658,7 @@ function buildPins(emojis: string[]): THREE.Group {
     // From the left of who looks at them
     const side = i % 2 === 0 ? 1 : -1;
     const row = Math.floor(i / 2);
-    pin.position.set(side * 0.105, 1.18 - row * 0.21, -0.125);
+    pin.position.set(side * 0.105, 1.18 - row * 0.21, z);
     pin.rotation.set(0, Math.PI, side * (row === 0 ? 0.14 : -0.1));
     pins.add(pin);
   });
