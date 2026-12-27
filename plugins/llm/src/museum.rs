@@ -29,15 +29,20 @@ use globibot_core::{
 };
 use itertools::Itertools;
 use parking_lot::Mutex;
-use tokio::sync::{
-    Notify,
-    broadcast::{self, error::RecvError},
+use tokio::{
+    sync::{
+        Notify,
+        broadcast::{self, error::RecvError},
+    },
+    time::MissedTickBehavior,
 };
 
 use crate::{
     arcade::{Arcade, HighScores},
     bedrooms::{Bedroom, Bedrooms},
+    billiards::{self, Billiards},
     darts::{self, Darts},
+    foosball::{self, Foosball},
 };
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
@@ -78,6 +83,7 @@ pub struct Museum {
     bedrooms_changed: Notify,
     darts_records_changed: Notify,
     arcade_changed: Notify,
+    foosball_started: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -102,6 +108,8 @@ struct People {
     bedrooms: Bedrooms,
     darts: Darts,
     arcade: Arcade,
+    billiards: Billiards,
+    foosball: Foosball,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -255,6 +263,23 @@ enum FromVisitor {
         game: u8,
         score: u32,
     },
+    JoinBilliards,
+    /// Where the cue ball goes, in any length, and a power from 0 to 1
+    ShootBilliards {
+        direction: [f64; 2],
+        power: f64,
+    },
+    SkipBilliardsTurn,
+    NewBilliardsGame,
+    LeaveBilliards,
+    JoinFoosball,
+    /// Where their rods are, from -1 to 1
+    PlayFoosball {
+        at: f32,
+        kicks: bool,
+    },
+    NewFoosballGame,
+    LeaveFoosball,
     Leave,
 }
 
@@ -272,9 +297,23 @@ enum ToVisitor<'a> {
         bedrooms: &'a BTreeMap<u16, Bedroom>,
         darts: darts::View<'a>,
         arcade: HighScores<'a>,
+        billiards: billiards::View<'a>,
+        foosball: foosball::View<'a>,
     },
     DartsChanged {
         darts: darts::View<'a>,
+    },
+    /// `billiards` is for after the shot, if there's one
+    BilliardsChanged {
+        shot: Option<billiards::Shot>,
+        billiards: billiards::View<'a>,
+    },
+    FoosballChanged {
+        foosball: foosball::View<'a>,
+    },
+    /// Many times a second
+    FoosballMoved {
+        moment: foosball::Moment,
     },
     ArcadeChanged {
         arcade: HighScores<'a>,
@@ -348,6 +387,8 @@ impl Museum {
                 bedrooms,
                 darts: Darts::new(darts),
                 arcade,
+                billiards: Billiards::default(),
+                foosball: Foosball::default(),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -355,6 +396,7 @@ impl Museum {
             bedrooms_changed: Notify::new(),
             darts_records_changed: Notify::new(),
             arcade_changed: Notify::new(),
+            foosball_started: Notify::new(),
         }
     }
 
@@ -375,6 +417,89 @@ impl Museum {
     pub async fn changed_arcade(&self) -> Arcade {
         self.arcade_changed.notified().await;
         self.people.lock().arcade.clone()
+    }
+
+    /// Moves the ball while someone plays. Never returns
+    pub async fn run_foosball(&self) {
+        loop {
+            // Someone may already have left again
+            self.foosball_started.notified().await;
+            let step = Duration::from_secs(1) / foosball::STEPS_PER_SECOND;
+            let mut interval = tokio::time::interval(step);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            for i in 0_u32.. {
+                interval.tick().await;
+                let mut people = self.people.lock();
+                let foosball = &mut people.foosball;
+                if !foosball.is_running() {
+                    break;
+                }
+                let has_scored = foosball.step();
+                if has_scored {
+                    self.send(ToVisitor::FoosballChanged {
+                        foosball: foosball.view(),
+                    });
+                }
+                if i.is_multiple_of(foosball::SENT_EVERY) {
+                    self.send(ToVisitor::FoosballMoved {
+                        moment: foosball.moment(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// What happens at the tables with balls
+    fn play_at_tables(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let is_visitor = people.visitors.contains_key(&id);
+        let People {
+            billiards,
+            foosball,
+            ..
+        } = people;
+        let now = Instant::now();
+
+        let mut shot = None;
+        let has_changed = match message {
+            FromVisitor::JoinBilliards => is_visitor && billiards.join(id, member, now),
+            FromVisitor::ShootBilliards { direction, power } => {
+                shot = billiards.shoot(id, *direction, *power, now);
+                shot.is_some()
+            }
+            FromVisitor::SkipBilliardsTurn => billiards.skip(id, now),
+            FromVisitor::NewBilliardsGame => billiards.new_game(id, now),
+            FromVisitor::LeaveBilliards | FromVisitor::Leave => billiards.leave(id, now),
+            _ => false,
+        };
+        if has_changed {
+            self.send(ToVisitor::BilliardsChanged {
+                shot,
+                billiards: billiards.view(),
+            });
+        }
+
+        let has_changed = match message {
+            FromVisitor::JoinFoosball => is_visitor && foosball.join(id, member),
+            FromVisitor::PlayFoosball { at, kicks } => {
+                foosball.play(id, *at, *kicks);
+                false
+            }
+            FromVisitor::NewFoosballGame => foosball.new_game(id),
+            FromVisitor::LeaveFoosball | FromVisitor::Leave => foosball.leave(id),
+            _ => false,
+        };
+        if has_changed {
+            self.foosball_started.notify_one();
+            self.send(ToVisitor::FoosballChanged {
+                foosball: foosball.view(),
+            });
+        }
     }
 
     pub fn lore_changed(&self) {
@@ -424,12 +549,15 @@ impl Museum {
             bedrooms: people.bedrooms.all(),
             darts: people.darts.view(),
             arcade: people.arcade.high_scores(),
+            billiards: people.billiards.view(),
+            foosball: people.foosball.view(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
 
     fn receive(&self, id: u64, member: &DiscordProfile, message: FromVisitor) {
         let mut people = self.people.lock();
+        self.play_at_tables(id, member, &message, &mut people);
         let People {
             visitors,
             tv,
@@ -536,7 +664,16 @@ impl Museum {
             | FromVisitor::ThrowDart { .. }
             | FromVisitor::SkipDartsTurn
             | FromVisitor::NewDartsGame
-            | FromVisitor::LeaveDarts => {}
+            | FromVisitor::LeaveDarts
+            | FromVisitor::JoinBilliards
+            | FromVisitor::ShootBilliards { .. }
+            | FromVisitor::SkipBilliardsTurn
+            | FromVisitor::NewBilliardsGame
+            | FromVisitor::LeaveBilliards
+            | FromVisitor::JoinFoosball
+            | FromVisitor::PlayFoosball { .. }
+            | FromVisitor::NewFoosballGame
+            | FromVisitor::LeaveFoosball => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -957,6 +1094,46 @@ mod tests {
         assert!(messages.try_recv().is_err());
         assert_eq!(museum.changed_arcade().await.high_scores()[&1].len(), 1);
         assert_eq!(parse(&museum.join(3).0)["arcade"], changed["arcade"]);
+    }
+
+    #[tokio::test]
+    async fn tables_are_played_for_everyone_to_see() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        send(json!({ "type": "join_billiards" }));
+        send(json!({ "type": "join_foosball" }));
+        // Not from outside of the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "join_billiards" }));
+        let joined = parse(&messages.try_recv().unwrap());
+        assert_eq!(joined["billiards"]["turn"], 2);
+        assert_eq!(joined["billiards"]["balls"][0], json!([-600, 0]));
+        send(json!({ "type": "shoot_billiards", "direction": [1, 0], "power": 1 }));
+        let shot = parse(&messages.try_recv().unwrap());
+        assert_eq!(shot["type"], "billiards_changed");
+        assert_eq!(shot["shot"]["frames"][0][0], 0);
+
+        send(json!({ "type": "join_foosball" }));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap())["type"],
+            "foosball_changed"
+        );
+        send(json!({ "type": "play_foosball", "at": 1, "kicks": true }));
+        tokio::select! {
+            _ = museum.run_foosball() => {},
+            moved = messages.recv() => {
+                let moved = parse(&moved.unwrap());
+                assert_eq!(moved["type"], "foosball_moved");
+                assert_eq!(moved["moment"]["ball"][0], 0);
+            }
+        }
+        send(json!({ "type": "leave" }));
+        let everyone = parse(&museum.join(3).0);
+        assert_eq!(everyone["billiards"]["players"], json!([]));
+        assert_eq!(everyone["foosball"]["players"], json!([null, null]));
     }
 
     #[test]

@@ -1,10 +1,12 @@
 mod arcade;
 mod bedrooms;
+mod billiards;
 mod chime_in;
 mod commands;
 mod context;
 mod cooldown;
 mod darts;
+mod foosball;
 mod fun;
 mod image_generation;
 mod images;
@@ -269,6 +271,9 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let museum = Arc::clone(&plugin.inner.museum);
+    let foosball = museum.run_foosball();
+
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
     tokio::select! {
@@ -301,6 +306,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_darts_records => {
             tracing::info!("Darts saving task has shut down");
+        },
+        _ = foosball => {
+            tracing::info!("Foosball task has shut down");
         },
         _ = save_arcade => {
             tracing::info!("Arcade saving task has shut down");
