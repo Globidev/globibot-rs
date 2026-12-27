@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use globibot_core::{
-    serenity::all::UserId,
+    serenity::all::{MessageId, UserId},
     storage::{self, DiscordProfile, StorageValue},
 };
 use itertools::Itertools;
@@ -18,6 +18,8 @@ const MAX_BEDROOMS: u16 = 40;
 const MAX_NAME_CHARS: usize = 20;
 /// More than the website has
 const MAX_CHOICES: usize = 32;
+/// As many as there are walls for posters on the website
+const MAX_PICTURES: usize = 3;
 
 pub const BEDROOMS_KEY: &str = "latest";
 
@@ -32,6 +34,9 @@ pub struct Bedroom {
     pub name: String,
     /// By index in the website's list of things to choose, the index of what's chosen
     pub choices: Vec<u8>,
+    /// Posts of the Starboard, by index in the website's list of walls for posters
+    #[serde(default)]
+    pub pictures: Vec<Option<MessageId>>,
 }
 
 impl StorageValue for Bedrooms {
@@ -69,6 +74,7 @@ impl Bedrooms {
                 member: member.clone(),
                 name: String::new(),
                 choices: Vec::new(),
+                pictures: Vec::new(),
             });
         self.0.insert(number, bedroom);
         old_number.into_iter().chain([number]).collect()
@@ -82,15 +88,25 @@ impl Bedrooms {
         number.into_iter().collect()
     }
 
-    pub fn decorate(&mut self, user_id: UserId, name: &str, choices: Vec<u8>) -> Vec<u16> {
+    pub fn decorate(
+        &mut self,
+        user_id: UserId,
+        name: &str,
+        choices: Vec<u8>,
+        pictures: Vec<Option<MessageId>>,
+    ) -> Vec<u16> {
         // One line, whatever was sent
         let name = name.split_whitespace().join(" ");
-        if name.chars().count() > MAX_NAME_CHARS || choices.len() > MAX_CHOICES {
+        if name.chars().count() > MAX_NAME_CHARS
+            || choices.len() > MAX_CHOICES
+            || pictures.len() > MAX_PICTURES
+        {
             return Vec::new();
         }
         self.change(user_id, |bedroom| {
             bedroom.name = name;
             bedroom.choices = choices;
+            bedroom.pictures = pictures;
         })
     }
 
@@ -141,7 +157,7 @@ mod tests {
         assert_eq!(bedrooms.claim(&member(2), 3), NONE);
         assert_eq!(bedrooms.claim(&member(2), MAX_BEDROOMS), NONE);
         assert_eq!(
-            bedrooms.decorate(UserId::new(1), " My\n den ", vec![1, 2]),
+            bedrooms.decorate(UserId::new(1), " My\n den ", vec![1, 2], vec![]),
             [3]
         );
 
@@ -163,10 +179,16 @@ mod tests {
         let mut bedrooms = Bedrooms::default();
         bedrooms.claim(&member(1), 0);
         let long = "é".repeat(MAX_NAME_CHARS + 1);
-        assert_eq!(bedrooms.decorate(UserId::new(2), "mine", vec![]), NONE);
-        assert_eq!(bedrooms.decorate(UserId::new(1), &long, vec![]), NONE);
         assert_eq!(
-            bedrooms.decorate(UserId::new(1), "", vec![0; MAX_CHOICES + 1]),
+            bedrooms.decorate(UserId::new(2), "mine", vec![], vec![]),
+            NONE
+        );
+        assert_eq!(
+            bedrooms.decorate(UserId::new(1), &long, vec![], vec![]),
+            NONE
+        );
+        assert_eq!(
+            bedrooms.decorate(UserId::new(1), "", vec![0; MAX_CHOICES + 1], vec![]),
             NONE
         );
 
@@ -178,9 +200,22 @@ mod tests {
         assert_eq!(bedrooms.update_member(&renamed), [0]);
         assert_eq!(bedrooms.get(0).unwrap().member.username, "New name");
 
+        let too_many = vec![None; MAX_PICTURES + 1];
+        assert_eq!(
+            bedrooms.decorate(UserId::new(1), "", vec![], too_many),
+            NONE
+        );
+        let pictures = vec![None, Some(MessageId::new(7))];
+        bedrooms.decorate(UserId::new(1), "", vec![], pictures.clone());
+
         // As it's saved
         let json = serde_json::to_string(&bedrooms).unwrap();
         let loaded: Bedrooms = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded.get(0).unwrap().member.username, "New name");
+        assert_eq!(loaded.get(0).unwrap().pictures, pictures);
+        // Before there were pictures
+        let old = json.replace(r#","pictures":[null,"7"]"#, "");
+        assert_ne!(old, json);
+        assert!(serde_json::from_str::<Bedrooms>(&old).is_ok());
     }
 }

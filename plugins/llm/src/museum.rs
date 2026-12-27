@@ -228,6 +228,9 @@ enum FromVisitor {
     DecorateBedroom {
         name: String,
         choices: Vec<u8>,
+        /// Older versions of the website don't have them
+        #[serde(default)]
+        pictures: Vec<Option<MessageId>>,
     },
     Leave,
 }
@@ -387,7 +390,8 @@ impl Museum {
             FromVisitor::DecorateBedroom {
                 ref name,
                 ref choices,
-            } => bedrooms.decorate(member.user_id, name, choices.clone()),
+                ref pictures,
+            } => bedrooms.decorate(member.user_id, name, choices.clone(), pictures.clone()),
             // They enter
             FromVisitor::Move { .. } if !visitors.contains_key(&id) => {
                 bedrooms.update_member(member)

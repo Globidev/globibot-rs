@@ -12,6 +12,7 @@
 //! (Google gets a 403). They go through Discord's media proxy, resized to fit 1024px and
 //! converted to a static WebP (GIFs become their first frame).
 
+use axum::body::Bytes;
 use base64::Engine;
 use globibot_core::serenity::all::{Attachment, Message as DiscordMessage, UserId};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use crate::{
 /// Images taken from one message, the rest are ignored
 pub const MAX_IMAGES_PER_MESSAGE: usize = 4;
 
-const MAX_IMAGE_SIDE: u32 = 1024;
+pub const MAX_IMAGE_SIDE: u32 = 1024;
 const MAX_DOWNLOAD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CAPTION_CHARS: usize = 1_500;
 
@@ -99,11 +100,10 @@ impl MessageImages {
 
     /// `name` is a file name or a link to the file
     fn push(&mut self, name: &str, proxy_url: &str, width: u32, height: u32) {
-        let file_name = name.rsplit('/').next().unwrap_or(name);
-        if file_name.starts_with("SPOILER_") {
+        if is_spoiler(name) {
             self.spoilers += 1;
         } else if self.urls.len() < MAX_IMAGES_PER_MESSAGE
-            && let Some(url) = proxied_url(proxy_url, width, height)
+            && let Some(url) = proxied_url(proxy_url, width, height, MAX_IMAGE_SIDE)
         {
             self.urls.push(url);
         }
@@ -127,8 +127,15 @@ pub fn is_image(attachment: &Attachment) -> bool {
         && attachment.dimensions().is_some()
 }
 
-fn proxied_url(proxy_url: &str, width: u32, height: u32) -> Option<String> {
-    let (width, height) = fit(width, height, MAX_IMAGE_SIDE);
+/// `name` is a file name or a link to the file
+pub fn is_spoiler(name: &str) -> bool {
+    let file_name = name.rsplit('/').next().unwrap_or(name);
+    file_name.starts_with("SPOILER_")
+}
+
+/// A still image that fits in a `max_side` square, given the size of the original
+pub fn proxied_url(proxy_url: &str, width: u32, height: u32, max_side: u32) -> Option<String> {
+    let (width, height) = fit(width, height, max_side);
     let mut url = reqwest::Url::parse(proxy_url).ok()?;
     url.query_pairs_mut()
         .append_pair("width", &width.to_string())
@@ -191,8 +198,8 @@ pub fn gif_descriptions(content: &str) -> Vec<String> {
         .collect()
 }
 
-/// Downloads an image and inlines it as a data URL
-pub async fn fetch(http: &reqwest::Client, url: &str) -> anyhow::Result<ContentPart> {
+/// Its media type and content
+pub async fn download(http: &reqwest::Client, url: &str) -> anyhow::Result<(String, Bytes)> {
     let response = http.get(url).send().await?.error_for_status()?;
     let mime = response
         .headers()
@@ -203,6 +210,12 @@ pub async fn fetch(http: &reqwest::Client, url: &str) -> anyhow::Result<ContentP
     anyhow::ensure!(mime.starts_with("image/"), "Not an image: {mime}");
     let bytes = response.bytes().await?;
     anyhow::ensure!(bytes.len() <= MAX_DOWNLOAD_BYTES, "Image too large");
+    Ok((mime, bytes))
+}
+
+/// Downloads an image and inlines it as a data URL
+pub async fn fetch(http: &reqwest::Client, url: &str) -> anyhow::Result<ContentPart> {
+    let (mime, bytes) = download(http, url).await?;
 
     let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(ContentPart::Image(ImageContentPart {

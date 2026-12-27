@@ -14,6 +14,7 @@ mod openrouter;
 mod personalities;
 mod reminders;
 mod settings;
+mod starboard;
 mod tool;
 mod tool_traces;
 mod tools;
@@ -48,6 +49,7 @@ use parking_lot::{Mutex, RwLock};
 use personalities::{PersonalityPrompt, personality_names};
 use reminders::{REMINDERS_KEY, Reminders};
 use settings::{LlmSettings, SETTINGS_KEY};
+use starboard::Starboard;
 use tokio::net::ToSocketAddrs;
 use tool::ToolCtx;
 use tool_traces::{Outcome, TOOL_TRACES_KEY, ToolCallRecord, ToolTrace, ToolTraces};
@@ -171,6 +173,7 @@ async fn main() -> anyhow::Result<()> {
     let llm_plugin = Arc::clone(&plugin.inner);
     let send_reminders = reminders::send_when_due(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let lore_emojis = lore_emojis::pick_when_missing(Arc::clone(&plugin.inner));
+    let starboard = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let nightly_lore = nightly_lore::run_every_night(Arc::clone(&plugin.inner), plugin.rpc.clone());
 
     // ponytail: saves every channel each minute, a restart loses up to a minute of context
@@ -242,6 +245,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_regularly => {
             tracing::info!("Lore saving task has shut down");
+        },
+        _ = starboard => {
+            tracing::info!("Starboard task has shut down");
         },
         _ = save_bedrooms => {
             tracing::info!("Bedroom saving task has shut down");
@@ -334,6 +340,8 @@ impl WebServer {
             .route("/lore/accept", axum::routing::post(llm_lore_accept))
             .route("/lore/dismiss", axum::routing::post(llm_lore_dismiss))
             .route("/lore/outdated", axum::routing::post(llm_lore_outdated))
+            .route("/starboard", axum::routing::get(starboard::web_list))
+            .route("/starboard/image", axum::routing::get(starboard::web_image))
             .route("/museum", axum::routing::any(museum::web_connect))
             .with_state(self.clone())
             .layer(middleware::from_fn_with_state(self, discord_auth));
@@ -739,6 +747,8 @@ struct LlmPlugin {
     /// The bot's own role: pinging it counts as pinging the bot
     bot_role_id: Option<RoleId>,
     starboard_channel_id: Option<ChannelId>,
+    /// What's posted there, for the website
+    starboard: Starboard,
     /// Where Starboard comments are posted, instead of replying in the Starboard channel
     starboard_comment_channel_id: Option<ChannelId>,
     /// Where lore is suggested every night, from that channel's messages
@@ -1493,6 +1503,7 @@ impl LlmPlugin {
             images_role_id,
             bot_role_id,
             starboard_channel_id,
+            starboard: Starboard::default(),
             starboard_comment_channel_id,
             nightly_lore_channel_id,
             personality_announce_channel_id,
@@ -2352,6 +2363,7 @@ impl HandleEvents for LlmPlugin {
                 if self.starboard_channel_id == Some(message.channel_id)
                     && message.author.id != self.bot_id =>
             {
+                self.starboard.changed();
                 self.comment_on_starboard(rpc, &message).await?
             }
 
@@ -2471,6 +2483,9 @@ impl HandleEvents for LlmPlugin {
             } => {
                 if let Some(context) = self.contexts_by_channel.lock().get_mut(&channel_id) {
                     context.delete(message_id);
+                }
+                if self.starboard_channel_id == Some(channel_id) {
+                    self.starboard.changed();
                 }
                 if self.lounge_channel_id == Some(channel_id) {
                     self.museum.discord_deleted(message_id);
