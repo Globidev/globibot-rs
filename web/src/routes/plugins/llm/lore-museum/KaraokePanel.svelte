@@ -75,7 +75,7 @@
       isPicking = false;
       onaction();
     } else if (text.trim()) {
-      window.open(searchUrl(text.trim()), '_blank', 'noopener');
+      window.open(searchUrl(`${text.trim()} karaoke`), '_blank', 'noopener');
       text = '';
       hint = 'Copy the link of the video you like, and paste it here';
     }

@@ -155,6 +155,7 @@ const ADVICE = [
   'Take the elevator down for the Museum of Lore. Everything in it is true, allegedly.',
   'The television accepts clips now. One pastes a link, the others vote. It is democracy, with cats.',
   'There is a whiteboard in the studio, past the dining table. Everyone draws on it at once. The results speak for themselves.',
+  'The jukebox by the pillar plays in the entire house. There is a volume setting. I cannot recommend it enough.',
   'Do sit down in the cinema. Whoever holds the remote holds the power.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',

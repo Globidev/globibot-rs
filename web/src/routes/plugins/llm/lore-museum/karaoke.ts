@@ -43,7 +43,7 @@ export function videoOf(text: string): string | null {
 }
 
 export const searchUrl = (song: string) =>
-  `https://www.youtube.com/results?${new URLSearchParams({ search_query: `${song} karaoke` })}`;
+  `https://www.youtube.com/results?${new URLSearchParams({ search_query: song })}`;
 
 /** `problem` is null when it can be played here: its owner may only allow YouTube */
 export async function lookUpVideo(
@@ -97,6 +97,8 @@ export function followSong(options: {
   onerror?: () => void;
   /** In seconds, once the player knows */
   onlength?: (seconds: number) => void;
+  /** From 0 to 1. The one of the player otherwise */
+  volume?: () => number;
 }) {
   return (iframe: HTMLIFrameElement) => {
     let state: number | null = null;
@@ -106,6 +108,7 @@ export function followSong(options: {
     let followed = 0;
     let hasStarted = false;
     let length = 0;
+    let sentVolume: number | undefined;
 
     const post = (message: object) =>
       iframe.contentWindow?.postMessage(JSON.stringify({ id: 1, ...message }), ORIGIN);
@@ -150,6 +153,12 @@ export function followSong(options: {
         post({ event: 'listening', channel: 'widget' });
         command('addEventListener', 'onError');
         return;
+      }
+      const volume = options.volume && Math.round(options.volume() * 100);
+      // Before it plays
+      if (volume !== undefined && volume !== sentVolume) {
+        sentVolume = volume;
+        command('setVolume', volume);
       }
       if (!karaoke) return;
       if (options.isOurs()) lead(karaoke);

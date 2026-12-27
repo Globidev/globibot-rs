@@ -22,6 +22,9 @@ export type Settings = {
   isTheater: boolean;
   // Of the others, from 0 to 1
   voiceVolume: number;
+  // Of the jukebox, also from 0 to 1
+  musicVolume: number;
+  hasMusic: boolean;
   // The id the browser gives to ours, empty for its default
   microphone: string;
   // Says the scores of the darts out loud
@@ -42,6 +45,9 @@ export const DEFAULT_SETTINGS: Settings = {
   hasCinemaLights: true,
   isTheater: false,
   voiceVolume: 1,
+  musicVolume: 0.3,
+  // Its player has to be visible: it would hide a third of a phone
+  hasMusic: !window.matchMedia('(pointer: coarse)').matches,
   microphone: '',
   hasAnnouncer: true,
   hasArcadeSounds: true

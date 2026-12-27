@@ -74,6 +74,8 @@ export type Target =
   | { type: 'trivia' }
   // To sing
   | { type: 'stage' }
+  // To pick music
+  | { type: 'jukebox' }
   // To draw on
   | { type: 'whiteboard' }
   // To watch the TV

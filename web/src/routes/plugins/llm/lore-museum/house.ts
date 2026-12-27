@@ -54,6 +54,7 @@ export const HOUSE_ZONES = [
   { name: 'Foosball', x: -12, z: 7.5, yaw: 0 },
   { name: 'Karaoke', x: 6.6, z: 6, yaw: -Math.PI / 2 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
+  { name: 'Jukebox', x: -8.5, z: 2.8, yaw: 0 },
   { name: 'Grand Prix', x: 3.6, z: 11.2, yaw: -Math.PI / 2 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
@@ -137,6 +138,9 @@ export const WHITEBOARD = { x: STUDIO.right - 0.05, y: 2.35, z: 6.75, width: 12.
 export const PAINT_TABLE = { x: 32, z: STUDIO.north + 0.55, width: 3.6, depth: 0.8 };
 export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
 export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
+/** With its back to the western pillar, towards the dance floor */
+export const JUKEBOX_SPOT: Spot = { x: PILLAR_SPOTS[0].x, y: 0, z: 0.82, rotationY: 0 };
+export const JUKEBOX = { width: 1.04, depth: 0.56 };
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };
 export const POOL: Rect = { left: 5, right: 16.5, north: 19.4, south: 25.4 };
@@ -163,6 +167,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(FOOSBALL_SPOT, 1.44, 0.8),
   around(BILLIARDS_SPOT, 2.8, 1.6),
   around(TABLE_SPOT, 1.3, 4),
+  footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
   around(POPCORN_SPOT, 0.8, 0.7),
   around(PERCH_SPOT, 0.46, 0.46),
   around(PAINT_TABLE, PAINT_TABLE.width, PAINT_TABLE.depth),

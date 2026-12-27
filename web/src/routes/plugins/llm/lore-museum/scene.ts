@@ -117,6 +117,7 @@ import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
 import { beep, playSlap, createElevatorMusic } from './sounds';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
+import { createJukebox, isNearJukebox } from './jukebox';
 import { createLivingRoom, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
@@ -255,6 +256,8 @@ type Callbacks = {
   newYear: () => NewYear | null;
   tv: () => OnTv | null;
   clips: () => Clips | null;
+  /** What the jukebox plays */
+  music: () => string | null;
   takenSeats: () => Set<number>;
   isHeard: (id: number) => boolean;
   /** Ours is on */
@@ -300,6 +303,7 @@ export type Reach = {
   chair: boolean;
   isSitting: boolean;
   pizza: boolean;
+  jukebox: boolean;
   /** For how many more seconds we're faster, after a meal */
   energy: number;
   /** What E does, so its button shows the key. Null while lying, playing or watching */
@@ -316,6 +320,7 @@ export type Use =
   | 'arcade'
   | 'table'
   | 'whiteboard'
+  | 'jukebox'
   | 'darts'
   | 'stage'
   | 'race'
@@ -340,7 +345,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.22.0';
+const MUSEUM_VERSION = '1.23.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -657,6 +662,8 @@ export function createLoreMuseum(
     beep(PET_SOUNDS[pet], volume);
   });
   scene.add(pets.group);
+  const jukebox = createJukebox();
+  house.group.add(jukebox.group);
   const whiteboard = createWhiteboard();
   house.group.add(whiteboard.group);
   let isAtBoard = false;
@@ -1633,6 +1640,7 @@ export function createLoreMuseum(
       snack: isFree ? snackName() : null,
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
+      jukebox: isFree && isAtJukebox(),
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
       energy: Math.ceil(energy),
       use: isFree ? useAction() : null
@@ -1641,6 +1649,9 @@ export function createLoreMuseum(
     if (json !== shownReach) callbacks.onreach(reach);
     shownReach = json;
   }
+
+  const isAtJukebox = () =>
+    insideId === null && isNearJukebox(visitor.position.x, visitor.position.z);
 
   /** What E does here, first come first served. Food and drinks are on R, so they're left out */
   function useAction(): Use {
@@ -1653,6 +1664,7 @@ export function createLoreMuseum(
     if (nearCabinet !== null) return 'arcade';
     if (nearTable !== null) return 'table';
     if (isAtBoard) return 'whiteboard';
+    if (isAtJukebox()) return 'jukebox';
     if (wasNearDarts) return 'darts';
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
@@ -1673,6 +1685,7 @@ export function createLoreMuseum(
     else if (use === 'table' && nearTable !== null)
       callbacks.onselect({ type: 'table', table: nearTable });
     else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
+    else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
     else if (use === 'race') callbacks.onselect({ type: 'race' });
@@ -3097,6 +3110,7 @@ export function createLoreMuseum(
       lastSaid: callbacks.lastSaid()
     });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
+    jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
     pub.update(seconds, reducedMotion.matches ? 0 : now, visitor.position);
     updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {

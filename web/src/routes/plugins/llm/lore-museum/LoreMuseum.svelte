@@ -44,6 +44,7 @@
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
   import ClipQueue from './ClipQueue.svelte';
+  import JukeboxPanel from './JukeboxPanel.svelte';
   import {
     clipOf,
     clipSong,
@@ -273,6 +274,7 @@
     chair: false,
     isSitting: false,
     pizza: false,
+    jukebox: false,
     energy: 0,
     use: null
   });
@@ -316,6 +318,15 @@
     museum?.stopWalking();
     isPickingSong = true;
   }
+
+  // With the TV or the karaoke there's enough to listen to
+  let isMusicQuiet = $derived((isWatching && visitors.onTv !== null) || hasKaraoke);
+  let wantsMusic = $state(false);
+  let isPickingMusic = $derived(wantsMusic && reach.jukebox && visitors.music !== null);
+  // Not again when we come back
+  $effect(() => {
+    if (!reach.jukebox) wantsMusic = false;
+  });
 
   let isNearBoard = $state(false);
   let wantsToDraw = $state(false);
@@ -382,6 +393,10 @@
             }
             if (target.type === 'darts') {
               if (visitors.darts) visitors.joinDarts();
+              return;
+            }
+            if (target.type === 'jukebox') {
+              if (reach.jukebox && visitors.music) wantsMusic = !wantsMusic;
               return;
             }
             if (target.type === 'whiteboard') {
@@ -506,6 +521,7 @@
           newYear: getNewYear,
           tv: () => visitors.onTv,
           clips: () => visitors.clips,
+          music: () => visitors.music?.playing?.clip.title ?? null,
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
           isTalking: () => voices.isTalking,
@@ -754,6 +770,7 @@
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
+    else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
@@ -1180,6 +1197,14 @@
           keyFor('whiteboard')
         )}
       {/if}
+      {#if reach.jukebox && visitors.music && !isPickingMusic}
+        {@render mainButton(
+          'icon-[mdi--music]',
+          'Pick some music',
+          () => (wantsMusic = true),
+          keyFor('jukebox')
+        )}
+      {/if}
       {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
         {@render mainButton(
           'icon-[mdi--bullseye-arrow]',
@@ -1266,6 +1291,21 @@
       {voices}
       bind:isPicking={isPickingSong}
       onstage={() => travel({ zone: MICROPHONE })}
+      onaction={() => museumDialog.focus()}
+    />
+  {/if}
+
+  {#if visitors.music && !isMusicQuiet && !isWriting && !selected}
+    <JukeboxPanel
+      {visitors}
+      music={visitors.music}
+      bind:isPicking={wantsMusic}
+      canPick={isPickingMusic}
+      bind:volume={settings.musicVolume}
+      bind:isOn={settings.hasMusic}
+      isSomeoneTalking={() =>
+        voices.isTalking || visitors.others().some(({ id }) => voices.isHeard(id))}
+      hasSidePanel={isDecorating}
       onaction={() => museumDialog.focus()}
     />
   {/if}

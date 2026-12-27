@@ -113,6 +113,7 @@ type ServerMessage =
       foosball?: FoosballGame;
       claw?: ClawPlayers;
       clips?: Clips;
+      music?: Clips;
       karaoke?: Karaoke;
       // Undefined from older versions, which don't have it
       trivia?: Trivia | null;
@@ -135,6 +136,7 @@ type ServerMessage =
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'clips_changed'; clips: Clips }
+  | { type: 'music_changed'; music: Clips }
   | { type: 'trivia_changed'; trivia: Trivia | null }
   | { type: 'race_changed'; race: Race | null }
   | { type: 'best_laps_changed'; best_laps: BestLaps }
@@ -210,6 +212,8 @@ export function connectVisitors(onlorechange: () => void) {
   let karaoke = $state.raw<KaraokeNow | null>(null);
   // Null when the plugin doesn't know about them
   let clips = $state.raw<ClipsNow | null>(null);
+  // Of the jukebox. Same
+  let music = $state.raw<ClipsNow | null>(null);
   const onTv = $derived.by((): OnTv | null => {
     const clip = clips?.playing?.clip;
     if (clip) return { name: clip.title, member: clip.member, site: clip.site, isClip: true };
@@ -307,6 +311,7 @@ export function connectVisitors(onlorechange: () => void) {
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       clips = message.clips ? { ...message.clips, receivedAt: performance.now() } : null;
+      music = message.music ? { ...message.music, receivedAt: performance.now() } : null;
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
@@ -400,6 +405,8 @@ export function connectVisitors(onlorechange: () => void) {
       darts = message.darts;
     } else if (message.type === 'clips_changed') {
       clips = { ...message.clips, receivedAt: performance.now() };
+    } else if (message.type === 'music_changed') {
+      music = { ...message.music, receivedAt: performance.now() };
     } else if (message.type === 'tuned') {
       tv = message.tv;
     } else if (message.type === 'bedroom_changed') {
@@ -521,6 +528,15 @@ export function connectVisitors(onlorechange: () => void) {
     clipLength: (clip: Clip['id'], seconds: number) => send({ type: 'clip_length', clip, seconds }),
     playClips: () => send({ type: 'play_clips' }),
     stopClips: () => send({ type: 'stop_clips' }),
+    get music() {
+      return music;
+    },
+    addMusic: (video: string, title: string) => send({ type: 'add_music', video, title }),
+    voteMusic: (clip: Clip['id']) => send({ type: 'vote_music', clip }),
+    removeMusic: (clip: Clip['id']) => send({ type: 'remove_music', clip }),
+    skipMusic: (clip: Clip['id']) => send({ type: 'skip_music', clip }),
+    musicLength: (clip: Clip['id'], seconds: number) =>
+      send({ type: 'music_length', clip, seconds }),
     get tv() {
       return tv;
     },

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { authStore } from '../../../../lib/stores/auth.svelte';
   import { clipUrl, type ClipsNow } from './clips';
+  import QueueList from './QueueList.svelte';
   import type { PageRect } from './tv';
   import type { VisitorConnection } from './visitors.svelte';
 
@@ -19,6 +20,8 @@
     action();
     onaction();
   };
+  const vote = (clip: number) => act(() => visitors.voteClip(clip))();
+  const remove = (clip: number) => act(() => visitors.removeClip(clip))();
 </script>
 
 <!-- To other websites -->
@@ -69,48 +72,12 @@
     </div>
   {/if}
 
-  <ol class="flex flex-col gap-1">
-    {#each clips.queue as { id, title, member, votes, site, video } (id)}
-      {@const isVoted = votes.includes(ownId)}
-      <li class="flex items-center gap-2 rounded bg-white/5 p-1.5">
-        <button
-          onclick={act(() => visitors.voteClip(id))}
-          aria-pressed={isVoted}
-          aria-label="Vote for {title}: {votes.length} so far"
-          class="flex w-10 shrink-0 cursor-pointer flex-col items-center rounded py-0.5 font-semibold {isVoted
-            ? 'bg-amber-400 text-amber-950'
-            : 'bg-white/10 hover:bg-white/20'}"
-        >
-          <span class="icon-[mdi--chevron-up] size-4" aria-hidden="true"></span>
-          {votes.length}
-        </button>
-        <div class="min-w-0 grow">
-          <a
-            href={clipUrl({ site, video })}
-            target="_blank"
-            rel="noopener noreferrer"
-            {title}
-            class="block truncate hover:underline">{title}</a
-          >
-          <span class="text-gray-400">{member.username}</span>
-        </div>
-        {#if member.user_id === ownId}
-          <button
-            onclick={act(() => visitors.removeClip(id))}
-            aria-label="Remove {title}"
-            class="grid size-7 shrink-0 cursor-pointer place-items-center rounded hover:bg-white/20"
-          >
-            <span class="icon-[mdi--close] size-4" aria-hidden="true"></span>
-          </button>
-        {/if}
-      </li>
-    {:else}
-      <li class="text-gray-300">
-        {clips.playing ? 'Nothing next.' : 'Nothing here yet.'} Paste the link of a YouTube video or a
-        Twitch clip in the box under the TV.
-      </li>
-    {/each}
-  </ol>
+  <QueueList queue={clips.queue} onvote={vote} onremove={remove}>
+    {#snippet empty()}
+      {clips.playing ? 'Nothing next.' : 'Nothing here yet.'} Paste the link of a YouTube video or a Twitch
+      clip in the box under the TV.
+    {/snippet}
+  </QueueList>
 
   {#if clips.is_on}
     <button
