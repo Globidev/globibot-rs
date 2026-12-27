@@ -9,18 +9,38 @@ import {
   isFurnitureAt,
   rideAt
 } from './floors';
-import { ARRIVAL, HOUSE, HOUSE_ZONES, loungeSeat, SEAT_COUNT, TERRACE } from './house';
+import {
+  ARRIVAL,
+  HOUSE,
+  HOUSE_ZONES,
+  loungeSeat,
+  seatsOf,
+  STUDIO,
+  TERRACE,
+  tvAt,
+  tvOfSeat,
+  TVS
+} from './house';
 import { layoutCity } from './city';
 
 const { streets } = layoutCity([]);
 const isFree = (x: number, z: number) => canStandOnFloors(streets, x, z) && !isFurnitureAt(x, z);
 
 it('gives everyone their own seat in the house, then runs out', () => {
-  const seats = Array.from({ length: SEAT_COUNT + 1 }, (_, i) => loungeSeat(i));
-  expect(seats[SEAT_COUNT]).toBeNull();
-  const taken = seats.slice(0, SEAT_COUNT).map((spot) => spot!);
+  const seats = TVS.flatMap((_, tv) => {
+    const numbers = seatsOf(tv);
+    expect(loungeSeat(numbers.at(-1)! + 1)).toBeNull();
+    for (const seat of numbers) {
+      expect(tvOfSeat(seat)).toBe(tv);
+      // For whoever stands up to be able to sit down again
+      const { x, z } = loungeSeat(seat)!;
+      expect(tvAt(x, z)).toBe(tv);
+    }
+    return numbers;
+  });
+  const taken = seats.map((seat) => loungeSeat(seat)!);
   taken.forEach((seat, i) => {
-    expect(seat.x > HOUSE.left && seat.x < HOUSE.right && seat.z > HOUSE.north).toBe(true);
+    expect(seat.x > HOUSE.left && seat.x < STUDIO.right && seat.z > HOUSE.north).toBe(true);
     const others = taken.slice(i + 1).map(({ x, z }) => Math.hypot(x - seat.x, z - seat.z));
     expect(Math.min(...others)).toBeGreaterThan(0.89);
   });
@@ -50,7 +70,7 @@ it('lets people walk from the entrance to every part of the house', () => {
       return Math.hypot(px - x, pz - z) < distance;
     });
   for (const { x, z } of HOUSE_ZONES) expect(isNear(x, z, 4)).toBe(true);
-  for (let seat = 0; seat < SEAT_COUNT; seat++) {
+  for (const seat of TVS.flatMap((_, tv) => seatsOf(tv))) {
     const { x, z } = loungeSeat(seat)!;
     expect(isNear(x, z, 1.5)).toBe(true);
   }

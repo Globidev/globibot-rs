@@ -58,6 +58,7 @@ export const HOUSE_ZONES = [
   { name: 'Grand Prix', x: 3.6, z: 11.2, yaw: -Math.PI / 2 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
+  { name: 'Studio TV', x: 28.5, z: 4.2, yaw: 0 },
   { name: 'Whiteboard', x: 34.6, z: 6.75, yaw: -Math.PI / 2 },
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
@@ -70,22 +71,58 @@ export const SEAT_WIDTH = 0.9;
 export const SEATS_PER_COUCH = 3;
 export const SEAT_HEIGHT = 0.45;
 
-/** Around the fire, open towards the TV on the north wall. The best ones first */
-export const COUCH_SPOTS: Spot[] = [
-  { x: -1.55, y: 0, z: -5.2, rotationY: Math.PI },
-  { x: 1.55, y: 0, z: -5.2, rotationY: Math.PI },
-  { x: -5, y: 0, z: -9.4, rotationY: Math.PI / 2 },
-  { x: 5, y: 0, z: -9.4, rotationY: -Math.PI / 2 },
-  { x: -5, y: 0, z: -6.3, rotationY: Math.PI / 2 },
-  { x: 5, y: 0, z: -6.3, rotationY: -Math.PI / 2 },
-  // The second row
-  { x: 0, y: 0, z: -2.2, rotationY: Math.PI },
-  { x: -3.1, y: 0, z: -2.2, rotationY: Math.PI },
-  { x: 3.1, y: 0, z: -2.2, rotationY: Math.PI }
+/** The TVs, all on north walls, in 16:9. The plugin counts them, so only ever add some at the end */
+export const TVS: {
+  /** The middle of its screen */
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  /** The best ones first */
+  couches: Spot[];
+  /** Where people can sit down from: also right behind the couches */
+  lounge: Rect;
+}[] = [
+  // The cinema, around the fire
+  {
+    ...{ x: 0, y: 2.5, z: -14.8, width: 5.12, height: 2.88 },
+    couches: [
+      { x: -1.55, y: 0, z: -5.2, rotationY: Math.PI },
+      { x: 1.55, y: 0, z: -5.2, rotationY: Math.PI },
+      { x: -5, y: 0, z: -9.4, rotationY: Math.PI / 2 },
+      { x: 5, y: 0, z: -9.4, rotationY: -Math.PI / 2 },
+      { x: -5, y: 0, z: -6.3, rotationY: Math.PI / 2 },
+      { x: 5, y: 0, z: -6.3, rotationY: -Math.PI / 2 },
+      // The second row
+      { x: 0, y: 0, z: -2.2, rotationY: Math.PI },
+      { x: -3.1, y: 0, z: -2.2, rotationY: Math.PI },
+      { x: 3.1, y: 0, z: -2.2, rotationY: Math.PI }
+    ],
+    lounge: { left: -6.4, right: 6.4, north: -15, south: 0.8 }
+  },
+  // The studio
+  {
+    ...{ x: 28.5, y: 2.5, z: STUDIO.north + 0.1, width: 5.12, height: 2.88 },
+    couches: [
+      { x: 26.95, y: 0, z: 6.4, rotationY: Math.PI },
+      { x: 30.05, y: 0, z: 6.4, rotationY: Math.PI },
+      { x: 33.2, y: 0, z: 2.6, rotationY: -Math.PI / 2 }
+    ],
+    lounge: { left: 25, right: 33.4, north: STUDIO.north, south: 7.2 }
+  }
 ];
-export const SEAT_COUNT = COUCH_SPOTS.length * SEATS_PER_COUCH;
-/** Also right behind the couches */
-export const isInLounge = (x: number, z: number) => Math.abs(x) < 6.4 && z > -15 && z < 0.8;
+/** Of the first seat of a TV to the first one of the next. Same in the plugin */
+export const SEATS_PER_TV = 100;
+export const tvOfSeat = (seat: number) => Math.floor(seat / SEATS_PER_TV);
+/** The best ones first */
+export const seatsOf = (tv: number) =>
+  Array.from({ length: TVS[tv].couches.length * SEATS_PER_COUCH }, (_, i) => tv * SEATS_PER_TV + i);
+/** The TV of the couches someone is at, -1 when there are none */
+export const tvAt = (x: number, z: number) =>
+  TVS.findIndex(
+    ({ lounge }) => x > lounge.left && x < lounge.right && z > lounge.north && z < lounge.south
+  );
 export const FIRE_SPOT: Spot = { x: 0, y: 0, z: -8.4, rotationY: 0 };
 
 export const RIG_WIDTH = 1.8;
@@ -130,12 +167,12 @@ export const BEANBAG_SPOTS: Spot[] = [
   { x: 13.2, y: 0, z: 13, rotationY: 0 },
   { x: 21.6, y: 0, z: 12.6, rotationY: -0.6 },
   // In front of the whiteboard
-  ...[3.2, 6.75, 10.3].map((z) => ({ x: 30.6, y: 0, z, rotationY: -Math.PI / 2 }))
+  ...[8.6, 10.9, 13.2].map((z) => ({ x: 31.6, y: 0, z, rotationY: -Math.PI / 2 }))
 ];
 /** Its middle, on the east wall of the studio. As wide as four squares */
 export const WHITEBOARD = { x: STUDIO.right - 0.05, y: 2.35, z: 6.75, width: 12.8, height: 3.2 };
 /** With what's needed to paint, along the north wall of the studio */
-export const PAINT_TABLE = { x: 32, z: STUDIO.north + 0.55, width: 3.6, depth: 0.8 };
+export const PAINT_TABLE = { x: 36.6, z: STUDIO.north + 0.55, width: 3.6, depth: 0.8 };
 export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
 export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
 /** With its back to the western pillar, towards the dance floor */
@@ -152,7 +189,9 @@ export const DECKCHAIR_SPOTS: Spot[] = [-13.6, -11.8, -10, -8.2].map((x) => ({
 }));
 
 export const HOUSE_FURNITURE: Rect[] = [
-  ...COUCH_SPOTS.map((spot) => footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9)),
+  ...TVS.flatMap(({ couches }) => couches).map((spot) =>
+    footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9)
+  ),
   ...RIG_SPOTS.map((spot) => footprint(spot, RIG_WIDTH, 0.8)),
   ...ARCADE_SPOTS.map((spot) => footprint(spot, 0.8, 0.9)),
   ...PILLAR_SPOTS.map((spot) => around(spot, 0.4, 0.4)),
@@ -197,9 +236,11 @@ export const HOUSE_FURNITURE: Rect[] = [
  */
 export function loungeSeat(seat: number): Spot | null {
   // ponytail: whoever comes when all seats are taken isn't shown, add couches if that happens
-  if (seat >= SEAT_COUNT) return null;
-  const couch = COUCH_SPOTS[seat % COUCH_SPOTS.length];
-  const place = Math.floor(seat / COUCH_SPOTS.length);
+  const couches = TVS[tvOfSeat(seat)]?.couches ?? [];
+  const index = seat % SEATS_PER_TV;
+  if (index >= couches.length * SEATS_PER_COUCH) return null;
+  const couch = couches[index % couches.length];
+  const place = Math.floor(index / couches.length);
   const along = (place - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
   const fromWall = 0.45;
   const [cos, sin] = [Math.cos(couch.rotationY), Math.sin(couch.rotationY)];

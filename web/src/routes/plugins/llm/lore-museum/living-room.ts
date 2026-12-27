@@ -7,7 +7,6 @@ import { DINING_CHAIRS, RIG_CHAIR } from './chairs';
 import {
   BEANBAG_SPOTS,
   BILLIARDS_SPOT,
-  COUCH_SPOTS,
   DANCE_FLOOR,
   DECKCHAIR_SPOTS,
   DIVIDER,
@@ -23,13 +22,14 @@ import {
   SEATS_PER_COUCH,
   STUDIO,
   TABLE_SPOT,
-  TERRACE
+  TERRACE,
+  TVS
 } from './house';
 import { buildPendant, createLamps, createShell } from './house-shell';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
 import type { Clip } from './clips';
-import { TV, type OnTv } from './tv';
+import type { OnTv } from './tv';
 import type { Spot } from './geometry';
 
 export const LEATHER = 0x24453d;
@@ -66,6 +66,7 @@ export function createLivingRoom() {
     place(FIRE_SPOT, buildFirePit()),
     ...[-3.9, 3.9].map((x) => place({ x, y: 0, z: -4.6, rotationY: 0 }, buildSideTable())),
     ...[-1.9, 1.9].map((x) => place({ x, y: 0, z: -9.9, rotationY: 0 }, [pouf(0xb45309)])),
+    ...[27.6, 29.4].map((x) => place({ x, y: 0, z: 2.4, rotationY: 0 }, [pouf(0x0e7490)])),
     place(TABLE_SPOT, buildDiningTable()),
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
@@ -77,13 +78,23 @@ export function createLivingRoom() {
       cylinder(0.035, 0.045, y + 0.05, [x, (y + 0.05) / 2, z], BLACK)
     )
   ];
-  const couches = mergeBoxes(COUCH_SPOTS.map((spot, i) => place(spot, buildCouch(i))));
-  setTarget(couches, { type: 'couch' });
+  const couches = TVS.map((tv, i) => {
+    const merged = mergeBoxes(tv.couches.map((spot, k) => place(spot, buildCouch(k))));
+    setTarget(merged, { type: 'couch', tv: i });
+    return merged;
+  });
   const pizzas = mergeBoxes([place(TABLE_SPOT, buildPizzas())]);
   setTarget(pizzas, { type: 'pizza' });
-  const tv = createTv();
+  const tvs = TVS.map((_, i) => createTv(i));
   const lamps = createLamps();
-  group.add(shell.group, mergeBoxes(solid), couches, pizzas, tv.group, ...lamps);
+  group.add(
+    shell.group,
+    mergeBoxes(solid),
+    ...couches,
+    pizzas,
+    ...tvs.map((tv) => tv.group),
+    ...lamps
+  );
 
   group.add(
     ...PENDANTS.map(([x, z]) => {
@@ -91,8 +102,11 @@ export function createLivingRoom() {
       bulb.position.set(x, 2.29, z);
       return bulb;
     }),
-    place({ x: TV.x, y: 4.5, z: HOUSE.north + 0.1, rotationY: 0 }, [
+    place({ x: TVS[0].x, y: 4.5, z: HOUSE.north + 0.1, rotationY: 0 }, [
       buildNeon('MOVIE NIGHT', 6.4, '#ff3d9a', '#ffe3f1')
+    ]),
+    place({ x: TVS[1].x, y: 4.5, z: STUDIO.north + 0.05, rotationY: 0 }, [
+      buildNeon('SECOND SCREEN', 5, '#fb923c', '#fff1e0')
     ]),
     place({ x: HOUSE.left + 0.05, y: 3.3, z: 3.5, rotationY: Math.PI / 2 }, [
       buildNeon('INSERT COIN', 3.6, '#22d3ee', '#e0fbff')
@@ -125,7 +139,8 @@ export function createLivingRoom() {
     group,
     screens,
     lamps,
-    showOnTv: tv.show,
+    /** Same order as `TVS` */
+    tvs,
     showTrivia: danceFloor.showTrivia,
     water: shell.water,
     skyline: shell.skyline,
@@ -258,7 +273,8 @@ function buildRugs(): THREE.Object3D[] {
     ...rug(-15.6, -7.6, 9, 5.6, [0x231b3d, 0x32265a]),
     ...rug(17, 5.4, 4.6, 6.4, [0x7a5a35, 0x8f6c42]),
     ...rug(0, 11.4, 5, 3.4, [0x26404a, 0x33545f]),
-    ...rug(32, 6.75, 7, 10.5, [0xe5cfa5, 0x9a4a34, 0xe5cfa5])
+    ...rug(29, 3, 7.4, 6.4, [0x26404a, 0x33545f, 0x26404a]),
+    ...rug(34, 10.6, 7, 7, [0xe5cfa5, 0x9a4a34, 0xe5cfa5])
   ];
 }
 
@@ -569,21 +585,22 @@ function createScreen(spot: Spot, index: number) {
 }
 
 /** Shows what's on, not the video itself: only whoever sits down gets that, see `watchLayout` */
-function createTv() {
+function createTv(index: number) {
+  const { x, y, z, width, height } = TVS[index];
   const { canvas, context } = newCanvas(1024, 576);
   const texture = canvasTexture(canvas);
   const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(TV.width, TV.height),
+    new THREE.PlaneGeometry(width, height),
     new THREE.MeshBasicMaterial({ map: texture })
   );
   screen.position.z = 0.002;
   const body = mergeBoxes([
-    box([TV.width + 0.08, TV.height + 0.08, 0.1], [0, 0, -0.05], BLACK),
+    box([width + 0.08, height + 0.08, 0.1], [0, 0, -0.05], BLACK),
     // The sound bar
-    box([1.7, 0.1, 0.12], [0, -TV.height / 2 - 0.16, -0.05], 0x27272a)
+    box([1.7, 0.1, 0.12], [0, -height / 2 - 0.16, -0.05], 0x27272a)
   ]);
-  const group = place({ ...TV, rotationY: 0 }, [body, screen]);
-  setTarget(group, { type: 'couch' });
+  const group = place({ x, y, z, rotationY: 0 }, [body, screen]);
+  setTarget(group, { type: 'couch', tv: index });
 
   let shown: string | undefined;
 

@@ -79,7 +79,7 @@ export type Target =
   // To draw on
   | { type: 'whiteboard' }
   // To watch the TV
-  | { type: 'couch' }
+  | { type: 'couch'; tv: number }
   // To claim the one we're in, or decorate ours
   | { type: 'bedroom' }
   // To see it bigger

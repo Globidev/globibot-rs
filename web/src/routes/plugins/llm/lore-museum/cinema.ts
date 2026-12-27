@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture, newCanvas } from './furniture';
-import { TV } from './tv';
+import { TVS } from './house';
 
 const FADE_SECONDS = 1.5;
 // Of what's behind the audience
@@ -11,7 +11,7 @@ const AMBIENT = 0.22;
 const GLOW = 2.4;
 
 /**
- * Turns the lights down around the TV. Its glow only looks like it follows the stream: pages can't
+ * Turns the lights down around a TV. Its glow only looks like it follows the stream: pages can't
  * see what Twitch's player shows
  */
 export function createCinemaLights(
@@ -37,7 +37,7 @@ export function createCinemaLights(
     new THREE.MeshBasicMaterial({ color: 0x05030a, transparent: true, depthWrite: false })
   );
   const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(TV.width * 2, TV.height * 2.2),
+    new THREE.PlaneGeometry(TVS[0].width * 2, TVS[0].height * 2.2),
     new THREE.MeshBasicMaterial({
       map: glowTexture(),
       transparent: true,
@@ -57,15 +57,22 @@ export function createCinemaLights(
 
   return {
     group,
-    /** `eye` is where the TV is watched from */
+    /** `tv` is the one that's watched, from `eye` */
     update(
       seconds: number,
       {
         isDark,
         isTheater,
+        tv,
         eye,
         isStill
-      }: { isDark: boolean; isTheater: boolean; eye: THREE.Vector3; isStill: boolean }
+      }: {
+        isDark: boolean;
+        isTheater: boolean;
+        tv: { x: number; y: number; z: number };
+        eye: THREE.Vector3;
+        isStill: boolean;
+      }
     ) {
       const before = darkness;
       const change = isStill ? 1 : seconds / FADE_SECONDS;
@@ -81,10 +88,10 @@ export function createCinemaLights(
 
       group.visible = darkness > 0;
       shade.material.opacity = (isTheater ? THEATER_DARKNESS : DARKNESS) * share;
-      shade.position.set(eye.x, eye.y, TV.z + 0.12);
+      shade.position.set(eye.x, eye.y, tv.z + 0.12);
       glow.material.opacity = (isTheater ? 0.25 : 0.55) * share * flicker;
       glow.material.color.copy(color);
-      glow.position.set(TV.x, TV.y, TV.z + 0.13);
+      glow.position.set(tv.x, tv.y, tv.z + 0.13);
 
       sky.intensity = THREE.MathUtils.lerp(usual.sky, usual.sky * AMBIENT, share);
       lamps.forEach((lamp, i) => {

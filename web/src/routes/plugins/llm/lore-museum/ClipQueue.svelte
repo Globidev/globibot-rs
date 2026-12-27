@@ -7,21 +7,24 @@
 
   type Props = {
     visitors: VisitorConnection;
+    /** The TV it's for, and what's on it */
+    tv: number;
+    channel: string | null;
     clips: ClipsNow;
     rect: PageRect;
     /** The keyboard goes back to the house */
     onaction: () => void;
     onclose: () => void;
   };
-  let { visitors, clips, rect, onaction, onclose }: Props = $props();
+  let { visitors, tv, channel, clips, rect, onaction, onclose }: Props = $props();
 
   let ownId = $derived(authStore.user?.user_id ?? '');
   const act = (action: () => void) => () => {
     action();
     onaction();
   };
-  const vote = (clip: number) => act(() => visitors.voteClip(clip))();
-  const remove = (clip: number) => act(() => visitors.removeClip(clip))();
+  const vote = (clip: number) => act(() => visitors.voteClip(tv, clip))();
+  const remove = (clip: number) => act(() => visitors.removeClip(tv, clip))();
 </script>
 
 <!-- To other websites -->
@@ -60,7 +63,7 @@
         <span class="text-gray-300">Now · added by {clip.member.username}</span>
       </div>
       <button
-        onclick={act(() => visitors.skipClip(clip.id))}
+        onclick={act(() => visitors.skipClip(tv, clip.id))}
         aria-pressed={skips.includes(ownId)}
         title="Goes on when half of you want it, or whoever added it"
         class="shrink-0 cursor-pointer rounded px-2 py-1.5 {skips.includes(ownId)
@@ -81,17 +84,17 @@
 
   {#if clips.is_on}
     <button
-      onclick={act(visitors.stopClips)}
+      onclick={act(() => visitors.stopClips(tv))}
       class="cursor-pointer rounded bg-white/10 px-2 py-1.5 hover:bg-white/20"
     >
-      {visitors.tv ? `Back to ${visitors.tv.channel}` : 'Stop the clips'}
+      {channel ? `Back to ${channel}` : 'Stop the clips'}
     </button>
   {:else if clips.queue.length > 0}
     <button
-      onclick={act(visitors.playClips)}
+      onclick={act(() => visitors.playClips(tv))}
       class="cursor-pointer rounded bg-amber-400 px-2 py-1.5 font-semibold text-amber-950 hover:bg-amber-300"
     >
-      Play the clips{visitors.tv ? ` instead of ${visitors.tv.channel}` : ''}
+      Play the clips{channel ? ` instead of ${channel}` : ''}
     </button>
   {/if}
 </section>

@@ -1,8 +1,7 @@
-// The TV of the lounge: what it shows, and where Twitch's player goes when someone watches it
+// The TVs of the house, see `TVS`: what they show, and where Twitch's player goes when someone watches one
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
-/** The middle of its screen, on the north wall of the house. It faces +z */
-export const TV = { x: 0, y: 2.5, z: -14.8, width: 5.12, height: 2.88 };
+const ASPECT = 16 / 9;
 
 // Twitch refuses to play in anything smaller
 const MIN_PLAYER = { width: 400, height: 300 };
@@ -30,15 +29,17 @@ export type OnTv = {
 
 export const watchOptions = (
   settings: { hasTwitchChat: boolean; hasClipQueue: boolean; isTheater: boolean },
-  onTv: OnTv | null,
-  hasClips: boolean
-): WatchOptions => ({
-  wantsChat:
-    (settings.hasClipQueue && hasClips) ||
-    (settings.hasTwitchChat && onTv !== null && !onTv.isClip),
-  wantsTheater: settings.isTheater && onTv !== null,
-  isOnYoutube: onTv?.site === 'youtube'
-});
+  screen: { clips: unknown; onTv: OnTv | null } | undefined
+): WatchOptions => {
+  const onTv = screen?.onTv ?? null;
+  return {
+    wantsChat:
+      (settings.hasClipQueue && screen?.clips != null) ||
+      (settings.hasTwitchChat && onTv !== null && !onTv.isClip),
+    wantsTheater: settings.isTheater && onTv !== null,
+    isOnYoutube: onTv?.site === 'youtube'
+  };
+};
 
 type WatchOptions = { wantsChat: boolean; wantsTheater: boolean; isOnYoutube?: boolean };
 
@@ -87,8 +88,8 @@ export function watchLayout(
 
 function theaterLayout(pageWidth: number, pageHeight: number, wantsChat: boolean) {
   const maxWidth = pageWidth - COLUMN_WIDTH;
-  const width = Math.min(maxWidth, (pageHeight * TV.width) / TV.height);
-  const height = (width * TV.height) / TV.width;
+  const width = Math.min(maxWidth, pageHeight * ASPECT);
+  const height = width / ASPECT;
   if (width < MIN_THEATER_WIDTH) return null;
   // No wider than needed: on wide pages the column gets the rest
   const column = { left: width, width: pageWidth - width };
@@ -114,8 +115,8 @@ function playerRect(pageWidth: number, pageHeight: number, isOnYoutube: boolean)
   const min = isOnYoutube ? MIN_YOUTUBE : MIN_PLAYER;
   const { top, side } = PLAYER_MARGINS;
   const maxHeight = Math.max(pageHeight - top - bottomMargin(pageHeight), 90);
-  const width = Math.min(pageWidth - 2 * side, (maxHeight * TV.width) / TV.height);
-  const height = (width * TV.height) / TV.width;
+  const width = Math.min(pageWidth - 2 * side, maxHeight * ASPECT);
+  const height = width / ASPECT;
   const playerTop = top + (maxHeight - height) / 2;
   const audienceTop = playerTop + height + 4;
   return {

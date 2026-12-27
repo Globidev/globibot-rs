@@ -97,6 +97,22 @@ export type ChatMessage = {
   discordId: string | null;
 };
 
+/** `onTv` is what plays: a clip, or the channel. `clips` is null when the plugin has none */
+export type ScreenNow = { tv: Tv | null; clips: ClipsNow | null; onTv: OnTv | null };
+function screenNow(tv: Tv | null, clips: ClipsNow | null): ScreenNow {
+  const clip = clips?.playing?.clip;
+  const channel: OnTv | null = tv && {
+    name: tv.channel,
+    member: tv.member,
+    site: 'twitch',
+    isClip: false
+  };
+  const onTv = clip
+    ? { name: clip.title, member: clip.member, site: clip.site, isClip: true }
+    : channel;
+  return { tv, clips, onTv };
+}
+
 type ServerMessage =
   | {
       type: 'everyone';
@@ -105,6 +121,9 @@ type ServerMessage =
       bot?: DiscordMember;
       visitors: SentVisitor[];
       lounge: SentLounger[];
+      /** By TV, see `TVS` */
+      screens?: { tv: Tv | null; clips: Clips | null }[];
+      /** Only the first TV. Same for `clips` */
       tv?: Tv | null;
       bedrooms?: Bedrooms;
       darts?: DartsGame;
@@ -135,7 +154,7 @@ type ServerMessage =
   | { type: 'petted'; pet: number; id: number }
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
-  | { type: 'clips_changed'; clips: Clips }
+  | { type: 'clips_changed'; screen?: number; clips: Clips }
   | { type: 'music_changed'; music: Clips }
   | { type: 'trivia_changed'; trivia: Trivia | null }
   | { type: 'race_changed'; race: Race | null }
@@ -147,7 +166,7 @@ type ServerMessage =
   | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
-  | { type: 'tuned'; tv: Tv | null }
+  | { type: 'tuned'; screen?: number; tv: Tv | null }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
@@ -192,7 +211,8 @@ export function connectVisitors(onlorechange: () => void) {
   // Null until we're connected
   let bot: Bot | null = null;
   // Null when it's off
-  let tv = $state.raw<Tv | null>(null);
+  // Same order as `TVS`. Older plugins only have the first one
+  let screens = $state.raw<ScreenNow[]>([]);
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
@@ -210,15 +230,8 @@ export function connectVisitors(onlorechange: () => void) {
   let foosball = $state.raw<FoosballGame | null>(null);
   // Same
   let karaoke = $state.raw<KaraokeNow | null>(null);
-  // Null when the plugin doesn't know about them
-  let clips = $state.raw<ClipsNow | null>(null);
-  // Of the jukebox. Same
+  // Of the jukebox. Null when the plugin doesn't know about it
   let music = $state.raw<ClipsNow | null>(null);
-  const onTv = $derived.by((): OnTv | null => {
-    const clip = clips?.playing?.clip;
-    if (clip) return { name: clip.title, member: clip.member, site: clip.site, isClip: true };
-    return tv && { name: tv.channel, member: tv.member, site: 'twitch', isClip: false };
-  });
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
   let knownTouches = $state.raw<TouchName[]>([]);
@@ -302,7 +315,10 @@ export function connectVisitors(onlorechange: () => void) {
     if (message.type === 'everyone') {
       ownId = message.your_id;
       if (message.bot) bot = { member: message.bot, said: null };
-      tv = message.tv ?? null;
+      const { tv = null, clips = null } = message;
+      screens = (message.screens ?? [{ tv, clips }]).map((sent) =>
+        screenNow(sent.tv, sent.clips && { ...sent.clips, receivedAt: performance.now() })
+      );
       bedrooms = message.bedrooms ?? {};
       darts = message.darts ?? null;
       arcade = message.arcade ?? null;
@@ -310,7 +326,6 @@ export function connectVisitors(onlorechange: () => void) {
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
-      clips = message.clips ? { ...message.clips, receivedAt: performance.now() } : null;
       music = message.music ? { ...message.music, receivedAt: performance.now() } : null;
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
@@ -404,11 +419,15 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'darts_changed') {
       darts = message.darts;
     } else if (message.type === 'clips_changed') {
-      clips = { ...message.clips, receivedAt: performance.now() };
+      const clips = { ...message.clips, receivedAt: performance.now() };
+      const changed = message.screen ?? 0;
+      screens = screens.map((screen, i) => (i === changed ? screenNow(screen.tv, clips) : screen));
     } else if (message.type === 'music_changed') {
       music = { ...message.music, receivedAt: performance.now() };
     } else if (message.type === 'tuned') {
-      tv = message.tv;
+      const { tv } = message;
+      const changed = message.screen ?? 0;
+      screens = screens.map((screen, i) => (i === changed ? screenNow(tv, screen.clips) : screen));
     } else if (message.type === 'bedroom_changed') {
       const changed = { ...bedrooms };
       if (message.bedroom) changed[message.number] = message.bedroom;
@@ -513,21 +532,19 @@ export function connectVisitors(onlorechange: () => void) {
       );
     },
     bot: () => bot,
-    get clips() {
-      return clips;
+    /** By TV */
+    get screens() {
+      return screens;
     },
-    /** A clip, or the channel */
-    get onTv() {
-      return onTv;
-    },
-    addClip: ({ site, video }: ClipLink, title: string) =>
-      send({ type: 'add_clip', site, video, title }),
-    voteClip: (clip: Clip['id']) => send({ type: 'vote_clip', clip }),
-    removeClip: (clip: Clip['id']) => send({ type: 'remove_clip', clip }),
-    skipClip: (clip: Clip['id']) => send({ type: 'skip_clip', clip }),
-    clipLength: (clip: Clip['id'], seconds: number) => send({ type: 'clip_length', clip, seconds }),
-    playClips: () => send({ type: 'play_clips' }),
-    stopClips: () => send({ type: 'stop_clips' }),
+    addClip: (screen: number, { site, video }: ClipLink, title: string) =>
+      send({ type: 'add_clip', screen, site, video, title }),
+    voteClip: (screen: number, clip: Clip['id']) => send({ type: 'vote_clip', screen, clip }),
+    removeClip: (screen: number, clip: Clip['id']) => send({ type: 'remove_clip', screen, clip }),
+    skipClip: (screen: number, clip: Clip['id']) => send({ type: 'skip_clip', screen, clip }),
+    clipLength: (screen: number, clip: Clip['id'], seconds: number) =>
+      send({ type: 'clip_length', screen, clip, seconds }),
+    playClips: (screen: number) => send({ type: 'play_clips', screen }),
+    stopClips: (screen: number) => send({ type: 'stop_clips', screen }),
     get music() {
       return music;
     },
@@ -537,9 +554,6 @@ export function connectVisitors(onlorechange: () => void) {
     skipMusic: (clip: Clip['id']) => send({ type: 'skip_music', clip }),
     musicLength: (clip: Clip['id'], seconds: number) =>
       send({ type: 'music_length', clip, seconds }),
-    get tv() {
-      return tv;
-    },
     /** Seats of others, also the ones people on Discord come back to when they leave the museum */
     takenSeats() {
       const now = Date.now();
@@ -591,7 +605,7 @@ export function connectVisitors(onlorechange: () => void) {
       if (socket.readyState === WebSocket.OPEN && isKeepingUp) socket.send(packet);
     },
     /** Empty to turn the TV off */
-    tune: (channel: string) => send({ type: 'tune', channel }),
+    tune: (screen: number, channel: string) => send({ type: 'tune', screen, channel }),
     get bedrooms() {
       return bedrooms;
     },
