@@ -45,9 +45,10 @@ import {
   TERRACE,
   type HouseZone
 } from './house';
-import { buildDoner, DONER, isWorn } from './accessories';
+import { buildDoner, DONER, isWorn, SECOND_DONER } from './accessories';
 import { createAudience } from './audience';
-import { createBossman, createShop, deliveryAt } from './bossman';
+import { bossmanAt, createBossman, createShop, deliveryAt } from './bossman';
+import { BIN_MS, createErrand, DISHES, errandLine, type Order, type OrdersNow } from './orders';
 import { createCinemaLights } from './cinema';
 import { createCrowd } from './crowd';
 import { createDesk } from './desk';
@@ -163,6 +164,11 @@ type Callbacks = {
   /** Whether we hear the stage, and whether we're close enough to sing */
   onstage: (place: { isNear: boolean; isOnDanceFloor: boolean } | null) => void;
   trivia: () => TriviaNow | null;
+  orders: () => OrdersNow | null;
+  /** The bossman is in front of us with what we ordered */
+  ontakeorder: (order: Order) => void;
+  /** Nobody came for it */
+  onbinorder: (number: number) => void;
   takeTouches: () => Touch[];
   ontouch: (target: number, touch: Touch['touch']) => void;
   /** Who and what is close to us changed */
@@ -247,7 +253,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.13.0';
+const MUSEUM_VERSION = '1.14.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -399,22 +405,23 @@ export function createLoreMuseum(
 
   camera.layers.enable(DETAILS_LAYER);
   // In our own hand: only our own camera sees it, not the mirror or the screens
-  const ownDoner = buildDoner();
-  setLayer(ownDoner, OWN_LAYER);
+  const ownDoners = [DONER, SECOND_DONER].map((accessory) => {
+    const doner = buildDoner();
+    setLayer(doner, OWN_LAYER);
+    return { accessory, doner, side: accessory === DONER ? 1 : -1 };
+  });
   camera.layers.enable(OWN_LAYER);
-  camera.add(ownDoner);
+  camera.add(...ownDoners.map(({ doner }) => doner));
   scene.add(camera);
 
   function updateOwnDoner() {
-    ownDoner.visible =
-      isWorn(settings.accessories, DONER) &&
-      deskView === 0 &&
-      tvView === 0 &&
-      dartsView === 0 &&
-      arcadeView === 0;
+    const isShown = deskView === 0 && tvView === 0 && dartsView === 0 && arcadeView === 0;
     const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-    ownDoner.position.set(Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
-    ownDoner.rotation.set(0.15, 0, 0.12);
+    for (const { accessory, doner, side } of ownDoners) {
+      doner.visible = isShown && isWorn(settings.accessories, accessory);
+      doner.position.set(side * Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
+      doner.rotation.set(0.15, 0, side * 0.12);
+    }
   }
 
   // Avatars and pictures of the starboard. Kept until the museum closes: they'd flicker if they
@@ -2069,6 +2076,50 @@ export function createLoreMuseum(
 
   let bossman: (ReturnType<typeof createBossman> & { avatarUrl: string }) | null = null;
 
+  const errand = createErrand();
+  let isOnErrand = false;
+  // To say or send it only once
+  let errandStep = '';
+  let takenOrder: number | null = null;
+  let binnedOrder: number | null = null;
+
+  /** Where the bossman is with the orders. Null when there are none */
+  function bringOrders(seconds: number) {
+    const orders = callbacks.orders();
+    const order = orders?.queue[0] ?? null;
+    const now = performance.now();
+    const isOurs = order !== null && order.customer === callbacks.ownId();
+    const customer = order && positions().find(({ id }) => id === (isOurs ? null : order.customer));
+    const state = errand.update(
+      seconds,
+      now,
+      order && {
+        order,
+        firstSince: orders!.firstSince,
+        customer: customer && floorAt(customer) === 'house' ? customer : null
+      },
+      bossmanAt(Date.now() / 1000)
+    );
+    isOnErrand = state !== null;
+    const step = state ? `${order?.number} ${state.doing}` : '';
+    if (state && step !== errandStep) {
+      const line = errandLine(state.doing, order);
+      if (line) bossman?.say(line, true);
+    }
+    errandStep = step;
+    if (order && isOurs && state?.doing === 'serving' && takenOrder !== order.number) {
+      takenOrder = order.number;
+      callbacks.ontakeorder(order);
+    }
+    if (order && now - orders!.firstSince > BIN_MS && binnedOrder !== order.number) {
+      binnedOrder = order.number;
+      bossman?.say(`NUMBER ${order.number} IS IN THE BIN!`, true);
+      callbacks.onbinorder(order.number);
+    }
+    const isCarrying = state && state.doing !== 'cooking' && state.doing !== 'returning';
+    return state && { ...state, count: isCarrying ? (DISHES[order!.dish]?.count ?? 1) : 0 };
+  }
+
   function updateBossman(seconds: number) {
     const bot = callbacks.bot();
     if (!bot) return;
@@ -2084,7 +2135,7 @@ export function createLoreMuseum(
     }
     if (bot.said !== null) bossman.say(bot.said);
     bot.said = null;
-    bossman.update(seconds, positions());
+    bossman.update(seconds, positions(), bringOrders(seconds));
     // Until `deliver`
     bossman.group.matrixAutoUpdate = true;
     const { x, z } = bossman.group.position;
@@ -2486,7 +2537,7 @@ export function createLoreMuseum(
 
   /** The bossman comes by with a doner for someone, while the TV is on */
   function deliver(people: ReturnType<typeof watchers>) {
-    if (!bossman || people.length === 0 || callbacks.tv() === null) {
+    if (!bossman || isOnErrand || people.length === 0 || callbacks.tv() === null) {
       served = null;
       bossman?.watch(null);
       return;
@@ -2795,7 +2846,7 @@ export function createLoreMuseum(
       fireworks.dispose();
       audience.dispose();
       cinema.dispose();
-      disposeGroup(ownDoner, new Set());
+      for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();
       surroundings?.dispose();

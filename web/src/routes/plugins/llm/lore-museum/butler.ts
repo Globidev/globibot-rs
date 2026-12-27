@@ -140,6 +140,7 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 
 /** When someone asks him, one after the other */
 const ADVICE = [
+  'One orders at the counter of the bossman, and he brings it wherever one is. Do not run. He will find you.',
   'The lane by the stage is a race track. I did not approve it. Three laps, mind the beanbags.',
   'The lore trivia is held on the dance floor. Wrong answers go through it.',
   'You may sing on the stage. There is an option called "death metal". I would rather you did not.',

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
-  import { ACCESSORIES, DONER, isWorn, toggleAccessory } from './accessories';
+  import { ACCESSORIES, DONER, isWorn, SECOND_DONER, toggleAccessory } from './accessories';
+  import OrderPanel from './OrderPanel.svelte';
+  import { DISHES } from './orders';
   import { authStore } from '../../../../lib/stores/auth.svelte';
   import BedroomPanel from './BedroomPanel.svelte';
   import CityMap from './CityMap.svelte';
@@ -233,6 +235,16 @@
   function joinRace() {
     if (canJoinRace) visitors.joinRace(settings.vehicle);
   }
+  let isOrdering = $state(false);
+  let heldDoners = $derived(
+    [DONER, SECOND_DONER].filter((doner) => isWorn(settings.accessories, doner)).length
+  );
+  function holdDoners(count: number) {
+    [DONER, SECOND_DONER].forEach((doner, i) => {
+      if (isWorn(settings.accessories, doner) !== i < count)
+        settings.accessories = toggleAccessory(settings.accessories, doner);
+    });
+  }
   let isTriviaShown = $derived(visitors.trivia !== null && stagePlace !== null && !isWatching);
   let isPickingSong = $state(false);
   let isSongQueued = $derived(
@@ -299,7 +311,9 @@
         const callbacks: Parameters<typeof createLoreMuseum>[1] = {
           onselect: (target) => {
             if (target.type === 'shop') {
-              settings.accessories = toggleAccessory(settings.accessories, DONER);
+              if (visitors.orders) isOrdering = !isOrdering;
+              // From an older plugin
+              else settings.accessories = toggleAccessory(settings.accessories, DONER);
               return;
             }
             if (target.type === 'bedroom') {
@@ -359,6 +373,13 @@
           karaoke: () => visitors.karaoke,
           trivia: () => visitors.trivia,
           race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
+          orders: () => visitors.orders,
+          ontakeorder: ({ dish }) => {
+            visitors.takeOrder();
+            isOrdering = false;
+            holdDoners(DISHES[dish]?.count ?? 1);
+          },
+          onbinorder: visitors.binOrder,
           takeTouches: visitors.takeTouches,
           ontouch: (target, touch) => {
             if (!visitors.hasTouches) return;
@@ -892,6 +913,18 @@
       ownId={visitors.ownId}
       onstart={houseButton(visitors.startRace)}
       onleave={houseButton(visitors.leaveRace)}
+    />
+  {/if}
+
+  {#if isOrdering && visitors.orders && !isWatching && !isTriviaShown}
+    <OrderPanel
+      queue={visitors.orders.queue}
+      ownId={visitors.ownId}
+      hasDoner={heldDoners > 0}
+      onorder={visitors.orderFood}
+      oncancel={visitors.cancelOrder}
+      ongiveback={() => holdDoners(0)}
+      onclose={houseButton(() => (isOrdering = false))}
     />
   {/if}
 

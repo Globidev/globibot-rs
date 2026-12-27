@@ -6,6 +6,7 @@ import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
+import type { Orders, OrdersNow } from './orders';
 import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
@@ -111,7 +112,9 @@ type ServerMessage =
       has_touches?: boolean;
       race?: Race | null;
       best_laps?: BestLaps;
+      orders?: Orders;
     }
+  | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'trivia_changed'; trivia: Trivia | null }
   | { type: 'race_changed'; race: Race | null }
@@ -187,6 +190,8 @@ export function connectVisitors(onlorechange: () => void) {
   let race = $state.raw<RaceNow | null>(null);
   // Null when the plugin doesn't know about races
   let bestLaps = $state.raw<BestLaps | null>(null);
+  // Null when the plugin doesn't take orders
+  let orders = $state.raw<OrdersNow | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
   // The last one we saw
   let clawDrop = $state.raw<ClawDrop | null>(null);
@@ -232,6 +237,7 @@ export function connectVisitors(onlorechange: () => void) {
       hasTouches = false;
       race = null;
       bestLaps = null;
+      orders = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -253,6 +259,7 @@ export function connectVisitors(onlorechange: () => void) {
       hasTouches = message.has_touches ?? false;
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
+      orders = message.orders ? ordersNow(message.orders) : null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -285,6 +292,8 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'orders_changed') {
+      orders = ordersNow(message.orders);
     } else if (message.type === 'race_changed') {
       race = raceNow(message.race);
     } else if (message.type === 'best_laps_changed') {
@@ -335,6 +344,11 @@ export function connectVisitors(onlorechange: () => void) {
 
   const untilNow = (sent: Trivia | null): TriviaNow | null =>
     sent && { ...sent, until: performance.now() + sent.left_ms };
+
+  const ordersNow = ({ queue, first_for_ms }: Orders): OrdersNow => ({
+    queue,
+    firstSince: performance.now() - first_for_ms
+  });
 
   function raceNow(sent: Race | null): RaceNow | null {
     if (!sent) return null;
@@ -491,6 +505,13 @@ export function connectVisitors(onlorechange: () => void) {
     get bestLaps() {
       return bestLaps;
     },
+    get orders() {
+      return orders;
+    },
+    orderFood: (dish: number, sauce: number) => send({ type: 'order_food', dish, sauce }),
+    takeOrder: () => send({ type: 'take_order' }),
+    cancelOrder: () => send({ type: 'cancel_order' }),
+    binOrder: (number: number) => send({ type: 'bin_order', number }),
     joinRace: (vehicle: number) => send({ type: 'join_race', vehicle }),
     startRace: () => send({ type: 'start_race' }),
     leaveRace: () => send({ type: 'leave_race' }),

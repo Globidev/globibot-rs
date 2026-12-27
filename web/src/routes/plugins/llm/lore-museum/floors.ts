@@ -73,10 +73,14 @@ const CABIN_WALLS = FLOORS.flatMap((floor) => {
 });
 const FURNITURE = [...HOUSE_FURNITURE, ...MUSEUM_FURNITURE, ...CABIN_WALLS];
 
-/** Without the fountain, see `goAroundFountain`, and what's in the bedrooms */
-export const isFurnitureAt = (x: number, z: number) =>
+/**
+ * Without the fountain, see `goAroundFountain`, and what's in the bedrooms. Or closer to it than
+ * `margin`
+ */
+export const isFurnitureAt = (x: number, z: number, margin = 0) =>
   FURNITURE.some(
-    ({ left, right, north, south }) => x > left && x < right && z > north && z < south
+    ({ left, right, north, south }) =>
+      x > left - margin && x < right + margin && z > north - margin && z < south + margin
   );
 
 /** In front of the elevator, coming out of it */

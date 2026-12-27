@@ -4,8 +4,9 @@
  */
 import * as THREE from 'three';
 import { madeOf } from './surfaces';
-import { DONER, mesh } from './accessories';
+import { DONER, SECOND_DONER, mesh } from './accessories';
 import { createCharacter } from './character';
+import { HURRY, type Doing } from './orders';
 import { createRound, type RoutePoint } from './rounds';
 import { SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
@@ -88,6 +89,9 @@ export function deliveryAt(seconds: number, people: number) {
   return { round, seat, way, isServed: at > COMING_SECONDS + 1.5 };
 }
 
+/** He's bringing an order. `count` is how many doners he has in his hands */
+type Errand = { x: number; z: number; yaw: number | null; doing: Doing; count: number };
+
 export function createBossman(userId: string, avatar: THREE.Texture) {
   const character = createCharacter(userId, 'The bossman', avatar);
   const { head, body, leftArm } = character.parts;
@@ -110,17 +114,21 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
     say: character.say,
     watch: character.watch,
     /** `people` are the ones in the museum, us included */
-    update(seconds: number, people: { x: number; z: number }[]) {
+    update(seconds: number, people: { x: number; z: number }[], errand: Errand | null) {
       const { group } = character;
-      const { x, z, yaw, round, stop } = bossmanAt(Date.now() / 1000);
-      const isInShop = stop === 0;
+      const usual = bossmanAt(Date.now() / 1000);
+      const { round } = usual;
+      const { x, z, yaw } = errand ?? usual;
+      const stop = errand ? null : usual.stop;
+      const isStill = errand ? yaw === null : stop !== null;
+      const isInShop = stop === 0 || errand?.doing === 'cooking';
       group.position.set(x, 0, z);
 
       const [closest] = people
         .map((person) => ({ ...person, distance: Math.hypot(person.x - x, person.z - z) }))
         .toSorted((a, b) => a.distance - b.distance);
       let wantedYaw = yaw ?? (isInShop ? Math.PI / 2 : group.rotation.y);
-      if (stop !== null && closest && closest.distance < NOTICE_DISTANCE) {
+      if (isStill && closest && closest.distance < NOTICE_DISTANCE) {
         wantedYaw = Math.atan2(x - closest.x, z - closest.z);
       }
       const turn = wantedYaw - group.rotation.y;
@@ -131,11 +139,14 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
         const shouts = isInShop ? SHOP_SHOUTS : DELIVERY_SHOUTS;
         character.say(shouts[(round * 5 + stop) % shouts.length], true);
       }
-      shouted = stop;
+      if (!errand) shouted = stop;
 
-      character.wear(isInShop ? 0 : 1 << DONER);
+      const isCarrying = errand ? errand.count > 0 : !isInShop;
+      const hasTwo = errand?.count === 2;
+      character.wear((isCarrying ? 1 << DONER : 0) | (hasTwo ? 1 << SECOND_DONER : 0));
+      tongs.group.visible = !hasTwo;
       character.update(seconds, {
-        speed: stop === null ? WALK_SPEED : 0,
+        speed: isStill ? 0 : errand ? HURRY : WALK_SPEED,
         pitch: 0,
         isWriting: false,
         isCrouching: false,
@@ -286,7 +297,7 @@ export function createShop(): Moving {
     new THREE.MeshBasicMaterial({ map: canvasTexture(drawMenu()) })
   );
   menu.position.set(0.3, 2.35, 0.06);
-  const offer = buildNamePlate(1.5, 'One doner, boss?', 'Click to take one, or give it back');
+  const offer = buildNamePlate(1.5, 'One doner, boss?', 'Click to order');
   offer.position.set(counter.x, 0.6, counter.z + 0.31);
 
   const group = place(SHOP_SPOT, [solid, heater, spit, sign, menu, offer]);

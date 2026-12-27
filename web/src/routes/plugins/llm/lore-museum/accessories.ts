@@ -18,7 +18,7 @@ type Parts = {
 type Accessory = {
   name: string;
   // Only one of them at a time
-  place: 'eyes' | 'hat' | 'ears' | 'mouth' | 'neck' | 'wrist' | 'back' | 'hand';
+  place: 'eyes' | 'hat' | 'ears' | 'mouth' | 'neck' | 'wrist' | 'back' | 'hand' | 'other hand';
   on: keyof Parts;
   build: () => THREE.Object3D[];
 };
@@ -153,11 +153,24 @@ export const ACCESSORIES: Accessory[] = [
       doner.rotation.x = -HOLDING_ANGLE;
       return [doner];
     }
+  },
+  {
+    name: 'Second doner',
+    place: 'other hand',
+    on: 'leftArm',
+    build: () => {
+      const doner = buildDoner();
+      doner.position.set(0, -0.56, 0);
+      doner.rotation.x = -HOLDING_ANGLE;
+      return [doner];
+    }
   }
 ];
 
 /** From the bossman's shop, or the menu */
 export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
+/** For who ordered two */
+export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second doner');
 /** Of the arm that holds something up */
 export const HOLDING_ANGLE = 1.15;
 
