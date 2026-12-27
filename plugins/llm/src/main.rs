@@ -11,6 +11,7 @@ mod foosball;
 mod fun;
 mod image_generation;
 mod images;
+mod karaoke;
 mod lore_emojis;
 mod message_search;
 mod museum;

@@ -44,6 +44,7 @@ use crate::{
     claw::{self, Claw, Plushie},
     darts::{self, Darts},
     foosball::{self, Foosball},
+    karaoke::{self, Karaoke},
 };
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
@@ -64,6 +65,8 @@ const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
 const LOUNGE_FOR: Duration = Duration::from_secs(30 * 60);
 /// In meters. Same distance on the website, where voices fade out until there
 const HEARING_DISTANCE: f32 = 14.0;
+/// Same for whoever sings on the stage
+const STAGE_HEARING_DISTANCE: f32 = 24.0;
 /// The website sends 50 a second, of about 70 bytes
 const MAX_VOICE_PACKETS_PER_SECOND: u32 = 50;
 const MAX_VOICE_PACKET_BYTES: usize = 400;
@@ -113,6 +116,7 @@ struct People {
     billiards: Billiards,
     foosball: Foosball,
     claw: Claw,
+    karaoke: Karaoke,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -213,9 +217,9 @@ struct Pose {
 }
 
 impl Pose {
-    fn hears(&self, other: &Self) -> bool {
+    fn is_within(&self, distance: f32, other: &Self) -> bool {
         // Positions in different rooms can't be compared
-        self.place == other.place && (self.x - other.x).hypot(self.z - other.z) < HEARING_DISTANCE
+        self.place == other.place && (self.x - other.x).hypot(self.z - other.z) < distance
     }
 }
 
@@ -290,11 +294,26 @@ enum FromVisitor {
         prize: Option<Plushie>,
         accuracy: f64,
     },
+    /// The id of a video on YouTube
+    QueueKaraoke {
+        video: String,
+    },
+    /// Where the player of the singer is, in seconds
+    PlayKaraoke {
+        at: f64,
+        is_playing: bool,
+    },
+    SkipKaraoke,
+    LeaveKaraoke,
     Leave,
 }
 
 #[derive(Debug, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "turned into JSON right away, never kept"
+)]
 enum ToVisitor<'a> {
     /// First, and again after being late. Replaces everything before it
     Everyone {
@@ -310,6 +329,10 @@ enum ToVisitor<'a> {
         billiards: billiards::View<'a>,
         foosball: foosball::View<'a>,
         claw: claw::View<'a>,
+        karaoke: karaoke::View<'a>,
+    },
+    KaraokeChanged {
+        karaoke: karaoke::View<'a>,
     },
     DartsChanged {
         darts: darts::View<'a>,
@@ -411,6 +434,7 @@ impl Museum {
                 billiards: Billiards::default(),
                 foosball: Foosball::default(),
                 claw: Claw::new(claw),
+                karaoke: Karaoke::default(),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -531,6 +555,35 @@ impl Museum {
         }
     }
 
+    fn sing(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let People {
+            visitors, karaoke, ..
+        } = people;
+        let now = Instant::now();
+        let is_visitor = visitors.contains_key(&id);
+        let has_changed = match message {
+            FromVisitor::QueueKaraoke { video } => {
+                is_visitor && karaoke.queue(id, member, video, now)
+            }
+            FromVisitor::PlayKaraoke { at, is_playing } => karaoke.play(id, *at, *is_playing, now),
+            FromVisitor::SkipKaraoke => is_visitor && karaoke.skip(now),
+            FromVisitor::LeaveKaraoke | FromVisitor::Leave => karaoke.leave(id, now),
+            FromVisitor::Emote { emote } => {
+                let singer = karaoke.singer().and_then(|singer| visitors.get(&singer));
+                let is_audience = visitors.get(&id).zip(singer).is_some_and(|(own, singer)| {
+                    own.pose.is_within(STAGE_HEARING_DISTANCE, &singer.pose)
+                });
+                is_audience && karaoke.applaud(id, *emote, now)
+            }
+            _ => false,
+        };
+        if has_changed {
+            self.send(ToVisitor::KaraokeChanged {
+                karaoke: karaoke.view(now),
+            });
+        }
+    }
+
     pub fn lore_changed(&self) {
         self.send(ToVisitor::LoreChanged);
     }
@@ -581,6 +634,7 @@ impl Museum {
             billiards: people.billiards.view(),
             foosball: people.foosball.view(),
             claw: people.claw.view(),
+            karaoke: people.karaoke.view(now),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -588,6 +642,7 @@ impl Museum {
     fn receive(&self, id: u64, member: &DiscordProfile, message: FromVisitor) {
         let mut people = self.people.lock();
         self.play_at_tables(id, member, &message, &mut people);
+        self.sing(id, member, &message, &mut people);
         let People {
             visitors,
             tv,
@@ -728,7 +783,11 @@ impl Museum {
             | FromVisitor::JoinFoosball
             | FromVisitor::PlayFoosball { .. }
             | FromVisitor::NewFoosballGame
-            | FromVisitor::LeaveFoosball => {}
+            | FromVisitor::LeaveFoosball
+            | FromVisitor::QueueKaraoke { .. }
+            | FromVisitor::PlayKaraoke { .. }
+            | FromVisitor::SkipKaraoke
+            | FromVisitor::LeaveKaraoke => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -747,9 +806,14 @@ impl Museum {
             let Some(speaker) = people.visitors.get(&id) else {
                 return;
             };
+            let distance = if people.karaoke.singer() == Some(id) {
+                STAGE_HEARING_DISTANCE
+            } else {
+                HEARING_DISTANCE
+            };
             let others = people.visitors.values().filter(|other| other.id != id);
             others
-                .filter(|other| other.pose.hears(&speaker.pose))
+                .filter(|other| other.pose.is_within(distance, &speaker.pose))
                 .map(|other| other.id)
                 .collect()
         };
@@ -1241,6 +1305,28 @@ mod tests {
         let voice = voices.try_recv().unwrap();
         assert_eq!(*voice.listeners, [2]);
         assert_eq!(*voice.packet, *b"\x01\0\0\0opus");
+
+        // On stage they're heard further away
+        let send = |id: u64, json: Value| museum.receive(id, &member(), message(json));
+        send(
+            1,
+            json!({ "type": "queue_karaoke", "video": "abc-DEF_123" }),
+        );
+        send(
+            1,
+            json!({ "type": "play_karaoke", "at": 0, "is_playing": true }),
+        );
+        museum.talk(1, b"opus");
+        assert_eq!(*voices.try_recv().unwrap().listeners, [2, 3]);
+        // The audience claps, whoever is in a room doesn't
+        send(3, json!({ "type": "emote", "emote": 3 }));
+        send(4, json!({ "type": "emote", "emote": 3 }));
+        let karaoke = &parse(&museum.join(9).0)["karaoke"];
+        assert_eq!(karaoke["applause"], 1);
+        assert_eq!(karaoke["songs"][0]["singer"], 1);
+        send(1, json!({ "type": "leave_karaoke" }));
+        museum.talk(1, b"opus");
+        assert_eq!(*voices.try_recv().unwrap().listeners, [2]);
 
         // Nobody hears them, they aren't in the museum, and too much at once
         museum.talk(4, b"opus");
