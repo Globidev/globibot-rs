@@ -31,7 +31,7 @@ const DAY_SECS: u64 = 24 * 3600;
 /// Quieter days are skipped
 const MIN_MESSAGES: usize = 20;
 const MAX_SUGGESTIONS: usize = 5;
-const LORE_BOOK_URL: &str = "https://globibot.com/plugins/llm#lore_book";
+const HOUSE_URL: &str = "https://globibot.com/house";
 /// Opens the museum over the lore book
 const MUSEUM_URL: &str = "https://globibot.com/plugins/llm?museum#lore_book";
 
@@ -195,8 +195,9 @@ impl LlmPlugin {
         let announcement = match &summary {
             Some(summary) => {
                 let text = format!(
-                    "🌙 Tonight's lore suggestions: {summary}. Vote in the lore book: \
-                     <{LORE_BOOK_URL}>\n🏛️ Or behind the glowing doors of the museum: <{MUSEUM_URL}>"
+                    "🌙 Tonight's lore suggestions: {summary}.\n🏛️ Vote behind the glowing doors of the \
+                     [Museum of Lore](<{MUSEUM_URL}>), in the basement of the \
+                     [Movie Night Gaming House](<{HOUSE_URL}>)"
                 );
                 let text = sanitize_llm_output(&text);
                 let send = async {
