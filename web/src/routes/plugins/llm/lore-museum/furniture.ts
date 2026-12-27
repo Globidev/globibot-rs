@@ -80,6 +80,8 @@ export type Target =
   | { type: 'mirror' }
   // To draw on
   | { type: 'whiteboard' }
+  // For a group photo
+  | { type: 'tripod'; tripod: number }
   // To watch the TV
   | { type: 'couch'; tv: number }
   // To claim the one we're in, or decorate ours

@@ -8,6 +8,7 @@ import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
 import type { Outfit, Outfits } from './outfits';
+import type { PhotoTimer } from './photos';
 import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
@@ -75,6 +76,11 @@ export type Lounger = {
   said: string | null;
 };
 
+type SentPhotos = {
+  timer: (Omit<PhotoTimer, 'at'> & { left_ms: number }) | null;
+  wait_ms: number;
+};
+
 /** The bot, which has its own character: see `bossman.ts` */
 export type Bot = {
   member: DiscordMember;
@@ -128,6 +134,7 @@ type ServerMessage =
       tv?: Tv | null;
       bedrooms?: Bedrooms;
       outfits?: Outfits;
+      photos?: SentPhotos;
       darts?: DartsGame;
       arcade?: HighScores;
       billiards?: BilliardsGame;
@@ -168,6 +175,7 @@ type ServerMessage =
   | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
+  | { type: 'photos_changed'; photos: SentPhotos }
   | { type: 'outfit_changed'; user_id: string; outfit: Outfit }
   | { type: 'tuned'; screen?: number; tv: Tv | null }
   | { type: 'entered'; visitor: SentVisitor }
@@ -222,6 +230,8 @@ export function connectVisitors(onlorechange: () => void) {
   let bedrooms = $state.raw<Bedrooms>({});
   // Null when the plugin doesn't keep them yet
   let outfits = $state.raw<Outfits | null>(null);
+  // Same. No picture can be taken until `freeAt`, by the clock of the page
+  let photos = $state.raw<{ timer: PhotoTimer | null; freeAt: number } | null>(null);
   // Null until we're connected, or when the plugin doesn't have them yet
   let darts = $state.raw<DartsGame | null>(null);
   let nextMessageId = 0;
@@ -326,6 +336,7 @@ export function connectVisitors(onlorechange: () => void) {
       );
       bedrooms = message.bedrooms ?? {};
       outfits = message.outfits ?? null;
+      photos = message.photos ? photosNow(message.photos) : null;
       darts = message.darts ?? null;
       arcade = message.arcade ?? null;
       billiards = message.billiards ?? null;
@@ -439,6 +450,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.bedroom) changed[message.number] = message.bedroom;
       else delete changed[message.number];
       bedrooms = changed;
+    } else if (message.type === 'photos_changed') {
+      photos = photosNow(message.photos);
     } else if (message.type === 'outfit_changed') {
       outfits = { ...outfits, [message.user_id]: message.outfit };
     } else if (message.type === 'lore_changed') {
@@ -473,6 +486,10 @@ export function connectVisitors(onlorechange: () => void) {
     artists = known.filter(({ user_id }) => left.has(user_id));
   }
 
+  const photosNow = ({ timer, wait_ms }: SentPhotos) => ({
+    timer: timer && { ...timer, at: performance.now() + timer.left_ms },
+    freeAt: performance.now() + wait_ms
+  });
   const untilNow = (sent: Trivia | null): TriviaNow | null =>
     sent && { ...sent, until: performance.now() + sent.left_ms };
 
@@ -621,6 +638,11 @@ export function connectVisitors(onlorechange: () => void) {
     get outfits() {
       return outfits;
     },
+    get photos() {
+      return photos;
+    },
+    /** Of one of `TRIPODS` */
+    startPhoto: (tripod: number) => send({ type: 'take_photo', tripod }),
     wearOutfit: (outfit: Outfit) => send({ type: 'dress', outfit }),
     /** Moves us out of the one we have */
     claimBedroom: (number: number) => send({ type: 'claim_bedroom', number }),

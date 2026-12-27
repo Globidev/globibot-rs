@@ -154,6 +154,7 @@ const ADVICE = [
   'There are three wings upstairs, with a library, a bathroom and a gymnasium. I have seen the first two used.',
   'Stand before any mirror to change clothes. Do be honest with yourself.',
   'One may print a picture of the starboard on a shirt. I have seen things on shirts that I cannot unsee.',
+  'There is a camera by the dance floor and one on the terrace. It has a timer, so nobody has to be left out. Not even you.',
   'If you see someone lying in bed, do tuck them in. It is what separates us from the animals.',
   'The darts are to the west. Kindly throw them in that direction only.',
   'Take the elevator down for the Museum of Lore. Everything in it is true, allegedly.',

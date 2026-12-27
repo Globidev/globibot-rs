@@ -10,6 +10,11 @@ export function playSplash(volume: number, size: number) {
   playNoise(volume, 0.08 + 0.14 * size, 1800 - 900 * size);
 }
 
+/** Of a camera */
+export function playShutter() {
+  playNoise(0.25, 0.007, null);
+}
+
 /** Fades out in some times `fade` seconds. Only below `highest`, in hertz */
 function playNoise(volume: number, fade: number, highest: number | null) {
   audio ??= new AudioContext();

@@ -56,7 +56,8 @@ import {
   FIRST_BEDROOM_TV,
   type TvPlace,
   TERRACE,
-  type HouseZone
+  type HouseZone,
+  TRIPODS
 } from './house';
 import {
   buildDoner,
@@ -93,7 +94,8 @@ import {
   type Door,
   type Exhibit,
   type Member,
-  type Target
+  type Target,
+  newCanvas
 } from './furniture';
 import {
   canStandInDoorway,
@@ -107,6 +109,15 @@ import {
 } from './geometry';
 import type { Print } from './clothes';
 import { PLAIN_OUTFIT, type Outfit, type Outfits } from './outfits';
+import {
+  closestTripod,
+  createTripods,
+  LENS,
+  PHOTO_DISTANCE,
+  PHOTO_SIZE,
+  signPhoto,
+  type PhotoTimer
+} from './photos';
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { STAGE_HEARING_DISTANCE } from './voice.svelte';
@@ -124,7 +135,7 @@ import { createPets, PETS, type Following } from './pets';
 import { bedroomChairs, chairAt, chairNear, CHAIRS, type Chair } from './chairs';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
-import { beep, playSlap, createElevatorMusic, playSplash } from './sounds';
+import { beep, createElevatorMusic, playShutter, playSlap, playSplash } from './sounds';
 import {
   attractionNear,
   ATTRACTIONS,
@@ -278,6 +289,8 @@ type Callbacks = {
   own: () => Visitor | null;
   ownMember: () => DiscordMember | null;
   outfits: () => Outfits | null;
+  /** The one that's running */
+  photoTimer: () => PhotoTimer | null;
   /** The other visitors, asked for with every frame */
   others: () => Visitor[];
   /** Who sits in the lounge, also asked for with every frame */
@@ -339,6 +352,8 @@ export type Reach = {
   pizza: boolean;
   jukebox: boolean;
   mirror: boolean;
+  /** The camera we're at */
+  tripod: number | null;
   tv: boolean;
   /** For how many more seconds we're faster, after a meal */
   energy: number;
@@ -356,6 +371,7 @@ export type Use =
   | 'arcade'
   | 'table'
   | 'mirror'
+  | 'tripod'
   | 'whiteboard'
   | 'jukebox'
   | 'darts'
@@ -383,7 +399,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.28.0';
+const MUSEUM_VERSION = '1.29.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -714,6 +730,8 @@ export function createLoreMuseum(
   house.group.add(pool.group);
   const jukebox = createJukebox();
   house.group.add(jukebox.group);
+  const tripods = createTripods();
+  house.group.add(tripods.group);
   const whiteboard = createWhiteboard();
   house.group.add(whiteboard.group);
   let isAtBoard = false;
@@ -1739,6 +1757,7 @@ export function createLoreMuseum(
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       mirror: isFree && isAtMirror(),
+      tripod: isFree ? nearTripod() : null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
       energy: Math.ceil(energy),
       use: isFree ? useAction() : null
@@ -1752,6 +1771,7 @@ export function createLoreMuseum(
     insideId === null && closestMirror(mirrors, visitor.position, TRY_ON_DISTANCE) !== undefined;
   const closeAttraction = () =>
     insideId === null && !isSwimming ? attractionNear(visitor.position) : null;
+  const nearTripod = () => (insideId === null ? closestTripod(visitor.position) : null);
   const isAtJukebox = () =>
     insideId === null && isNearJukebox(visitor.position.x, visitor.position.z);
 
@@ -1772,6 +1792,7 @@ export function createLoreMuseum(
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
     if (isAtMirror()) return 'mirror';
+    if (nearTripod() !== null) return 'tripod';
     if (wasNearDarts) return 'darts';
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
@@ -1795,6 +1816,7 @@ export function createLoreMuseum(
       callbacks.onselect({ type: 'table', table: nearTable });
     else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
+    else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -2903,6 +2925,74 @@ export function createLoreMuseum(
     wallMirror.mirror.visible = true;
   }
 
+  let heardPhotoSecond: number | null = null;
+  function updateTripods() {
+    const timer = callbacks.photoTimer();
+    const now = performance.now();
+    tripods.update(now, timer, !reducedMotion.matches);
+    const second = timer && Math.max(0, Math.ceil((timer.at - now) / 1000));
+    if (second === heardPhotoSecond) return;
+    heardPhotoSecond = second;
+    if (!timer || second === null || second > 3 || insideId !== null) return;
+    const { x, z } = TRIPODS[timer.tripod] ?? TRIPODS[0];
+    if (Math.hypot(x - visitor.position.x, z - visitor.position.z) > PHOTO_DISTANCE) return;
+    if (second === 0) playShutter();
+    else beep([880, 880, 0.12]);
+  }
+
+  /** What a camera sees now, and who's in it. Null when we left the house in the meantime */
+  function takePhoto(tripod: number): { canvas: HTMLCanvasElement; people: number[] } | null {
+    const own = callbacks.ownMember();
+    const spot = TRIPODS[tripod];
+    if (!own || !spot || insideId !== null || floorAt(visitor.position) !== 'house') return null;
+    const { width, height } = PHOTO_SIZE;
+    const lens = new THREE.PerspectiveCamera(LENS.fov, width / height, 0.3, 300);
+    lens.rotation.order = 'YXZ';
+    lens.position.set(spot.x, LENS.height, spot.z);
+    lens.rotation.set(LENS.pitch, spot.yaw, 0);
+    lens.layers.enable(DETAILS_LAYER);
+
+    const ownCharacter = poseOwnCharacter(own, 0, lens.position);
+    // What's only right from our eyes, and the camera itself
+    const hidden = [
+      ride?.vehicle.group,
+      ownPointer?.group,
+      floorMirror.mirror,
+      wallMirror.mirror,
+      tripods.group
+    ].filter((object) => object?.visible === true) as THREE.Object3D[];
+    for (const object of hidden) object.visible = false;
+    ownCharacter.group.visible = ownVanishing <= 0;
+
+    // On our own canvas, where its colors and edges are the best. The next frame covers it
+    const size = renderer.getSize(new THREE.Vector2());
+    const pixelRatio = renderer.getPixelRatio();
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    scene.updateMatrixWorld();
+    renderer.render(scene, lens);
+    const { canvas: picture, context } = newCanvas(width, height);
+    context.drawImage(renderer.domElement, 0, 0);
+    signPhoto(context, new Date());
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(size.x, size.y, false);
+    ownCharacter.group.visible = false;
+    for (const object of hidden) object.visible = true;
+    renderer.render(scene, camera);
+
+    const view = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(lens.projectionMatrix, lens.matrixWorldInverse)
+    );
+    const isSeen = ({ group }: { group: THREE.Group }) => {
+      const chest = group.position.clone().setY(group.position.y + 1.1);
+      return chest.distanceTo(lens.position) < PHOTO_DISTANCE && view.containsPoint(chest);
+    };
+    const people = [...characters]
+      .filter(([, { group, pose }]) => group.visible && pose.place === null && isSeen({ group }))
+      .map(([id]) => id);
+    return { canvas: picture, people };
+  }
+
   /** Draws what someone sees on one of the screens of the LAN party */
   function updateScreens(now: number) {
     if (now - screenDrawnAt < SCREEN_MS || tvView > 0 || cinema.group.visible || !seesScreens())
@@ -3388,6 +3478,7 @@ export function createLoreMuseum(
     });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
+    updateTripods();
     updatePool(seconds, now);
     pub.update(seconds, reducedMotion.matches ? 0 : now, visitor.position);
     updateOwnDoner();
@@ -3411,6 +3502,7 @@ export function createLoreMuseum(
 
   return {
     show,
+    takePhoto,
     showStarboard(posts: StarboardPost[]) {
       starboardPosts = new Map(posts.map((post) => [post.id, post]));
       house.group.remove(gallery);

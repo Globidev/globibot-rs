@@ -16,6 +16,7 @@
   import { FLOOR_NAMES, FLOORS, type Floor } from './floors';
   import type { Exhibit } from './furniture';
   import { PLAIN_OUTFIT } from './outfits';
+  import { freePlaceInPhoto, sendPhoto } from './photos';
   import { createPreview } from './preview';
   import WardrobePanel from './WardrobePanel.svelte';
   import {
@@ -33,7 +34,7 @@
   import { DROP_MS, triesLeft } from './claw';
   import type { TableName } from './table-game';
   import KaraokePanel from './KaraokePanel.svelte';
-  import { MICROPHONE } from './house';
+  import { MICROPHONE, TRIPODS } from './house';
   import GrandPrixPanel from './GrandPrixPanel.svelte';
   import TriviaPanel from './TriviaPanel.svelte';
   import { MIN_PEOPLE } from './trivia';
@@ -281,6 +282,7 @@
     pizza: false,
     jukebox: false,
     mirror: false,
+    tripod: null,
     tv: false,
     energy: 0,
     use: null
@@ -341,6 +343,68 @@
   $effect(() => {
     if (!reach.jukebox) wantsMusic = false;
   });
+
+  // Group photos. Everyone sees the timer
+  let photoTimer = $derived(visitors.photos?.timer ?? null);
+  // Null without one, or when its picture never came
+  let photoSeconds = $state<number | null>(null);
+  let photoNotice = $state<string | null>(null);
+  let photoNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  // The last one we took
+  let ownPhoto = $state.raw<{ url: string; status: string } | null>(null);
+  function startPhoto(tripod: number) {
+    if (!visitors.photos || photoSeconds !== null) return;
+    const wait = visitors.photos.freeAt - performance.now();
+    if (wait <= 0) return visitors.startPhoto(tripod);
+    photoNotice = `Out of film: the next photo in ${Math.ceil(wait / 60_000)} min`;
+    clearTimeout(photoNoticeTimer);
+    photoNoticeTimer = setTimeout(() => (photoNotice = null), 5000);
+  }
+  const othersInHouse = () =>
+    visitors.others().flatMap(({ pose }) => (pose.place === null ? [pose] : []));
+  function closeOwnPhoto() {
+    if (ownPhoto) URL.revokeObjectURL(ownPhoto.url);
+    ownPhoto = null;
+  }
+  $effect(() => {
+    const timer = photoTimer;
+    if (!timer) {
+      photoSeconds = null;
+      return;
+    }
+    const update = () => {
+      const seconds = (timer.at - performance.now()) / 1000;
+      photoSeconds = seconds < -20 ? null : Math.max(0, Math.ceil(seconds));
+    };
+    update();
+    const interval = setInterval(update, 100);
+    const shutter =
+      timer.by === visitors.ownId
+        ? setTimeout(() => developPhoto(timer.tripod), timer.at - performance.now())
+        : undefined;
+    return () => {
+      clearInterval(interval);
+      clearTimeout(shutter);
+    };
+  });
+  async function developPhoto(tripod: number) {
+    const photo = museum?.takePhoto(tripod);
+    if (!photo) return;
+    const picture = await new Promise<Blob | null>((done) =>
+      photo.canvas.toBlob(done, 'image/jpeg', 0.92)
+    );
+    if (!picture) return;
+    closeOwnPhoto();
+    const url = URL.createObjectURL(picture);
+    ownPhoto = { url, status: 'Sending it to Discord…' };
+    const problem = await sendPhoto(picture, photo.people);
+    if (ownPhoto?.url !== url) return;
+    ownPhoto = { url, status: problem ?? 'Posted in the general channel' };
+    if (!problem)
+      setTimeout(() => {
+        if (ownPhoto?.url === url) closeOwnPhoto();
+      }, 12_000);
+  }
 
   let isNearBoard = $state(false);
   let wantsToDraw = $state(false);
@@ -415,6 +479,10 @@
             }
             if (target.type === 'mirror') {
               if (reach.mirror) wantsOutfit = wantsOutfit ? null : 'mirror';
+              return;
+            }
+            if (target.type === 'tripod') {
+              if (reach.tripod !== null) startPhoto(reach.tripod);
               return;
             }
             if (target.type === 'whiteboard') {
@@ -533,6 +601,7 @@
           own: visitors.own,
           ownMember: visitors.ownMember,
           outfits: () => visitors.outfits,
+          photoTimer: () => visitors.photos?.timer ?? null,
           onmove: visitors.move,
           others: visitors.others,
           loungers: visitors.loungers,
@@ -1028,6 +1097,24 @@
           {/if}
         </span>
       {/if}
+      {#if photoTimer && photoSeconds !== null}
+        {@const { by, member, tripod } = photoTimer}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200 tabular-nums">
+          📸 {by === visitors.ownId ? 'Your' : `${member.username}'s`} group photo on
+          {TRIPODS[tripod]?.name ?? 'the terrace'}, for the general channel:
+          {photoSeconds > 0 ? `${photoSeconds} s` : 'cheese!'}
+        </span>
+        {#if photoSeconds > 1 && TRIPODS[tripod] && !isWatching}
+          {@render sideButton(
+            'Get in the photo',
+            houseButton(() => travel({ zone: freePlaceInPhoto(tripod, othersInHouse()) })),
+            null
+          )}
+        {/if}
+      {:else if photoNotice}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{photoNotice}</span
+        >
+      {/if}
       {#if visitors.members.length > 1}
         <span
           title={visitors.members.map(({ username }) => username).join(', ')}
@@ -1234,6 +1321,15 @@
             museumDialog.focus();
           },
           keyFor('whiteboard')
+        )}
+      {/if}
+      {#if reach.tripod !== null && visitors.photos && photoSeconds === null}
+        {@const tripod = reach.tripod}
+        {@render mainButton(
+          'icon-[mdi--camera-timer]',
+          'Take a group photo',
+          houseButton(() => startPhoto(tripod)),
+          keyFor('tripod')
         )}
       {/if}
       {#if reach.mirror && !isTryingOn}
@@ -1594,6 +1690,24 @@
         museumDialog.focus();
       }}
     />
+  {/if}
+
+  {#if ownPhoto && !isWatching}
+    <figure
+      class="absolute bottom-20 left-3 w-72 max-w-[calc(100vw-1.5rem)] rounded bg-[#f3ead7] p-2 text-xs text-[#2b2118] shadow-2xl"
+    >
+      <img src={ownPhoto.url} alt="The one you took" class="w-full" />
+      <figcaption class="flex items-center justify-between gap-2 pt-2">
+        <span role="status">{ownPhoto.status}</span>
+        <span class="flex shrink-0 gap-2">
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- not a page -->
+          <a href={ownPhoto.url} download="movie-night-gaming-house.jpg" class="underline">Save</a>
+          <button onclick={houseButton(closeOwnPhoto)} class="cursor-pointer underline"
+            >Close</button
+          >
+        </span>
+      </figcaption>
+    </figure>
   {/if}
 
   {#if isTryingOn && ownUserId}
