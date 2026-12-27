@@ -26,6 +26,7 @@ mod orders;
 mod outfits;
 mod personalities;
 mod pets;
+mod photos;
 mod reminders;
 mod settings;
 mod starboard;
@@ -552,6 +553,11 @@ impl WebServer {
             .route("/starboard", axum::routing::get(starboard::web_list))
             .route("/starboard/image", axum::routing::get(starboard::web_image))
             .route("/museum", axum::routing::any(museum::web_connect))
+            .route(
+                "/museum/photo",
+                axum::routing::post(photos::web_post)
+                    .layer(axum::extract::DefaultBodyLimit::max(photos::MAX_BYTES)),
+            )
             .with_state(self.clone())
             .layer(middleware::from_fn_with_state(self, discord_auth));
 

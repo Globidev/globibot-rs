@@ -80,6 +80,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie
     clothes there: shirts, jackets, trousers and shoes of any color, hats, emojis on the chest, a \
     picture of the starboard printed on it. They're in the bathroom, the gym, the dressing room, some bedrooms, and by the pillar north-east of the \
     dance floor.
+    - Two cameras on tripods, by the dance floor and on the terrace, take group photos with a \
+    timer of 15 seconds, posted in the general channel of Discord.
     - A guard dog naps next to the elevator, between patrols. There's also a \
     parrot, who repeats what people write, and a cat who naps by the fire.
     - Keys: E to use what's close, G to slap someone (held, it opens a wheel to hug \

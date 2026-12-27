@@ -52,6 +52,7 @@ use crate::{
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
+    photos::{self, Photos},
     whiteboard::{self, Whiteboard},
 };
 
@@ -137,6 +138,7 @@ struct People {
     music: Clips,
     bedrooms: Bedrooms,
     outfits: Outfits,
+    photos: Photos,
     darts: Darts,
     arcade: Arcade,
     billiards: Billiards,
@@ -452,6 +454,10 @@ enum FromVisitor {
     Dress {
         outfit: Outfit,
     },
+    /// Starts the timer of a camera, by index in the website's list
+    TakePhoto {
+        tripod: u8,
+    },
     JoinDarts,
     /// From the middle of the board, whose doubles end at 1
     ThrowDart {
@@ -571,6 +577,7 @@ enum ToVisitor<'a> {
         bedrooms: &'a BTreeMap<u16, Bedroom>,
         /// Also of who isn't there: people of Discord sit on the couches
         outfits: &'a Outfits,
+        photos: photos::View<'a>,
         darts: darts::View<'a>,
         arcade: HighScores<'a>,
         billiards: billiards::View<'a>,
@@ -670,6 +677,9 @@ enum ToVisitor<'a> {
         user_id: UserId,
         outfit: &'a Outfit,
     },
+    PhotosChanged {
+        photos: photos::View<'a>,
+    },
     Tuned {
         screen: usize,
         tv: Option<&'a Tv>,
@@ -749,6 +759,7 @@ impl Museum {
                 music: Clips::default(),
                 bedrooms,
                 outfits,
+                photos: Photos::default(),
                 darts: Darts::new(darts),
                 arcade,
                 billiards: Billiards::default(),
@@ -800,6 +811,28 @@ impl Museum {
         self.outfits_changed.notified().await;
         tokio::time::sleep(SAVE_AFTER).await;
         self.people.lock().outfits.clone()
+    }
+
+    /// Whether a picture of theirs is expected now
+    pub fn take_photo(&self, user_id: UserId) -> bool {
+        let now = Instant::now();
+        let photos = &mut self.people.lock().photos;
+        let is_expected = photos.take(user_id, now);
+        if is_expected {
+            self.send(ToVisitor::PhotosChanged {
+                photos: photos.view(now),
+            });
+        }
+        is_expected
+    }
+
+    /// Who these visitors are, by connection
+    pub fn members(&self, ids: &[u64]) -> Vec<DiscordProfile> {
+        let people = self.people.lock();
+        ids.iter()
+            .filter_map(|id| people.visitors.get(id))
+            .map(|visitor| visitor.member.clone())
+            .collect()
     }
 
     /// Same for the high scores
@@ -1418,6 +1451,7 @@ impl Museum {
             tv: people.screens[0].tv.as_ref(),
             bedrooms: people.bedrooms.all(),
             outfits: &people.outfits,
+            photos: people.photos.view(now),
             darts: people.darts.view(),
             arcade: people.arcade.high_scores(),
             billiards: people.billiards.view(),
@@ -1453,6 +1487,7 @@ impl Museum {
             screens,
             bedrooms,
             outfits,
+            photos,
             darts,
             arcade,
             claw,
@@ -1508,6 +1543,19 @@ impl Museum {
         }
 
         let now = Instant::now();
+        let have_photos_changed = match message {
+            FromVisitor::TakePhoto { tripod } => {
+                visitors.contains_key(&id) && photos.start(id, member, tripod, now)
+            }
+            FromVisitor::Leave => photos.leave(id),
+            _ => false,
+        };
+        if have_photos_changed {
+            self.send(ToVisitor::PhotosChanged {
+                photos: photos.view(now),
+            });
+        }
+
         let have_darts_changed = match message {
             FromVisitor::JoinDarts => visitors.contains_key(&id) && darts.join(id, member, now),
             FromVisitor::ThrowDart { x, y } => darts.throw(id, x, y, now),
@@ -1616,6 +1664,7 @@ impl Museum {
             | FromVisitor::GiveUpBedroom
             | FromVisitor::DecorateBedroom { .. }
             | FromVisitor::Dress { .. }
+            | FromVisitor::TakePhoto { .. }
             | FromVisitor::JoinDarts
             | FromVisitor::ThrowDart { .. }
             | FromVisitor::SkipDartsTurn
@@ -2178,6 +2227,26 @@ mod tests {
         );
         assert_eq!(parse(&museum.join(3).0)["outfits"], json!({ "7": outfit }));
         museum.outfits_changed.notified().await;
+    }
+
+    #[tokio::test]
+    async fn everyone_sees_the_timer_of_a_photo() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "take_photo", "tripod": 1 }));
+        let started = parse(&messages.try_recv().unwrap());
+        assert_eq!(started["type"], "photos_changed");
+        assert_eq!(started["photos"]["timer"]["by"], 2);
+        assert_eq!(started["photos"]["timer"]["tripod"], 1);
+        assert!(parse(&museum.join(3).0)["photos"]["timer"].is_object());
+        // Too early
+        assert!(!museum.take_photo(member().user_id));
+        assert_eq!(museum.members(&[2, 9]).len(), 1);
+        send(json!({ "type": "leave" }));
+        assert!(parse(&museum.join(3).0)["photos"]["timer"].is_null());
     }
 
     #[tokio::test]
