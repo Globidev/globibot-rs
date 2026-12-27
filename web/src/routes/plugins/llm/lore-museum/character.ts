@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   DONER,
-  heldDrink,
+  heldSnack,
   HOLDING_ANGLE,
   isWorn,
   putOn,
@@ -275,7 +275,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         accessory.removeFromParent();
         disposeGroup(accessory, new Set());
       }
-      accessories = putOn(worn, { head, body: upper, leftArm, rightArm });
+      accessories = putOn(worn, { head, body: upper, leftArm, rightArm, leftLeg, rightLeg });
       hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
       name.position.y = NAME_HEIGHT + hatHeight;
     },
@@ -341,7 +341,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const angle = riding ? 0 : Math.sin(stride) * swing;
       leftLeg.rotation.x = angle;
       // It turned every way if it was pointing
-      const holdsSomething = isWorn(worn, DONER) || heldDrink(worn) !== null;
+      const holdsSomething = isWorn(worn, DONER) || heldSnack(worn) !== null;
       rightArm.rotation.set(holdsSomething ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
       rightLeg.rotation.x = -angle;
       leftArm.rotation.x = isWorn(worn, SECOND_DONER) ? HOLDING_ANGLE - angle * 0.1 : -angle;

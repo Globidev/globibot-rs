@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DRINKS } from './accessories';
 import { canStandOnFloors, isFurnitureAt } from './floors';
 import { HOUSE_ZONES } from './house';
-import { createDrinking, isAtBar, isInPub, pour } from './pub';
+import { createSnacking, isAtBar, isInPub, pour } from './pub';
 import { findWay } from './way';
 
 it('can be walked to from the house, up to the bar', () => {
@@ -26,18 +26,18 @@ it('pours something else now and then', () => {
 });
 
 it('empties the glass, and wears off', () => {
-  const drinking = createDrinking();
+  const drinking = createSnacking();
   const strong = DRINKS.findIndex(({ isStrong }) => isStrong);
   const tea = DRINKS.findIndex(({ isStrong }) => !isStrong);
   drinking.fill();
-  expect(Array.from({ length: 5 }, () => drinking.sip(tea))).toEqual([
-    ...[false, false, false, false],
+  expect(Array.from({ length: 4 }, () => drinking.sip(tea))).toEqual([
+    ...[false, false, false],
     true
   ]);
   expect(drinking.tipsiness).toBe(0);
   drinking.fill();
   drinking.sip(strong);
-  expect(drinking.level).toBe(0.8);
+  expect(drinking.level).toBe(0.75);
   expect(drinking.tipsiness).toBeGreaterThan(0);
   for (let i = 0; i < 50; i++) drinking.sip(strong);
   expect(drinking.tipsiness).toBe(1);

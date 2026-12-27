@@ -3,6 +3,7 @@ import { wrapText } from './geometry';
 import { LANES, laneX, secondsLeft, type Trivia, type TriviaNow } from './trivia';
 import * as THREE from 'three';
 import { mesh } from './accessories';
+import { DINING_CHAIRS, RIG_CHAIR } from './chairs';
 import {
   BEANBAG_SPOTS,
   BILLIARDS_SPOT,
@@ -73,9 +74,11 @@ export function createLivingRoom() {
   ];
   const couches = mergeBoxes(COUCH_SPOTS.map((spot, i) => place(spot, buildCouch(i))));
   setTarget(couches, { type: 'couch' });
+  const pizzas = mergeBoxes([place(TABLE_SPOT, buildPizzas())]);
+  setTarget(pizzas, { type: 'pizza' });
   const tv = createTv();
   const lamps = createLamps();
-  group.add(shell.group, mergeBoxes(solid), couches, tv.group, ...lamps);
+  group.add(shell.group, mergeBoxes(solid), couches, pizzas, tv.group, ...lamps);
 
   group.add(
     ...PENDANTS.map(([x, z]) => {
@@ -370,17 +373,25 @@ export function buildCabinet(color: number): THREE.Object3D[] {
 
 function buildDiningTable(): THREE.Object3D[] {
   const chairs = [-1, 1].flatMap((side) =>
-    [-1.35, -0.45, 0.45, 1.35].flatMap((z) => [
-      box([0.44, 0.06, 0.44], [side * 0.72, 0.46, z], CUSHION),
+    DINING_CHAIRS.zs.flatMap((z) => [
+      box([0.44, 0.06, 0.44], [side * DINING_CHAIRS.x, 0.46, z], CUSHION),
       box([0.05, 0.5, 0.44], [side * 0.93, 0.74, z], WOOD),
       ...[-0.18, 0.18].flatMap((dx) =>
         [-0.18, 0.18].map((dz) =>
-          box([0.04, 0.44, 0.04], [side * 0.72 + dx, 0.22, z + dz], DARK_WOOD)
+          box([0.04, 0.44, 0.04], [side * DINING_CHAIRS.x + dx, 0.22, z + dz], DARK_WOOD)
         )
       )
     ])
   );
-  const pizzas = [-1.1, 0.2, 1.3].flatMap((z, i) => [
+  return [
+    box([1.1, 0.07, 3.7], [0, 0.74, 0], WOOD),
+    ...[-1.5, 1.5].map((z) => box([0.8, 0.7, 0.1], [0, 0.35, z], DARK_WOOD)),
+    ...chairs
+  ];
+}
+
+function buildPizzas(): THREE.Object3D[] {
+  return [-1.1, 0.2, 1.3].flatMap((z, i) => [
     box([0.44, 0.03, 0.44], [i % 2 === 0 ? -0.12 : 0.1, 0.79, z], 0xd6b88a),
     cylinder(0.19, 0.19, 0.02, [i % 2 === 0 ? -0.12 : 0.1, 0.815, z], 0xe7a83c),
     ...[0, 1.3, 2.6, 4, 5.2].map((angle) =>
@@ -393,12 +404,6 @@ function buildDiningTable(): THREE.Object3D[] {
       )
     )
   ]);
-  return [
-    box([1.1, 0.07, 3.7], [0, 0.74, 0], WOOD),
-    ...[-1.5, 1.5].map((z) => box([0.8, 0.7, 0.1], [0, 0.35, z], DARK_WOOD)),
-    ...chairs,
-    ...pizzas
-  ];
 }
 
 export function buildBeanbag(color: number): THREE.Object3D[] {
@@ -446,9 +451,8 @@ export function buildPopcornMachine(): THREE.Object3D[] {
 /** Against a wall, like couches. Its screen is apart, see `createScreen` */
 export function buildRig(color: number): THREE.Object3D[] {
   const chair = new THREE.Group();
-  chair.position.set(0.15, 0, 1.25);
-  // Someone just got up
-  chair.rotation.y = 0.7;
+  chair.position.set(RIG_CHAIR.x, 0, RIG_CHAIR.z);
+  chair.rotation.y = RIG_CHAIR.yaw;
   chair.add(
     box([0.5, 0.1, 0.5], [0, 0.46, 0], BLACK),
     box([0.46, 0.62, 0.1], [0, 0.82, 0.24], BLACK),

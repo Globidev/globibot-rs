@@ -30,3 +30,65 @@ export function beep([from, to, seconds]: readonly [number, number, number], vol
   oscillator.start(now);
   oscillator.stop(now + seconds);
 }
+
+const BEAT_SECONDS = 0.22;
+// In half tones from the A below the middle C, two beats of silence as null
+const BASS = [5, null, 12, 5, 10, null, 5, 10, 3, null, 10, 3, 8, null, 3, 8];
+const MELODY = [17, 20, null, 24, 22, null, 20, null, 19, null, 22, 26, 24, null, 20, null];
+const CHORDS = [
+  [17, 20, 24],
+  [20, 26, 29],
+  [19, 22, 26],
+  [18, 24, 27]
+];
+
+/** The music of the elevator, for as long as `update` wants it */
+export function createElevatorMusic(volume = 0.035) {
+  let output: GainNode | null = null;
+  let beat = 0;
+  let nextAt = 0;
+  function play(tone: number, at: number, seconds: number, share: number, type: OscillatorType) {
+    if (!audio || !output) return;
+    const [oscillator, gain] = [audio.createOscillator(), audio.createGain()];
+    oscillator.type = type;
+    oscillator.frequency.value = 110 * 2 ** (tone / 12);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(share, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + seconds);
+    oscillator.connect(gain).connect(output);
+    oscillator.start(at);
+    oscillator.stop(at + seconds);
+  }
+  return {
+    update(isPlaying: boolean) {
+      if (!isPlaying && !output) return;
+      audio ??= new AudioContext();
+      const now = audio.currentTime;
+      if (!isPlaying) {
+        // Fades out behind the doors
+        output!.gain.setTargetAtTime(0, now, 0.25);
+        output = null;
+        return;
+      }
+      if (!output) {
+        output = audio.createGain();
+        output.gain.value = volume;
+        output.connect(audio.destination);
+        nextAt = now;
+      }
+      // Tabs in the background fall behind
+      nextAt = Math.max(nextAt, now);
+      while (nextAt < now + 0.15) {
+        const at = beat % BASS.length;
+        const [bass, note] = [BASS[at], MELODY[at]];
+        if (bass !== null) play(bass - 5, nextAt, 0.35, 1, 'triangle');
+        if (note !== null) play(note + 7, nextAt, 0.5, 0.45, 'sine');
+        if (at % 4 === 1 || at % 4 === 2) {
+          for (const tone of CHORDS[Math.floor(at / 4)]) play(tone, nextAt, 0.2, 0.22, 'triangle');
+        }
+        nextAt += BEAT_SECONDS;
+        beat++;
+      }
+    }
+  };
+}

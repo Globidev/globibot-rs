@@ -1,5 +1,6 @@
 // The elevator between the floors of the house: a cabin on each, and one for each way it goes
 import * as THREE from 'three';
+import { buildBubble } from './character';
 import { box, buildNamePlate, mergeBoxes } from './furniture';
 import { CABIN, cabinAt, CABINS, FLOOR_NAMES, FLOORS, rideAt, RIDES, type Floor } from './floors';
 import { glow, place } from './living-room';
@@ -72,6 +73,63 @@ export function createRide() {
 function move(own: Point, from: Point, to: Point) {
   own.x += to.x - from.x;
   own.z += to.z - from.z;
+}
+
+// Through the intercom, for whoever isn't alone in there
+const SMALL_TALK = [
+  'Butler: "Going up, or down. One of the two."',
+  'Bossman: "Lift is long, boss. You want something for the way?"',
+  'Butler: "The weather in the shaft is mild."',
+  'Bossman: "Two in one lift? That is a large order."',
+  'Butler: "Do not make eye contact. It only encourages them."',
+  'Bossman: "I had this lift in my shop once. It was a freezer."',
+  'Butler: "The music was chosen by nobody. We have asked."',
+  'Bossman: "Garlic mayo on the buttons. Not me, boss."',
+  'Butler: "Should we stop between floors, there is a protocol. It is waiting."',
+  'Bossman: "If you smell onions, that is normal."'
+];
+const TALK_EVERY_SECONDS = 20;
+
+/** The same for everyone in there */
+export const smallTalkAt = (seconds: number) =>
+  SMALL_TALK[Math.floor(seconds / TALK_EVERY_SECONDS) % SMALL_TALK.length];
+
+/** What the intercom says in the cabin we're in, from floor to floor */
+export function createIntercom() {
+  const group = new THREE.Group();
+  let bubble: THREE.Sprite | null = null;
+  return {
+    group,
+    update(own: Point, others: Point[]) {
+      const cabin = cabinOf(own);
+      if (!cabin) {
+        if (bubble) {
+          group.remove(bubble);
+          bubble.material.map?.dispose();
+          bubble.material.dispose();
+        }
+        bubble = null;
+        return;
+      }
+      const hasCompany = others.some((other) => {
+        const place = cabinOf(other);
+        return place?.x === cabin.x && place.z === cabin.z;
+      });
+      if (!bubble && hasCompany) {
+        bubble = buildBubble(smallTalkAt(Date.now() / 1000));
+        bubble.scale.multiplyScalar(0.8);
+        group.add(bubble);
+      }
+      // Under the name plate over the doors
+      group.position.set(cabin.x, 1.9, cabin.z + CABIN.depth / 2 - 0.15);
+    }
+  };
+}
+
+/** The middle of the one someone is in, also while it moves */
+export function cabinOf(point: Point): Point | undefined {
+  const floor = cabinAt(point);
+  return floor ? CABINS[floor] : rideAt(point);
 }
 
 export function createElevator() {

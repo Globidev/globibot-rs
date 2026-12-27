@@ -23,7 +23,7 @@ import {
   LANDING,
   type Bedrooms
 } from './bedrooms';
-import { createElevator, createRide } from './elevator';
+import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
 import {
   cabinAt,
   canStandOnFloors,
@@ -42,16 +42,20 @@ import {
   loungeSeat,
   MICROPHONE,
   PUB,
+  SEAT_HEIGHT,
+  TABLE_SPOT,
   SEAT_COUNT,
   TERRACE,
   type HouseZone
 } from './house';
 import {
   buildDoner,
-  buildDrink,
+  buildSnack,
   DONER,
   DRINKS,
-  heldDrink,
+  heldSnack,
+  PIZZA,
+  SNACKS,
   isWorn,
   SECOND_DONER
 } from './accessories';
@@ -105,8 +109,10 @@ import {
 } from './grand-prix';
 import { createRaceTrack } from './race-track';
 import { createPets, PETS, type Following } from './pets';
-import { createDrinking, createPub, isAtBar, pour, pumpAt } from './pub';
-import { beep, playSlap } from './sounds';
+import { chairAt, chairNear, type Chair } from './chairs';
+import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
+import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
+import { beep, playSlap, createElevatorMusic } from './sounds';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createLivingRoom, SCREEN } from './living-room';
@@ -178,8 +184,8 @@ type Callbacks = {
   /** Who the pets follow, null when they can't be petted */
   pets: () => ReadonlyMap<number, Following> | null;
   onpet: (pet: number) => void;
-  /** What we hold from now on, by index in `DRINKS`. Null once it's empty */
-  ondrink: (drink: number | null) => void;
+  /** What we hold from now on, by index in `SNACKS`. Null once it's empty */
+  onhold: (drink: number | null) => void;
   /** What the butler answers to someone, only once */
   takeButlerAnswer: () => string | null;
   /** The last message written in the house */
@@ -268,8 +274,12 @@ export type Reach = {
   pet: string | null;
   /** At the bar: what we'd order */
   pump: string | null;
-  // In our hand
-  drink: string | null;
+  /** In our hand, to drink or eat */
+  snack: string | null;
+  /** A free one, to sit down */
+  chair: boolean;
+  isSitting: boolean;
+  pizza: boolean;
 };
 
 /** Where someone is in the house. Ours has no id */
@@ -288,7 +298,7 @@ export type Position = {
  * minor version for new features, the patch for fixes
  */
 const SIP_SECONDS = 0.9;
-const MUSEUM_VERSION = '1.18.0';
+const MUSEUM_VERSION = '1.19.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -447,39 +457,49 @@ export function createLoreMuseum(
   });
   camera.layers.enable(OWN_LAYER);
   camera.add(...ownDoners.map(({ doner }) => doner));
-  const ownDrinks = DRINKS.map((_, i) => {
-    const drink = buildDrink(i);
-    setLayer(drink.glass, OWN_LAYER);
-    return drink;
+  const ownSnacks = SNACKS.map((_, i) => {
+    const snack = buildSnack(i);
+    setLayer(snack.group, OWN_LAYER);
+    return snack;
   });
-  camera.add(...ownDrinks.map(({ glass }) => glass));
-  const drinking = createDrinking();
+  camera.add(...ownSnacks.map(({ group }) => group));
+  const snacking = createSnacking();
   let sippedAgo = Infinity;
 
   /** `asked` is an index of `DRINKS` */
   function orderDrink(asked: number) {
     if (!isAtBar(visitor.position)) return;
-    if (heldDrink(settings.accessories) !== null) return pub.refuse();
+    if (heldSnack(settings.accessories) !== null) return pub.refuse();
     const given = pour(asked, Math.random());
-    drinking.fill();
+    snacking.fill();
     pub.serve(asked, given);
-    callbacks.ondrink(given);
+    callbacks.onhold(given);
   }
 
+  const isNearPizza = () =>
+    Math.hypot(visitor.position.x - TABLE_SPOT.x, visitor.position.z - TABLE_SPOT.z) < 3;
+
+  function takeSlice() {
+    if (!isNearPizza() || heldSnack(settings.accessories) !== null) return;
+    snacking.fill();
+    callbacks.onhold(PIZZA);
+  }
+
+  /** Or takes a bite */
   function sip() {
-    const drink = heldDrink(settings.accessories);
-    if (drink === null || sippedAgo < SIP_SECONDS) return;
+    const snack = heldSnack(settings.accessories);
+    if (snack === null || sippedAgo < SIP_SECONDS) return;
     sippedAgo = 0;
-    if (drinking.sip(drink)) callbacks.ondrink(null);
+    if (snacking.sip(snack)) callbacks.onhold(null);
   }
 
   /** What the drinks do to our head, after the camera is where it should be */
-  function updateDrinking(seconds: number, now: number) {
-    drinking.update(seconds);
+  function updateSnacking(seconds: number, now: number) {
+    snacking.update(seconds);
     sippedAgo += seconds;
     const isFree = !isPlaying() && !isWatching && !isWriting;
     if (!isFree || reducedMotion.matches) return;
-    const sway = 0.07 * drinking.tipsiness;
+    const sway = 0.07 * snacking.tipsiness;
     camera.rotation.z += sway * Math.sin(now / 1100);
     camera.rotation.y += sway * 0.6 * Math.sin(now / 1700);
   }
@@ -493,13 +513,13 @@ export function createLoreMuseum(
       doner.position.set(side * Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
       doner.rotation.set(0.15, 0, side * 0.12);
     }
-    const held = heldDrink(settings.accessories);
+    const held = heldSnack(settings.accessories);
     // Up to our mouth and back
     const raised = sippedAgo < SIP_SECONDS ? Math.sin((sippedAgo / SIP_SECONDS) * Math.PI) : 0;
-    ownDrinks.forEach(({ glass, fill }, i) => {
+    ownSnacks.forEach(({ group: glass, fill }, i) => {
       glass.visible = isShown && i === held;
       if (!glass.visible) return;
-      fill(drinking.level);
+      fill(snacking.level);
       const aside = Math.min(0.5, halfWidth * 0.7);
       glass.position.set(aside * (1 - 0.75 * raised), -0.36 + 0.16 * raised, -0.8 + 0.2 * raised);
       glass.rotation.set(0.1 + 0.7 * raised, 0, 0);
@@ -527,6 +547,14 @@ export function createLoreMuseum(
   let gallery = new THREE.Group();
   const shop = createShop();
   house.group.add(shop.group);
+  const puffs = createPuffs();
+  scene.add(puffs.group);
+  // By visitor, for how long they're still gone
+  const vanished = new Map<number, number>();
+  let ownVanishing = 0;
+  const intercom = createIntercom();
+  scene.add(intercom.group);
+  const elevatorMusic = createElevatorMusic();
   const pub = createPub();
   house.group.add(pub.group);
   const museumHub = createMuseumHub();
@@ -1303,6 +1331,62 @@ export function createLoreMuseum(
     visitor.pitch = 0.15;
   }
 
+  // Where we go back to, null when we stand
+  let ownChair: { chair: Chair; from: THREE.Vector3 } | null = null;
+
+  const freeChair = () =>
+    insideId === null ? chairNear(visitor.position, positions().slice(1)) : undefined;
+
+  function takeChair() {
+    const chair = freeChair();
+    if (!chair || ownChair) return;
+    getOff();
+    path = [];
+    pressedKeys.clear();
+    jump = { height: 0, speed: 0 };
+    ownChair = { chair, from: visitor.position.clone() };
+    visitor.position.set(chair.x, EYE_HEIGHT, chair.z);
+    visitor.yaw = chair.yaw;
+    visitor.pitch = 0;
+  }
+
+  function leaveChair() {
+    if (!ownChair) return;
+    const { chair, from } = ownChair;
+    // Unless something else moved us
+    if (Math.hypot(visitor.position.x - chair.x, visitor.position.z - chair.z) < 0.01)
+      visitor.position.copy(from);
+    ownChair = null;
+  }
+
+  /** Before we walk. Whatever moves us, or puts us in front of something else, gets us up */
+  function updateChair() {
+    if (!ownChair) return;
+    const { x, z } = ownChair.chair;
+    const isMoved = Math.hypot(visitor.position.x - x, visitor.position.z - z) > 0.01;
+    const isLeaving = moveKeys().some((key) => key !== 0) || path.length > 0 || jump.speed > 0;
+    if (isMoved || isLeaving || ride || isWatching || isPlaying()) leaveChair();
+  }
+
+  /** Leaves the conversation */
+  function vanish() {
+    puffs.puff(visitor.position, callbacks.ownMember()?.username ?? '');
+    ownVanishing = VANISH_SECONDS;
+  }
+
+  function updateVanished(seconds: number) {
+    ownVanishing -= seconds;
+    for (const [id, left] of vanished) {
+      if (left > seconds) vanished.set(id, left - seconds);
+      else {
+        vanished.delete(id);
+        const group = characters.get(id)?.group;
+        if (group) puffs.puff(group.position, null);
+      }
+    }
+    puffs.update(seconds);
+  }
+
   function getUp() {
     ownBed = null;
     if (!ownBlanket) return;
@@ -1350,6 +1434,7 @@ export function createLoreMuseum(
     }
     const isInBed = ownBed !== null;
     getUp();
+    leaveChair();
     const away = visitor.position.clone();
     if (by) away.sub(by.group.position);
     away.setY(0).normalize();
@@ -1408,10 +1493,13 @@ export function createLoreMuseum(
       butler: isFree && isNearButler(),
       pet: nearPet === null ? null : PETS[nearPet].name,
       pump:
-        isFree && isAtBar(visitor.position) && heldDrink(settings.accessories) === null
+        isFree && isAtBar(visitor.position) && heldSnack(settings.accessories) === null
           ? DRINKS[pumpAt(visitor.position)].name
           : null,
-      drink: isFree ? (DRINKS[heldDrink(settings.accessories) ?? -1]?.name ?? null) : null
+      snack: isFree ? (SNACKS[heldSnack(settings.accessories) ?? -1]?.name ?? null) : null,
+      chair: isFree && !ownChair && freeChair() !== undefined,
+      isSitting: ownChair !== null,
+      pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null
     };
     const json = JSON.stringify(reach);
     if (json !== shownReach) callbacks.onreach(reach);
@@ -1725,6 +1813,7 @@ export function createLoreMuseum(
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
     else if (hit?.target?.type === 'butler') butler.ask();
     else if (hit?.target?.type === 'pump') orderDrink(hit.target.drink);
+    else if (hit?.target?.type === 'pizza') takeSlice();
     else if (hit?.target?.type === 'pet') {
       // Not from across the room
       if (hit.target.pet === nearPet) petIt();
@@ -1876,6 +1965,8 @@ export function createLoreMuseum(
     elevatorRide.update(seconds, own, others);
     const time = reducedMotion.matches ? 0 : now / 1000;
     elevator.update(seconds, time, own, [...others, butler.door], elevatorRide.isShut(own));
+    intercom.update(own, others);
+    elevatorMusic.update(settings.hasArcadeSounds && cabinOf(own) !== undefined);
   }
 
   let bedroomNumber: number | null = null;
@@ -2099,7 +2190,10 @@ export function createLoreMuseum(
       character.wear(pose.accessories | donerOf(member.user_id));
       character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
       const isBeside = isWatching && pose.seat != null;
-      if (visitor.emote) character.showEmote(visitor.emote);
+      if (visitor.emote === VANISH && target) {
+        puffs.puff(group.position, member.username);
+        vanished.set(id, VANISH_SECONDS);
+      } else if (visitor.emote) character.showEmote(visitor.emote);
       if (visitor.said !== null) character.say(isBeside ? shorten(visitor.said) : visitor.said);
       if (visitor.emote && pose.seat != null) reactFromCouch(member.user_id, visitor.emote);
       if (visitor.said && pose.seat != null) lookAt(member.user_id);
@@ -2131,7 +2225,7 @@ export function createLoreMuseum(
         pitch: pose.pitch,
         isWriting: pose.is_writing,
         isCrouching: pose.is_crouching,
-        isSitting: pose.seat != null,
+        isSitting: pose.seat != null || (pose.place === null && chairAt(pose) !== undefined),
         isTvOn: callbacks.tv() !== null,
         rest: pose.rest,
         point: at ? { at, eye: camera.position } : null
@@ -2142,7 +2236,7 @@ export function createLoreMuseum(
         group.position.x - camera.position.x,
         group.position.z - camera.position.z
       );
-      group.visible = isInSight && distance > TOO_CLOSE;
+      group.visible = isInSight && distance > TOO_CLOSE && !vanished.has(id);
       if (pose.place !== null && pose.is_writing) writingIn.add(pose.place);
     }
   }
@@ -2342,16 +2436,18 @@ export function createLoreMuseum(
     const ownCharacter = getOwnCharacter(own);
     ownCharacter.wear(settings.accessories);
     ownCharacter.ride(ride?.index ?? null, surroundings?.texture ?? null);
-    ownCharacter.group.position.copy(visitor.position).setY(jump.height);
-    ownCharacter.group.rotation.y = ride?.heading ?? visitor.yaw;
+    const lift = ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height;
+    ownCharacter.group.position.copy(visitor.position).setY(lift);
+    ownCharacter.group.rotation.y = ride?.heading ?? bodyYaw();
     ownCharacter.update(seconds, {
       speed,
       pitch: visitor.pitch,
       isWriting: false,
       isCrouching: isCrouching(),
-      isSitting: false,
+      isSitting: ownChair !== null,
       point: pointing && { at: pointing.at, eye: group.position }
     });
+    ownCharacter.group.visible = ownVanishing <= 0;
     ownCharacter.group.updateMatrixWorld();
 
     const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
@@ -2396,6 +2492,13 @@ export function createLoreMuseum(
 
   let sentPose = '';
   let sentAt = 0;
+  /** On a chair, only our head would turn that far */
+  function bodyYaw() {
+    if (!ownChair) return visitor.yaw;
+    const { yaw } = ownChair.chair;
+    return yaw + THREE.MathUtils.clamp(angleBetween(yaw, visitor.yaw), -0.6, 0.6);
+  }
+
   function sendPose(now: number) {
     if (now - sentAt < POSE_MS || hall.doors.size === 0) return;
     const round = (value: number) => Math.round(value * 100) / 100;
@@ -2417,12 +2520,16 @@ export function createLoreMuseum(
       place: doorGroup ? insideId : null,
       x: round(isAtDesk ? DESK_FRONT.x : position.x),
       // Above their back
-      y: isAtDesk ? 0 : round(ownBed ? ownBed.y + 0.12 : jump.height),
+      y: isAtDesk
+        ? 0
+        : round(
+            ownBed ? ownBed.y + 0.12 : ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height
+          ),
       z: round(isAtDesk ? DESK_FRONT.z : position.z),
       yaw: round(
         isAtDesk
           ? DESK_SPOT.rotationY
-          : (ownBed?.yaw ?? ride?.heading ?? visitor.yaw) - (doorGroup?.rotation.y ?? 0)
+          : (ownBed?.yaw ?? ride?.heading ?? bodyYaw()) - (doorGroup?.rotation.y ?? 0)
       ),
       pitch: round(visitor.pitch),
       door: ownDoorId,
@@ -2471,7 +2578,8 @@ export function createLoreMuseum(
     const isAtDesk = isWriting && room !== undefined;
     deskView = THREE.MathUtils.clamp(deskView + (isAtDesk ? change : -change), 0, 1);
     camera.position.copy(visitor.position);
-    const eyeHeight = ride ? VEHICLES[ride.index].eyeHeight : EYE_HEIGHT;
+    const sittingHeight = ownChair && EYE_HEIGHT - 0.2 + ownChair.chair.height - SEAT_HEIGHT;
+    const eyeHeight = ride ? VEHICLES[ride.index].eyeHeight : (sittingHeight ?? EYE_HEIGHT);
     const rise = reducedMotion.matches ? 1 : 1 - Math.exp(-10 * seconds);
     extraHeight += (eyeHeight - EYE_HEIGHT - extraHeight) * rise;
     camera.position.y += extraHeight + jump.height - crouch * CROUCH_DEPTH;
@@ -2747,6 +2855,7 @@ export function createLoreMuseum(
     updateArcade(seconds);
     updateTables(seconds);
     updateStage(seconds, now);
+    updateChair();
     updateRace(now);
     updateTouches(seconds);
     const isFree = !isWriting && !isWatching && !isPlaying() && !ownBed;
@@ -2766,7 +2875,8 @@ export function createLoreMuseum(
     sendPose(now);
     updateCamera(seconds);
     updateBedView(seconds);
-    updateDrinking(seconds, now);
+    updateSnacking(seconds, now);
+    updateVanished(seconds);
     leaveAudience();
     updateCharacters(seconds);
     updateLounge(seconds);
@@ -2873,6 +2983,7 @@ export function createLoreMuseum(
     travel(to: Destination) {
       standUp();
       getUp();
+      ownChair = null;
       leaveArcade();
       path = [];
       ownDoorId = null;
@@ -2891,6 +3002,10 @@ export function createLoreMuseum(
     },
     positions,
     sip,
+    takeSlice,
+    takeChair,
+    leaveChair,
+    vanish,
     orderDrink: () => orderDrink(pumpAt(visitor.position)),
     standUp,
     leaveRoom() {
@@ -2921,7 +3036,7 @@ export function createLoreMuseum(
         if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
         getUp();
       } else if (code === 'KeyR') {
-        if (heldDrink(settings.accessories) === null) return false;
+        if (heldSnack(settings.accessories) === null) return false;
         if (!pressedKeys.has(code)) sip();
       } else if (code === 'KeyG') {
         if (!pressedKeys.has(code)) touch('slap');
@@ -2939,6 +3054,10 @@ export function createLoreMuseum(
         else if (isNearStage) callbacks.onselect({ type: 'stage' });
         else if (wasNearStart) callbacks.onselect({ type: 'race' });
         else if (laneAt(x, z) !== null && insideId === null) callbacks.onselect({ type: 'trivia' });
+        else if (isAtBar(visitor.position) && heldSnack(settings.accessories) === null)
+          orderDrink(pumpAt(visitor.position));
+        else if (ownChair) leaveChair();
+        else if (freeChair()) takeChair();
         else if (isAtBar(visitor.position)) orderDrink(pumpAt(visitor.position));
         else if (nearPet !== null) petIt();
         else if (isNearButler()) butler.ask();

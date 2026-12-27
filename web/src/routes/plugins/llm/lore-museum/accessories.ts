@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { box } from './furniture';
+import { box, canvasTexture, newCanvas } from './furniture';
 
 const GOLD = 0xe0b03c;
 const BLACK = 0x16161a;
@@ -13,14 +13,28 @@ type Parts = {
   // From the shoulder down
   leftArm: THREE.Object3D;
   rightArm: THREE.Object3D;
+  // From the hip down
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
 };
 
 type Accessory = {
   name: string;
   // Only one of them at a time
-  place: 'eyes' | 'hat' | 'ears' | 'mouth' | 'neck' | 'wrist' | 'back' | 'hand' | 'other hand';
-  on: keyof Parts;
-  build: () => THREE.Object3D[];
+  place:
+    | 'eyes'
+    | 'hat'
+    | 'ears'
+    | 'mouth'
+    | 'neck'
+    | 'wrist'
+    | 'back'
+    | 'hand'
+    | 'other hand'
+    | 'top'
+    | 'feet';
+  on: keyof Parts | (keyof Parts)[];
+  build: (on: keyof Parts) => THREE.Object3D[];
 };
 
 /** What the pub has on tap. Held like accessories */
@@ -30,6 +44,11 @@ export const DRINKS = [
   { name: 'Cider', color: 0xc8551f, foam: 0xf7d9a8, isStrong: true },
   { name: 'Tea', color: 0x9a5a2c, foam: 0xb9784a, isStrong: false }
 ];
+
+/** From the dining table, after the drinks in `SNACKS` */
+export const PIZZA = DRINKS.length;
+/** What gets less with every sip or bite */
+export const SNACKS = [...DRINKS, { name: 'Pizza slice', isStrong: false }];
 
 /** Sent as bits, by index: add new ones at the end */
 export const ACCESSORIES: Accessory[] = [
@@ -173,31 +192,97 @@ export const ACCESSORIES: Accessory[] = [
       return [doner];
     }
   },
-  ...DRINKS.map(
+  ...SNACKS.map(
     ({ name }, i): Accessory => ({
       name,
       place: 'hand',
       on: 'rightArm',
       build: () => {
-        const { glass } = buildDrink(i);
-        glass.position.set(0, -0.56, 0);
-        glass.rotation.x = -HOLDING_ANGLE;
-        return [glass];
+        const { group } = buildSnack(i);
+        group.position.set(0, -0.56, 0);
+        group.rotation.x = -HOLDING_ANGLE;
+        return [group];
       }
     })
-  )
+  ),
+  {
+    name: 'Quarter-zip',
+    place: 'top',
+    on: ['body', 'leftArm', 'rightArm'],
+    build: (part) => {
+      const NAVY = 0x1e2a4a;
+      if (part !== 'body') return [box([0.15, 0.5, 0.18], [0, -0.25, 0], NAVY)];
+      return [
+        ...shirt(NAVY),
+        box([0.3, 0.09, 0.27], [0, 1.34, 0], NAVY),
+        box([0.018, 0.2, 0.01], [0, 1.24, -0.128], 0xd5d9e0),
+        box([0.03, 0.04, 0.02], [0, 1.14, -0.13], 0xd5d9e0)
+      ];
+    }
+  },
+  {
+    name: 'Holiday shirt',
+    place: 'top',
+    on: ['body', 'leftArm', 'rightArm'],
+    build: (part) => {
+      const parts =
+        part === 'body' ? shirt(0xffffff) : [box([0.16, 0.24, 0.19], [0, -0.12, 0], 0xffffff)];
+      const map = flowers();
+      for (const { material } of parts) material.map = map;
+      return parts;
+    }
+  },
+  {
+    name: 'Green clogs',
+    place: 'feet',
+    on: ['leftLeg', 'rightLeg'],
+    build: () => {
+      const GREEN = 0x65a30d;
+      return [
+        box([0.23, 0.05, 0.36], [0, -0.655, -0.05], 0x4d7c0f),
+        box([0.23, 0.1, 0.2], [0, -0.59, -0.13], GREEN),
+        // Fur
+        box([0.25, 0.05, 0.25], [0, -0.53, 0], 0xa3e635),
+        ...[-0.05, 0.05].map((x) => box([0.03, 0.012, 0.03], [x, -0.535, -0.18], 0x365314))
+      ];
+    }
+  },
+  {
+    name: 'Cat ears',
+    place: 'hat',
+    on: 'head',
+    build: () => [
+      box([0.47, 0.03, 0.05], [0, 0.235, 0], BLACK),
+      ...[-0.14, 0.14].flatMap((x) =>
+        [
+          { size: 0.09, color: BLACK, z: 0 },
+          { size: 0.05, color: 0xf9a8d4, z: -0.035 }
+        ].map(({ size, color, z }) => {
+          const ear = mesh(new THREE.ConeGeometry(size, size * 1.9, 4), color, [
+            x,
+            0.24 + size * 0.95,
+            z
+          ]);
+          ear.rotation.y = Math.PI / 4;
+          return ear;
+        })
+      )
+    ]
+  }
 ];
 
 /** From the bossman's shop, or the menu */
 export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
 /** For who ordered two */
 export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second doner');
-/** Only from the pub, not in the menu */
-export const FIRST_DRINK = ACCESSORIES.findIndex(({ name }) => name === DRINKS[0].name);
-/** By index in `DRINKS` */
-export function heldDrink(worn: number): number | null {
-  const drink = DRINKS.findIndex((_, i) => isWorn(worn, FIRST_DRINK + i));
-  return drink < 0 ? null : drink;
+/** Only from the pub and the dining table, not in the menu */
+export const FIRST_SNACK = ACCESSORIES.findIndex(({ name }) => name === SNACKS[0].name);
+export const isSnack = (index: number) =>
+  index >= FIRST_SNACK && index < FIRST_SNACK + SNACKS.length;
+/** By index in `SNACKS` */
+export function heldSnack(worn: number): number | null {
+  const snack = SNACKS.findIndex((_, i) => isWorn(worn, FIRST_SNACK + i));
+  return snack < 0 ? null : snack;
 }
 /** Of the arm that holds something up */
 export const HOLDING_ANGLE = 1.15;
@@ -226,8 +311,58 @@ export function buildDoner(): THREE.Group {
   return doner;
 }
 
-/** Held from around its middle. `fill` goes from 0 to 1 */
-export function buildDrink(drink: number) {
+/** By index in `SNACKS`, held from around its middle. `fill` goes from 0 to 1 */
+export const buildSnack = (snack: number) => (snack === PIZZA ? buildSlice() : buildDrink(snack));
+
+/** Eaten crust first, as it should be. Its tip is up */
+function buildSlice() {
+  const group = new THREE.Group();
+  const slice = new THREE.Group();
+  const LENGTH = 0.26;
+  // Cut into pieces from the crust to the tip
+  const PIECES = 4;
+  const width = (share: number) => 0.2 * (1 - share) + 0.015;
+  const pieces = Array.from({ length: PIECES }, (_, i) => {
+    const piece = new THREE.Group();
+    const [bottom, top] = [i / PIECES, (i + 1) / PIECES];
+    const y = ((bottom + top) / 2 - 0.5) * LENGTH;
+    const part = (depth: number, z: number, color: number, narrower: number) => {
+      const shape = new THREE.CylinderGeometry(
+        (width(top) * narrower) / Math.SQRT2,
+        (width(bottom) * narrower) / Math.SQRT2,
+        LENGTH / PIECES,
+        4,
+        1
+      ).rotateY(Math.PI / 4);
+      const result = mesh(shape, color, [0, y, z]);
+      result.scale.z = depth / width(bottom);
+      return result;
+    };
+    piece.add(part(0.02, 0, 0xd9a860, 1), part(0.016, 0.01, 0xf0b840, 0.86));
+    if (i === 0) piece.add(box([0.23, 0.045, 0.045], [0, y - 0.03, 0], 0xb9783a));
+    else if (i < 3) {
+      const pepperoni = mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.008, 12), 0xb91c1c, [
+        (i % 2 ? 1 : -1) * 0.025,
+        y,
+        0.02
+      ]);
+      pepperoni.rotation.x = Math.PI / 2;
+      piece.add(pepperoni);
+    }
+    return piece;
+  });
+  slice.add(...pieces);
+  slice.rotation.x = -0.35;
+  group.add(slice);
+  return {
+    group,
+    fill(level: number) {
+      pieces.forEach((piece, i) => (piece.visible = i >= Math.round((1 - level) * PIECES)));
+    }
+  };
+}
+
+function buildDrink(drink: number) {
   const { color, foam } = DRINKS[drink];
   const glass = new THREE.Group();
   const HEIGHT = 0.22;
@@ -259,7 +394,7 @@ export function buildDrink(drink: number) {
     mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.015, 16), 0xdfe7ee, [0, -HEIGHT / 2, 0])
   );
   return {
-    glass,
+    group: glass,
     fill(level: number) {
       content.visible = level > 0;
       content.scale.y = Math.max(level, 0.01);
@@ -288,11 +423,36 @@ export const wearsHat = (worn: number) =>
 export function putOn(worn: number, parts: Parts): THREE.Group[] {
   return ACCESSORIES.flatMap(({ on, build }, i) => {
     if (!isWorn(worn, i)) return [];
-    const accessory = new THREE.Group();
-    accessory.add(...build());
-    parts[on].add(accessory);
-    return [accessory];
+    return [on].flat().map((part) => {
+      const accessory = new THREE.Group();
+      accessory.add(...build(part));
+      parts[part].add(accessory);
+      return accessory;
+    });
   });
+}
+
+/** Around the body */
+const shirt = (color: number) => [box([0.455, 0.65, 0.25], [0, 1, 0], color)];
+
+function flowers(): THREE.Texture {
+  const { canvas, context } = newCanvas(128, 128);
+  context.fillStyle = '#0e7490';
+  context.fillRect(0, 0, 128, 128);
+  const colors = ['#fb7185', '#fde047', '#fdba74', '#f5f5f4'];
+  for (let i = 0; i < 9; i++) {
+    const [x, y] = [18 + (i % 3) * 44, 20 + Math.floor(i / 3) * 44];
+    context.fillStyle = '#15803d';
+    context.fillRect(x - 16, y + 6, 32, 7);
+    context.fillStyle = colors[(i * 3) % colors.length];
+    for (let petal = 0; petal < 5; petal++) {
+      const angle = (petal * 2 * Math.PI) / 5 + i;
+      context.beginPath();
+      context.arc(x + 8 * Math.cos(angle), y + 8 * Math.sin(angle), 6, 0, 2 * Math.PI);
+      context.fill();
+    }
+  }
+  return canvasTexture(canvas);
 }
 
 /** From the glasses to the ears */

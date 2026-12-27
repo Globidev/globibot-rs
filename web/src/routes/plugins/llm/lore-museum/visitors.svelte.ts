@@ -1,4 +1,5 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- the maps aren't reactive, on purpose */
+import { VANISH } from './vanish';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
@@ -151,7 +152,7 @@ export const BUTLER: DiscordMember = {
 };
 
 /** Sent as indexes: add new ones at the end. Keys 1 to 7 */
-export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎'];
+export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎', VANISH];
 
 /** Same limit in the llm plugin */
 export const MAX_CHAT_CHARS = 200;

@@ -18,6 +18,8 @@ export const PUB: Rect = { left: -29, right: TERRACE.left, north: 18, south: 26 
 export const PUB_DOOR = { north: 20.6, south: 23.4 };
 /** The middle of the counter. The barman is west of it */
 export const BAR = { x: -26.9, z: 22, width: 0.7, depth: 6 };
+/** Along the counter, from its middle */
+export const PUB_STOOLS = [-2.4, -1.45, 1.45, 2.4];
 export const PUB_TABLES = [
   { x: -22.4, z: 19.5 },
   { x: -21.6, z: 24.1 }

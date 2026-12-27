@@ -1,9 +1,10 @@
 // The Slap & Tuck, a small pub next to the terrace: the room, its barman and what he serves
 import * as THREE from 'three';
-import { DRINKS } from './accessories';
+import { DRINKS, SNACKS } from './accessories';
+import { BARREL_STOOL_DISTANCE, BARREL_STOOLS } from './chairs';
 import { createCharacter } from './character';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
-import { BAR, PUB, PUB_DOOR, PUB_TABLES } from './house';
+import { BAR, PUB, PUB_DOOR, PUB_STOOLS, PUB_TABLES } from './house';
 import { cylinder, glow } from './living-room';
 import { createRound } from './rounds';
 import { madeOf } from './surfaces';
@@ -19,7 +20,7 @@ const GOLD = 0xb8862f;
 const RED = 0x9f1239;
 
 const PUMP_EVERY = 0.9;
-const SIPS = 5;
+const SIPS = 4;
 const TIPSY_PER_SIP = 0.09;
 const SOBER_AFTER_SECONDS = 150;
 // How often he gets the order wrong
@@ -48,8 +49,8 @@ export function pour(asked: number, luck: number): number {
   return (asked + 1 + other) % DRINKS.length;
 }
 
-/** Of one person: what's left in their glass, and what it does to them */
-export function createDrinking() {
+/** Of one person: what's left of their drink or their slice, and what it does to them */
+export function createSnacking() {
   // Someone can still hold one from an earlier visit
   let sips = SIPS;
   let tipsiness = 0;
@@ -62,10 +63,10 @@ export function createDrinking() {
       return tipsiness;
     },
     fill: () => void (sips = SIPS),
-    /** Whether it's empty after it */
-    sip(drink: number): boolean {
+    /** Of one of `SNACKS`. Whether it's over after it */
+    sip(snack: number): boolean {
       sips = Math.max(sips - 1, 0);
-      if (DRINKS[drink].isStrong) tipsiness = Math.min(tipsiness + TIPSY_PER_SIP, 1);
+      if (SNACKS[snack].isStrong) tipsiness = Math.min(tipsiness + TIPSY_PER_SIP, 1);
       return sips === 0;
     },
     update(seconds: number) {
@@ -337,7 +338,7 @@ function buildBar(): THREE.Object3D[] {
       bottle(y, BAR.z - 2.7 + i * 0.285, GLASS[(i * 5 + row * 3) % GLASS.length])
     ).flat()
   );
-  const stools = [-2.4, -1.45, 1.45, 2.4].flatMap((z) => stool(BAR.x + 0.95, BAR.z + z));
+  const stools = PUB_STOOLS.flatMap((z) => stool(BAR.x + 0.95, BAR.z + z));
   return [
     box([BAR.width - 0.1, 1.05, BAR.depth], [BAR.x, 0.52, BAR.z], WOOD),
     box([BAR.width + 0.1, 0.06, BAR.depth + 0.1], [BAR.x, 1.08, BAR.z], DARK_WOOD),
@@ -378,9 +379,9 @@ function buildTables(): THREE.Object3D[] {
     cylinder(0.3, 0.26, 0.9, [x, 0.45, z], WOOD),
     ...[0.2, 0.7].map((y) => cylinder(0.305, 0.305, 0.05, [x, y, z], 0x17181c)),
     cylinder(0.5, 0.5, 0.05, [x, 0.93, z], DARK_WOOD),
-    ...[0, 1, 2].flatMap((i) => {
-      const angle = table + (i * 2 * Math.PI) / 3;
-      return stool(x + Math.cos(angle) * 0.85, z + Math.sin(angle) * 0.85, 0.62);
+    ...BARREL_STOOLS.flatMap((angle) => {
+      const [dx, dz] = [Math.cos(table + angle), Math.sin(table + angle)];
+      return stool(x + dx * BARREL_STOOL_DISTANCE, z + dz * BARREL_STOOL_DISTANCE, 0.62);
     }),
     // Their lamps
     cylinder(0.008, 0.008, 0.85, [x, 2.75, z], 0x17181c),
