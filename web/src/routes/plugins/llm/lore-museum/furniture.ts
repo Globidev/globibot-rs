@@ -60,6 +60,8 @@ export type Target =
   | { type: 'shop' }
   // To ask him something
   | { type: 'butler' }
+  // Of the pub, by index in `DRINKS`
+  | { type: 'pump'; drink: number }
   | { type: 'pet'; pet: number }
   // To play
   | { type: 'darts' }

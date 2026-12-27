@@ -1,6 +1,14 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
-  import { ACCESSORIES, DONER, isWorn, SECOND_DONER, toggleAccessory } from './accessories';
+  import {
+    ACCESSORIES,
+    DONER,
+    FIRST_DRINK,
+    heldDrink,
+    isWorn,
+    SECOND_DONER,
+    toggleAccessory
+  } from './accessories';
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
   import { authStore } from '../../../../lib/stores/auth.svelte';
@@ -70,8 +78,9 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, ask the butler'
+      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, order at the bar, ask the butler'
     ],
+    ['R', 'Take a sip of your drink'],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
@@ -226,7 +235,9 @@
     bed: false,
     isLying: false,
     butler: false,
-    pet: null
+    pet: null,
+    pump: null,
+    drink: null
   });
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
@@ -378,6 +389,13 @@
           race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
           pets: visitors.pets,
           onpet: visitors.pet,
+          ondrink: (drink) => {
+            const held = heldDrink(settings.accessories);
+            // Putting something in a hand takes out what was there
+            const changed = drink ?? held;
+            if (changed === null || (changed === held && drink !== null)) return;
+            settings.accessories = toggleAccessory(settings.accessories, FIRST_DRINK + changed);
+          },
           takeButlerAnswer: visitors.takeButlerAnswer,
           // The parrot wouldn't dare to repeat the butler
           lastSaid: () =>
@@ -823,6 +841,22 @@
           class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
         >
           🐾 Pet the {reach.pet}
+        </button>
+      {/if}
+      {#if reach.pump}
+        {@render mainButton(
+          'icon-[mdi--glass-mug-variant]',
+          `Order a ${reach.pump.toLowerCase()}`,
+          houseButton(() => museum?.orderDrink())
+        )}
+      {/if}
+      {#if reach.drink}
+        <button
+          onclick={houseButton(() => museum?.sip())}
+          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+        >
+          {reach.drink === 'Tea' ? '🍵' : '🍺'} Take a sip
+          <kbd class="pointer-coarse:hidden">R</kbd>
         </button>
       {/if}
       {#if reach.butler}
@@ -1454,7 +1488,7 @@
               class="mx-auto"
             ></canvas>
             <div class="grid grid-cols-2 gap-x-4 gap-y-1.5">
-              {#each ACCESSORIES as { name }, i (name)}
+              {#each ACCESSORIES.slice(0, FIRST_DRINK) as { name }, i (name)}
                 <label class="flex cursor-pointer items-center gap-2">
                   <input
                     type="checkbox"

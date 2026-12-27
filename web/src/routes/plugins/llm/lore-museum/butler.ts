@@ -155,6 +155,7 @@ const ADVICE = [
   'Take the elevator down for the Museum of Lore. Everything in it is true, allegedly.',
   'Do sit down in the cinema. Whoever holds the remote holds the power.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
+  'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',
   'Should someone displease you, the G key is customary. I saw nothing.'
 ];
 

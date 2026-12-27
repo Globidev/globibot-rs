@@ -13,6 +13,15 @@ export const HOUSE_HEIGHT = 5.2;
 export const TERRACE: Rect = { left: -20, right: 20, north: 15, south: 29 };
 /** Between the house and the terrace, always open */
 export const TERRACE_DOOR = { left: -3, right: 3 };
+/** West of the terrace, with its door in the east */
+export const PUB: Rect = { left: -29, right: TERRACE.left, north: 18, south: 26 };
+export const PUB_DOOR = { north: 20.6, south: 23.4 };
+/** The middle of the counter. The barman is west of it */
+export const BAR = { x: -26.9, z: 22, width: 0.7, depth: 6 };
+export const PUB_TABLES = [
+  { x: -22.4, z: 19.5 },
+  { x: -21.6, z: 24.1 }
+];
 /** The east wall is made of glass from here to the south */
 export const EAST_WINDOW_FROM = -1.5;
 /** Between the LAN hall and the cinema */
@@ -22,7 +31,9 @@ export const DIVIDER = { x: -8.5, north: -15, south: -5 };
 export const HOUSE_AREAS: Rect[] = [
   HOUSE,
   TERRACE,
-  { ...TERRACE_DOOR, north: HOUSE.south - 2, south: TERRACE.north + 2 }
+  { ...TERRACE_DOOR, north: HOUSE.south - 2, south: TERRACE.north + 2 },
+  PUB,
+  { ...PUB_DOOR, left: PUB.right - 2, right: PUB.right + 2 }
 ];
 
 /** Where people arrive: with all of it in front of them, looking north */
@@ -44,6 +55,7 @@ export const HOUSE_ZONES = [
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
+  { name: 'Pub', x: -23.8, z: 22, yaw: Math.PI / 2 },
   { name: 'Pool', x: 10, z: 22, yaw: Math.PI }
 ];
 export type HouseZone = (typeof HOUSE_ZONES)[number];
@@ -142,6 +154,14 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(TABLE_SPOT, 1.3, 4),
   around(POPCORN_SPOT, 0.8, 0.7),
   around(PERCH_SPOT, 0.46, 0.46),
+  // Nobody goes behind the counter
+  {
+    left: PUB.left,
+    right: BAR.x + BAR.width / 2,
+    north: BAR.z - BAR.depth / 2,
+    south: BAR.z + BAR.depth / 2
+  },
+  ...PUB_TABLES.map((spot) => around(spot, 0.9, 0.9)),
   around(
     { x: DIVIDER.x, z: (DIVIDER.north + DIVIDER.south) / 2 },
     0.2,

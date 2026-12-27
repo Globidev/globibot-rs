@@ -23,6 +23,14 @@ type Accessory = {
   build: () => THREE.Object3D[];
 };
 
+/** What the pub has on tap. Held like accessories */
+export const DRINKS = [
+  { name: 'Pint', color: 0xe0a020, foam: 0xfff7e6, isStrong: true },
+  { name: 'Stout', color: 0x24140e, foam: 0xe8d3ae, isStrong: true },
+  { name: 'Cider', color: 0xc8551f, foam: 0xf7d9a8, isStrong: true },
+  { name: 'Tea', color: 0x9a5a2c, foam: 0xb9784a, isStrong: false }
+];
+
 /** Sent as bits, by index: add new ones at the end */
 export const ACCESSORIES: Accessory[] = [
   {
@@ -164,13 +172,33 @@ export const ACCESSORIES: Accessory[] = [
       doner.rotation.x = -HOLDING_ANGLE;
       return [doner];
     }
-  }
+  },
+  ...DRINKS.map(
+    ({ name }, i): Accessory => ({
+      name,
+      place: 'hand',
+      on: 'rightArm',
+      build: () => {
+        const { glass } = buildDrink(i);
+        glass.position.set(0, -0.56, 0);
+        glass.rotation.x = -HOLDING_ANGLE;
+        return [glass];
+      }
+    })
+  )
 ];
 
 /** From the bossman's shop, or the menu */
 export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
 /** For who ordered two */
 export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second doner');
+/** Only from the pub, not in the menu */
+export const FIRST_DRINK = ACCESSORIES.findIndex(({ name }) => name === DRINKS[0].name);
+/** By index in `DRINKS` */
+export function heldDrink(worn: number): number | null {
+  const drink = DRINKS.findIndex((_, i) => isWorn(worn, FIRST_DRINK + i));
+  return drink < 0 ? null : drink;
+}
 /** Of the arm that holds something up */
 export const HOLDING_ANGLE = 1.15;
 
@@ -196,6 +224,47 @@ export function buildDoner(): THREE.Group {
     ...filling
   );
   return doner;
+}
+
+/** Held from around its middle. `fill` goes from 0 to 1 */
+export function buildDrink(drink: number) {
+  const { color, foam } = DRINKS[drink];
+  const glass = new THREE.Group();
+  const HEIGHT = 0.22;
+  const content = new THREE.Group();
+  content.position.y = -HEIGHT / 2 + 0.015;
+  content.add(
+    mesh(new THREE.CylinderGeometry(0.06, 0.05, HEIGHT * 0.8, 16), color, [0, HEIGHT * 0.4, 0]),
+    mesh(new THREE.CylinderGeometry(0.063, 0.06, HEIGHT * 0.13, 16), foam, [0, HEIGHT * 0.86, 0])
+  );
+  const side = mesh(
+    new THREE.CylinderGeometry(0.07, 0.056, HEIGHT, 16, 1, true),
+    0xdfe7ee,
+    [0, 0, 0]
+  );
+  side.material.transparent = true;
+  side.material.opacity = 0.28;
+  side.material.side = THREE.DoubleSide;
+  side.material.depthWrite = false;
+  const handle = mesh(
+    new THREE.TorusGeometry(0.05, 0.011, 6, 14, Math.PI),
+    0xdfe7ee,
+    [0.062, 0, 0]
+  );
+  handle.rotation.z = -Math.PI / 2;
+  glass.add(
+    content,
+    side,
+    handle,
+    mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.015, 16), 0xdfe7ee, [0, -HEIGHT / 2, 0])
+  );
+  return {
+    glass,
+    fill(level: number) {
+      content.visible = level > 0;
+      content.scale.y = Math.max(level, 0.01);
+    }
+  };
 }
 
 export const isWorn = (worn: number, index: number) => (worn & (1 << index)) !== 0;

@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { DONER, HOLDING_ANGLE, isWorn, putOn, SECOND_DONER, wearsHat } from './accessories';
+import {
+  DONER,
+  heldDrink,
+  HOLDING_ANGLE,
+  isWorn,
+  putOn,
+  SECOND_DONER,
+  wearsHat
+} from './accessories';
 import {
   box,
   buildVoxelEmoji,
@@ -333,7 +341,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const angle = riding ? 0 : Math.sin(stride) * swing;
       leftLeg.rotation.x = angle;
       // It turned every way if it was pointing
-      rightArm.rotation.set(isWorn(worn, DONER) ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
+      const holdsSomething = isWorn(worn, DONER) || heldDrink(worn) !== null;
+      rightArm.rotation.set(holdsSomething ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
       rightLeg.rotation.x = -angle;
       leftArm.rotation.x = isWorn(worn, SECOND_DONER) ? HOLDING_ANGLE - angle * 0.1 : -angle;
       head.rotation.x = state.pitch * 0.6;
@@ -349,7 +358,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         // Half a leg above the seat
         sit(SEAT_HEIGHT + 0.1, 'sitting');
         if (!isWorn(worn, SECOND_DONER)) leftArm.rotation.x = 0.6;
-        if (!isWorn(worn, DONER)) rightArm.rotation.x = 0.6;
+        if (!holdsSomething) rightArm.rotation.x = 0.6;
         // The wall behind the couch would cut it
         if (bubble) bubble.sprite.position.z = bubble.tip.position.z = -0.5;
       }

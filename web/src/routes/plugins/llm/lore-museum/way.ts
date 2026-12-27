@@ -1,18 +1,18 @@
 // Finds a way through the ground floor of the house, around the furniture
 import { BODY } from './city';
 import { canStandOnFloors, isFurnitureAt } from './floors';
-import { HOUSE, TERRACE } from './house';
+import { HOUSE, PUB, TERRACE } from './house';
 
 type Point = { x: number; z: number };
 
 const CELL = 0.5;
-const COLUMNS = Math.round((HOUSE.right - HOUSE.left) / CELL) + 1;
+const COLUMNS = Math.round((HOUSE.right - PUB.left) / CELL) + 1;
 const ROWS = Math.round((TERRACE.south - HOUSE.north) / CELL) + 1;
 
 const canPass = ({ x, z }: Point) => canStandOnFloors([], x, z) && !isFurnitureAt(x, z, BODY);
 
 const pointOf = (cell: number): Point => ({
-  x: HOUSE.left + (cell % COLUMNS) * CELL,
+  x: PUB.left + (cell % COLUMNS) * CELL,
   z: HOUSE.north + Math.floor(cell / COLUMNS) * CELL
 });
 

@@ -13,6 +13,7 @@ import {
   HOUSE_HEIGHT,
   PILLAR_SPOTS,
   POOL,
+  PUB,
   TERRACE,
   TERRACE_DOOR
 } from './house';
@@ -43,7 +44,7 @@ export function createShell() {
     { ...HOUSE, left: HOUSE.right, south: EAST_WINDOW_FROM }
   ];
   group.add(buildShadows([...shaded, ...walls]));
-  group.add(solid, buildFloor([HOUSE]), buildDeck(), buildPanes(), ...buildPool(), skyline);
+  group.add(solid, buildFloor([HOUSE, PUB]), buildDeck(), buildPanes(), ...buildPool(), skyline);
   const ledStrips = [
     // Right under the ceiling, along the north and the west
     [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
@@ -131,7 +132,9 @@ const GLASS: { from: [number, number]; to: [number, number] }[] = [
 ];
 const RAILINGS: typeof GLASS = [
   { from: [TERRACE.left, TERRACE.south], to: [TERRACE.right, TERRACE.south] },
-  { from: [TERRACE.left, TERRACE.north], to: [TERRACE.left, TERRACE.south] },
+  // The pub is in between
+  { from: [TERRACE.left, TERRACE.north], to: [TERRACE.left, PUB.north] },
+  { from: [TERRACE.left, PUB.south], to: [TERRACE.left, TERRACE.south] },
   { from: [TERRACE.right, TERRACE.north], to: [TERRACE.right, TERRACE.south] }
 ];
 
@@ -399,7 +402,9 @@ export function createLamps(): THREE.PointLight[] {
       [0xffc184, 38, [15, 4, 7]],
       // The entrance and the terrace
       [0xffb26e, 34, [0, 4.2, 9]],
-      [0x5fd3f0, 30, [8, 3.4, 21]]
+      [0x5fd3f0, 30, [8, 3.4, 21]],
+      // The pub
+      [0xffb878, 36, [-24.6, 2, 22]]
     ] as const
   ).map(([color, intensity, position]) => {
     const lamp = new THREE.PointLight(color, intensity, 24);
