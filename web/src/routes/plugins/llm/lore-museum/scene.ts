@@ -43,6 +43,7 @@ import {
   loungeSeat,
   MICROPHONE,
   PUB,
+  STUDIO,
   SEAT_HEIGHT,
   TABLE_SPOT,
   SEAT_COUNT,
@@ -128,6 +129,15 @@ import { createBilliards, type BilliardsGame, type BilliardsShot } from './billi
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
+import {
+  createPenLine,
+  createWhiteboard,
+  isNearBoard,
+  placeOnBoard,
+  pointOnBoard,
+  type Line,
+  type Pen
+} from './whiteboard';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createFireworks } from './fireworks';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
@@ -215,6 +225,12 @@ type Callbacks = {
   onfoosball: (at: number, kicks: boolean) => void;
   foosball: () => { game: FoosballGame | null; moment: FoosballMoment | null };
   claw: () => { isPlaying: boolean; triesLeft: number; drop: ClawDrop | null };
+  /** We could draw on the whiteboard, or not anymore */
+  onnearboard: (isNear: boolean) => void;
+  /** Null when we aren't drawing */
+  pen: () => Pen | null;
+  takeDrawn: () => { lines: Line[]; isAll: boolean };
+  ondraw: (line: Line & { is_new: boolean }) => void;
   /** With how well the claw is above its prize, from 0 to 1 */
   ondropclaw: (drop: { x: number; z: number; prize: Plushie | null; accuracy: number }) => void;
   /** Our connection, by which games know us */
@@ -303,7 +319,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.21.0';
+const MUSEUM_VERSION = '1.22.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -620,6 +636,39 @@ export function createLoreMuseum(
     beep(PET_SOUNDS[pet], volume);
   });
   scene.add(pets.group);
+  const whiteboard = createWhiteboard();
+  house.group.add(whiteboard.group);
+  let isAtBoard = false;
+  // Ours, while the button is down
+  let penLine: ReturnType<typeof createPenLine> | null = null;
+  function updateWhiteboard(now: number) {
+    const { x, z } = visitor.position;
+    const isNear = insideId === null && !isWatching && isNearBoard(x, z);
+    if (isNear !== isAtBoard) callbacks.onnearboard(isNear);
+    isAtBoard = isNear;
+    const { lines, isAll } = callbacks.takeDrawn();
+    if (isAll) whiteboard.redraw(lines);
+    else lines.forEach(whiteboard.draw);
+    if (!callbacks.pen()) finishLine();
+    penLine?.update(now);
+  }
+
+  /** True when it's on the board */
+  function drawTo(event: PointerEvent): boolean {
+    const at = pointOnBoard(rayOf(event));
+    if (!at || !penLine) return false;
+    const line = penLine.add(at);
+    if (line) whiteboard.draw(line);
+    // Others see who draws
+    pointing = { at: placeOnBoard(at), secondsLeft: 0.6 };
+    return true;
+  }
+
+  function finishLine() {
+    penLine?.finish();
+    penLine = null;
+  }
+
   let nearPet: number | null = null;
   const floorMirror = createFloorMirror();
   scene.add(floorMirror.mirror);
@@ -781,6 +830,7 @@ export function createLoreMuseum(
     areas = [...hall.city.streets, ...bedroomAreas(upstairs.count)];
     floorMirror.cover([
       HOUSE,
+      STUDIO,
       TERRACE,
       PUB,
       LANDING,
@@ -1758,7 +1808,7 @@ export function createLoreMuseum(
     }
     // We see the marker on the board instead
     ownPointer?.show(
-      aimedAt || playedTable() ? null : (pointing?.at ?? null),
+      aimedAt || playedTable() || callbacks.pen() ? null : (pointing?.at ?? null),
       null,
       camera.position
     );
@@ -1769,7 +1819,8 @@ export function createLoreMuseum(
   let hoveredAt = 0;
   function updateCursor(now: number) {
     if (!hover || press || isWriting || isWatching || now - hoveredAt < HOVER_MS) return;
-    canvas.style.cursor = pick(hover)?.target ? 'pointer' : 'grab';
+    const isOnBoard = callbacks.pen() !== null && pointOnBoard(rayOf(hover)) !== null;
+    canvas.style.cursor = isOnBoard ? 'crosshair' : pick(hover)?.target ? 'pointer' : 'grab';
     hover = null;
     hoveredAt = now;
   }
@@ -1795,6 +1846,13 @@ export function createLoreMuseum(
     if (isOurThrow()) {
       if (event.button === 0) aim = { event, held: 0 };
       return;
+    }
+    const pen = callbacks.pen();
+    // The other button still looks around
+    if (pen && event.button === 0) {
+      penLine = createPenLine(pen, callbacks.ondraw, performance.now());
+      if (drawTo(event)) return;
+      penLine = null;
     }
     press = { x: event.clientX, y: event.clientY, dragged: false };
     if (event.pointerType === 'mouse') return;
@@ -1829,6 +1887,12 @@ export function createLoreMuseum(
       canvas.style.cursor = 'none';
       return;
     }
+    if (penLine) {
+      // Browsers only tell about the last move in each frame otherwise
+      const moves = event.getCoalescedEvents?.() ?? [];
+      for (const move of moves.length > 0 ? moves : [event]) drawTo(move);
+      return;
+    }
     if (!press) {
       hover = event;
       return;
@@ -1846,6 +1910,7 @@ export function createLoreMuseum(
 
   function onPointerUp(event: PointerEvent) {
     if (!event.isPrimary) return;
+    if (penLine) return finishLine();
     const table = playedTable();
     if (table) {
       if (event.pointerType === 'mouse') tables[table].release();
@@ -1892,6 +1957,7 @@ export function createLoreMuseum(
   }
 
   function onPointerCancel() {
+    finishLine();
     press = null;
     aim = null;
   }
@@ -2924,6 +2990,7 @@ export function createLoreMuseum(
     updateArcade(seconds);
     updateTables(seconds);
     updateStage(seconds, now);
+    updateWhiteboard(now);
     updateChair();
     updateRace(now);
     updateTouches(seconds);
@@ -3117,6 +3184,7 @@ export function createLoreMuseum(
         else if (insideId === null && isInLounge(x, z)) sitDown();
         else if (nearCabinet !== null) playArcade(nearCabinet);
         else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });
+        else if (isAtBoard) callbacks.onselect({ type: 'whiteboard' });
         else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
         else if (isNearStage) callbacks.onselect({ type: 'stage' });
         else if (wasNearStart) callbacks.onselect({ type: 'race' });

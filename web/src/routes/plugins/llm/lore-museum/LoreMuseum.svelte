@@ -32,6 +32,8 @@
   import TriviaPanel from './TriviaPanel.svelte';
   import { MIN_PEOPLE } from './trivia';
   import TablePanel from './TablePanel.svelte';
+  import WhiteboardPanel from './WhiteboardPanel.svelte';
+  import { WIDTHS, type Pen } from './whiteboard';
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
@@ -94,7 +96,7 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Use the nearest door, sit down, play a game, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, order at the bar, ask the butler'
+      'Use the nearest door, sit down, play a game, draw on the whiteboard, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, order at the bar, ask the butler'
     ],
     ['R', 'Take a sip, or a bite. A whole doner or slice of pizza makes you faster for a while'],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
@@ -301,6 +303,11 @@
     isPickingSong = true;
   }
 
+  let isNearBoard = $state(false);
+  let wantsToDraw = $state(false);
+  let isDrawing = $derived(wantsToDraw && isNearBoard && visitors.hasWhiteboard);
+  let pen = $state.raw<Pen>({ color: 1, width: WIDTHS[1].width });
+
   let isNearDarts = $state(false);
   let isPlayingDarts = $derived(
     visitors.darts?.players.some(({ id }) => id === visitors.ownId) ?? false
@@ -363,6 +370,10 @@
               if (visitors.darts) visitors.joinDarts();
               return;
             }
+            if (target.type === 'whiteboard') {
+              if (isNearBoard && visitors.hasWhiteboard) wantsToDraw = !wantsToDraw;
+              return;
+            }
             if (target.type === 'race') {
               joinRace();
               return;
@@ -403,6 +414,13 @@
             if (isRecord) visitors.emote(EMOTES.indexOf('🎉'));
           },
           arcade: () => visitors.arcade,
+          onnearboard: (isNear) => {
+            isNearBoard = isNear;
+            wantsToDraw = false;
+          },
+          pen: () => (isDrawing ? pen : null),
+          takeDrawn: visitors.takeDrawn,
+          ondraw: visitors.draw,
           onneardarts: (isNear) => (isNearDarts = isNear),
           onthrow: visitors.throwDart,
           darts: () => visitors.darts,
@@ -490,6 +508,7 @@
         const created = createLoreMuseum(canvas, callbacks, startAt);
         museum = created;
         visitors.listen(voices.receive);
+        visitors.watchWhiteboard();
         return () => {
           clearTimeout(idleTimeout);
           visitors.listen(null);
@@ -721,6 +740,7 @@
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
+    else if (isDrawing) wantsToDraw = false;
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
     else if (playedTable) leaveTable(playedTable);
@@ -761,6 +781,11 @@
     }
     // Typing a channel
     if (event.target instanceof HTMLInputElement) return;
+    if (isDrawing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      visitors.undoDrawing();
+      return;
+    }
     if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
     const isOnButton = event.target instanceof HTMLButtonElement;
     if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton && playedCabinet === null)) {
@@ -899,6 +924,7 @@
       isWatching ||
       isPlayingDarts ||
       playedTable ||
+      isDrawing ||
       hasKaraoke ||
       isTriviaShown ||
       playedCabinet !== null
@@ -1104,6 +1130,12 @@
             museumDialog.focus();
           }
         )}
+      {/if}
+      {#if isNearBoard && visitors.hasWhiteboard && !isDrawing}
+        {@render mainButton('icon-[mdi--brush]', 'Draw on the whiteboard', () => {
+          wantsToDraw = true;
+          museumDialog.focus();
+        })}
       {/if}
       {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
         {@render mainButton(
@@ -1501,6 +1533,14 @@
           nameOf={(userId) => content.doors.find((door) => door.userId === userId)?.member.username}
           onleave={() => playedTable && leaveTable(playedTable)}
           onhold={(isHeld) => museum?.holdTable(isHeld)}
+          onaction={() => museumDialog.focus()}
+        />
+      {/if}
+      {#if isDrawing}
+        <WhiteboardPanel
+          {visitors}
+          bind:pen
+          onleave={() => (wantsToDraw = false)}
           onaction={() => museumDialog.focus()}
         />
       {/if}

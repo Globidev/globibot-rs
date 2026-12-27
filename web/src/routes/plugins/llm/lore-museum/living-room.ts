@@ -14,12 +14,14 @@ import {
   FIRE_SPOT,
   HOUSE,
   HOUSE_HEIGHT,
+  PAINT_TABLE,
   POPCORN_SPOT,
   RIG_SPOTS,
   RIG_WIDTH,
   SEAT_HEIGHT,
   SEAT_WIDTH,
   SEATS_PER_COUCH,
+  STUDIO,
   TABLE_SPOT,
   TERRACE
 } from './house';
@@ -55,7 +57,9 @@ export function createLivingRoom() {
       [-9.2, -14.4],
       [6.6, -14.4],
       [-23.3, 14.3],
-      [23.3, 14.3],
+      [23.3, -0.9],
+      [STUDIO.right - 0.7, 14.3],
+      [STUDIO.right - 0.7, -0.8],
       [4, 14.4],
       [-4, 14.4]
     ].map(([x, z]) => place({ x, y: 0, z, rotationY: x }, buildPlant())),
@@ -66,6 +70,7 @@ export function createLivingRoom() {
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
     place(POPCORN_SPOT, buildPopcornMachine()),
+    place({ ...PAINT_TABLE, y: 0, rotationY: 0 }, buildPaintTable()),
     ...PENDANTS.flatMap(([x, z]) => buildPendant(x, z)),
     // What the lights of the terrace hang from
     ...TERRACE_STRINGS.map(({ to: { x, y, z } }) =>
@@ -140,7 +145,9 @@ const PENDANTS = [
   [TABLE_SPOT.x, TABLE_SPOT.z - 1.2],
   [TABLE_SPOT.x, TABLE_SPOT.z + 1.2],
   [BILLIARDS_SPOT.x - 0.7, BILLIARDS_SPOT.z],
-  [BILLIARDS_SPOT.x + 0.7, BILLIARDS_SPOT.z]
+  [BILLIARDS_SPOT.x + 0.7, BILLIARDS_SPOT.z],
+  [PAINT_TABLE.x - 0.9, PAINT_TABLE.z],
+  [PAINT_TABLE.x + 0.9, PAINT_TABLE.z]
 ];
 /** From the house to the end of the terrace */
 const TERRACE_STRINGS = [-16, -10, -4, 2, 8, 14].map((x) => ({
@@ -250,7 +257,8 @@ function buildRugs(): THREE.Object3D[] {
     ...rug(0, -7, 11.4, 7.6, [0x5b2333, 0x7a2f45, 0x5b2333]),
     ...rug(-15.6, -7.6, 9, 5.6, [0x231b3d, 0x32265a]),
     ...rug(17, 5.4, 4.6, 6.4, [0x7a5a35, 0x8f6c42]),
-    ...rug(0, 11.4, 5, 3.4, [0x26404a, 0x33545f])
+    ...rug(0, 11.4, 5, 3.4, [0x26404a, 0x33545f]),
+    ...rug(32, 6.75, 7, 10.5, [0xe5cfa5, 0x9a4a34, 0xe5cfa5])
   ];
 }
 
@@ -411,6 +419,34 @@ export function buildBeanbag(color: number): THREE.Object3D[] {
   seat.scale.set(1, 0.6, 1);
   const back = mesh(new THREE.SphereGeometry(0.36, 12, 8), color, [0, 0.5, 0.2]);
   return [seat, back];
+}
+
+/** With its pots of paint and brushes */
+function buildPaintTable(): THREE.Object3D[] {
+  const { width, depth } = PAINT_TABLE;
+  const PAINTS = [0xdc2626, 0xf97316, 0xfacc15, 0x16a34a, 0x2563eb, 0x7c3aed, 0xec4899];
+  return [
+    box([width, 0.06, depth], [0, 0.87, 0], WOOD),
+    ...[-1, 1].map((side) =>
+      box([0.08, 0.84, depth - 0.1], [side * (width / 2 - 0.1), 0.42, 0], DARK_WOOD)
+    ),
+    box([width - 0.2, 0.04, depth - 0.2], [0, 0.3, 0], WOOD),
+    ...PAINTS.flatMap((color, i) => {
+      const [x, z] = [-1.4 + i * 0.36, i % 2 === 0 ? 0.12 : -0.12];
+      return [
+        cylinder(0.09, 0.09, 0.17, [x, 0.985, z], 0xd7dbe0),
+        cylinder(0.08, 0.08, 0.01, [x, 1.075, z], color),
+        cylinder(0.12, 0.12, 0.24, [x, 0.44, z], color)
+      ];
+    }),
+    // Brushes in a mug
+    cylinder(0.07, 0.06, 0.16, [1.35, 0.98, 0], 0x33545f),
+    ...[-1, 0, 1].map((side) => {
+      const brush = cylinder(0.01, 0.01, 0.34, [1.35 + side * 0.04, 1.12, side * 0.02], WOOD);
+      brush.rotation.z = -side * 0.2;
+      return brush;
+    })
+  ];
 }
 
 /** Towards the city */

@@ -3,7 +3,7 @@
  * middle of the house at x = 0 and z = 0, and the north towards -z.
  *
  * From west to east: the LAN hall and the arcade, the cinema, the bossman's kitchen and the dining
- * table. In the south, behind the windows, is the terrace.
+ * table, the studio. In the south, behind the windows, is the terrace.
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
@@ -24,8 +24,8 @@ export const PUB_TABLES = [
   { x: -22.4, z: 19.5 },
   { x: -21.6, z: 24.1 }
 ];
-/** The east wall is made of glass from here to the south */
-export const EAST_WINDOW_FROM = -1.5;
+/** East of the dining table, without a wall in between */
+export const STUDIO: Rect = { left: HOUSE.right, right: 40, north: -1.5, south: HOUSE.south };
 /** Between the LAN hall and the cinema */
 export const DIVIDER = { x: -8.5, north: -15, south: -5 };
 
@@ -33,6 +33,8 @@ export const DIVIDER = { x: -8.5, north: -15, south: -5 };
 export const HOUSE_AREAS: Rect[] = [
   HOUSE,
   TERRACE,
+  STUDIO,
+  { ...STUDIO, left: STUDIO.left - 2, right: STUDIO.left + 2 },
   { ...TERRACE_DOOR, north: HOUSE.south - 2, south: TERRACE.north + 2 },
   PUB,
   { ...PUB_DOOR, left: PUB.right - 2, right: PUB.right + 2 }
@@ -55,6 +57,7 @@ export const HOUSE_ZONES = [
   { name: 'Grand Prix', x: 3.6, z: 11.2, yaw: -Math.PI / 2 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
+  { name: 'Whiteboard', x: 34.6, z: 6.75, yaw: -Math.PI / 2 },
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
   { name: 'Pub', x: -23.8, z: 22, yaw: Math.PI / 2 },
@@ -124,8 +127,14 @@ export const DANCE_FLOOR = { x: 0, z: 4, columns: 8, rows: 5, tile: 0.9 };
 export const BEANBAG_SPOTS: Spot[] = [
   { x: 11.4, y: 0, z: 12.4, rotationY: 0.4 },
   { x: 13.2, y: 0, z: 13, rotationY: 0 },
-  { x: 21.6, y: 0, z: 12.6, rotationY: -0.6 }
+  { x: 21.6, y: 0, z: 12.6, rotationY: -0.6 },
+  // In front of the whiteboard
+  ...[3.2, 6.75, 10.3].map((z) => ({ x: 30.6, y: 0, z, rotationY: -Math.PI / 2 }))
 ];
+/** Its middle, on the east wall of the studio. As wide as four squares */
+export const WHITEBOARD = { x: STUDIO.right - 0.05, y: 2.35, z: 6.75, width: 12.8, height: 3.2 };
+/** With what's needed to paint, along the north wall of the studio */
+export const PAINT_TABLE = { x: 32, z: STUDIO.north + 0.55, width: 3.6, depth: 0.8 };
 export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
 export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
 /** Of the parrot */
@@ -156,6 +165,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(TABLE_SPOT, 1.3, 4),
   around(POPCORN_SPOT, 0.8, 0.7),
   around(PERCH_SPOT, 0.46, 0.46),
+  around(PAINT_TABLE, PAINT_TABLE.width, PAINT_TABLE.depth),
   // Nobody goes behind the counter
   {
     left: PUB.left,

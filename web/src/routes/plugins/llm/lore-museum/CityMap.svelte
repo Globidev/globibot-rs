@@ -12,7 +12,16 @@
   import { FLOOR_NAMES, floorAt, FLOORS, type Floor } from './floors';
   import { DEFAULT_AVATAR } from './preview';
   import type { Door } from './furniture';
-  import { HOUSE, HOUSE_AREAS, HOUSE_FURNITURE, HOUSE_ZONES, POOL, PUB, TERRACE } from './house';
+  import {
+    HOUSE,
+    HOUSE_AREAS,
+    HOUSE_FURNITURE,
+    HOUSE_ZONES,
+    POOL,
+    PUB,
+    STUDIO,
+    TERRACE
+  } from './house';
   import type { Destination, Position } from './scene';
 
   type Props = {
@@ -42,7 +51,7 @@
   let bounds = $derived(
     {
       museum: city.bounds,
-      house: { left: PUB.left, right: HOUSE.right, north: HOUSE.north, south: TERRACE.south },
+      house: { left: PUB.left, right: STUDIO.right, north: HOUSE.north, south: TERRACE.south },
       bedrooms: sideways({
         left: bedroomRect(0).left,
         right: bedroomRect(1).right,

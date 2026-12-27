@@ -7,13 +7,13 @@ import type { Rect } from './city';
 import { box, canvasTexture, flatGeometry, mergeBoxes, newCanvas, repeated } from './furniture';
 import {
   DIVIDER,
-  EAST_WINDOW_FROM,
   HOUSE,
   HOUSE_FURNITURE,
   HOUSE_HEIGHT,
   PILLAR_SPOTS,
   POOL,
   PUB,
+  STUDIO,
   TERRACE,
   TERRACE_DOOR
 } from './house';
@@ -41,10 +41,19 @@ export function createShell() {
   const walls: Rect[] = [
     { ...HOUSE, south: HOUSE.north },
     { ...HOUSE, right: HOUSE.left },
-    { ...HOUSE, left: HOUSE.right, south: EAST_WINDOW_FROM }
+    { ...HOUSE, left: HOUSE.right, south: STUDIO.north },
+    { ...STUDIO, south: STUDIO.north },
+    { ...STUDIO, left: STUDIO.right }
   ];
   group.add(buildShadows([...shaded, ...walls]));
-  group.add(solid, buildFloor([HOUSE, PUB]), buildDeck(), buildPanes(), ...buildPool(), skyline);
+  group.add(
+    solid,
+    buildFloor([HOUSE, STUDIO, PUB]),
+    buildDeck(),
+    buildPanes(),
+    ...buildPool(),
+    skyline
+  );
   const ledStrips = [
     // Right under the ceiling, along the north and the west
     [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
@@ -98,7 +107,9 @@ function buildShadows(rects: Rect[]): THREE.Mesh {
 /** Along x from `from` to `to`, or along z */
 function buildWalls(): THREE.Object3D[] {
   const { left, right, north } = HOUSE;
-  const eastDepth = EAST_WINDOW_FROM - north;
+  const eastDepth = STUDIO.north - north;
+  const [studioWidth, studioDepth] = [STUDIO.right - STUDIO.left, STUDIO.south - STUDIO.north];
+  const [studioX, studioZ] = [(STUDIO.left + STUDIO.right) / 2, (STUDIO.north + STUDIO.south) / 2];
   const slats = Array.from({ length: 53 }, (_, i) =>
     box([0.15, HOUSE_HEIGHT, 0.06], [-8.2 + i * 0.3, HALF, north + 0.03], WOOD)
   );
@@ -115,6 +126,20 @@ function buildWalls(): THREE.Object3D[] {
     box([0.2, HOUSE_HEIGHT, dividerDepth], [DIVIDER.x, HALF, dividerZ], WALL),
     box([0.26, HOUSE_HEIGHT, 0.12], [DIVIDER.x, HALF, DIVIDER.south], WOOD),
     box([WIDTH + 1.6, 0.3, DEPTH + 1.6], [0, HOUSE_HEIGHT + 0.15, 0], DARK_WOOD),
+    // The studio
+    box([studioWidth, HOUSE_HEIGHT, 0.2], [studioX + 0.1, HALF, STUDIO.north - 0.1], WALL),
+    box([0.2, HOUSE_HEIGHT, studioDepth + 0.2], [STUDIO.right + 0.1, HALF, studioZ - 0.1], WALL),
+    box(
+      [studioWidth, 0.3, studioDepth + 1.6],
+      [studioX + 0.8, HOUSE_HEIGHT + 0.15, studioZ],
+      DARK_WOOD
+    ),
+    // The first one is where the wall of the house was
+    ...[0, 4, 8, 12].map((x) =>
+      box([0.26, 0.3, studioDepth], [STUDIO.left + x, HOUSE_HEIGHT - 0.15, studioZ], DARK_WOOD)
+    ),
+    box([studioWidth, 0.14, 0.04], [studioX, 0.07, STUDIO.north + 0.02], DARK_WOOD),
+    box([0.04, 0.14, studioDepth], [STUDIO.right - 0.02, 0.07, studioZ], DARK_WOOD),
     // Skirting
     box([WIDTH, 0.14, 0.04], [0, 0.07, north + 0.08], DARK_WOOD),
     box([0.04, 0.14, DEPTH], [left + 0.02, 0.07, 0], DARK_WOOD),
@@ -128,7 +153,7 @@ function buildWalls(): THREE.Object3D[] {
 const GLASS: { from: [number, number]; to: [number, number] }[] = [
   { from: [HOUSE.left, HOUSE.south], to: [TERRACE_DOOR.left, HOUSE.south] },
   { from: [TERRACE_DOOR.right, HOUSE.south], to: [HOUSE.right, HOUSE.south] },
-  { from: [HOUSE.right, EAST_WINDOW_FROM], to: [HOUSE.right, HOUSE.south] }
+  { from: [STUDIO.left, STUDIO.south], to: [STUDIO.right, STUDIO.south] }
 ];
 const RAILINGS: typeof GLASS = [
   { from: [TERRACE.left, TERRACE.south], to: [TERRACE.right, TERRACE.south] },
@@ -246,6 +271,7 @@ function buildTerrace(): THREE.Object3D[] {
     // What the house stands on
     box([TERRACE.right - TERRACE.left, 6, 0.4], [0, -3.02, TERRACE.south], 0x232228),
     box([0.4, 6, 46], [HOUSE.right + 0.2, -3.02, 6], 0x232228),
+    box([16.4, 6, 0.4], [STUDIO.left + 8.2, -3.02, STUDIO.south], 0x232228),
     ...planters
   ];
 }
@@ -330,7 +356,7 @@ function buildSkyline(): THREE.Group {
         [0x12281e, 0x16301f, 0x0f221c][i % 3],
         isSouth
           ? [along, height / 2 - 4.4, 33 + ((i * 5) % 9)]
-          : [29 + ((i * 3) % 9), height / 2 - 4.4, along]
+          : [45 + ((i * 3) % 9), height / 2 - 4.4, along]
       );
       return tree;
     })
@@ -394,12 +420,13 @@ function windowsTexture(): THREE.Texture {
 export function createLamps(): THREE.PointLight[] {
   return (
     [
-      // The cinema, the LAN hall, the arcade, the kitchen, the dining table
+      // The cinema, the LAN hall, the arcade, the kitchen, the dining table, the studio
       [0xffa765, 34, [0, 4, -6]],
       [0x8f6bff, 60, [-16.5, 4.2, -8]],
       [0xff5fae, 40, [-17, 4, 6]],
       [0xffb878, 44, [16.5, 4.2, -5]],
       [0xffc184, 38, [15, 4, 7]],
+      [0xffd9ad, 60, [33, 4.2, 6.75]],
       // The entrance and the terrace
       [0xffb26e, 34, [0, 4.2, 9]],
       [0x5fd3f0, 30, [8, 3.4, 21]],

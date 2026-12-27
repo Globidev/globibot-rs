@@ -15,6 +15,7 @@ import type { Follow, Following } from './pets';
 import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
+import { addTo, type Drawn, type Line, type Stroke, type Whiteboard } from './whiteboard';
 import type { TableName } from './table-game';
 
 /** The plugin knows who plays at these */
@@ -123,7 +124,12 @@ type ServerMessage =
       orders?: Orders;
       pets?: Follow[];
       has_butler?: boolean;
+      has_whiteboard?: boolean;
     }
+  | { type: 'whiteboard'; whiteboard: Whiteboard }
+  | ({ type: 'drawn' } & Drawn)
+  | { type: 'erased'; ids: number[] }
+  | { type: 'whiteboard_changed' }
   | { type: 'butler_said'; text: string }
   | { type: 'petted'; pet: number; id: number }
   | { type: 'orders_changed'; orders: Orders }
@@ -214,6 +220,16 @@ export function connectVisitors(onlorechange: () => void) {
   let knownTouches = $state.raw<TouchName[]>([]);
   // Whether he hears what's written close to him
   let hasButler = $state(false);
+  // Whether the plugin knows about it
+  let hasWhiteboard = $state(false);
+  // It's big: only once we're in the house
+  let wantsWhiteboard = false;
+  let strokes: Stroke[] = [];
+  // Until the scene shows them. Null when it has to draw all of them again
+  let drawn: Line[] | null = null;
+  // Who has something on it
+  let artists = $state.raw<DiscordMember[]>([]);
+  let canBringBackDrawing = $state(false);
   // Until the scene shows it
   let butlerAnswer: string | null = null;
   // Until the scene shows them
@@ -269,6 +285,7 @@ export function connectVisitors(onlorechange: () => void) {
       hasTrivia = false;
       knownTouches = [];
       hasButler = false;
+      hasWhiteboard = false;
       race = null;
       bestLaps = null;
       orders = null;
@@ -294,6 +311,8 @@ export function connectVisitors(onlorechange: () => void) {
       trivia = untilNow(message.trivia ?? null);
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
       hasButler = message.has_butler ?? false;
+      hasWhiteboard = message.has_whiteboard ?? false;
+      askForWhiteboard();
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
@@ -340,6 +359,26 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'butler_said') {
       butlerAnswer = message.text;
       keepMessage(BUTLER, message.text, null);
+    } else if (message.type === 'whiteboard') {
+      const { whiteboard } = message;
+      strokes = whiteboard.strokes;
+      drawn = null;
+      canBringBackDrawing = whiteboard.can_bring_back;
+      updateArtists(whiteboard.artists);
+    } else if (message.type === 'drawn') {
+      if (!wantsWhiteboard) return;
+      const line = addTo(strokes, message);
+      if (line) drawn?.push(line);
+      const { artist } = message;
+      if (line && artist && !artists.some(({ user_id }) => user_id === artist.user_id))
+        artists = [...artists, artist];
+    } else if (message.type === 'erased') {
+      const erased = new Set(message.ids);
+      strokes = strokes.filter(({ id }) => !erased.has(id));
+      drawn = null;
+      updateArtists(artists);
+    } else if (message.type === 'whiteboard_changed') {
+      askForWhiteboard();
     } else if (message.type === 'petted') {
       pets?.set(message.pet, { id: message.id, petted: performance.now() });
     } else if (message.type === 'orders_changed') {
@@ -389,6 +428,15 @@ export function connectVisitors(onlorechange: () => void) {
         keepMessage(visitor.member, message.text, null);
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }
+  }
+
+  function askForWhiteboard() {
+    if (hasWhiteboard && wantsWhiteboard) send({ type: 'show_whiteboard' });
+  }
+
+  function updateArtists(known: DiscordMember[]) {
+    const left = new Set(strokes.map(({ by }) => by));
+    artists = known.filter(({ user_id }) => left.has(user_id));
   }
 
   const untilNow = (sent: Trivia | null): TriviaNow | null =>
@@ -584,6 +632,30 @@ export function connectVisitors(onlorechange: () => void) {
       // Older plugins close the connection for messages they don't know
       if (pets) send({ type: 'pet', pet });
     },
+    get hasWhiteboard() {
+      return hasWhiteboard;
+    },
+    get artists() {
+      return artists;
+    },
+    get canBringBackDrawing() {
+      return canBringBackDrawing;
+    },
+    watchWhiteboard() {
+      wantsWhiteboard = true;
+      askForWhiteboard();
+    },
+    /** What's new since the last time, or everything when it has to be drawn again */
+    takeDrawn(): { lines: Line[]; isAll: boolean } {
+      const taken = drawn ? { lines: drawn, isAll: false } : { lines: strokes, isAll: true };
+      drawn = [];
+      return taken;
+    },
+    draw: (line: Line & { is_new: boolean }) => send({ type: 'draw', line }),
+    undoDrawing: () => send({ type: 'undo_drawing' }),
+    /** All of it, or what one person drew */
+    wipeWhiteboard: (by: string | null) => send({ type: 'wipe_whiteboard', by }),
+    bringBackDrawing: () => send({ type: 'bring_back_drawing' }),
     get orders() {
       return orders;
     },
@@ -630,6 +702,9 @@ export function connectVisitors(onlorechange: () => void) {
     newFoosballGame: () => send({ type: 'new_foosball_game' }),
     leave() {
       ownPose = null;
+      wantsWhiteboard = false;
+      strokes = [];
+      drawn = null;
       send({ type: 'leave' });
     },
     close() {
