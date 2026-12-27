@@ -9,7 +9,6 @@ import {
   DECKCHAIR_SPOTS,
   DIVIDER,
   FIRE_SPOT,
-  FOOSBALL_SPOT,
   HOUSE,
   HOUSE_HEIGHT,
   POPCORN_SPOT,
@@ -68,7 +67,6 @@ export function createLivingRoom() {
     place(FIRE_SPOT, buildFirePit()),
     ...[-3.9, 3.9].map((x) => place({ x, y: 0, z: -4.6, rotationY: 0 }, buildSideTable())),
     ...[-1.9, 1.9].map((x) => place({ x, y: 0, z: -9.9, rotationY: 0 }, [pouf(0xb45309)])),
-    place(BILLIARDS_SPOT, buildBilliards()),
     place(TABLE_SPOT, buildDiningTable()),
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
@@ -122,12 +120,7 @@ export function createLivingRoom() {
 
   const screens = RIG_SPOTS.map((spot, i) => createScreen(spot, i));
   group.add(...screens.map((screen) => screen.group));
-  const moving = [
-    createFire(),
-    createFoosball(),
-    createDanceFloor(),
-    createStringLights(TERRACE_STRINGS)
-  ];
+  const moving = [createFire(), createDanceFloor(), createStringLights(TERRACE_STRINGS)];
   group.add(...moving.map((part) => part.group));
 
   return {
@@ -381,32 +374,6 @@ export function buildCabinet(color: number): THREE.Object3D[] {
     ...[0.05, 0.15, 0.25].map((x, i) =>
       cylinder(0.028, 0.028, 0.03, [x, 1.01, 0.74], [0xfacc15, 0x22c55e, 0x3b82f6][i])
     )
-  ];
-}
-
-function buildBilliards(): THREE.Object3D[] {
-  const balls = Array.from({ length: 10 }, (_, i) => {
-    const row = Math.floor((Math.sqrt(8 * i + 1) - 1) / 2);
-    const place = i - (row * (row + 1)) / 2;
-    return mesh(
-      new THREE.SphereGeometry(0.035, 10, 8),
-      [0xfacc15, 0x2563eb, 0xdc2626, 0x7e22ce, 0xea580c, 0x16a34a, 0x7f1d1d, 0x111111][i % 8],
-      [0.5 + row * 0.065, 0.875, (place - row / 2) * 0.074]
-    );
-  });
-  const cue = cylinder(0.008, 0.014, 1.4, [-0.5, 0.93, 0.3], WOOD);
-  cue.rotation.set(0, 0.35, Math.PI / 2);
-  return [
-    box([2.6, 0.2, 1.4], [0, 0.72, 0], DARK_WOOD),
-    box([2.4, 0.03, 1.2], [0, 0.825, 0], 0x17663f),
-    ...[-1, 1].flatMap((side) => [
-      box([2.6, 0.12, 0.1], [0, 0.86, side * 0.65], WOOD),
-      box([0.1, 0.12, 1.4], [side * 1.25, 0.86, 0], WOOD),
-      ...[-0.55, 0.55].map((z) => box([0.16, 0.64, 0.16], [side * 1.1, 0.32, z], DARK_WOOD))
-    ]),
-    mesh(new THREE.SphereGeometry(0.035, 10, 8), 0xffffff, [-0.6, 0.875, 0.1]),
-    ...balls,
-    cue
   ];
 }
 
@@ -727,64 +694,6 @@ function createFire(): Moving {
         flame.rotation.z = Math.sin(seconds * 3 + i) * 0.1;
       });
       halo.material.opacity = 0.8 + 0.12 * Math.sin(seconds * 9) * Math.sin(seconds * 5.3);
-    }
-  };
-}
-
-/** Plays when someone is next to it */
-function createFoosball(): Moving {
-  const table = mergeBoxes([
-    box([1.44, 0.06, 0.8], [0, 0.72, 0], DARK_WOOD),
-    box([1.3, 0.02, 0.66], [0, 0.76, 0], 0x2f8f46),
-    box([0.012, 0.004, 0.66], [0, 0.772, 0], 0xffffff),
-    ...[-1, 1].flatMap((side) => [
-      box([1.44, 0.26, 0.07], [0, 0.85, side * 0.365], WOOD),
-      box([0.07, 0.26, 0.66], [side * 0.685, 0.85, 0], WOOD),
-      box([0.02, 0.12, 0.22], [side * 0.645, 0.83, 0], BLACK),
-      ...[-0.3, 0.3].map((z) => box([0.09, 0.7, 0.09], [side * 0.62, 0.35, z], DARK_WOOD))
-    ])
-  ]);
-  const rods = [-0.5, -0.3, -0.1, 0.1, 0.3, 0.5].map((x, i) => {
-    const isRed = [0, 1, 3].includes(i);
-    const count = i === 0 || i === 5 ? 1 : 3;
-    const bar = cylinder(0.01, 0.01, 1.15, [0, 0, 0], METAL);
-    bar.rotation.x = Math.PI / 2;
-    const handle = cylinder(0.028, 0.028, 0.14, [0, 0, isRed ? 0.6 : -0.6], BLACK);
-    handle.rotation.x = Math.PI / 2;
-    const rod = new THREE.Group();
-    rod.position.set(x, 0.9, 0);
-    rod.add(
-      mergeBoxes([
-        bar,
-        handle,
-        ...Array.from({ length: count }, (_, player) =>
-          box(
-            [0.035, 0.15, 0.05],
-            [0, -0.035, (player - (count - 1) / 2) * 0.2],
-            isRed ? 0xdc2626 : 0x2563eb
-          )
-        )
-      ])
-    );
-    return rod;
-  });
-  const ball = mesh(new THREE.SphereGeometry(0.022, 10, 8), 0xffffff, [0, 0.795, 0]);
-  let played = 0;
-  let last = 0;
-  return {
-    group: place(FOOSBALL_SPOT, [table, ...rods, ball]),
-    update(seconds, people) {
-      const isPlayed = people.some(
-        ({ x, z }) => Math.hypot(x - FOOSBALL_SPOT.x, z - FOOSBALL_SPOT.z) < 1.9
-      );
-      if (isPlayed) played += Math.min(seconds - last, 0.1);
-      last = seconds;
-      ball.position.x = 0.56 * Math.sin(played * 2.3);
-      ball.position.z = 0.27 * Math.sin(played * 3.7);
-      rods.forEach((rod, i) => {
-        rod.rotation.z = 0.9 * Math.sin(played * (4 + (i % 3)) + i);
-        rod.position.z = 0.06 * Math.sin(played * 2.7 + i * 1.3);
-      });
     }
   };
 }

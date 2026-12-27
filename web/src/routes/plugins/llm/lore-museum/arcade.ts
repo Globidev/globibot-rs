@@ -1,6 +1,7 @@
 // The arcade cabinets. We play on their screens, up close. The others see us stand in front
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { beep } from './sounds';
 import { GAMES, HEIGHT, WIDTH, write, type Game, type Sound } from './arcade-games';
 import { canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { ARCADE_SPOTS } from './house';
@@ -27,6 +28,12 @@ export const playerSpot = (cabinet: number) => ({
   x: ARCADE_SPOTS[cabinet].x + PLAYER_DISTANCE,
   z: ARCADE_SPOTS[cabinet].z
 });
+
+const SOUNDS = {
+  hit: [330, 220, 0.06],
+  good: [520, 1040, 0.12],
+  miss: [200, 70, 0.3]
+} as const;
 
 export function createArcade(callbacks: {
   onover: (cabinet: number, score: number) => void;
@@ -60,26 +67,8 @@ export function createArcade(callbacks: {
   let pointer = { x: WIDTH / 2, y: HEIGHT / 2 };
   let isPressed = false;
 
-  let audio: AudioContext | null = null;
   function play(sound: Sound) {
-    if (!callbacks.hasSound()) return;
-    // Only after a click or a key: browsers wouldn't play anything before
-    audio ??= new AudioContext();
-    const [from, to, seconds] = {
-      hit: [330, 220, 0.06],
-      good: [520, 1040, 0.12],
-      miss: [200, 70, 0.3]
-    }[sound];
-    const now = audio.currentTime;
-    const [oscillator, volume] = [audio.createOscillator(), audio.createGain()];
-    oscillator.type = 'square';
-    oscillator.frequency.setValueAtTime(from, now);
-    oscillator.frequency.exponentialRampToValueAtTime(to, now + seconds);
-    volume.gain.setValueAtTime(0.05, now);
-    volume.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-    oscillator.connect(volume).connect(audio.destination);
-    oscillator.start(now);
-    oscillator.stop(now + seconds);
+    if (callbacks.hasSound()) beep(SOUNDS[sound]);
   }
 
   function drawIdle(cabinet: number) {
@@ -190,8 +179,7 @@ export function createArcade(callbacks: {
       return cabinets[cabinet].screen.localToWorld(middle);
     },
     pitch: -SCREEN.tilt,
-    yaw: ARCADE_SPOTS[0].rotationY,
-    dispose: () => void audio?.close()
+    yaw: ARCADE_SPOTS[0].rotationY
   };
 }
 

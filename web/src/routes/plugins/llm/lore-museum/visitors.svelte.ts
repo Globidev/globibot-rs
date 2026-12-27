@@ -2,7 +2,10 @@
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
+import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { DartsGame } from './darts';
+import type { FoosballGame, FoosballMoment } from './foosball';
+import type { TableName } from './table-game';
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
 export type Pose = {
@@ -84,7 +87,12 @@ type ServerMessage =
       bedrooms?: Bedrooms;
       darts?: DartsGame;
       arcade?: HighScores;
+      billiards?: BilliardsGame;
+      foosball?: FoosballGame;
     }
+  | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
+  | { type: 'foosball_changed'; foosball: FoosballGame }
+  | { type: 'foosball_moved'; moment: FoosballMoment }
   | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
@@ -135,6 +143,14 @@ export function connectVisitors(onlorechange: () => void) {
   let nextMessageId = 0;
   // Same
   let arcade = $state.raw<HighScores | null>(null);
+  // Same
+  let billiards = $state.raw<BilliardsGame | null>(null);
+  // The last one we saw
+  let billiardsShot = $state.raw<BilliardsShot | null>(null);
+  // Same
+  let foosball = $state.raw<FoosballGame | null>(null);
+  // Many times a second: only for who asks
+  let foosballMoment: FoosballMoment | null = null;
   let ownId = $state<number | null>(null);
   let ownPose: Pose | null = null;
   let socket: WebSocket;
@@ -166,6 +182,8 @@ export function connectVisitors(onlorechange: () => void) {
       updateMembers();
       // We aren't one of the players when we come back
       darts = null;
+      billiards = null;
+      foosball = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -178,6 +196,8 @@ export function connectVisitors(onlorechange: () => void) {
       bedrooms = message.bedrooms ?? {};
       darts = message.darts ?? null;
       arcade = message.arcade ?? null;
+      billiards = message.billiards ?? null;
+      foosball = message.foosball ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -205,6 +225,13 @@ export function connectVisitors(onlorechange: () => void) {
       showSaid(deleted.member.user_id, '');
     } else if (message.type === 'arcade_changed') {
       arcade = message.arcade;
+    } else if (message.type === 'billiards_changed') {
+      billiards = message.billiards;
+      billiardsShot = message.shot ?? billiardsShot;
+    } else if (message.type === 'foosball_changed') {
+      foosball = message.foosball;
+    } else if (message.type === 'foosball_moved') {
+      foosballMoment = message.moment;
     } else if (message.type === 'darts_changed') {
       darts = message.darts;
     } else if (message.type === 'tuned') {
@@ -339,6 +366,26 @@ export function connectVisitors(onlorechange: () => void) {
     skipDartsTurn: () => send({ type: 'skip_darts_turn' }),
     newDartsGame: () => send({ type: 'new_darts_game' }),
     leaveDarts: () => send({ type: 'leave_darts' }),
+    get billiards() {
+      return billiards;
+    },
+    get billiardsShot() {
+      return billiardsShot;
+    },
+    get foosball() {
+      return foosball;
+    },
+    foosballMoment: () => foosballMoment,
+    joinTable: (table: TableName) => send({ type: `join_${table}` }),
+    leaveTable: (table: TableName) => send({ type: `leave_${table}` }),
+    /** With a power from 0 to 1 */
+    shootBilliards: (direction: [number, number], power: number) =>
+      send({ type: 'shoot_billiards', direction, power }),
+    skipBilliardsTurn: () => send({ type: 'skip_billiards_turn' }),
+    newBilliardsGame: () => send({ type: 'new_billiards_game' }),
+    /** Where our rods are, from -1 to 1 */
+    playFoosball: (at: number, kicks: boolean) => send({ type: 'play_foosball', at, kicks }),
+    newFoosballGame: () => send({ type: 'new_foosball_game' }),
     leave() {
       ownPose = null;
       send({ type: 'leave' });

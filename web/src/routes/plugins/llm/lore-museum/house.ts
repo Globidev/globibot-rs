@@ -34,6 +34,8 @@ export const HOUSE_ZONES = [
   { name: 'LAN party', x: -16, z: -8, yaw: 0 },
   { name: 'Arcade', x: -16, z: 7, yaw: Math.PI / 2 },
   { name: 'Darts', x: -20.5, z: -1.7, yaw: Math.PI / 2 },
+  { name: 'Billiards', x: -17.6, z: 11.3, yaw: 0 },
+  { name: 'Foosball', x: -12, z: 7.5, yaw: 0 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },

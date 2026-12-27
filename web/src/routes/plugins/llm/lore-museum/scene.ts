@@ -85,6 +85,9 @@ import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createButler } from './butler';
+import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
+import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
+import type { TableName } from './table-game';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createFireworks } from './fireworks';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
@@ -132,6 +135,13 @@ type Callbacks = {
   /** Ours, with where it lands: see `Dart` */
   onthrow: (x: number, y: number) => void;
   darts: () => DartsGame | null;
+  /** The table we could play at, null when there's none in front of us */
+  onneartable: (table: TableName | null) => void;
+  /** See `Shoot` in the plugin */
+  onshoot: (direction: [number, number], power: number) => void;
+  billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
+  onfoosball: (at: number, kicks: boolean) => void;
+  foosball: () => { game: FoosballGame | null; moment: FoosballMoment | null };
   /** Our connection, by which games know us */
   ownId: () => number | null;
   /** We walked into the elevator or out of it, or a button was pressed in it */
@@ -188,7 +198,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.5.0';
+const MUSEUM_VERSION = '1.6.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -215,6 +225,7 @@ const REVERSE_SPEED = 4;
 const BRAKING = 28;
 // Slowing down without braking, in meters per second each second
 const COASTING = 7;
+const NEAR = 0.05;
 const DARTS_VIEW_SECONDS = 0.6;
 const POINT_SECONDS = 3;
 // How far, when there is nothing there
@@ -325,7 +336,7 @@ export function createLoreMuseum(
     });
   }
 
-  const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, 0.05, 300);
+  const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, NEAR, 300);
   camera.rotation.order = 'YXZ';
 
   camera.layers.enable(DETAILS_LAYER);
@@ -906,7 +917,8 @@ export function createLoreMuseum(
   }
 
   /** Something that keeps us in place, and has the pointer and the keys */
-  const isPlaying = () => dartsPlayer() !== null || arcade.playing !== null;
+  const isPlaying = () =>
+    dartsPlayer() !== null || arcade.playing !== null || playedTable() !== null;
 
   function moveKeys(): [number, number] {
     let [right, forward] = [0, 0];
@@ -1047,6 +1059,81 @@ export function createLoreMuseum(
     });
   }
 
+  const billiards = createBilliards({
+    ownId: callbacks.ownId,
+    onshoot: callbacks.onshoot,
+    hasSound: () => settings.hasArcadeSounds
+  });
+  const foosball = createFoosball({
+    ownId: callbacks.ownId,
+    onplay: callbacks.onfoosball,
+    hasSound: () => settings.hasArcadeSounds
+  });
+  const tables = { billiards, foosball };
+  const tableNames = Object.keys(tables) as TableName[];
+  house.group.add(billiards.group, foosball.group);
+  /** The one we play at */
+  const playedTable = () => tableNames.find((name) => tables[name].spot() !== null) ?? null;
+  let wasAtTable: TableName | null = null;
+  let nearTable: TableName | null = null;
+  // Also while we step back from it, with how close our eyes are to it, from 0 to 1
+  let viewedTable: TableName = 'billiards';
+  let tableView = 0;
+
+  function updateTables(seconds: number) {
+    const { game, shot } = callbacks.billiards();
+    billiards.show(game, shot);
+    const { game: foosballGame, moment } = callbacks.foosball();
+    foosball.show(foosballGame);
+    if (moment) foosball.move(moment);
+
+    const { position } = visitor;
+    const played = playedTable();
+    const isFree = insideId === null && !isPlaying();
+    const near =
+      (isFree && tableNames.find((name) => tables[name].isNear(position.x, position.z))) || null;
+    if (near !== nearTable) callbacks.onneartable(near);
+    nearTable = near;
+
+    if (played) {
+      const spot = tables[played].spot()!;
+      if (played !== wasAtTable) {
+        getOff();
+        path = [];
+        pressedKeys.clear();
+        visitor.yaw = spot.yaw;
+        visitor.pitch = 0;
+      }
+      viewedTable = played;
+      const share = 1 - Math.exp(-5 * seconds);
+      position.x += (spot.x - position.x) * share;
+      position.z += (spot.z - position.z) * share;
+    }
+    wasAtTable = played;
+    for (const name of tableNames) {
+      const at = tables[name].update(seconds, name === played ? moveKeys() : [0, 0]);
+      if (at) pointing = { at, secondsLeft: 0.3 };
+    }
+  }
+
+  /** Over it for as long as we play */
+  function updateTableView(seconds: number) {
+    const change = reducedMotion.matches ? 1 : seconds / DARTS_VIEW_SECONDS;
+    tableView = THREE.MathUtils.clamp(tableView + (playedTable() ? change : -change), 0, 1);
+    if (tableView === 0) return;
+    // On upright screens we're above the lamps: only what's under them is drawn
+    const { eye, ...angles } = tables[viewedTable].view(camera.fov, camera.aspect);
+    lookCloser(tableView, eye, angles);
+    const toTable = (eye.y - 0.8) / -Math.sin(angles.pitch);
+    camera.near = tableView === 1 ? Math.max(NEAR, toTable - 0.75) : NEAR;
+    camera.updateProjectionMatrix();
+  }
+
+  function aimAtTable(table: TableName, event: PointerEvent) {
+    const at = tables[table].toTable(rayOf(event));
+    if (at) tables[table].pointAt(at.x, at.z);
+  }
+
   function updatePointing(seconds: number) {
     if (pointing) {
       pointing.secondsLeft -= seconds;
@@ -1057,7 +1144,11 @@ export function createLoreMuseum(
       scene.add(ownPointer.group);
     }
     // We see the marker on the board instead
-    ownPointer?.show(aimedAt ? null : (pointing?.at ?? null), null, camera.position);
+    ownPointer?.show(
+      aimedAt || playedTable() ? null : (pointing?.at ?? null),
+      null,
+      camera.position
+    );
   }
 
   // The last move of the mouse, until we know what's under it
@@ -1078,6 +1169,14 @@ export function createLoreMuseum(
     if (arcade.playing !== null) {
       arcade.pointAt(rayOf(event));
       if (event.button === 0) arcade.press();
+      return;
+    }
+    const table = playedTable();
+    if (table) {
+      aimAtTable(table, event);
+      // Fingers only aim the cue: there's a button to shoot
+      const isPress = table === 'foosball' || event.pointerType === 'mouse';
+      if (event.button === 0 && isPress) tables[table].press();
       return;
     }
     if (isOurThrow()) {
@@ -1106,6 +1205,12 @@ export function createLoreMuseum(
       canvas.style.cursor = 'none';
       return;
     }
+    const table = playedTable();
+    if (table) {
+      aimAtTable(table, event);
+      canvas.style.cursor = 'crosshair';
+      return;
+    }
     if (isOurThrow()) {
       aim = { event, held: aim?.held ?? null };
       canvas.style.cursor = 'none';
@@ -1128,6 +1233,12 @@ export function createLoreMuseum(
 
   function onPointerUp(event: PointerEvent) {
     if (!event.isPrimary) return;
+    const table = playedTable();
+    if (table) {
+      if (event.pointerType === 'mouse') tables[table].release();
+      press = null;
+      return;
+    }
     if (aim?.held != null) {
       if (aimedAt) {
         callbacks.onthrow(aimedAt.x, aimedAt.y);
@@ -1852,6 +1963,7 @@ export function createLoreMuseum(
     updateTvView(seconds);
     updateDartsView(seconds);
     updateArcadeView(seconds);
+    updateTableView(seconds);
     if (deskView === 0 || !room) return;
 
     // Far enough to see the whole parchment, whose lower half would be behind the panel
@@ -2111,6 +2223,7 @@ export function createLoreMuseum(
     const before = visitor.position.clone();
     updateDarts(seconds);
     updateArcade(seconds);
+    updateTables(seconds);
     if (!isWriting && !isWatching && !isPlaying()) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
@@ -2201,6 +2314,8 @@ export function createLoreMuseum(
     },
     playArcade,
     leaveArcade,
+    /** The button for touch screens */
+    holdCue: (isHeld: boolean) => (isHeld ? billiards.press() : billiards.release()),
     travel(to: Destination) {
       standUp();
       leaveArcade();
@@ -2233,6 +2348,13 @@ export function createLoreMuseum(
         pressedKeys.add(code);
         return true;
       }
+      const table = playedTable();
+      if (table) {
+        if (code !== 'Space' && !(code in MOVE_KEYS)) return false;
+        if (code === 'Space' && !pressedKeys.has(code)) tables[table].press();
+        pressedKeys.add(code);
+        return true;
+      }
       // Players only look around
       if (dartsPlayer() !== null) return false;
       if (isWatching) {
@@ -2245,6 +2367,7 @@ export function createLoreMuseum(
         if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
         else if (insideId === null && isInLounge(x, z)) sitDown();
         else if (nearCabinet !== null) playArcade(nearCabinet);
+        else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });
         else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
@@ -2259,7 +2382,11 @@ export function createLoreMuseum(
       pressedKeys.add(code);
       return true;
     },
-    keyUp: (code: string) => void pressedKeys.delete(code),
+    keyUp(code: string) {
+      const wasPressed = pressedKeys.delete(code);
+      const table = playedTable();
+      if (table && wasPressed && code === 'Space') tables[table].release();
+    },
     stopWalking() {
       pressedKeys.clear();
       path = [];
@@ -2279,7 +2406,6 @@ export function createLoreMuseum(
       if (bossman) removeCharacter(bossman.group);
       if (butler) removeCharacter(butler.group);
       fireworks.dispose();
-      arcade.dispose();
       audience.dispose();
       cinema.dispose();
       disposeGroup(ownDoner, new Set());

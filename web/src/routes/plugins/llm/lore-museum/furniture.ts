@@ -1,4 +1,5 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
+import type { TableName } from './table-game';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -59,6 +60,7 @@ export type Target =
   // To play
   | { type: 'darts' }
   | { type: 'arcade'; cabinet: number }
+  | { type: 'table'; table: TableName }
   // To watch the TV
   | { type: 'couch' }
   // To claim the one we're in, or decorate ours
