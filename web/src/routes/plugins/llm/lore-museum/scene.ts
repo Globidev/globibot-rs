@@ -105,7 +105,7 @@ import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from
 import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
-import { createButler, TALK_DISTANCE } from './butler';
+import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
@@ -168,6 +168,8 @@ type Callbacks = {
   /** Who the pets follow, null when they can't be petted */
   pets: () => ReadonlyMap<number, Following> | null;
   onpet: (pet: number) => void;
+  /** What the butler answers to someone, only once */
+  takeButlerAnswer: () => string | null;
   /** The last message written in the house */
   lastSaid: () => { id: number; text: string } | null;
   orders: () => OrdersNow | null;
@@ -269,7 +271,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.15.0';
+const MUSEUM_VERSION = '1.16.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1242,9 +1244,9 @@ export function createLoreMuseum(
     ownBlanket = null;
   }
 
-  const isNearButler = () => {
+  const isNearButler = (reach = TALK_DISTANCE) => {
     const { x, z } = butler.group.position;
-    return Math.hypot(x - visitor.position.x, z - visitor.position.z) < TALK_DISTANCE;
+    return Math.hypot(x - visitor.position.x, z - visitor.position.z) < reach;
   };
 
   function petIt() {
@@ -2206,6 +2208,8 @@ export function createLoreMuseum(
       },
       newYear && butlerLine(newYear)
     );
+    const answer = callbacks.takeButlerAnswer();
+    if (answer) butler.say(answer);
     const { x, z } = butler.group.position;
     butler.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
@@ -2780,6 +2784,7 @@ export function createLoreMuseum(
     leaveArcade,
     touch,
     askButler: butler.ask,
+    isHeardByButler: () => insideId === null && isNearButler(HEARING_DISTANCE),
     pet: petIt,
     lieDown,
     getUp,

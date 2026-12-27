@@ -21,7 +21,8 @@
     | 'direct_message'
     | 'image_generation'
     | 'nightly_lore'
-    | 'chime_in_check';
+    | 'chime_in_check'
+    | 'butler';
 
   type Usage = {
     /** Keyed by UTC day number (days since the Unix epoch) */
@@ -39,8 +40,9 @@
     { id: 'direct_message', name: 'DM replies', color: '#008300' },
     { id: 'image_generation', name: 'Generated images', color: '#9085e9' },
     { id: 'nightly_lore', name: 'Nightly lore and emojis', color: '#e66767' },
-    // Past the palette's 8 categorical slots: a neutral gray, the "Other" color. Fold any further kind in with it.
-    { id: 'chime_in_check', name: 'Chime-in checks', color: '#8a8a85' }
+    // Past the palette's 8 categorical slots: neutral grays. Fold any further kind in with them.
+    { id: 'chime_in_check', name: 'Chime-in checks', color: '#8a8a85' },
+    { id: 'butler', name: 'The butler', color: '#c9c9c2' }
   ];
   const HIT_RATE_COLOR = '#9085e9';
   const KIND_NAMES = Object.fromEntries(KINDS.map((k) => [k.id, k.name])) as Record<Kind, string>;

@@ -28,7 +28,7 @@
   import { createVoices } from './voice.svelte';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
   import { VEHICLES } from './vehicles';
-  import { EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
+  import { BUTLER, EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
     content: MuseumContent;
@@ -106,6 +106,8 @@
   // Counts travels, to fade in after each
   let travels = $state(0);
   let isChatting = $state(false);
+  // Since we started writing: people are told before he hears them
+  let isButlerListening = $state(false);
   let chatText = $state('');
   let settings = $state(loadSettings());
   let layout = $derived(
@@ -376,7 +378,12 @@
           race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
           pets: visitors.pets,
           onpet: visitors.pet,
-          lastSaid: () => visitors.messages.findLast(({ discordId }) => discordId === null) ?? null,
+          takeButlerAnswer: visitors.takeButlerAnswer,
+          // The parrot wouldn't dare to repeat the butler
+          lastSaid: () =>
+            visitors.messages.findLast(
+              ({ discordId, member }) => discordId === null && member !== BUTLER
+            ) ?? null,
           orders: () => visitors.orders,
           ontakeorder: ({ dish }) => {
             visitors.takeOrder();
@@ -515,10 +522,11 @@
   function startChatting() {
     museum?.stopWalking();
     isChatting = true;
+    isButlerListening = visitors.hasButler && (museum?.isHeardByButler() ?? false);
   }
 
   function sendChat() {
-    if (chatText.trim()) visitors.say(chatText);
+    if (chatText.trim()) visitors.say(chatText, isButlerListening);
     chatText = '';
     isChatting = false;
   }
@@ -1266,7 +1274,9 @@
             maxlength={MAX_CHAT_CHARS}
             enterkeyhint="send"
             autocomplete="off"
-            placeholder="Say something to everyone here…"
+            placeholder={isButlerListening
+              ? 'The butler (an AI) can hear you…'
+              : 'Say something to everyone here…'}
             aria-label="Chat message"
             class="min-w-0 flex-1 rounded-full border border-gray-600 bg-black/80 px-4 py-2 outline-none focus:border-amber-400"
           />

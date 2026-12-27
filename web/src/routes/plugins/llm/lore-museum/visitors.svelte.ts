@@ -115,7 +115,9 @@ type ServerMessage =
       best_laps?: BestLaps;
       orders?: Orders;
       pets?: Follow[];
+      has_butler?: boolean;
     }
+  | { type: 'butler_said'; text: string }
   | { type: 'petted'; pet: number; id: number }
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
@@ -140,6 +142,13 @@ type ServerMessage =
   | { type: 'bot_said'; message_id: string; member: DiscordMember; text: string }
   | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
+
+/** In the chat, he isn't on Discord */
+export const BUTLER: DiscordMember = {
+  user_id: 'butler',
+  username: 'Sir Globington',
+  avatar_url: null
+};
 
 /** Sent as indexes: add new ones at the end. Keys 1 to 7 */
 export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎'];
@@ -188,6 +197,10 @@ export function connectVisitors(onlorechange: () => void) {
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
   let hasTouches = $state(false);
+  // Whether he hears what's written close to him
+  let hasButler = $state(false);
+  // Until the scene shows it
+  let butlerAnswer: string | null = null;
   // Until the scene shows them
   let touches: Touch[] = [];
   let race = $state.raw<RaceNow | null>(null);
@@ -240,6 +253,7 @@ export function connectVisitors(onlorechange: () => void) {
       trivia = null;
       hasTrivia = false;
       hasTouches = false;
+      hasButler = false;
       race = null;
       bestLaps = null;
       orders = null;
@@ -263,6 +277,7 @@ export function connectVisitors(onlorechange: () => void) {
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
       hasTouches = message.has_touches ?? false;
+      hasButler = message.has_butler ?? false;
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
@@ -306,6 +321,9 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'butler_said') {
+      butlerAnswer = message.text;
+      keepMessage(BUTLER, message.text, null);
     } else if (message.type === 'petted') {
       pets?.set(message.pet, { id: message.id, petted: performance.now() });
     } else if (message.type === 'orders_changed') {
@@ -461,7 +479,17 @@ export function connectVisitors(onlorechange: () => void) {
       touches = [];
       return taken;
     },
-    say: (text: string) => send({ type: 'say', text }),
+    say: (text: string, isNearButler: boolean) =>
+      send({ type: 'say', text, is_near_butler: isNearButler }),
+    get hasButler() {
+      return hasButler;
+    },
+    /** Only once */
+    takeButlerAnswer() {
+      const answer = butlerAnswer;
+      butlerAnswer = null;
+      return answer;
+    },
     /** Of someone close enough, null to stop listening */
     listen: (listener: typeof onvoice) => void (onvoice = listener),
     talk(packet: Uint8Array<ArrayBuffer>) {

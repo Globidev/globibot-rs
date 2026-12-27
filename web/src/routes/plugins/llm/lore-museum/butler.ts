@@ -17,6 +17,8 @@ const PARTY_SPOT = { x: 4, z: 17.4 };
 // How close someone has to be for him to turn to them, and to greet them
 const NOTICE_DISTANCE = 5;
 export const TALK_DISTANCE = 3;
+/** Of what people write */
+export const HEARING_DISTANCE = 6;
 
 const [UP, DOWN] = (['bedrooms', 'house'] as const).map(
   (floor) => RIDES.find(({ from, to }) => to === floor && from !== 'museum' && from !== floor)!
@@ -221,6 +223,8 @@ export function createButler() {
     get door() {
       return door ?? character.group.position;
     },
+    /** What the plugin makes him say, instead of his own lines */
+    say: character.say,
     /** Someone wants to know what there is to do */
     ask() {
       character.say(ADVICE[advice++ % ADVICE.length]);
