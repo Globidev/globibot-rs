@@ -39,7 +39,7 @@ use tokio::{
 
 use crate::{
     arcade::{Arcade, HighScores},
-    bedrooms::{Bedroom, Bedrooms},
+    bedrooms::{Bedroom, Bedrooms, MAX_BEDROOMS},
     billiards::{self, Billiards},
     butler::{Butler, Situation},
     claw::{self, Claw, Plushie},
@@ -128,8 +128,9 @@ struct People {
     visitors: BTreeMap<u64, Visitor>,
     // ponytail: not saved, the couches are empty after a restart until people post again
     lounge: Vec<Lounger>,
-    /// The TVs: the one of the cinema, then the one of the studio
-    screens: [Screen; 2],
+    /// The TVs: the one of the cinema, the one of the studio, then room for more, and from
+    /// [`FIRST_BEDROOM_SCREEN`] on the ones of the bedrooms
+    screens: Vec<Screen>,
     /// Of the jukebox, for the whole house
     music: Clips,
     bedrooms: Bedrooms,
@@ -168,6 +169,19 @@ struct ScreenView<'a> {
 /// Seats are numbered from the first of their TV: 0 in the cinema, 100 in the studio. Same on the
 /// website
 const SEATS_PER_SCREEN: usize = 100;
+
+/// Of the first bedroom. Same on the website
+const FIRST_BEDROOM_SCREEN: usize = 10;
+const SCREENS: usize = FIRST_BEDROOM_SCREEN + MAX_BEDROOMS as usize;
+
+/// Bedrooms: only their owner says what's on there. `None` when nobody has the room
+fn is_host(bedrooms: &Bedrooms, screen: usize, user_id: UserId) -> Option<bool> {
+    let Some(number) = screen.checked_sub(FIRST_BEDROOM_SCREEN) else {
+        return Some(true);
+    };
+    let bedroom = bedrooms.get(number.try_into().ok()?)?;
+    Some(bedroom.member.user_id == user_id)
+}
 
 /// The channel a TV shows to everyone
 #[derive(Debug, serde::Serialize)]
@@ -715,7 +729,9 @@ impl Museum {
                 bot,
                 visitors: BTreeMap::new(),
                 lounge: Vec::new(),
-                screens: Default::default(),
+                screens: std::iter::repeat_with(Screen::default)
+                    .take(SCREENS)
+                    .collect(),
                 music: Clips::default(),
                 bedrooms,
                 darts: Darts::new(darts),
@@ -1148,7 +1164,10 @@ impl Museum {
         people: &mut People,
     ) {
         let People {
-            visitors, screens, ..
+            visitors,
+            screens,
+            bedrooms,
+            ..
         } = people;
         if !visitors.contains_key(&id) {
             return;
@@ -1172,10 +1191,20 @@ impl Museum {
         };
         let now = Instant::now();
         let user_id = member.user_id;
+        let Some(is_host) = is_host(bedrooms, screen, user_id) else {
+            return;
+        };
         let has_changed = match message {
+            FromVisitor::Tune { .. }
+            | FromVisitor::PlayClips { .. }
+            | FromVisitor::StopClips { .. }
+                if !is_host =>
+            {
+                return;
+            }
             FromVisitor::AddClip {
                 site, video, title, ..
-            } => clips.add(member, (*site, video), title, tv.is_none()),
+            } => clips.add(member, (*site, video), title, tv.is_none() && is_host),
             FromVisitor::VoteClip { clip, .. } => clips.vote(user_id, *clip),
             FromVisitor::RemoveClip { clip, .. } => clips.remove(user_id, *clip),
             FromVisitor::SkipClip { clip, .. } => {
@@ -1189,8 +1218,23 @@ impl Museum {
                 false
             }
             FromVisitor::PlayClips { .. } => clips.start(),
+            FromVisitor::StopClips { .. } => clips.stop(),
             // Another channel, or the TV is off
-            FromVisitor::StopClips { .. } | FromVisitor::Tune { .. } => clips.stop(),
+            FromVisitor::Tune { channel, .. } => {
+                let channel_name = channel_name(channel);
+                if channel_name.is_none() && !channel.is_empty() {
+                    return;
+                }
+                *tv = channel_name.map(|channel| Tv {
+                    channel,
+                    member: member.clone(),
+                });
+                self.send(ToVisitor::Tuned {
+                    screen,
+                    tv: tv.as_ref(),
+                });
+                clips.stop()
+            }
             FromVisitor::Move { .. } => false,
             _ => return,
         };
@@ -1412,6 +1456,16 @@ impl Museum {
                 number: *number,
                 bedroom: bedrooms.get(*number),
             });
+            // Whoever comes next starts with their own TV
+            let screen = FIRST_BEDROOM_SCREEN + usize::from(*number);
+            if bedrooms.get(*number).is_none() {
+                screens[screen] = Screen::default();
+                self.send(ToVisitor::Tuned { screen, tv: None });
+                self.send(ToVisitor::ClipsChanged {
+                    screen,
+                    clips: screens[screen].clips.view(Instant::now()),
+                });
+            }
         }
         if !changed_bedrooms.is_empty() {
             self.bedrooms_changed.notify_one();
@@ -1490,23 +1544,6 @@ impl Museum {
                     }
                 }
             }
-            FromVisitor::Tune { screen, channel } => {
-                let channel_name = channel_name(&channel);
-                let is_valid = channel.is_empty() || channel_name.is_some();
-                if let Some(Screen { tv, .. }) = screens.get_mut(screen)
-                    && is_valid
-                    && visitors.contains_key(&id)
-                {
-                    *tv = channel_name.map(|channel| Tv {
-                        channel,
-                        member: member.clone(),
-                    });
-                    self.send(ToVisitor::Tuned {
-                        screen,
-                        tv: tv.as_ref(),
-                    });
-                }
-            }
             FromVisitor::ArcadeScore { game, score } => {
                 if visitors.contains_key(&id) && arcade.add(member, game, score) {
                     self.arcade_changed.notify_one();
@@ -1566,6 +1603,7 @@ impl Museum {
             | FromVisitor::SkipClip { .. }
             | FromVisitor::ClipLength { .. }
             | FromVisitor::PlayClips { .. }
+            | FromVisitor::Tune { .. }
             | FromVisitor::StopClips { .. }
             | FromVisitor::AddMusic { .. }
             | FromVisitor::VoteMusic { .. }
@@ -2013,6 +2051,43 @@ mod tests {
         let changed = received.iter().find(|m| m["type"] == "clips_changed");
         assert_eq!(changed.unwrap()["screen"], 1);
         assert_eq!(changed.unwrap()["clips"]["playing"]["clip"]["title"], "Cat");
+    }
+
+    #[test]
+    fn only_the_owner_of_a_bedroom_says_what_is_on_its_tv() {
+        let museum = museum();
+        let guest = DiscordProfile {
+            user_id: UserId::new(77),
+            ..member()
+        };
+        let own = |json: Value| museum.receive(2, &member(), message(json));
+        let visit = |json: Value| museum.receive(3, &guest, message(json));
+        let screen = || parse(&museum.join(9).0)["screens"][13].clone();
+        let clip = json!({
+            "type": "add_clip", "screen": 13, "site": "youtube", "video": "abc-DEF_123",
+            "title": "Cat"
+        });
+        own(json!({ "type": "move", "pose": pose(1.0) }));
+        visit(json!({ "type": "move", "pose": pose(1.0) }));
+        // Nobody has it yet
+        own(json!({ "type": "tune", "screen": 13, "channel": "first" }));
+        assert!(screen()["tv"].is_null());
+
+        own(json!({ "type": "claim_bedroom", "number": 3 }));
+        own(json!({ "type": "tune", "screen": 13, "channel": "first" }));
+        visit(json!({ "type": "tune", "screen": 13, "channel": "second" }));
+        assert_eq!(screen()["tv"]["channel"], "first");
+        own(json!({ "type": "tune", "screen": 13, "channel": "" }));
+        // It waits for the owner, even with nothing on
+        visit(clip);
+        visit(json!({ "type": "play_clips", "screen": 13 }));
+        assert_eq!(screen()["clips"]["queue"][0]["title"], "Cat");
+        assert_eq!(screen()["clips"]["is_on"], false);
+        own(json!({ "type": "play_clips", "screen": 13 }));
+        assert_eq!(screen()["clips"]["is_on"], true);
+
+        own(json!({ "type": "give_up_bedroom" }));
+        assert_eq!(screen()["clips"]["queue"], json!([]));
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 /// Same limit on the website
-const MAX_BEDROOMS: u16 = 40;
+pub const MAX_BEDROOMS: u16 = 40;
 /// Same limit on the website
 const MAX_NAME_CHARS: usize = 20;
 /// More than the website has
