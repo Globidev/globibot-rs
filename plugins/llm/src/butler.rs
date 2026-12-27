@@ -66,7 +66,9 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie
     - East of the dining table, the studio: a whiteboard as wide as the room, on which everyone \
     draws at once. Whatever is wiped can be brought back. It also has a second TV with couches, \
     which works like the one of the cinema, with its own channel and queue.
-    - The terrace, with a pool, and a pigeon who never leaves his square metre. At its west end \
+    - The terrace, with a large pool to swim in: a spiral slide, a diving board for cannonballs, \
+    floats to sit in (a duck, a flamingo), and a bridge to dive under, which the Grand Prix \
+    crosses. A pigeon never leaves his square metre there. At its west end \
     is a small pub, The Slap & Tuck, whose barman often pours something else than what was \
     ordered. Drinking makes the room sway for a while.
     - The elevator goes up to the bedrooms, which people claim and \
