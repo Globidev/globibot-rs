@@ -7,8 +7,10 @@
     members?: DiscordMember[];
     // Without it, leads to the page of the house
     onenter?: () => void;
+    // Only its name and the way in
+    isCompact?: boolean;
   };
-  const { members = [], onenter }: Props = $props();
+  const { members = [], onenter, isCompact = false }: Props = $props();
 
   const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
   const FLOORS = [
@@ -18,16 +20,24 @@
 </script>
 
 {#snippet content()}
-  <span class="neon text-3xl font-extrabold tracking-wide uppercase sm:text-5xl">Movie Night</span>
-  <span class="text-lg font-semibold text-indigo-100 sm:text-2xl">Gaming House</span>
-  <span class="my-3 flex flex-col gap-2 text-left text-sm text-indigo-100/90">
-    {#each FLOORS as [icon, name, text] (name)}
-      <span class="flex items-center gap-3">
-        <span class="{icon} size-5 shrink-0 text-amber-300" aria-hidden="true"></span>
-        <span><span class="font-semibold text-white">{name}</span> · {text}</span>
-      </span>
-    {/each}
+  <span
+    class="neon font-extrabold tracking-wide uppercase {isCompact
+      ? 'text-2xl sm:text-3xl'
+      : 'text-3xl sm:text-5xl'}">Movie Night</span
+  >
+  <span class="font-semibold text-indigo-100 {isCompact ? 'mb-2' : 'text-lg sm:text-2xl'}">
+    Gaming House
   </span>
+  {#if !isCompact}
+    <span class="my-3 flex flex-col gap-2 text-left text-sm text-indigo-100/90">
+      {#each FLOORS as [icon, name, text] (name)}
+        <span class="flex items-center gap-3">
+          <span class="{icon} size-5 shrink-0 text-amber-300" aria-hidden="true"></span>
+          <span><span class="font-semibold text-white">{name}</span> · {text}</span>
+        </span>
+      {/each}
+    </span>
+  {/if}
   <span
     class="flex items-center gap-2 rounded bg-amber-400 px-5 py-2 text-sm font-semibold text-amber-950 transition-colors group-hover:bg-amber-300"
   >
@@ -51,9 +61,11 @@
 {/snippet}
 
 {#if onenter}
-  <button onclick={onenter} class="house group cursor-pointer">{@render content()}</button>
+  <button onclick={onenter} class="house group cursor-pointer" class:compact={isCompact}
+    >{@render content()}</button
+  >
 {:else}
-  <a href={resolve('/house')} class="house group">{@render content()}</a>
+  <a href={resolve('/house')} class="house group" class:compact={isCompact}>{@render content()}</a>
 {/if}
 
 <style>
@@ -66,6 +78,10 @@
       linear-gradient(#0000 calc(100% - 1rem), #6f4a2f 0),
       radial-gradient(ellipse at 50% 115%, #ffa76566, #0000 55%),
       linear-gradient(#0b0f2a, #2a1f55 65%, #6d3a68);
+  }
+
+  .compact {
+    @apply pt-5 pb-8;
   }
 
   .neon {

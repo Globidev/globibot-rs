@@ -2,6 +2,7 @@
   import DiscordLogin from '../../../lib/components/DiscordLogin.svelte';
   import { authStore } from '../../../lib/stores/auth.svelte';
 
+  import HouseBanner from './lore-museum/HouseBanner.svelte';
   import GeneralSettingsTab from './tabs/GeneralSettingsTab.svelte';
   import PersonalityTab from './tabs/PersonalityTab.svelte';
   import LoreBookTab from './tabs/LoreBookTab.svelte';
@@ -36,6 +37,8 @@
 </script>
 
 <div class="mx-auto max-w-5xl">
+  <div class="mb-6 sm:mb-8"><HouseBanner isCompact /></div>
+
   <!-- Header -->
   <header class="mb-6 text-center sm:mb-12">
     <h1 class="text-2xl font-semibold tracking-tight">LLM plugin</h1>

@@ -43,7 +43,8 @@
     </a>
 
     <div class="flex items-center gap-4 text-sm sm:gap-6">
-      <a href={resolve('/house')}>The house</a>
+      <!-- No room for it on phones, the banners lead there too -->
+      <a href={resolve('/house')} class="hidden sm:inline">The house</a>
       <NavbarPlugins />
 
       <a
