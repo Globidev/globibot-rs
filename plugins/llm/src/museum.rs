@@ -35,6 +35,7 @@ use tokio::sync::{
 };
 
 use crate::{
+    arcade::{Arcade, HighScores},
     bedrooms::{Bedroom, Bedrooms},
     darts::{self, Darts},
 };
@@ -76,6 +77,7 @@ pub struct Museum {
     voices: broadcast::Sender<Voice>,
     bedrooms_changed: Notify,
     darts_records_changed: Notify,
+    arcade_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -99,6 +101,7 @@ struct People {
     tv: Option<Tv>,
     bedrooms: Bedrooms,
     darts: Darts,
+    arcade: Arcade,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -247,6 +250,11 @@ enum FromVisitor {
     SkipDartsTurn,
     NewDartsGame,
     LeaveDarts,
+    /// At the end of a game, by index in the website's list
+    ArcadeScore {
+        game: u8,
+        score: u32,
+    },
     Leave,
 }
 
@@ -263,9 +271,13 @@ enum ToVisitor<'a> {
         /// The claimed ones, by number
         bedrooms: &'a BTreeMap<u16, Bedroom>,
         darts: darts::View<'a>,
+        arcade: HighScores<'a>,
     },
     DartsChanged {
         darts: darts::View<'a>,
+    },
+    ArcadeChanged {
+        arcade: HighScores<'a>,
     },
     BedroomChanged {
         number: u16,
@@ -321,7 +333,12 @@ impl ToVisitor<'_> {
 }
 
 impl Museum {
-    pub fn new(bot: DiscordProfile, bedrooms: Bedrooms, darts: darts::Records) -> Self {
+    pub fn new(
+        bot: DiscordProfile,
+        bedrooms: Bedrooms,
+        darts: darts::Records,
+        arcade: Arcade,
+    ) -> Self {
         Self {
             people: Mutex::new(People {
                 bot,
@@ -330,12 +347,14 @@ impl Museum {
                 tv: None,
                 bedrooms,
                 darts: Darts::new(darts),
+                arcade,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
             voices: broadcast::Sender::new(MAX_LATE_VOICE_PACKETS),
             bedrooms_changed: Notify::new(),
             darts_records_changed: Notify::new(),
+            arcade_changed: Notify::new(),
         }
     }
 
@@ -350,6 +369,12 @@ impl Museum {
         self.bedrooms_changed.notified().await;
         tokio::time::sleep(SAVE_AFTER).await;
         self.people.lock().bedrooms.clone()
+    }
+
+    /// Same for the high scores
+    pub async fn changed_arcade(&self) -> Arcade {
+        self.arcade_changed.notified().await;
+        self.people.lock().arcade.clone()
     }
 
     pub fn lore_changed(&self) {
@@ -398,6 +423,7 @@ impl Museum {
             tv: people.tv.as_ref(),
             bedrooms: people.bedrooms.all(),
             darts: people.darts.view(),
+            arcade: people.arcade.high_scores(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -409,6 +435,7 @@ impl Museum {
             tv,
             bedrooms,
             darts,
+            arcade,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -492,6 +519,14 @@ impl Museum {
                         member: member.clone(),
                     });
                     self.send(ToVisitor::Tuned { tv: tv.as_ref() });
+                }
+            }
+            FromVisitor::ArcadeScore { game, score } => {
+                if visitors.contains_key(&id) && arcade.add(member, game, score) {
+                    self.arcade_changed.notify_one();
+                    self.send(ToVisitor::ArcadeChanged {
+                        arcade: arcade.high_scores(),
+                    });
                 }
             }
             FromVisitor::ClaimBedroom { .. }
@@ -722,7 +757,12 @@ mod tests {
     }
 
     fn museum() -> Museum {
-        Museum::new(bot(), Bedrooms::default(), darts::Records::default())
+        Museum::new(
+            bot(),
+            Bedrooms::default(),
+            darts::Records::default(),
+            Arcade::default(),
+        )
     }
 
     fn message(json: Value) -> FromVisitor {
@@ -896,6 +936,27 @@ mod tests {
 
         send(json!({ "type": "leave" }));
         assert_eq!(parse(&museum.join(3).0)["darts"]["players"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn only_better_scores_are_sent_and_saved() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let score = |score: u32| json!({ "type": "arcade_score", "game": 1, "score": score });
+        send(score(10));
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(score(10));
+        send(score(9));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["type"], "arcade_changed");
+        assert_eq!(changed["arcade"]["1"][0]["score"], 10);
+        assert_eq!(changed["arcade"]["1"][0]["member"]["username"], "Alice");
+        assert!(messages.try_recv().is_err());
+        assert_eq!(museum.changed_arcade().await.high_scores()[&1].len(), 1);
+        assert_eq!(parse(&museum.join(3).0)["arcade"], changed["arcade"]);
     }
 
     #[test]

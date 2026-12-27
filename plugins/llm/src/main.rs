@@ -1,3 +1,4 @@
+mod arcade;
 mod bedrooms;
 mod chime_in;
 mod commands;
@@ -24,6 +25,7 @@ mod trivia;
 mod usage;
 
 use anyhow::Context;
+use arcade::{ARCADE_KEY, Arcade};
 use axum::{
     Extension, Json,
     extract::{FromRef, Request, State},
@@ -161,6 +163,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the darts records")?
             .unwrap_or_default();
+        let arcade = storage
+            .get_opt::<Arcade>(ARCADE_KEY)
+            .await
+            .context("Failed to load the arcade's high scores")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -174,6 +181,7 @@ async fn main() -> anyhow::Result<()> {
             reminders,
             bedrooms,
             darts_records,
+            arcade,
             storage.clone(),
         )
     })
@@ -248,6 +256,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_arcade = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let arcade = museum.changed_arcade().await;
+                if let Err(err) = storage.set(ARCADE_KEY, &arcade).await {
+                    tracing::error!("Failed to save the arcade's high scores: {err:?}");
+                }
+            }
+        }
+    };
+
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
     tokio::select! {
@@ -280,6 +301,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_darts_records => {
             tracing::info!("Darts saving task has shut down");
+        },
+        _ = save_arcade => {
+            tracing::info!("Arcade saving task has shut down");
         }
     }
 
@@ -1436,6 +1460,7 @@ impl LlmPlugin {
         reminders: Reminders,
         bedrooms: Bedrooms,
         darts_records: darts::Records,
+        arcade: Arcade,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1525,7 +1550,12 @@ impl LlmPlugin {
         };
 
         Ok(LlmPlugin {
-            museum: Arc::new(Museum::new(bot_profile.clone(), bedrooms, darts_records)),
+            museum: Arc::new(Museum::new(
+                bot_profile.clone(),
+                bedrooms,
+                darts_records,
+                arcade,
+            )),
             bot_id,
             bot_profile,
             admin_id,
