@@ -298,7 +298,7 @@ export type Position = {
  * minor version for new features, the patch for fixes
  */
 const SIP_SECONDS = 0.9;
-const MUSEUM_VERSION = '1.19.1';
+const MUSEUM_VERSION = '1.19.2';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;

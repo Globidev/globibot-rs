@@ -620,7 +620,8 @@
     if (areKeysForMuseum()) museumDialog.focus();
   });
 
-  /** Browsers don't tell us about keys that are released while their menu is open */
+  /** Browsers don't tell us about keys that are released while their menu is open, or while they
+   * drag a link, a picture or selected text (see `ondragstart`) */
   function oncontextmenu(event: MouseEvent) {
     const target = event.target as Element;
     // There it's of use
@@ -706,6 +707,13 @@
     museumDialog.focus();
     onkeydown(event);
   }}
+  onkeyup={(event) => {
+    // Here for the same reason: we would walk forever
+    museum?.keyUp(event.code);
+    if (event.code === 'KeyF') voices.stopTalking();
+    // Jumping isn't pressing the button that was clicked last
+    if (event.code === 'Space' && areKeysForMuseum()) event.preventDefault();
+  }}
   onblur={() => {
     museum?.stopWalking();
     voices.stopTalking();
@@ -726,18 +734,15 @@
     goBack();
   }}
   onpointermove={wakeControls}
-  onpointerdown={() => {
+  onpointerdown={(event) => {
     wakeControls();
     voices.wake();
+    // Firefox opens its menu whatever we do when Shift is down, without a `contextmenu` event
+    if (event.button === 2 && event.shiftKey && 'mozInputSource' in event) museum?.stopWalking();
   }}
   {oncontextmenu}
   {onkeydown}
-  onkeyup={(event) => {
-    museum?.keyUp(event.code);
-    if (event.code === 'KeyF') voices.stopTalking();
-    // Jumping isn't pressing the button that was clicked last
-    if (event.code === 'Space' && areKeysForMuseum()) event.preventDefault();
-  }}
+  ondragstart={(event) => event.preventDefault()}
   class="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-gray-950 text-left text-white outline-none"
 >
   <canvas
