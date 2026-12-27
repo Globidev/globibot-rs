@@ -505,6 +505,13 @@
 {/snippet}
 
 <svelte:window
+  onkeydown={(event) => {
+    // Browsers drop the focus of a button that's disabled or removed, like the ones of the elevator
+    // when someone else picks a floor: keys wouldn't reach the dialog anymore
+    if (event.target !== document.body) return;
+    museumDialog.focus();
+    onkeydown(event);
+  }}
   onblur={() => {
     museum?.stopWalking();
     voices.stopTalking();
