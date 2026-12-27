@@ -1,14 +1,188 @@
-/** Sir Globington Globsworth, with champagne for everyone */
+/**
+ * Sir Globington Globsworth. Walks through the house and upstairs by the clock, like the bossman,
+ * with champagne for everyone
+ */
 import * as THREE from 'three';
 import { createCharacter } from './character';
-import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
+import { LANDING } from './bedrooms';
+import { cabinAt, CABINS, inFrontOfCabin, RIDES } from './floors';
+import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
+import { createRound, type RoutePoint } from './rounds';
 import { cylinder } from './living-room';
 import { mesh } from './accessories';
 
-/** On the terrace, next to the way out of the house */
-const SPOT = { x: 4, z: 17.4 };
-// How close someone has to be for him to turn to them
-const NOTICE_DISTANCE = 6;
+const WALK_SPEED = 1.3;
+/** On New Year's Eve he stays on the terrace, next to the way out of the house */
+const PARTY_SPOT = { x: 4, z: 17.4 };
+// How close someone has to be for him to turn to them, and to greet them
+const NOTICE_DISTANCE = 5;
+export const TALK_DISTANCE = 3;
+
+const [UP, DOWN] = (['bedrooms', 'house'] as const).map(
+  (floor) => RIDES.find(({ from, to }) => to === floor && from !== 'museum' && from !== floor)!
+);
+const { house: CABIN_BELOW, bedrooms: CABIN_ABOVE } = CABINS;
+
+/** `lines` are what he may say where he stays */
+const ROUTE: (RoutePoint & { lines?: string[] })[] = [
+  // Where visitors arrive
+  {
+    x: -1.8,
+    z: 8.2,
+    seconds: 16,
+    lines: [
+      'Do wipe your feet. Or your wheels, as the case may be.',
+      'Welcome to the Gaming House. Dinner is whatever the bossman says it is.',
+      'The door is always open. I have asked about that. Repeatedly.'
+    ]
+  },
+  { x: 5, z: 9.8 },
+  // The dining table
+  {
+    x: 14.8,
+    z: 9.6,
+    seconds: 10,
+    lines: [
+      'The good silver is for guests. The rest of you know where the plastic forks are.',
+      'Someone has left chilli sauce on the mahogany.',
+      'Dinner is served at eight. It is doner. It is always doner.'
+    ]
+  },
+  { x: 19.3, z: 9.4 },
+  { x: 19.3, z: -0.6 },
+  { x: 9.3, z: -1.2 },
+  { x: 9.3, z: -10.4 },
+  // Upstairs
+  { ...CABIN_BELOW, seconds: 1.5 },
+  { x: UP.x, z: UP.z, seconds: 3.2, isJump: true },
+  { ...CABIN_ABOVE, seconds: 0.5, isJump: true },
+  { x: 0, z: LANDING.north + 5 },
+  {
+    x: 0.6,
+    z: LANDING.south + 11,
+    seconds: 14,
+    lines: [
+      'I have turned down the beds. One of them was a race car.',
+      'Fresh towels are on their way. They have been on their way since Tuesday.',
+      'Quiet hours are from ten to six. It says so on a sign nobody has read.'
+    ]
+  },
+  { x: 0, z: LANDING.north + 5 },
+  { ...CABIN_ABOVE, seconds: 1.5 },
+  { x: DOWN.x, z: DOWN.z, seconds: 3.2, isJump: true },
+  { ...CABIN_BELOW, seconds: 0.5, isJump: true },
+  { x: 9.3, z: -10.4 },
+  // The couches
+  {
+    x: 7,
+    z: -6.6,
+    seconds: 10,
+    lines: [
+      'Popcorn is not a soft furnishing.',
+      'I have plumped the cushions. Kindly do not enjoy them too much.',
+      'Feet off the couch. Hooves as well.'
+    ]
+  },
+  { x: 7, z: -0.7 },
+  { x: -7, z: -0.5 },
+  { x: -10.6, z: -2 },
+  // The LAN party
+  {
+    x: -10.6,
+    z: -5,
+    seconds: 9,
+    lines: [
+      'I am told that one is "lagging". Shall I fetch a doctor?',
+      'The room is lit exclusively by regret and coloured keyboards.',
+      'Tea? No? Something in a can that glows, then.'
+    ]
+  },
+  { x: -10.6, z: -0.6 },
+  // Darts, the arcade and the claw machine
+  {
+    x: -15.4,
+    z: 2.6,
+    seconds: 9,
+    lines: [
+      'The holes around the dartboard are recent.',
+      'The claw machine is not rigged. It is merely disappointed in you.',
+      'High scores are polished daily.'
+    ]
+  },
+  { x: -14.4, z: 7.4 },
+  // Billiards
+  {
+    x: -14.2,
+    z: 12,
+    seconds: 8,
+    lines: [
+      'One does not sit on the billiards table. One leans near it, looking wealthy.',
+      'I counted the balls this morning. There were enough.'
+    ]
+  },
+  { x: -4, z: 12.2 },
+  { x: 0, z: 13 },
+  { x: 0, z: 17.6 },
+  // The terrace
+  {
+    ...PARTY_SPOT,
+    seconds: 12,
+    lines: [
+      'The pool is heated. By what, I have chosen not to ask.',
+      'A fine view. I dust the skyline on Thursdays.',
+      'Do not feed the pigeons. They have started to make requests.'
+    ]
+  },
+  { x: 0, z: 17.6 },
+  { x: 0, z: 13 }
+];
+export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, WALK_SPEED);
+
+/** When someone asks him, one after the other */
+const ADVICE = [
+  'The lane by the stage is a race track. I did not approve it. Three laps, mind the beanbags.',
+  'The lore trivia is held on the dance floor. Wrong answers go through it.',
+  'You may sing on the stage. There is an option called "death metal". I would rather you did not.',
+  'The claw machine allows three tries a day. Dignity allows fewer.',
+  'Bedrooms are upstairs. Claim one before someone paints it pink.',
+  'If you see someone lying in bed, do tuck them in. It is what separates us from the animals.',
+  'The darts are to the west. Kindly throw them in that direction only.',
+  'Take the elevator down for the Museum of Lore. Everything in it is true, allegedly.',
+  'Do sit down in the cinema. Whoever holds the remote holds the power.',
+  'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
+  'Should someone displease you, the G key is customary. I saw nothing.'
+];
+
+/** What goes on in the house: he has something to say about it. Names, null for nothing */
+export type News = {
+  channel: string | null;
+  singer: string | null;
+  isRacing: boolean;
+  asleep: string | null;
+};
+
+export function newsLines({ channel, singer, isRacing, asleep }: News): string[] {
+  return [
+    ...(singer ? [`${singer} is singing. I have removed my hearing aid.`] : []),
+    ...(isRacing ? ['There are motor vehicles in the drawing room. Again.'] : []),
+    ...(asleep ? [`${asleep} has retired for the night. Do keep it down.`] : []),
+    ...(channel ? [`${channel} is on the television. I have seen worse. Not often.`] : [])
+  ];
+}
+
+export function greeting(name: string, hour: number, visit: number): string {
+  const time = hour < 5 || hour >= 18 ? 'evening' : hour < 12 ? 'morning' : 'afternoon';
+  const more = [
+    'Do come in.',
+    'May I take your coat? No? Very well.',
+    'We have been expecting you. Some of us with dread.',
+    'You look well rested. I am paid to say that.',
+    hour < 5 ? 'It is very late. I shall not tell anyone.' : 'A pleasure, as always.'
+  ];
+  return `Good ${time}, ${name}. ${more[visit % more.length]}`;
+}
+
+type Person = { id: number | null; x: number; z: number; username: string };
 
 export function createButler() {
   const character = createCharacter('0', 'Sir Globington', buildFace());
@@ -28,28 +202,73 @@ export function createButler() {
       ])
     );
   }
-  let said = '';
+  setTarget(character.group, { type: 'butler' });
+  let partyLine: string | null = null;
+  // Where he said something last
+  let spokeAt: number | null = null;
+  // Whoever is here for the first time since the page was opened
+  const greeted = new Set<number | null>();
+  // Not the same first one for everyone
+  let advice = Math.floor(Math.random() * ADVICE.length);
+  let door: { x: number; z: number } | null = null;
 
   return {
     group: character.group,
-    /** `line` is what he has to say now, `people` are the ones in the house, us included */
-    update(seconds: number, people: { x: number; z: number }[], line: string) {
+    /** For the doors of the elevator: in front of them also while he walks out */
+    get door() {
+      return door ?? character.group.position;
+    },
+    /** Someone wants to know what there is to do */
+    ask() {
+      character.say(ADVICE[advice++ % ADVICE.length]);
+    },
+    /**
+     * `people` are the ones in the house, us included. `newYearLine` is what he has to say on New
+     * Year's Eve, null on other days
+     */
+    update(seconds: number, people: Person[], news: News, newYearLine: string | null) {
       const { group } = character;
-      group.position.set(SPOT.x, 0, SPOT.z);
-      const [closest] = people
-        .map(({ x, z }) => ({ x, z, distance: Math.hypot(x - SPOT.x, z - SPOT.z) }))
+      const now = new Date(Date.now());
+      const isParty = newYearLine !== null;
+      const { x, z, yaw, round, stop } = isParty
+        ? { ...PARTY_SPOT, yaw: null, round: 0, stop: null }
+        : butlerAt(now.getTime() / 1000);
+      group.position.set(x, 0, z);
+      const cabin = cabinAt({ x, z });
+      door = cabin && stop === null ? inFrontOfCabin(cabin) : null;
+
+      const near = people
+        .map((person) => ({ ...person, distance: Math.hypot(person.x - x, person.z - z) }))
+        .filter(({ distance }) => distance < NOTICE_DISTANCE)
         .toSorted((a, b) => a.distance - b.distance);
-      const wanted =
-        closest && closest.distance < NOTICE_DISTANCE
-          ? Math.atan2(SPOT.x - closest.x, SPOT.z - closest.z)
-          : // Towards the door
-            0.5;
+      const [closest] = near;
+      // Towards the door of the house at the party
+      const ahead = yaw ?? (isParty ? 0.5 : group.rotation.y);
+      const wanted = closest && yaw === null ? Math.atan2(x - closest.x, z - closest.z) : ahead;
       const turn = wanted - group.rotation.y;
       group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-4 * seconds));
-      if (line !== said) character.say(line);
-      said = line;
+
+      if (isParty) {
+        if (newYearLine !== partyLine) character.say(newYearLine);
+      } else if (!character.isTalking()) {
+        const newcomer = near.find(({ id }) => !greeted.has(id));
+        const lines = stop === null ? undefined : ROUTE[stop].lines;
+        if (newcomer) {
+          greeted.add(newcomer.id);
+          character.say(greeting(newcomer.username, now.getHours(), round + greeted.size));
+        } else if (lines && stop !== spokeAt) {
+          // Every other time about what goes on
+          const said = (round + stop!) % 2 === 0 ? newsLines(news) : [];
+          const options = said.length > 0 ? said : lines;
+          character.say(options[round % options.length]);
+          spokeAt = stop;
+        }
+      }
+      if (stop === null) spokeAt = null;
+      partyLine = newYearLine;
+
       character.update(seconds, {
-        speed: 0,
+        speed: yaw === null ? 0 : WALK_SPEED,
         pitch: 0,
         isWriting: false,
         isCrouching: false,

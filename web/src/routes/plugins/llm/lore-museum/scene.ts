@@ -103,7 +103,7 @@ import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from
 import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
-import { createButler } from './butler';
+import { createButler, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
@@ -229,6 +229,7 @@ export type Reach = {
   tuck: string | null;
   bed: boolean;
   isLying: boolean;
+  butler: boolean;
 };
 
 /** Where someone is in the house. Ours has no id */
@@ -246,7 +247,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.12.0';
+const MUSEUM_VERSION = '1.13.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -446,6 +447,8 @@ export function createLoreMuseum(
   const elevator = createElevator();
   scene.add(elevator.group);
   const elevatorRide = createRide();
+  const butler = createButler();
+  scene.add(butler.group);
   const floorMirror = createFloorMirror();
   scene.add(floorMirror.mirror);
   let mirrorStrength = 0;
@@ -909,7 +912,8 @@ export function createLoreMuseum(
       [null, house.group],
       [null, museumHub.group],
       [null, upstairs.group],
-      [null, elevator.group]
+      [null, elevator.group],
+      [null, butler.group]
     ];
     for (const [userId, { group }] of rooms) places.push([userId, group]);
     for (const [roomId, group] of places) {
@@ -932,7 +936,12 @@ export function createLoreMuseum(
   function pointAt(event: PointerEvent) {
     const hit = pick(event);
     const { origin, direction } = raycaster.ray;
-    const people = [...characters.values(), ...seated.values(), ...(bossman ? [bossman] : [])]
+    const people = [
+      ...characters.values(),
+      ...seated.values(),
+      butler,
+      ...(bossman ? [bossman] : [])
+    ]
       .map(({ group }) => group)
       .filter((group) => group.visible);
     const person = raycaster.intersectObjects(people, true)[0];
@@ -1202,6 +1211,11 @@ export function createLoreMuseum(
     ownBlanket = null;
   }
 
+  const isNearButler = () => {
+    const { x, z } = butler.group.position;
+    return Math.hypot(x - visitor.position.x, z - visitor.position.z) < TALK_DISTANCE;
+  };
+
   function touch(kind: Touch['touch']) {
     const target = kind === 'slap' ? inReach.slap : inReach.tuck;
     if (target === null || touchedAgo < TOUCH_SECONDS) return;
@@ -1282,7 +1296,8 @@ export function createLoreMuseum(
       slap: slapped?.member.username ?? null,
       tuck: tucked?.member.username ?? null,
       bed,
-      isLying: ownBed !== null
+      isLying: ownBed !== null,
+      butler: isFree && isNearButler()
     };
     const json = JSON.stringify(reach);
     if (json !== shownReach) callbacks.onreach(reach);
@@ -1594,6 +1609,7 @@ export function createLoreMuseum(
     // Players stay where they are
     if (isPlaying()) return;
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
+    else if (hit?.target?.type === 'butler') butler.ask();
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
     else if (hit?.target?.type === 'couch') sitDown();
@@ -1740,7 +1756,7 @@ export function createLoreMuseum(
     const others = positions().slice(1);
     elevatorRide.update(seconds, own, others);
     const time = reducedMotion.matches ? 0 : now / 1000;
-    elevator.update(seconds, time, own, others, elevatorRide.isShut(own));
+    elevator.update(seconds, time, own, [...others, butler.door], elevatorRide.isShut(own));
   }
 
   let bedroomNumber: number | null = null;
@@ -2077,8 +2093,6 @@ export function createLoreMuseum(
 
   const fireworks = createFireworks();
   scene.add(fireworks.points);
-  // Hired for the evening
-  let butler: ReturnType<typeof createButler> | null = null;
 
   function updateNewYear(seconds: number) {
     const newYear = callbacks.newYear();
@@ -2088,16 +2102,22 @@ export function createLoreMuseum(
     // Around whichever windows we look through
     const isUpstairs = floorAt(visitor.position) === 'bedrooms';
     fireworks.points.position.set(0, isUpstairs ? -4 : 0, isUpstairs ? visitor.position.z : 0);
-    if (!newYear) {
-      if (butler) removeCharacter(butler.group);
-      butler = null;
-      return;
-    }
-    if (!butler) {
-      butler = createButler();
-      scene.add(butler.group);
-    }
-    butler.update(seconds, positions(), butlerLine(newYear));
+    const { karaoke, race } = { karaoke: callbacks.karaoke(), race: callbacks.race().race };
+    const [own, ...others] = positions();
+    const ownName = callbacks.ownMember()?.username;
+    butler.update(
+      seconds,
+      // Once we know who we are
+      ownName ? [{ ...own, username: ownName }, ...others] : others,
+      {
+        channel: callbacks.tv()?.channel ?? null,
+        singer: karaoke?.playing ? (karaoke.songs[0]?.member.username ?? null) : null,
+        isRacing: race?.phase === 'racing',
+        asleep:
+          callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null
+      },
+      newYear && butlerLine(newYear)
+    );
     const { x, z } = butler.group.position;
     butler.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
@@ -2660,6 +2680,7 @@ export function createLoreMuseum(
     playArcade,
     leaveArcade,
     touch,
+    askButler: butler.ask,
     lieDown,
     getUp,
     /** The button for touch screens */
@@ -2733,6 +2754,7 @@ export function createLoreMuseum(
         else if (isNearStage) callbacks.onselect({ type: 'stage' });
         else if (wasNearStart) callbacks.onselect({ type: 'race' });
         else if (laneAt(x, z) !== null && insideId === null) callbacks.onselect({ type: 'trivia' });
+        else if (isNearButler()) butler.ask();
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;
@@ -2769,7 +2791,7 @@ export function createLoreMuseum(
       for (const { group } of seated.values()) removeCharacter(group);
       if (ownCharacter) removeCharacter(ownCharacter.group);
       if (bossman) removeCharacter(bossman.group);
-      if (butler) removeCharacter(butler.group);
+      removeCharacter(butler.group);
       fireworks.dispose();
       audience.dispose();
       cinema.dispose();

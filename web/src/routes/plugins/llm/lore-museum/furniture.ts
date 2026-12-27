@@ -58,6 +58,8 @@ export type Target =
   | { type: 'desk' }
   | { type: 'map' }
   | { type: 'shop' }
+  // To ask him something
+  | { type: 'butler' }
   // To play
   | { type: 'darts' }
   | { type: 'arcade'; cabinet: number }

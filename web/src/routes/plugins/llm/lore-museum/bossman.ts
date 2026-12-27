@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { madeOf } from './surfaces';
 import { DONER, mesh } from './accessories';
 import { createCharacter } from './character';
+import { createRound, type RoutePoint } from './rounds';
 import { SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { cylinder, glow, place, type Moving } from './living-room';
@@ -28,8 +29,7 @@ const DELIVERY_SHOUTS = [
   'NUMBER 47! LARGE DONER!'
 ];
 
-/** Where he goes, over and over. He stays a while where there are `seconds` */
-const ROUTE: { x: number; z: number; seconds?: number }[] = [
+const ROUTE: RoutePoint[] = [
   // Behind the counter
   { x: 22.9, z: -6, seconds: 24 },
   { x: 22.9, z: -3.6 },
@@ -61,40 +61,7 @@ const ROUTE: { x: number; z: number; seconds?: number }[] = [
   { x: 20.2, z: -3.3 },
   { x: 22.9, z: -3.6 }
 ];
-const LEGS = ROUTE.map((from, i) => {
-  const to = ROUTE[(i + 1) % ROUTE.length];
-  const walk = Math.hypot(to.x - from.x, to.z - from.z) / WALK_SPEED;
-  return { from, to, stay: from.seconds ?? 0, walk };
-});
-export const ROUND_SECONDS = LEGS.reduce((sum, { stay, walk }) => sum + stay + walk, 0);
-
-/**
- * Only depends on the time: everyone sees him at the same place, without the server moving him.
- * `stop` is where he stays, by index in `ROUTE`, null while he walks towards `yaw`
- */
-export function bossmanAt(seconds: number) {
-  const round = Math.floor(seconds / ROUND_SECONDS);
-  let left = seconds - round * ROUND_SECONDS;
-  for (const [i, { from, to, stay, walk }] of LEGS.entries()) {
-    if (left < stay) return { x: from.x, z: from.z, yaw: null, round, stop: i };
-    left -= stay;
-    if (left < walk) {
-      const [dx, dz] = [to.x - from.x, to.z - from.z];
-      const share = left / walk;
-      return {
-        x: from.x + dx * share,
-        z: from.z + dz * share,
-        // Characters look towards -z
-        yaw: Math.atan2(-dx, -dz),
-        round,
-        stop: null
-      };
-    }
-    left -= walk;
-  }
-  // Rounding errors
-  return { x: ROUTE[0].x, z: ROUTE[0].z, yaw: null, round, stop: 0 };
-}
+export const { roundSeconds: ROUND_SECONDS, at: bossmanAt } = createRound(ROUTE, WALK_SPEED);
 
 // Of doners to the ones who watch the TV
 const DELIVERY_EVERY_SECONDS = 90;

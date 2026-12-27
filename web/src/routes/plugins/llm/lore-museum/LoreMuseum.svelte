@@ -68,7 +68,7 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in'
+      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in, ask the butler'
     ],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
@@ -216,7 +216,13 @@
       visitors.karaoke?.songs.length === 0 &&
       content.doors.filter(({ factCount }) => factCount > 0).length >= MIN_PEOPLE
   );
-  let reach = $state.raw<Reach>({ slap: null, tuck: null, bed: false, isLying: false });
+  let reach = $state.raw<Reach>({
+    slap: null,
+    tuck: null,
+    bed: false,
+    isLying: false,
+    butler: false
+  });
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
   let canJoinRace = $derived(
@@ -777,6 +783,14 @@
           'Lie down',
           houseButton(() => museum?.lieDown())
         )}
+      {/if}
+      {#if reach.butler}
+        <button
+          onclick={houseButton(() => museum?.askButler())}
+          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+        >
+          🎩 Ask the butler
+        </button>
       {/if}
       {#if reach.slap && visitors.hasTouches}
         <button
