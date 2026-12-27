@@ -7,8 +7,15 @@
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import globibotLogo from '$lib/assets/globibot.webp';
   import type { Exhibit } from '../lore-museum/furniture';
-  import type { MuseumContent } from '../lore-museum/scene';
+  import type { Destination, MuseumContent } from '../lore-museum/scene';
+  import HouseBanner from '../lore-museum/HouseBanner.svelte';
   import { connectVisitors } from '../lore-museum/visitors.svelte';
+
+  type Props = {
+    // Only the way into the house, for its own page
+    isHouse?: boolean;
+  };
+  const { isHouse = false }: Props = $props();
 
   type Data = {
     lore_by_user: Record<string, UserLore>;
@@ -189,10 +196,10 @@
 
   const hasLore = (lore: UserLore) => lore.facts.length > 0;
 
-  // The 3D museum, null when closed. The user id is whose room we start at, then the last we were in
-  let visit = $state<{ userId: string | null } | null>(
+  // The house and its museum in 3D, null when closed
+  let visit = $state<{ startAt: Destination; lastRoomId: string | null } | null>(
     // The link of the nightly lore
-    page.url.searchParams.has('museum') ? { userId: null } : null
+    page.url.searchParams.has('museum') ? { startAt: { floor: 'museum' }, lastRoomId: null } : null
   );
 
   function leaveMuseum() {
@@ -244,7 +251,9 @@
 
   /** The emojis of someone's latest facts, each one once */
   function charmsOf(lore: UserLore): string[] {
-    const emojis = lore.facts.toReversed().flatMap((f) => (f.emoji && !f.outdated ? [f.emoji] : []));
+    const emojis = lore.facts
+      .toReversed()
+      .flatMap((f) => (f.emoji && !f.outdated ? [f.emoji] : []));
     return [...new Set(emojis)].slice(0, MAX_DOOR_EMOJIS);
   }
 
@@ -373,11 +382,7 @@
           aria-pressed={voted}
           class="btn-vote {voted ? 'bg-indigo-500/30! ring-1 ring-indigo-400' : ''}"
         >
-          {#if label}{label}{:else}<img
-              class="size-4"
-              alt="Omegalul"
-              src={OMEGALUL}
-            />{/if}
+          {#if label}{label}{:else}<img class="size-4" alt="Omegalul" src={OMEGALUL} />{/if}
           <span class="tabular-nums">{voteCount(sug, kind)}</span>
         </button>
       {/each}
@@ -416,11 +421,7 @@
         class="w-full rounded border border-gray-700 bg-gray-950 p-2 text-sm text-white outline-none focus:border-indigo-500"
       ></textarea>
       <div class="flex justify-end gap-2">
-        <button
-          type="button"
-          onclick={() => delete edits[fact.id]}
-          class="btn-ghost"
-        >
+        <button type="button" onclick={() => delete edits[fact.id]} class="btn-ghost">
           Cancel
         </button>
         <button
@@ -466,8 +467,7 @@
             aria-label="Suggest new text for this fact"
             class="btn-ghost"
           >
-            <span class="icon-[mdi--pencil-outline] size-3.5" aria-hidden="true"
-            ></span>
+            <span class="icon-[mdi--pencil-outline] size-3.5" aria-hidden="true"></span>
           </button>
         {/if}
         {#if isAdmin}
@@ -493,218 +493,234 @@
   {/if}
 {/snippet}
 
-<div class="flex w-full flex-col gap-4 text-left">
-  <button
-    onclick={() => (visit = { userId: null })}
-    class="museum-banner group flex w-full cursor-pointer flex-col items-center gap-5 overflow-hidden rounded-lg px-5 pt-7 pb-9 text-center sm:flex-row sm:px-8 sm:text-left"
-  >
-    <span class="flex flex-1 flex-col items-center gap-3 sm:items-start">
-      <span class="font-serif text-2xl font-semibold text-amber-100 sm:text-3xl">
-        The Museum of Lore
-      </span>
-      <span class="text-sm text-amber-100/80">
-        Walk through everyone's lore in 3D: a room for each of us, a statue for each fact.
-      </span>
-      <span
-        class="mt-1 flex items-center gap-2 rounded bg-amber-400 px-4 py-2 text-sm font-semibold text-amber-950 transition-colors group-hover:bg-amber-300"
-      >
-        <span class="icon-[mdi--door-open] size-5" aria-hidden="true"></span>
-        Visit the museum
-      </span>
-      {#if visitors.members.length > 0}
-        <span class="flex items-center gap-2 text-sm text-amber-100">
-          <span class="flex -space-x-2">
-            {#each visitors.members.slice(0, 5) as member (member.user_id)}
-              {@render avatar(member, 'size-6 ring-2 ring-[#4a2433]')}
-            {/each}
+{#if isHouse}
+  <HouseBanner
+    members={visitors.members}
+    onenter={() => (visit = { startAt: { floor: 'house' }, lastRoomId: null })}
+  />
+{:else}
+  <div class="flex w-full flex-col gap-4 text-left">
+    <button
+      onclick={() => (visit = { startAt: { floor: 'museum' }, lastRoomId: null })}
+      class="museum-banner group flex w-full cursor-pointer flex-col items-center gap-5 overflow-hidden rounded-lg px-5 pt-7 pb-9 text-center sm:flex-row sm:px-8 sm:text-left"
+    >
+      <span class="flex flex-1 flex-col items-center gap-3 sm:items-start">
+        <span class="font-serif text-2xl font-semibold text-amber-100 sm:text-3xl">
+          The Museum of Lore
+        </span>
+        <span class="text-sm text-amber-100/80">
+          In the basement of the Movie Night Gaming House: a room for each of us, a statue for each
+          fact.
+        </span>
+        <span
+          class="mt-1 flex items-center gap-2 rounded bg-amber-400 px-4 py-2 text-sm font-semibold text-amber-950 transition-colors group-hover:bg-amber-300"
+        >
+          <span class="icon-[mdi--door-open] size-5" aria-hidden="true"></span>
+          Visit the museum
+        </span>
+        {#if visitors.members.length > 0}
+          <span class="flex items-center gap-2 text-sm text-amber-100">
+            <span class="flex -space-x-2">
+              {#each visitors.members.slice(0, 5) as member (member.user_id)}
+                {@render avatar(member, 'size-6 ring-2 ring-[#4a2433]')}
+              {/each}
+            </span>
+            {visitors.members.length === 1
+              ? '1 person is'
+              : `${visitors.members.length} people are`} here right now
           </span>
-          {visitors.members.length === 1
-            ? '1 person is'
-            : `${visitors.members.length} people are`} here right now
-        </span>
-      {/if}
-    </span>
-    <!-- Whoever has the most lore -->
-    <span class="flex h-20 shrink-0 items-center gap-3 sm:h-24 sm:gap-4" aria-hidden="true">
-      {#each portraits as { member } (member.user_id)}
-        <img
-          src={member.avatar_url ?? DEFAULT_AVATAR}
-          alt=""
-          class="size-16 border-4 border-[#b8862f] shadow-lg shadow-black/50 transition-transform group-hover:-translate-y-1 sm:size-20"
+        {/if}
+      </span>
+      <!-- Whoever has the most lore -->
+      <span class="flex h-20 shrink-0 items-center gap-3 sm:h-24 sm:gap-4" aria-hidden="true">
+        {#each portraits as { member } (member.user_id)}
+          <img
+            src={member.avatar_url ?? DEFAULT_AVATAR}
+            alt=""
+            class="size-16 border-4 border-[#b8862f] shadow-lg shadow-black/50 transition-transform group-hover:-translate-y-1 sm:size-20"
+          />
+        {/each}
+      </span>
+    </button>
+
+    <p class="text-xs text-gray-500">
+      Facts about people that the bot uses for flavor in its answers. Anyone can suggest a new fact
+      or an edit, everyone votes, and the admin accepts. Every night the bot also suggests facts
+      from the day's messages. Outdated facts are left out of the bot's answers, but it can still
+      look them up.
+    </p>
+
+    <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div class="relative w-full sm:max-w-sm">
+        <span
+          class="absolute inset-y-0 left-3 my-auto icon-[mdi--magnify] size-4 text-gray-500"
+          aria-hidden="true"
+        ></span>
+        <input
+          type="search"
+          bind:value={searchQuery}
+          placeholder="Search people or lore…"
+          class="w-full rounded-lg border border-gray-700 bg-gray-900 py-2 pr-3 pl-9 text-sm text-white outline-none focus:border-indigo-500"
         />
-      {/each}
-    </span>
-  </button>
+      </div>
 
-  <p class="text-xs text-gray-500">
-    Facts about people that the bot uses for flavor in its answers. Anyone can suggest a new fact or
-    an edit, everyone votes, and the admin accepts. Every night the bot also suggests facts from the
-    day's messages. Outdated facts are left out of the bot's answers, but it can still look them up.
-  </p>
-
-  <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-    <div class="relative w-full sm:max-w-sm">
-      <span
-        class="absolute inset-y-0 left-3 my-auto icon-[mdi--magnify] size-4 text-gray-500"
-        aria-hidden="true"
-      ></span>
-      <input
-        type="search"
-        bind:value={searchQuery}
-        placeholder="Search people or lore…"
-        class="w-full rounded-lg border border-gray-700 bg-gray-900 py-2 pr-3 pl-9 text-sm text-white outline-none focus:border-indigo-500"
-      />
+      <div class="flex items-center gap-3 sm:ml-auto">
+        {#if data}
+          <span class="text-xs text-gray-500">
+            {peopleWithLore} people with lore ·
+            <button
+              onclick={() => (filter = 'with_suggestions')}
+              class="cursor-pointer {pendingCount > 0 ? 'text-amber-300 hover:text-amber-200' : ''}"
+            >
+              {pendingCount} pending {pendingCount === 1 ? 'suggestion' : 'suggestions'}
+            </button>
+          </span>
+        {/if}
+        <select
+          bind:value={filter}
+          aria-label="Filter"
+          class="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+        >
+          <option value="all">Everyone</option>
+          <option value="with_suggestions">With suggestions</option>
+          <option value="with_lore">With lore</option>
+          <option value="without_lore">Without lore</option>
+        </select>
+      </div>
     </div>
 
-    <div class="flex items-center gap-3 sm:ml-auto">
-      {#if data}
-        <span class="text-xs text-gray-500">
-          {peopleWithLore} people with lore ·
-          <button
-            onclick={() => (filter = 'with_suggestions')}
-            class="cursor-pointer {pendingCount > 0 ? 'text-amber-300 hover:text-amber-200' : ''}"
-          >
-            {pendingCount} pending {pendingCount === 1 ? 'suggestion' : 'suggestions'}
-          </button>
-        </span>
-      {/if}
-      <select
-        bind:value={filter}
-        aria-label="Filter"
-        class="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
-      >
-        <option value="all">Everyone</option>
-        <option value="with_suggestions">With suggestions</option>
-        <option value="with_lore">With lore</option>
-        <option value="without_lore">Without lore</option>
-      </select>
-    </div>
-  </div>
-
-  {#if loadError}
-    <div class="text-sm text-red-400">⚠ {loadError}</div>
-  {:else if data == null}
-    <div class="animate-pulse text-sm text-gray-400">Reading the archives...</div>
-  {:else if entries.length === 0}
-    <div class="text-sm text-gray-400">Nobody matches.</div>
-  {:else}
-    <div bind:this={lorePanel} class="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
-      {#each entries as { userId, lore, suggestions } (userId)}
-        {@const isMe = userId === currentUserId}
-        {@const name = lore.member.username}
-        <article class="flex flex-col gap-3 rounded-lg bg-gray-900 p-4">
-          <header class="flex items-center gap-3">
-            {@render avatar(lore.member, 'size-9')}
-            <div class="flex min-w-0 flex-1 flex-col">
-              <h3 class="truncate text-sm font-semibold text-gray-100">
-                <span data-search-text>{name}</span>
-                {#if isMe}<span class="ml-1 text-xs font-normal text-gray-500">(you)</span>{/if}
-              </h3>
-              {#if suggestions.length > 0}
-                <span class="text-xs text-amber-300">
-                  {suggestions.length} pending {suggestions.length === 1
-                    ? 'suggestion'
-                    : 'suggestions'}
-                </span>
+    {#if loadError}
+      <div class="text-sm text-red-400">⚠ {loadError}</div>
+    {:else if data == null}
+      <div class="animate-pulse text-sm text-gray-400">Reading the archives...</div>
+    {:else if entries.length === 0}
+      <div class="text-sm text-gray-400">Nobody matches.</div>
+    {:else}
+      <div bind:this={lorePanel} class="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+        {#each entries as { userId, lore, suggestions } (userId)}
+          {@const isMe = userId === currentUserId}
+          {@const name = lore.member.username}
+          <article class="flex flex-col gap-3 rounded-lg bg-gray-900 p-4">
+            <header class="flex items-center gap-3">
+              {@render avatar(lore.member, 'size-9')}
+              <div class="flex min-w-0 flex-1 flex-col">
+                <h3 class="truncate text-sm font-semibold text-gray-100">
+                  <span data-search-text>{name}</span>
+                  {#if isMe}<span class="ml-1 text-xs font-normal text-gray-500">(you)</span>{/if}
+                </h3>
+                {#if suggestions.length > 0}
+                  <span class="text-xs text-amber-300">
+                    {suggestions.length} pending {suggestions.length === 1
+                      ? 'suggestion'
+                      : 'suggestions'}
+                  </span>
+                {/if}
+              </div>
+              {#if hasLore(lore) || suggestions.length > 0}
+                <button
+                  onclick={() => (visit = { startAt: { userId }, lastRoomId: userId })}
+                  title="Walk through this lore in 3D"
+                  aria-label="Visit the lore room of {name}"
+                  class="btn-ghost"
+                >
+                  <span class="icon-[mdi--door-open] size-4" aria-hidden="true"></span>
+                  Visit
+                </button>
               {/if}
-            </div>
-            {#if hasLore(lore) || suggestions.length > 0}
-              <button
-                onclick={() => (visit = { userId })}
-                title="Walk through this lore in 3D"
-                aria-label="Visit the lore room of {name}"
-                class="btn-ghost"
+            </header>
+
+            {#each suggestions as sug (sug.id)}
+              {@render suggestionCard(userId, lore, sug)}
+            {/each}
+
+            {#if hasLore(lore)}
+              {@const outdatedCount = lore.facts.filter((fact) => fact.outdated).length}
+              <!-- Opens by itself when the search matches one of the facts -->
+              <details
+                open={query !== '' && lore.facts.some((f) => f.text.toLowerCase().includes(query))}
+                class="group/facts"
               >
-                <span class="icon-[mdi--door-open] size-4" aria-hidden="true"></span>
-                Visit
-              </button>
+                <summary
+                  class="flex cursor-pointer list-none items-center gap-2 rounded-md bg-gray-800/60 px-3 py-2 text-sm font-medium text-gray-200 transition-colors select-none hover:bg-gray-800"
+                >
+                  <span
+                    class="icon-[mdi--book-open-variant-outline] size-4 text-indigo-300"
+                    aria-hidden="true"
+                  ></span>
+                  {lore.facts.length}
+                  {lore.facts.length === 1 ? 'fact' : 'facts'}
+                  {#if outdatedCount > 0}<span class="font-normal text-gray-500"
+                      >· {outdatedCount} outdated</span
+                    >{/if}
+                  <span
+                    class="ml-auto icon-[mdi--chevron-down] size-5 text-gray-400 transition-transform group-open/facts:rotate-180"
+                    aria-hidden="true"
+                  ></span>
+                </summary>
+                <ul
+                  class="mt-2 flex flex-col divide-y divide-gray-800 border-l border-gray-800 pl-3"
+                >
+                  {#each lore.facts as fact (fact.id)}
+                    <li class="group flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+                      {@render factDetails(userId, name, fact)}
+                    </li>
+                  {/each}
+                </ul>
+              </details>
+            {:else}
+              <p class="text-sm text-gray-500 italic">No lore yet.</p>
             {/if}
-          </header>
 
-          {#each suggestions as sug (sug.id)}
-            {@render suggestionCard(userId, lore, sug)}
-          {/each}
-
-          {#if hasLore(lore)}
-            {@const outdatedCount = lore.facts.filter((fact) => fact.outdated).length}
-            <!-- Opens by itself when the search matches one of the facts -->
-            <details
-              open={query !== '' && lore.facts.some((f) => f.text.toLowerCase().includes(query))}
-              class="group/facts"
-            >
-              <summary
-                class="flex cursor-pointer list-none items-center gap-2 rounded-md bg-gray-800/60 px-3 py-2 text-sm font-medium text-gray-200 transition-colors select-none hover:bg-gray-800"
+            {#if isMe}
+              <p class="text-xs text-gray-500">Others can suggest facts about you here.</p>
+            {:else}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  suggestFact(userId);
+                }}
+                class="flex gap-2"
               >
-                <span class="icon-[mdi--book-open-variant-outline] size-4 text-indigo-300" aria-hidden="true"></span>
-                {lore.facts.length}
-                {lore.facts.length === 1 ? 'fact' : 'facts'}
-                {#if outdatedCount > 0}<span class="font-normal text-gray-500"
-                    >· {outdatedCount} outdated</span
-                  >{/if}
-                <span
-                  class="ml-auto icon-[mdi--chevron-down] size-5 text-gray-400 transition-transform group-open/facts:rotate-180"
-                  aria-hidden="true"
-                ></span>
-              </summary>
-              <ul class="mt-2 flex flex-col divide-y divide-gray-800 border-l border-gray-800 pl-3">
-                {#each lore.facts as fact (fact.id)}
-                  <li class="group flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
-                    {@render factDetails(userId, name, fact)}
-                  </li>
-                {/each}
-              </ul>
-            </details>
-          {:else}
-            <p class="text-sm text-gray-500 italic">No lore yet.</p>
-          {/if}
+                <input
+                  bind:value={additions[userId]}
+                  maxlength={MAX_ADDITION_CHARS}
+                  placeholder="Add a fact about {name}…"
+                  aria-label="New fact about {name}"
+                  class="min-w-0 flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
+                />
+                <button type="submit" disabled={!additions[userId]?.trim()} class="btn-primary">
+                  <span class="icon-[mdi--plus] size-4" aria-hidden="true"></span>
+                  Suggest
+                </button>
+              </form>
+            {/if}
 
-          {#if isMe}
-            <p class="text-xs text-gray-500">Others can suggest facts about you here.</p>
-          {:else}
-            <form
-              onsubmit={(e) => {
-                e.preventDefault();
-                suggestFact(userId);
-              }}
-              class="flex gap-2"
-            >
-              <input
-                bind:value={additions[userId]}
-                maxlength={MAX_ADDITION_CHARS}
-                placeholder="Add a fact about {name}…"
-                aria-label="New fact about {name}"
-                class="min-w-0 flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
-              />
-              <button type="submit" disabled={!additions[userId]?.trim()} class="btn-primary">
-                <span class="icon-[mdi--plus] size-4" aria-hidden="true"></span>
-                Suggest
-              </button>
-            </form>
-          {/if}
-
-          {#if errors[userId]}
-            <p class="text-xs text-red-400">⚠ {errors[userId]}</p>
-          {/if}
-        </article>
-      {/each}
-    </div>
-  {/if}
-</div>
+            {#if errors[userId]}
+              <p class="text-xs text-red-400">⚠ {errors[userId]}</p>
+            {/if}
+          </article>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/if}
 
 {#if visit && data}
   <!-- Loaded on the first visit: three.js is big -->
   {#await import('../lore-museum/LoreMuseum.svelte')}
     <p class="fixed inset-0 z-50 grid place-items-center bg-gray-950 text-sm text-gray-400">
-      Unlocking the museum...
+      Turning the lights on...
     </p>
   {:then { default: LoreMuseum }}
     <LoreMuseum
-      content={museumContent(data, visit.userId)}
+      content={museumContent(data, visit.lastRoomId)}
       {visitors}
-      startAt={visit.userId}
+      startAt={visit.startAt}
       drafts={additions}
       {errors}
-      onenter={(userId) => (visit = { userId })}
+      onenter={(userId) => {
+        if (visit) visit.lastRoomId = userId;
+      }}
       onclose={leaveMuseum}
     >
       {#snippet panel(userId, exhibit)}
@@ -770,8 +786,8 @@
     <div
       class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-gray-950 text-sm"
     >
-      <p class="text-red-400">⚠ The museum failed to load. Reload the page and try again.</p>
-      <button onclick={leaveMuseum} class="btn-ghost">Back to the lore book</button>
+      <p class="text-red-400">⚠ The house failed to load. Reload the page and try again.</p>
+      <button onclick={leaveMuseum} class="btn-ghost">Go back</button>
     </div>
   {/await}
 {/if}

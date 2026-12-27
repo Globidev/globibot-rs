@@ -5,6 +5,7 @@ import {
   distanceAlong,
   HALL_HEIGHT,
   MAP_BOARD,
+  MUSEUM_Z,
   streetCells,
   streetWalls,
   type City,
@@ -295,25 +296,21 @@ export function buildHall(city: City): THREE.Group {
   floor.userData.isFloor = true;
 
   const roof = new THREE.Mesh(
-    flatGeometry(cells, 2),
+    flatGeometry(cells, 3),
     new THREE.MeshBasicMaterial({
-      map: glassRoofTexture(),
-      transparent: true,
-      depthWrite: false,
+      map: ceilingTexture(),
       // Seen from below
       side: THREE.BackSide
     })
   );
   roof.position.y = HALL_HEIGHT;
-  // Names and speech bubbles are see-through too, and always in front of it
-  roof.renderOrder = -1;
   roof.raycast = () => {};
 
   const carpets = city.sections.map(({ x, direction }) => {
     const [near, far] = [13, city.reach - 1];
-    return box([2, 0.02, far - near], [x, 0.01, (direction * (near + far)) / 2], CARPET);
+    return box([2, 0.02, far - near], [x, 0.01, MUSEUM_Z + (direction * (near + far)) / 2], CARPET);
   });
-  const carpet = mergeBoxes([...carpets, box([9, 0.02, 9], [0, 0.01, 0], CARPET)]);
+  const carpet = mergeBoxes([...carpets, box([9, 0.02, 9], [0, 0.01, MUSEUM_Z], CARPET)]);
   // Clicks go through to the floor
   carpet.raycast = () => {};
   const thresholds = city.doors.map(({ x, z, rotationY }) => {
@@ -329,7 +326,7 @@ export function buildHall(city: City): THREE.Group {
 }
 
 /** Rectangles on the floor. Their texture repeats every `tileSize` meters, across all of them */
-function flatGeometry(rects: Rect[], tileSize: number): THREE.BufferGeometry {
+export function flatGeometry(rects: Rect[], tileSize: number): THREE.BufferGeometry {
   const corners = rects.flatMap(({ left, right, north, south }) => [
     [left, south],
     [right, south],
@@ -379,18 +376,21 @@ function tileTexture(): THREE.Texture {
   return repeated(canvas);
 }
 
-/** Dark bars around panes that let the sky through */
-function glassRoofTexture(): THREE.Texture {
+/** Lamps set in dark wood: it's in the basement */
+function ceilingTexture(): THREE.Texture {
   const { canvas, context } = newCanvas(256, 256);
-  context.fillStyle = 'rgba(235, 246, 255, 0.18)';
+  context.fillStyle = '#2a1a18';
   context.fillRect(0, 0, 256, 256);
-  context.fillStyle = '#3a2a24';
-  context.fillRect(0, 0, 256, 12);
-  context.fillRect(0, 0, 12, 256);
+  context.fillStyle = '#3d2822';
+  context.fillRect(20, 20, 216, 216);
+  context.fillStyle = '#8a6a35';
+  context.fillRect(68, 68, 120, 120);
+  context.fillStyle = '#ffe9c4';
+  context.fillRect(74, 74, 108, 108);
   return repeated(canvas);
 }
 
-function repeated(canvas: HTMLCanvasElement): THREE.Texture {
+export function repeated(canvas: HTMLCanvasElement): THREE.Texture {
   const texture = canvasTexture(canvas);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   return texture;

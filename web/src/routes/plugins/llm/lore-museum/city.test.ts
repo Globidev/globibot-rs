@@ -1,18 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ARRIVAL,
   canStandInHall,
   citySigns,
   distanceAlong,
   goAroundFountain,
-  isFurnitureAt,
   layoutCity,
-  loungeSeat,
-  SEAT_COUNT,
+  MUSEUM_Z,
   streetCells,
   streetWalls,
   type Rect
 } from './city';
+import { inFrontOfCabin, isFurnitureAt } from './floors';
 import { canStandInDoorway, canStandInRoom, type Spot } from './geometry';
 
 const COUNTS = [0, 1, 2, 7, 13, 32, 60, 200];
@@ -66,11 +64,12 @@ describe('the streets', () => {
   const { streets } = layoutCity(doorsOf(60));
 
   it('are walked from the arrival, up to the walls', () => {
-    expect(canStandInHall(streets, ARRIVAL.x, ARRIVAL.z)).toBe(true);
+    const { x, z } = inFrontOfCabin('museum');
+    expect(canStandInHall(streets, x, z)).toBe(true);
     // Out of the hub, both ways
-    expect(canStandInHall(streets, 0, -12)).toBe(true);
-    expect(canStandInHall(streets, 12, 0)).toBe(true);
-    expect(canStandInHall(streets, 11.5, 8)).toBe(false);
+    expect(canStandInHall(streets, 0, MUSEUM_Z - 12)).toBe(true);
+    expect(canStandInHall(streets, 12, MUSEUM_Z)).toBe(true);
+    expect(canStandInHall(streets, 11.5, MUSEUM_Z + 8)).toBe(false);
   });
 
   it('are surrounded by walls, with cells that cover them once', () => {
@@ -119,40 +118,24 @@ describe('citySigns', () => {
   });
 });
 
-describe('loungeSeat', () => {
-  it('gives everyone their own seat in the hub, then runs out', () => {
-    const seats = Array.from({ length: SEAT_COUNT + 1 }, (_, i) => loungeSeat(i));
-    expect(seats[SEAT_COUNT]).toBeNull();
-    const taken = seats.slice(0, SEAT_COUNT).map((spot) => spot!);
-    expect(new Set(taken.map(({ x, z }) => `${x.toFixed(2)},${z.toFixed(2)}`)).size).toBe(
-      SEAT_COUNT
-    );
-    for (const { x, z } of taken) expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(12);
-    taken.forEach((seat, i) => {
-      const others = taken.slice(i + 1).map(({ x, z }) => Math.hypot(x - seat.x, z - seat.z));
-      expect(Math.min(...others)).toBeGreaterThan(0.89);
-    });
-  });
-});
-
 describe('the furniture of the hub', () => {
-  it('leaves the arrival and the ways to the avenues free', () => {
-    expect(isFurnitureAt(ARRIVAL.x, ARRIVAL.z)).toBe(false);
+  it('leaves the ways to the avenues free', () => {
     for (let along = -12; along <= 12; along += 0.25) {
       for (let across = -4; across <= 4; across += 0.25) {
-        expect(isFurnitureAt(across, along) || isFurnitureAt(along, across)).toBe(false);
+        expect(isFurnitureAt(across, MUSEUM_Z + along)).toBe(false);
+        expect(isFurnitureAt(along, MUSEUM_Z + across)).toBe(false);
       }
     }
   });
 
   it('goes around the fountain, even straight at it', () => {
     for (const start of [0, 0.5, -1.2]) {
-      let at = { x: start, z: 6 };
+      let at = { x: start, z: MUSEUM_Z + 6 };
       for (let step = 0; step < 300; step++) {
         at = goAroundFountain(at, 0, -0.05);
-        expect(Math.hypot(at.x, at.z)).toBeGreaterThan(1.8);
+        expect(Math.hypot(at.x, at.z - MUSEUM_Z)).toBeGreaterThan(1.8);
       }
-      expect(at.z).toBeLessThan(-3);
+      expect(at.z).toBeLessThan(MUSEUM_Z - 3);
     }
   });
 });

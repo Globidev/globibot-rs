@@ -14,12 +14,17 @@ const GLOW = 2.4;
  * Turns the lights down around the TV. Its glow only looks like it follows the stream: pages can't
  * see what Twitch's player shows
  */
-export function createCinemaLights(sky: THREE.HemisphereLight, sun: THREE.DirectionalLight) {
+export function createCinemaLights(
+  sky: THREE.HemisphereLight,
+  sun: THREE.DirectionalLight,
+  lamps: THREE.PointLight[]
+) {
   const usual = {
     sky: sky.intensity,
     sun: sun.intensity,
     sunColor: sun.color.clone(),
-    from: sun.position.clone()
+    from: sun.position.clone(),
+    lamps: lamps.map(({ intensity }) => intensity)
   };
   // From the TV, a bit above everyone's head
   const fromTv = new THREE.Vector3(0, 0.6, -1);
@@ -82,6 +87,9 @@ export function createCinemaLights(sky: THREE.HemisphereLight, sun: THREE.Direct
       glow.position.set(TV.x, TV.y, TV.z + 0.13);
 
       sky.intensity = THREE.MathUtils.lerp(usual.sky, usual.sky * AMBIENT, share);
+      lamps.forEach((lamp, i) => {
+        lamp.intensity = usual.lamps[i] * (1 - 0.85 * share);
+      });
       sun.intensity = THREE.MathUtils.lerp(usual.sun, GLOW * flicker, share);
       sun.color.lerpColors(usual.sunColor, color, share);
       sun.position.lerpVectors(usual.from, fromTv, share);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildEmote, CHEER_HEIGHT } from './character';
 import { box, disposeGroup } from './furniture';
-import { LEATHER } from './hub';
+import { LEATHER } from './living-room';
 import { BOTTOM, ROW_HEIGHT, rowsFor, rowWidth, SPACING, TOP } from './rows';
 
 // Who watches the TV with us, seen from behind, on long couches near Twitch's player. Only for us:

@@ -1,0 +1,78 @@
+<script lang="ts">
+  import { resolve } from '$app/paths';
+  import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+
+  type Props = {
+    // Who's in it now
+    members?: DiscordMember[];
+    // Without it, leads to the page of the house
+    onenter?: () => void;
+  };
+  const { members = [], onenter }: Props = $props();
+
+  const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
+  const FLOORS = [
+    ['icon-[mdi--sofa]', 'The house', 'Watch streams together, LAN hall, arcade, doners, pool'],
+    ['icon-[mdi--bank]', 'The basement', 'The Museum of Lore: a room for each of us']
+  ];
+</script>
+
+{#snippet content()}
+  <span class="neon text-3xl font-extrabold tracking-wide uppercase sm:text-5xl">Movie Night</span>
+  <span class="text-lg font-semibold text-indigo-100 sm:text-2xl">Gaming House</span>
+  <span class="my-3 flex flex-col gap-2 text-left text-sm text-indigo-100/90">
+    {#each FLOORS as [icon, name, text] (name)}
+      <span class="flex items-center gap-3">
+        <span class="{icon} size-5 shrink-0 text-amber-300" aria-hidden="true"></span>
+        <span><span class="font-semibold text-white">{name}</span> · {text}</span>
+      </span>
+    {/each}
+  </span>
+  <span
+    class="flex items-center gap-2 rounded bg-amber-400 px-5 py-2 text-sm font-semibold text-amber-950 transition-colors group-hover:bg-amber-300"
+  >
+    <span class="icon-[mdi--door-open] size-5" aria-hidden="true"></span>
+    Come in
+  </span>
+  {#if members.length > 0}
+    <span class="mt-1 flex items-center gap-2 text-sm text-amber-100">
+      <span class="flex -space-x-2">
+        {#each members.slice(0, 5) as { user_id, avatar_url } (user_id)}
+          <img
+            src={avatar_url ?? DEFAULT_AVATAR}
+            alt=""
+            class="size-6 rounded-full ring-2 ring-[#1b1440]"
+          />
+        {/each}
+      </span>
+      {members.length === 1 ? '1 person is' : `${members.length} people are`} here right now
+    </span>
+  {/if}
+{/snippet}
+
+{#if onenter}
+  <button onclick={onenter} class="house group cursor-pointer">{@render content()}</button>
+{:else}
+  <a href={resolve('/house')} class="house group">{@render content()}</a>
+{/if}
+
+<style>
+  @reference "../../../layout.css";
+
+  /* The sky over the terrace, with the lit floor of the living room */
+  .house {
+    @apply flex w-full flex-col items-center gap-1 rounded-lg px-5 pt-9 pb-12 text-center;
+    background:
+      linear-gradient(#0000 calc(100% - 1rem), #6f4a2f 0),
+      radial-gradient(ellipse at 50% 115%, #ffa76566, #0000 55%),
+      linear-gradient(#0b0f2a, #2a1f55 65%, #6d3a68);
+  }
+
+  .neon {
+    color: #ffe3f1;
+    text-shadow:
+      0 0 0.1em #ff3d9a,
+      0 0 0.35em #ff3d9a,
+      0 0 0.8em #ff3d9a;
+  }
+</style>

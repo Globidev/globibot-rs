@@ -1,7 +1,7 @@
 // The TV of the lounge: what it shows, and where Twitch's player goes when someone watches it
 
-/** The middle of its screen, in the hall. It faces +z */
-export const TV = { x: 7.4, y: 2.05, z: -11.88, width: 3.2, height: 1.8 };
+/** The middle of its screen, on the north wall of the house. It faces +z */
+export const TV = { x: 0, y: 2.5, z: -14.8, width: 5.12, height: 2.88 };
 
 // Twitch refuses to play in anything smaller
 const MIN_PLAYER = { width: 400, height: 300 };

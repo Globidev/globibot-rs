@@ -4,7 +4,7 @@
   import CityMap from './CityMap.svelte';
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
-  import { createLoreMuseum, type MuseumContent } from './scene';
+  import { createLoreMuseum, type Destination, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
@@ -15,8 +15,7 @@
   type Props = {
     content: MuseumContent;
     visitors: VisitorConnection;
-    // Whose room to start at, null for the entrance
-    startAt: string | null;
+    startAt: Destination;
     // What the quills write on the desks, and what went wrong. By whose room it's in
     drafts: Record<string, string>;
     errors: Record<string, string>;
@@ -244,14 +243,14 @@
     isMapOpen = true;
   }
 
-  function travel(userId: string | null) {
+  function travel(to: Destination) {
     isMapOpen = false;
     closePanel();
-    museum?.travel(userId);
+    museum?.travel(to);
     travels++;
   }
 
-  /** Goes back one step. The museum is only left from the menu */
+  /** Goes back one step. The house is only left from the menu */
   function goBack() {
     if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
@@ -331,7 +330,7 @@
   {@attach (dialog) => dialog.showModal()}
   aria-label={insideId && content.rooms[insideId]
     ? `Lore room of ${content.rooms[insideId].member.username}`
-    : 'Hall of lore'}
+    : 'The Movie Night Gaming House'}
   {onclose}
   oncancel={(event) => {
     // The back button of phones
@@ -765,13 +764,13 @@
           id="museum-menu-title"
           class="text-center font-serif text-xl font-semibold text-amber-100"
         >
-          The Museum of Lore
+          The Movie Night Gaming House
         </h2>
         <button
           onclick={() => (isMenuOpen = false)}
           class="cursor-pointer rounded bg-amber-400 px-3 py-2 font-semibold text-amber-950 hover:bg-amber-300"
         >
-          Back to the museum
+          Back to the house
         </button>
 
         <div class="grid gap-4 border-y border-gray-700 py-4 sm:grid-cols-2 sm:gap-8">
@@ -913,7 +912,7 @@
           onclick={() => museumDialog.close()}
           class="cursor-pointer rounded bg-gray-800 px-3 py-2 hover:bg-gray-700"
         >
-          Leave the museum
+          Leave the house
         </button>
       </div>
     </dialog>

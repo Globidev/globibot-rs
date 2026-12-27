@@ -1,18 +1,28 @@
-// The furniture in the middle of the lore museum: the lounge, the LAN party and the fountain
+// The furniture of the house: the cinema, the LAN hall, the arcade, the dining table, the terrace
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import {
+  ARCADE_SPOTS,
+  BEANBAG_SPOTS,
+  BILLIARDS_SPOT,
   COUCH_SPOTS,
+  DANCE_FLOOR,
+  DECKCHAIR_SPOTS,
+  DIVIDER,
   FIRE_SPOT,
   FOOSBALL_SPOT,
-  FOUNTAIN_RADIUS,
+  HOUSE,
+  HOUSE_HEIGHT,
+  POPCORN_SPOT,
   RIG_SPOTS,
   RIG_WIDTH,
   SEAT_HEIGHT,
   SEAT_WIDTH,
   SEATS_PER_COUCH,
-  TREE_SPOTS
-} from './city';
+  TABLE_SPOT,
+  TERRACE
+} from './house';
+import { buildPendant, createLamps, createShell } from './house-shell';
 import {
   box,
   buildNamePlate,
@@ -29,40 +39,77 @@ import type { Spot } from './geometry';
 export const LEATHER = 0x24453d;
 const CUSHION = 0x305a50;
 const PILLOWS = [0xd97706, 0xb45309, 0xf5e6c8, 0x9f1239];
-const WOOD = 0x8b5e34;
-const DARK_WOOD = 0x3a2217;
-const STONE = 0xb9b2a6;
+export const WOOD = 0x8b5e34;
+export const DARK_WOOD = 0x3a2217;
+export const STONE = 0xb9b2a6;
 const BLACK = 0x18181b;
 const METAL = 0x9ca3af;
 const LEAVES = 0x3f7d4a;
-const WATER = 0x3f93bd;
 const RIG_COLORS = [0xdc2626, 0x2563eb, 0x16a34a, 0x9333ea, 0xea580c, 0x0891b2];
 
 export const SCREEN = { width: 1.15, height: 0.65 };
-const DROP_COUNT = 90;
 
 /** `update` moves what moves */
-export function createHub() {
+export function createLivingRoom() {
   const group = new THREE.Group();
+  const shell = createShell();
   const solid = [
+    ...buildRugs(),
     ...RIG_SPOTS.map((spot, i) => place(spot, buildRig(RIG_COLORS[i % RIG_COLORS.length]))),
-    ...TREE_SPOTS.map((spot) => place(spot, buildTree())),
-    // In the corners, behind the couches and the desks
-    ...[11.3, -11.3].map((x) => place({ x, y: 0, z: -11.4, rotationY: 0 }, buildPlant())),
+    ...ARCADE_SPOTS.map((spot, i) => place(spot, buildCabinet(RIG_COLORS[(i * 2) % 6]))),
+    ...[
+      [-7.9, -5.6],
+      [-9.2, -14.4],
+      [6.6, -14.4],
+      [-23.3, 14.3],
+      [23.3, 14.3],
+      [4, 14.4],
+      [-4, 14.4]
+    ].map(([x, z]) => place({ x, y: 0, z, rotationY: x }, buildPlant())),
     place(FIRE_SPOT, buildFirePit()),
-    place({ x: 10.73, y: 0, z: -5, rotationY: 0 }, buildSideTable()),
-    place({ x: 6, y: 0, z: -10.4, rotationY: 0 }, [pouf(0xb45309)]),
-    place({ x: 9.3, y: 0, z: -10.2, rotationY: 0 }, [pouf(0xd6a35c)])
+    ...[-3.9, 3.9].map((x) => place({ x, y: 0, z: -4.6, rotationY: 0 }, buildSideTable())),
+    ...[-1.9, 1.9].map((x) => place({ x, y: 0, z: -9.9, rotationY: 0 }, [pouf(0xb45309)])),
+    place(BILLIARDS_SPOT, buildBilliards()),
+    place(TABLE_SPOT, buildDiningTable()),
+    ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
+    ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
+    place(POPCORN_SPOT, buildPopcornMachine()),
+    ...PENDANTS.flatMap(([x, z]) => buildPendant(x, z))
   ];
   const couches = mergeBoxes(COUCH_SPOTS.map((spot, i) => place(spot, buildCouch(i))));
   setTarget(couches, { type: 'couch' });
   const tv = createTv();
-  group.add(mergeBoxes(solid), couches, tv.group);
+  const lamps = createLamps();
+  group.add(shell.group, mergeBoxes(solid), couches, tv.group, ...lamps);
 
-  const lounge = buildNamePlate(2.4, 'The lounge', 'Chatting on Discord right now');
-  lounge.position.set(TV.x, 3.4, -11.98);
-  const lan = buildNamePlate(2.4, 'LAN party', 'Live from everyone here');
-  lan.position.set(-7.6, 2.75, -11.98);
+  group.add(
+    ...PENDANTS.map(([x, z]) => {
+      const bulb = glow(new THREE.SphereGeometry(0.07, 10, 8), { color: 0xffe2b0 });
+      bulb.position.set(x, 2.29, z);
+      return bulb;
+    }),
+    place({ x: TV.x, y: 4.5, z: HOUSE.north + 0.1, rotationY: 0 }, [
+      buildNeon('MOVIE NIGHT', 6.4, '#ff3d9a', '#ffe3f1')
+    ]),
+    place({ x: HOUSE.left + 0.05, y: 3.3, z: 3.5, rotationY: Math.PI / 2 }, [
+      buildNeon('INSERT COIN', 3.6, '#22d3ee', '#e0fbff')
+    ]),
+    place({ x: -16.8, y: 3.4, z: HOUSE.north + 0.05, rotationY: 0 }, [
+      buildNeon('LAN PARTY', 4, '#8b5cf6', '#ede6ff')
+    ]),
+    ...POSTERS.map((poster, i) => {
+      // On both sides of the wall between the LAN hall and the cinema
+      const side = i % 2 === 0 ? 1 : -1;
+      const z = DIVIDER.north + 3 + Math.floor(i / 2) * 2.5;
+      const spot = { x: DIVIDER.x + side * 0.11, y: 1.9, z, rotationY: (side * Math.PI) / 2 };
+      return place(spot, buildPoster(poster));
+    })
+  );
+
+  const lounge = buildNamePlate(2.2, 'The couches', 'Chatting on Discord right now');
+  lounge.position.set(-4.4, 2.1, HOUSE.north + 0.08);
+  const lan = buildNamePlate(2.2, 'Live', 'What everyone here sees');
+  lan.position.set(-16.8, 2.5, HOUSE.north + 0.02);
   group.add(lounge, lan);
 
   const cat = buildVoxelEmoji('🐈', { height: 0.42, voxels: 24, isStone: false });
@@ -70,18 +117,35 @@ export function createHub() {
   cat?.rotation.set(0, 0.7, 0);
   if (cat) group.add(cat);
 
+  const games = ARCADE_SPOTS.map((spot, i) => {
+    const texture = canvasTexture(drawGame(i));
+    texture.magFilter = THREE.NearestFilter;
+    const screen = glow(new THREE.PlaneGeometry(0.56, 0.42), { map: texture });
+    screen.position.set(0, 1.34, 0.53);
+    screen.rotation.x = -0.25;
+    const marquee = glow(new THREE.PlaneGeometry(0.66, 0.2), {
+      color: RIG_COLORS[(i * 2) % 6]
+    });
+    marquee.position.set(0, 1.86, 0.711);
+    return place(spot, [screen, marquee]);
+  });
   const screens = RIG_SPOTS.map((spot, i) => createScreen(spot, i));
-  group.add(...screens.map((screen) => screen.group));
-  const fountain = createFountain();
-  const moving = [createFire(), fountain, createFoosball(), createStringLights()];
+  group.add(...games, ...screens.map((screen) => screen.group));
+  const moving = [
+    createFire(),
+    createFoosball(),
+    createDanceFloor(),
+    createStringLights(TERRACE_STRINGS)
+  ];
   group.add(...moving.map((part) => part.group));
 
   return {
     group,
     screens,
+    lamps,
     showOnTv: tv.show,
-    water: fountain.water,
-    /** `people` are the ones in the museum, us included */
+    water: shell.water,
+    /** `people` are the ones in the house, us included */
     update(now: number, people: { x: number; z: number }[]) {
       const seconds = now / 1000;
       for (const part of moving) part.update(seconds, people);
@@ -90,6 +154,125 @@ export function createHub() {
       }
     }
   };
+}
+
+const BEANBAGS = [0xc2410c, 0x1d4ed8, 0x7e22ce];
+const PENDANTS = [
+  [TABLE_SPOT.x, TABLE_SPOT.z - 1.2],
+  [TABLE_SPOT.x, TABLE_SPOT.z + 1.2],
+  [BILLIARDS_SPOT.x - 0.7, BILLIARDS_SPOT.z],
+  [BILLIARDS_SPOT.x + 0.7, BILLIARDS_SPOT.z]
+];
+/** From the house to the end of the terrace */
+const TERRACE_STRINGS = [-16, -10, -4, 2, 8, 14].map((x) => ({
+  from: new THREE.Vector3(x, 4.6, TERRACE.north + 0.6),
+  to: new THREE.Vector3(x + 3, 3.2, TERRACE.south - 0.1)
+}));
+
+/** Text that glows, on whatever is behind it */
+export function buildNeon(text: string, width: number, color: string, core: string): THREE.Mesh {
+  const { canvas, context } = newCanvas(1408, 220);
+  context.font = '800 130px system-ui, sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.lineJoin = 'round';
+  context.shadowColor = color;
+  for (const [blur, line, stroke] of [
+    [46, 12, color],
+    [22, 9, color],
+    [6, 4, core]
+  ] as const) {
+    context.shadowBlur = blur;
+    context.lineWidth = line;
+    context.strokeStyle = stroke;
+    context.strokeText(text, 704, 112, 1280);
+  }
+  return glow(new THREE.PlaneGeometry(width, (width * 220) / 1408), {
+    map: canvasTexture(canvas),
+    transparent: true,
+    depthWrite: false
+  });
+}
+
+type Poster = { emoji: string; title: string; tagline: string; colors: [string, string] };
+const POSTERS: Poster[] = [
+  {
+    emoji: '🥙',
+    title: 'THE LARGE DONER',
+    tagline: 'Someone ordered it. Nobody came.',
+    colors: ['#7c1d1d', '#f59e0b']
+  },
+  {
+    emoji: '🤖',
+    title: 'THE GLOBINATOR',
+    tagline: "He'll be back. After a restart.",
+    colors: ['#0f172a', '#dc2626']
+  },
+  {
+    emoji: '📓',
+    title: 'LORE OF THE RINGS',
+    tagline: 'One book to roast them all',
+    colors: ['#14321f', '#d4a53a']
+  },
+  {
+    emoji: '🛋️',
+    title: 'SLEEPLESS ON THE COUCH',
+    tagline: 'They only wanted one episode',
+    colors: ['#1e1b4b', '#ec4899']
+  },
+  {
+    emoji: '🍅',
+    title: 'ATTACK OF THE TOMATOES',
+    tagline: 'It was a bad movie',
+    colors: ['#3f0d12', '#ef4444']
+  },
+  {
+    emoji: '🦆',
+    title: 'DUCK HARD',
+    tagline: 'Yippee-ki-quack',
+    colors: ['#0c4a6e', '#fde047']
+  }
+];
+
+function buildPoster({ emoji, title, tagline, colors }: Poster): THREE.Object3D[] {
+  const { canvas, context } = newCanvas(512, 768);
+  const gradient = context.createLinearGradient(0, 0, 0, 768);
+  gradient.addColorStop(0, colors[0]);
+  gradient.addColorStop(1, colors[1]);
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 512, 768);
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = '#ffffff';
+  context.font = '260px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  context.fillText(emoji, 256, 300);
+  context.font = '800 62px system-ui, sans-serif';
+  context.fillText(title, 256, 560, 460);
+  context.font = 'italic 30px Georgia, serif';
+  context.fillText(tagline, 256, 625, 460);
+  context.font = '600 22px system-ui, sans-serif';
+  context.fillText('A MOVIE NIGHT PRODUCTION', 256, 716, 460);
+  const picture = glow(new THREE.PlaneGeometry(1.2, 1.8), {
+    map: canvasTexture(canvas),
+    // It isn't a screen
+    color: 0xc4c4c4
+  });
+  picture.position.z = 0.032;
+  return [box([1.3, 1.9, 0.06], [0, 0, 0], BLACK), picture];
+}
+
+/** Flat, one above the other where they overlap */
+function buildRugs(): THREE.Object3D[] {
+  const rug = (x: number, z: number, width: number, depth: number, colors: number[]) =>
+    colors.map((color, i) =>
+      box([width - i * 0.5, 0.012, depth - i * 0.5], [x, 0.02 + i * 0.006, z], color)
+    );
+  return [
+    ...rug(0, -7, 11.4, 7.6, [0x5b2333, 0x7a2f45, 0x5b2333]),
+    ...rug(-15.6, -7.6, 9, 5.6, [0x231b3d, 0x32265a]),
+    ...rug(17, 5.4, 4.6, 6.4, [0x7a5a35, 0x8f6c42]),
+    ...rug(0, 11.4, 5, 3.4, [0x26404a, 0x33545f])
+  ];
 }
 
 export type Moving = {
@@ -189,20 +372,124 @@ function buildPlant(): THREE.Object3D[] {
   return [cylinder(0.26, 0.2, 0.46, [0, 0.23, 0], 0xc2673f), ...leaves];
 }
 
-function buildTree(): THREE.Object3D[] {
-  const leaves: [number, number, number, number][] = [
-    [0, 3.3, 0, 0.95],
-    [0.6, 2.8, 0.25, 0.65],
-    [-0.55, 2.9, -0.3, 0.7],
-    [0.05, 2.7, -0.6, 0.55]
-  ];
+function buildCabinet(color: number): THREE.Object3D[] {
+  const panel = box([0.72, 0.05, 0.36], [0, 0.98, 0.72], BLACK);
+  panel.rotation.x = 0.2;
+  const screen = box([0.68, 0.56, 0.05], [0, 1.34, 0.5], BLACK);
+  screen.rotation.x = -0.25;
   return [
-    box([1.3, 0.5, 1.3], [0, 0.25, 0], WOOD),
-    box([1.16, 0.04, 1.16], [0, 0.5, 0], DARK_WOOD),
-    cylinder(0.1, 0.15, 2.2, [0, 1.5, 0], 0x6b4a2f),
-    ...leaves.map(([x, y, z, radius]) =>
-      mesh(new THREE.SphereGeometry(radius, 9, 7), LEAVES, [x, y, z])
+    box([0.72, 0.95, 0.8], [0, 0.475, 0.42], BLACK),
+    box([0.72, 1.98, 0.4], [0, 0.99, 0.22], BLACK),
+    box([0.72, 0.26, 0.7], [0, 1.86, 0.36], BLACK),
+    ...[-1, 1].map((side) => box([0.04, 2, 0.78], [side * 0.38, 1, 0.41], color)),
+    panel,
+    screen,
+    cylinder(0.012, 0.012, 0.12, [-0.2, 1.06, 0.74], METAL),
+    mesh(new THREE.SphereGeometry(0.032, 10, 8), 0xdc2626, [-0.2, 1.13, 0.74]),
+    ...[0.05, 0.15, 0.25].map((x, i) =>
+      cylinder(0.028, 0.028, 0.03, [x, 1.01, 0.74], [0xfacc15, 0x22c55e, 0x3b82f6][i])
     )
+  ];
+}
+
+function buildBilliards(): THREE.Object3D[] {
+  const balls = Array.from({ length: 10 }, (_, i) => {
+    const row = Math.floor((Math.sqrt(8 * i + 1) - 1) / 2);
+    const place = i - (row * (row + 1)) / 2;
+    return mesh(
+      new THREE.SphereGeometry(0.035, 10, 8),
+      [0xfacc15, 0x2563eb, 0xdc2626, 0x7e22ce, 0xea580c, 0x16a34a, 0x7f1d1d, 0x111111][i % 8],
+      [0.5 + row * 0.065, 0.875, (place - row / 2) * 0.074]
+    );
+  });
+  const cue = cylinder(0.008, 0.014, 1.4, [-0.5, 0.93, 0.3], WOOD);
+  cue.rotation.set(0, 0.35, Math.PI / 2);
+  return [
+    box([2.6, 0.2, 1.4], [0, 0.72, 0], DARK_WOOD),
+    box([2.4, 0.03, 1.2], [0, 0.825, 0], 0x17663f),
+    ...[-1, 1].flatMap((side) => [
+      box([2.6, 0.12, 0.1], [0, 0.86, side * 0.65], WOOD),
+      box([0.1, 0.12, 1.4], [side * 1.25, 0.86, 0], WOOD),
+      ...[-0.55, 0.55].map((z) => box([0.16, 0.64, 0.16], [side * 1.1, 0.32, z], DARK_WOOD))
+    ]),
+    mesh(new THREE.SphereGeometry(0.035, 10, 8), 0xffffff, [-0.6, 0.875, 0.1]),
+    ...balls,
+    cue
+  ];
+}
+
+function buildDiningTable(): THREE.Object3D[] {
+  const chairs = [-1, 1].flatMap((side) =>
+    [-1.35, -0.45, 0.45, 1.35].flatMap((z) => [
+      box([0.44, 0.06, 0.44], [side * 0.72, 0.46, z], CUSHION),
+      box([0.05, 0.5, 0.44], [side * 0.93, 0.74, z], WOOD),
+      ...[-0.18, 0.18].flatMap((dx) =>
+        [-0.18, 0.18].map((dz) =>
+          box([0.04, 0.44, 0.04], [side * 0.72 + dx, 0.22, z + dz], DARK_WOOD)
+        )
+      )
+    ])
+  );
+  const pizzas = [-1.1, 0.2, 1.3].flatMap((z, i) => [
+    box([0.44, 0.03, 0.44], [i % 2 === 0 ? -0.12 : 0.1, 0.79, z], 0xd6b88a),
+    cylinder(0.19, 0.19, 0.02, [i % 2 === 0 ? -0.12 : 0.1, 0.815, z], 0xe7a83c),
+    ...[0, 1.3, 2.6, 4, 5.2].map((angle) =>
+      cylinder(
+        0.03,
+        0.03,
+        0.01,
+        [(i % 2 === 0 ? -0.12 : 0.1) + 0.11 * Math.cos(angle), 0.83, z + 0.11 * Math.sin(angle)],
+        0xb91c1c
+      )
+    )
+  ]);
+  return [
+    box([1.1, 0.07, 3.7], [0, 0.74, 0], WOOD),
+    ...[-1.5, 1.5].map((z) => box([0.8, 0.7, 0.1], [0, 0.35, z], DARK_WOOD)),
+    ...chairs,
+    ...pizzas
+  ];
+}
+
+function buildBeanbag(color: number): THREE.Object3D[] {
+  const seat = mesh(new THREE.SphereGeometry(0.5, 14, 10), color, [0, 0.26, 0]);
+  seat.scale.set(1, 0.6, 1);
+  const back = mesh(new THREE.SphereGeometry(0.36, 12, 8), color, [0, 0.5, 0.2]);
+  return [seat, back];
+}
+
+/** Towards the city */
+function buildDeckchair(): THREE.Object3D[] {
+  const CLOTH = 0xf1ece0;
+  const back = box([0.62, 0.05, 0.8], [0, 0.56, -0.56], CLOTH);
+  back.rotation.x = 0.75;
+  return [
+    box([0.62, 0.05, 1.2], [0, 0.3, 0.32], CLOTH),
+    back,
+    ...[-0.28, 0.28].flatMap((x) =>
+      [-0.2, 0.8].map((z) => box([0.05, 0.3, 0.05], [x, 0.15, z], WOOD))
+    )
+  ];
+}
+
+function buildPopcornMachine(): THREE.Object3D[] {
+  const RED = 0xc81e1e;
+  const popcorn = Array.from({ length: 40 }, (_, i) =>
+    mesh(new THREE.SphereGeometry(0.045, 6, 4), i % 3 === 0 ? 0xfff6d8 : 0xfbe6a2, [
+      ((i * 0.37) % 0.5) - 0.25,
+      1.08 + ((i * 0.13) % 0.16),
+      ((i * 0.23) % 0.4) - 0.2
+    ])
+  );
+  return [
+    box([0.7, 0.95, 0.56], [0, 0.475, 0], RED),
+    box([0.72, 0.06, 0.58], [0, 1, 0], 0xfbbf24),
+    ...[-0.32, 0.32].flatMap((x) =>
+      [-0.25, 0.25].map((z) => box([0.04, 0.8, 0.04], [x, 1.4, z], 0xfbbf24))
+    ),
+    box([0.74, 0.14, 0.6], [0, 1.86, 0], RED),
+    cylinder(0.11, 0.09, 0.14, [0, 1.6, 0], METAL),
+    ...popcorn
   ];
 }
 
@@ -319,7 +606,7 @@ function createTv() {
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       const lines = [
-        [tv ? 'ON TWITCH NOW' : 'LOUNGE TV', '600 36px', tv ? '#c4b5fd' : '#71717a', 150],
+        [tv ? 'ON TWITCH NOW' : 'MOVIE NIGHT', '600 36px', tv ? '#c4b5fd' : '#71717a', 150],
         [tv?.channel ?? 'Nothing on', '800 104px', '#ffffff', 262],
         [tv ? `Picked by ${tv.member.username}` : '', '400 38px', '#ddd6fe', 366],
         [
@@ -428,66 +715,6 @@ function createFire(): Moving {
   };
 }
 
-function createFountain(): Moving & { water: THREE.Mesh[] } {
-  // Its outline, from the ground to the top
-  const outline = [
-    [FOUNTAIN_RADIUS, 0],
-    [FOUNTAIN_RADIUS, 0.46],
-    [FOUNTAIN_RADIUS - 0.2, 0.46],
-    [FOUNTAIN_RADIUS - 0.2, 0.1],
-    [0.3, 0.1],
-    [0.18, 0.4],
-    [0.16, 0.95],
-    [0.72, 1.16],
-    [0.72, 1.26],
-    [0.62, 1.24],
-    [0.12, 1.1],
-    [0.09, 1.5],
-    [0, 1.56]
-  ].map(([x, y]) => new THREE.Vector2(x, y));
-  const stone = new THREE.Mesh(
-    new THREE.LatheGeometry(outline, 32),
-    new THREE.MeshStandardMaterial({ color: STONE, roughness: 0.85, side: THREE.DoubleSide })
-  );
-  const pools = [
-    [FOUNTAIN_RADIUS - 0.19, 0.36],
-    [0.64, 1.21]
-  ].map(([radius, y]) => {
-    const pool = mesh(new THREE.CircleGeometry(radius, 32), WATER, [0, y, 0]);
-    pool.rotation.x = -Math.PI / 2;
-    pool.material.roughness = 0.15;
-    return pool;
-  });
-  const drops = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.03, 6, 4),
-    new THREE.MeshBasicMaterial({ color: 0xd8f1ff }),
-    DROP_COUNT
-  );
-  drops.raycast = () => {};
-  // Instances are placed by `update`
-  drops.frustumCulled = false;
-  const matrix = new THREE.Matrix4();
-  return {
-    group: place({ x: 0, y: 0, z: 0, rotationY: 0 }, [stone, ...pools, drops]),
-    water: pools,
-    update(seconds) {
-      for (let i = 0; i < DROP_COUNT; i++) {
-        const share = (seconds * 1.1 + i * 0.618) % 1;
-        // From the top into the bowl, then from the bowl into the basin
-        const isTop = i % 3 === 0;
-        const radius = isTop ? 0.5 * share : 0.7 + 0.42 * share;
-        const y = isTop
-          ? 1.55 + 1.7 * share - 2.04 * share ** 2
-          : 1.25 + 0.2 * share - 1.09 * share ** 2;
-        const angle = Math.floor(i / 3) * ((2 * Math.PI) / (DROP_COUNT / 3)) + (i % 3) * 0.1;
-        matrix.makeTranslation(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-        drops.setMatrixAt(i, matrix);
-      }
-      drops.instanceMatrix.needsUpdate = true;
-    }
-  };
-}
-
 /** Plays when someone is next to it */
 function createFoosball(): Moving {
   const table = mergeBoxes([
@@ -546,20 +773,67 @@ function createFoosball(): Moving {
   };
 }
 
-/** From wall to wall above the lounge */
-function createStringLights(): Moving {
-  const strings = [
-    [4.3, -4.3],
-    [6.8, -6.8],
-    [9.3, -9.3]
-  ].map(
-    ([x, z]) =>
-      new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(x, 4.1, -11.95),
-        new THREE.Vector3((x + 12) / 2, 2.9, (z - 12) / 2),
-        new THREE.Vector3(11.95, 4.1, z)
-      )
+/** Lights up under whoever is on it, under a disco ball */
+function createDanceFloor(): Moving {
+  const { x, z, columns, rows, tile } = DANCE_FLOOR;
+  const tiles = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(tile - 0.05, 0.03, tile - 0.05),
+    new THREE.MeshBasicMaterial(),
+    columns * rows
   );
+  tiles.raycast = () => {};
+  const matrix = new THREE.Matrix4();
+  const spots = Array.from({ length: columns * rows }, (_, i) => {
+    const column = i % columns;
+    const row = Math.floor(i / columns);
+    const spot = {
+      x: (column - (columns - 1) / 2) * tile,
+      z: (row - (rows - 1) / 2) * tile,
+      column,
+      row
+    };
+    tiles.setMatrixAt(i, matrix.makeTranslation(spot.x, 0.02, spot.z));
+    return spot;
+  });
+  const frame = box([columns * tile + 0.2, 0.02, rows * tile + 0.2], [0, 0.01, 0], BLACK);
+  const ball = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.42, 3),
+    new THREE.MeshStandardMaterial({
+      color: 0xe5e7eb,
+      metalness: 0.35,
+      roughness: 0.25,
+      flatShading: true
+    })
+  );
+  ball.position.y = HOUSE_HEIGHT - 1.3;
+  const cord = cylinder(0.01, 0.01, 0.9, [0, HOUSE_HEIGHT - 0.45, 0], BLACK);
+  const color = new THREE.Color();
+  return {
+    group: place({ x, y: 0, z, rotationY: 0 }, [frame, tiles, ball, cord]),
+    update(seconds, people) {
+      ball.rotation.y = seconds * 0.5;
+      spots.forEach((spot, i) => {
+        const distances = people.map((person) =>
+          Math.hypot(person.x - x - spot.x, person.z - z - spot.z)
+        );
+        const near = Math.max(0, 1 - Math.min(...distances) / 1.6);
+        // Slow waves, nothing that flashes
+        const wave = Math.sin(seconds * 0.8 + spot.column * 0.7 + Math.sin(spot.row * 1.3));
+        const hue = (0.72 + seconds * 0.03 + spot.column * 0.035 + spot.row * 0.05) % 1;
+        tiles.setColorAt(i, color.setHSL(hue, 0.85, 0.2 + 0.09 * wave + 0.4 * near));
+      });
+      if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true;
+    }
+  };
+}
+
+/** They hang a bit lower in their middle */
+function createStringLights(ends: { from: THREE.Vector3; to: THREE.Vector3 }[]): Moving {
+  const strings = ends.map(({ from, to }) => {
+    const middle = from.clone().lerp(to, 0.5);
+    middle.y = Math.min(from.y, to.y) - 0.8;
+    return new THREE.QuadraticBezierCurve3(from, middle, to);
+  });
   const wires = strings.map((string) =>
     mesh(new THREE.TubeGeometry(string, 20, 0.01, 4), BLACK, [0, 0, 0])
   );

@@ -1,0 +1,369 @@
+// What the house is made of: its walls and windows, its terrace, and the city around it at night
+import * as THREE from 'three';
+import { mesh } from './accessories';
+import { box, canvasTexture, flatGeometry, mergeBoxes, newCanvas, repeated } from './furniture';
+import {
+  DIVIDER,
+  EAST_WINDOW_FROM,
+  HOUSE,
+  HOUSE_HEIGHT,
+  PILLAR_SPOTS,
+  POOL,
+  TERRACE,
+  TERRACE_DOOR
+} from './house';
+import { cylinder, glow, place } from './living-room';
+
+const WALL = 0x2c3a45;
+const WOOD = 0x6e4a2e;
+const DARK_WOOD = 0x3a2519;
+const FRAME = 0x17181c;
+const STONE = 0x6f6a66;
+const WINDOW_EVERY = 3;
+const RAILING_HEIGHT = 1;
+
+const WIDTH = HOUSE.right - HOUSE.left;
+const DEPTH = HOUSE.south - HOUSE.north;
+const HALF = HOUSE_HEIGHT / 2;
+
+/** `water` is what shines */
+export function createShell() {
+  const group = new THREE.Group();
+  const solid = mergeBoxes([...buildWalls(), ...buildWindowFrames(), ...buildTerrace()]);
+  group.add(solid, buildFloor(), buildDeck(), buildPanes(), ...buildPool(), buildSkyline());
+  const ledStrips = [
+    // Right under the ceiling, along the north and the west
+    [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
+    [0.05, 0.05, DEPTH, HOUSE.left + 0.1, 0, 0x8b5cf6]
+  ].map(([width, height, depth, x, z, color]) => {
+    const strip = glow(new THREE.BoxGeometry(width, height, depth), { color });
+    strip.position.set(x, HOUSE_HEIGHT - 0.12, z);
+    return strip;
+  });
+  group.add(...ledStrips);
+  const water = group.getObjectByName('water') as THREE.Mesh;
+  return { group, water };
+}
+
+/** Along x from `from` to `to`, or along z */
+function buildWalls(): THREE.Object3D[] {
+  const { left, right, north } = HOUSE;
+  const eastDepth = EAST_WINDOW_FROM - north;
+  const slats = Array.from({ length: 53 }, (_, i) =>
+    box([0.15, HOUSE_HEIGHT, 0.06], [-8.2 + i * 0.3, HALF, north + 0.03], WOOD)
+  );
+  const beams = Array.from({ length: 11 }, (_, i) =>
+    box([0.26, 0.3, DEPTH], [-20 + i * 4, HOUSE_HEIGHT - 0.15, 0], DARK_WOOD)
+  );
+  const pillars = PILLAR_SPOTS.map(({ x, z }) => box([0.4, HOUSE_HEIGHT, 0.4], [x, HALF, z], WOOD));
+  const dividerDepth = DIVIDER.south - DIVIDER.north;
+  const dividerZ = (DIVIDER.south + DIVIDER.north) / 2;
+  return [
+    box([WIDTH + 0.4, HOUSE_HEIGHT, 0.2], [0, HALF, north - 0.1], WALL),
+    box([0.2, HOUSE_HEIGHT, DEPTH], [left - 0.1, HALF, 0], WALL),
+    box([0.2, HOUSE_HEIGHT, eastDepth], [right + 0.1, HALF, north + eastDepth / 2], WALL),
+    box([0.2, HOUSE_HEIGHT, dividerDepth], [DIVIDER.x, HALF, dividerZ], WALL),
+    box([0.26, HOUSE_HEIGHT, 0.12], [DIVIDER.x, HALF, DIVIDER.south], WOOD),
+    box([WIDTH + 1.6, 0.3, DEPTH + 1.6], [0, HOUSE_HEIGHT + 0.15, 0], DARK_WOOD),
+    // Skirting
+    box([WIDTH, 0.14, 0.04], [0, 0.07, north + 0.08], DARK_WOOD),
+    box([0.04, 0.14, DEPTH], [left + 0.02, 0.07, 0], DARK_WOOD),
+    ...slats,
+    ...beams,
+    ...pillars
+  ];
+}
+
+/** Where glass is: from one point to another, along x or z */
+const GLASS: { from: [number, number]; to: [number, number] }[] = [
+  { from: [HOUSE.left, HOUSE.south], to: [TERRACE_DOOR.left, HOUSE.south] },
+  { from: [TERRACE_DOOR.right, HOUSE.south], to: [HOUSE.right, HOUSE.south] },
+  { from: [HOUSE.right, EAST_WINDOW_FROM], to: [HOUSE.right, HOUSE.south] }
+];
+const RAILINGS: typeof GLASS = [
+  { from: [TERRACE.left, TERRACE.south], to: [TERRACE.right, TERRACE.south] },
+  { from: [TERRACE.left, TERRACE.north], to: [TERRACE.left, TERRACE.south] },
+  { from: [TERRACE.right, TERRACE.north], to: [TERRACE.right, TERRACE.south] }
+];
+
+function buildWindowFrames(): THREE.Object3D[] {
+  const along = (
+    { from: [x1, z1], to: [x2, z2] }: (typeof GLASS)[number],
+    y: number,
+    size: number,
+    color: number
+  ) => box([x2 - x1 + size, size, z2 - z1 + size], [(x1 + x2) / 2, y, (z1 + z2) / 2], color);
+  const posts = GLASS.flatMap(({ from: [x1, z1], to: [x2, z2] }) => {
+    const count = Math.round(Math.hypot(x2 - x1, z2 - z1) / WINDOW_EVERY);
+    return Array.from({ length: count + 1 }, (_, i) => {
+      const share = i / count;
+      const [x, z] = [x1 + (x2 - x1) * share, z1 + (z2 - z1) * share];
+      return box([0.1, HOUSE_HEIGHT, 0.1], [x, HALF, z], FRAME);
+    });
+  });
+  return [
+    ...posts,
+    ...GLASS.flatMap((glass) => [
+      along(glass, 0.05, 0.1, FRAME),
+      along(glass, 3.4, 0.07, FRAME),
+      along(glass, HOUSE_HEIGHT - 0.06, 0.12, FRAME)
+    ]),
+    ...RAILINGS.map((railing) => along(railing, RAILING_HEIGHT, 0.06, WOOD))
+  ];
+}
+
+function buildPanes(): THREE.Mesh {
+  const geometry = (glass: typeof GLASS, height: number) =>
+    glass.map(({ from: [x1, z1], to: [x2, z2] }) =>
+      box(
+        [Math.max(x2 - x1, 0.01), height, Math.max(z2 - z1, 0.01)],
+        [(x1 + x2) / 2, height / 2, (z1 + z2) / 2],
+        0x9ec5ff
+      )
+    );
+  const panes = mergeBoxes([
+    ...geometry(GLASS, HOUSE_HEIGHT),
+    ...geometry(RAILINGS, RAILING_HEIGHT)
+  ]);
+  panes.material.dispose();
+  panes.material = new THREE.MeshBasicMaterial({
+    color: 0x9ec5ff,
+    transparent: true,
+    opacity: 0.07,
+    depthWrite: false
+  }) as unknown as THREE.MeshStandardMaterial;
+  // Names and speech bubbles are see-through too, and always in front of it
+  panes.renderOrder = -1;
+  panes.raycast = () => {};
+  return panes;
+}
+
+function buildFloor(): THREE.Mesh {
+  const { canvas, context } = newCanvas(512, 512);
+  // Long planks, each a bit different
+  const shades = ['#6f4a2f', '#7b5335', '#674329', '#825a3a', '#74502f', '#6b4629'];
+  for (let row = 0; row < 8; row++) {
+    for (let i = 0; i < 2; i++) {
+      const left = i * 256 + ((row * 97) % 256);
+      context.fillStyle = shades[(row * 2 + i * 3) % shades.length];
+      for (const wrapped of [left, left - 512]) context.fillRect(wrapped, row * 64, 254, 62);
+    }
+  }
+  const floor = new THREE.Mesh(
+    flatGeometry([HOUSE], 2.8),
+    new THREE.MeshStandardMaterial({ map: repeated(canvas), roughness: 0.5 })
+  );
+  floor.userData.isFloor = true;
+  return floor;
+}
+
+function buildDeck(): THREE.Mesh {
+  const { canvas, context } = newCanvas(256, 256);
+  context.fillStyle = '#4b4a4d';
+  context.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 8; i++) {
+    context.fillStyle = i % 2 === 0 ? '#5a5552' : '#625c58';
+    context.fillRect(i * 32, 0, 30, 256);
+  }
+  const deck = new THREE.Mesh(
+    flatGeometry([TERRACE], 2),
+    new THREE.MeshStandardMaterial({ map: repeated(canvas), roughness: 0.8 })
+  );
+  deck.userData.isFloor = true;
+  return deck;
+}
+
+function buildTerrace(): THREE.Object3D[] {
+  const { left, right, north, south } = POOL;
+  const [x, z] = [(left + right) / 2, (north + south) / 2];
+  const edge = 0.3;
+  const planters = [-17, -5, 1.5].flatMap((at) => [
+    box([2.4, 0.5, 0.6], [at, 0.25, TERRACE.south - 0.5], STONE),
+    ...Array.from({ length: 6 }, (_, i) =>
+      mesh(
+        new THREE.SphereGeometry(0.24 + 0.05 * (i % 3), 7, 5),
+        [0x2f6b45, 0x3f7d4a, 0x27573a][i % 3],
+        [at - 1 + i * 0.4, 0.62, TERRACE.south - 0.5]
+      )
+    )
+  ]);
+  return [
+    // Around the pool, higher than the deck
+    ...[north, south].map((at) => box([right - left + edge, 0.36, edge], [x, 0.18, at], STONE)),
+    ...[left, right].map((at) => box([edge, 0.36, south - north], [at, 0.18, z], STONE)),
+    // What the house stands on
+    box([TERRACE.right - TERRACE.left, 6, 0.4], [0, -3.02, TERRACE.south], 0x232228),
+    box([0.4, 6, 46], [HOUSE.right + 0.2, -3.02, 6], 0x232228),
+    ...planters
+  ];
+}
+
+function buildPool(): THREE.Object3D[] {
+  const { left, right, north, south } = POOL;
+  const [width, depth] = [right - left, south - north];
+  const [x, z] = [(left + right) / 2, (north + south) / 2];
+  const water = mesh(new THREE.PlaneGeometry(width, depth), 0x2bb8d6, [x, 0.27, z]);
+  water.rotation.x = -Math.PI / 2;
+  // Lit from below
+  water.material.emissive.set(0x0e7f9e);
+  water.name = 'water';
+
+  // On the deck around it
+  const { canvas, context } = newCanvas(128, 128);
+  const gradient = context.createRadialGradient(64, 64, 20, 64, 64, 64);
+  gradient.addColorStop(0, 'rgba(60, 200, 230, 0.4)');
+  gradient.addColorStop(1, 'rgba(60, 200, 230, 0)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 128, 128);
+  const halo = glow(new THREE.PlaneGeometry(width + 6, depth + 6), {
+    map: canvasTexture(canvas),
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.set(x, 0.03, z);
+  const ring = mesh(new THREE.TorusGeometry(0.42, 0.14, 8, 20), 0xff7ac8, [x + 2.6, 0.32, z - 1]);
+  ring.rotation.x = Math.PI / 2;
+  return [water, halo, ring];
+}
+
+const CITY_KINDS = 4;
+const BUILDINGS_PER_KIND = 60;
+
+/** The sky with its moon, and towers all around, further down than the house */
+function buildSkyline(): THREE.Group {
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(240, 32, 16),
+    new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, depthWrite: false })
+  );
+  sky.renderOrder = -3;
+  const matrix = new THREE.Matrix4();
+  const random = THREE.MathUtils.randFloat;
+  const towers = Array.from({ length: CITY_KINDS }, (_, kind) => {
+    const buildings = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ map: windowsTexture() }),
+      BUILDINGS_PER_KIND
+    );
+    // Each kind has its height, for its windows to look right
+    const height = 34 + kind * 13;
+    const color = new THREE.Color();
+    for (let i = 0; i < BUILDINGS_PER_KIND; i++) {
+      const angle = ((i + kind / CITY_KINDS) / BUILDINGS_PER_KIND) * 2 * Math.PI;
+      const distance = random(95, 215);
+      const width = random(9, 17);
+      matrix.makeScale(width, height, width);
+      matrix.setPosition(
+        Math.sin(angle) * distance,
+        height / 2 - 42 + random(-4, 4),
+        Math.cos(angle) * distance
+      );
+      buildings.setMatrixAt(i, matrix);
+      // The further, the more they fade into the night
+      buildings.setColorAt(i, color.setScalar(1.15 - distance / 260));
+    }
+    buildings.frustumCulled = false;
+    return buildings;
+  });
+  const ground = mesh(new THREE.CircleGeometry(235, 32), 0x07080f, [0, -42, 0]);
+  ground.rotation.x = -Math.PI / 2;
+  const hills = mergeBoxes(
+    Array.from({ length: 34 }, (_, i) => {
+      const isSouth = i % 2 === 0;
+      const along = (i / 34) * 80 - 40;
+      const height = 3 + ((i * 7) % 5) * 0.7;
+      const tree = mesh(
+        new THREE.ConeGeometry(height * 0.32, height, 7),
+        [0x12281e, 0x16301f, 0x0f221c][i % 3],
+        isSouth
+          ? [along, height / 2 - 4.4, 33 + ((i * 5) % 9)]
+          : [29 + ((i * 3) % 9), height / 2 - 4.4, along]
+      );
+      return tree;
+    })
+  );
+  const skyline = place({ x: 0, y: 0, z: 0, rotationY: 0 }, [sky, ground, ...towers, hills]);
+  skyline.traverse((part) => (part.raycast = () => {}));
+  return skyline;
+}
+
+function skyTexture(): THREE.Texture {
+  const { canvas, context } = newCanvas(2048, 1024);
+  const gradient = context.createLinearGradient(0, 0, 0, 1024);
+  gradient.addColorStop(0, '#060818');
+  gradient.addColorStop(0.36, '#131a3d');
+  gradient.addColorStop(0.47, '#3a2a5e');
+  gradient.addColorStop(0.52, '#7a3f6b');
+  gradient.addColorStop(0.56, '#0b0c18');
+  gradient.addColorStop(1, '#05060c');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 2048, 1024);
+  for (let i = 0; i < 700; i++) {
+    const y = Math.random() ** 1.3 * 470;
+    context.fillStyle = `rgba(255, 255, 255, ${0.25 + Math.random() * 0.65})`;
+    const size = Math.random() < 0.1 ? 2.4 : 1.3;
+    context.fillRect(Math.random() * 2048, y, size, size);
+  }
+  // In the south, above the pool
+  const [x, y] = [1370, 330];
+  const halo = context.createRadialGradient(x, y, 20, x, y, 130);
+  halo.addColorStop(0, 'rgba(255, 240, 210, 0.4)');
+  halo.addColorStop(1, 'rgba(255, 240, 210, 0)');
+  context.fillStyle = halo;
+  context.fillRect(x - 130, y - 130, 260, 260);
+  context.fillStyle = '#fff3d6';
+  context.beginPath();
+  context.arc(x, y, 26, 0, 2 * Math.PI);
+  context.fill();
+  return canvasTexture(canvas);
+}
+
+/** Of a tower, some of them lit */
+function windowsTexture(): THREE.Texture {
+  const { canvas, context } = newCanvas(128, 512);
+  context.fillStyle = '#11131f';
+  context.fillRect(0, 0, 128, 512);
+  const lights = ['#ffd58a', '#ffbf6b', '#ffe9c2', '#9fc4ff', '#ff9ecb'];
+  for (let y = 4; y < 508; y += 8) {
+    for (let x = 4; x < 124; x += 7) {
+      const isLit = Math.random() < 0.28;
+      context.fillStyle = isLit ? lights[Math.floor(Math.random() * lights.length)] : '#1a1d2e';
+      context.fillRect(x, y, 4, 4);
+    }
+  }
+  return canvasTexture(canvas);
+}
+
+/**
+ * The light of each part of the house. Real lights, so they also color whoever walks by. The museum
+ * is too far away for them
+ */
+export function createLamps(): THREE.PointLight[] {
+  return (
+    [
+      // The cinema, the LAN hall, the arcade, the kitchen, the dining table
+      [0xffa765, 34, [0, 4, -6]],
+      [0x8f6bff, 60, [-16.5, 4.2, -8]],
+      [0xff5fae, 40, [-17, 4, 6]],
+      [0xffb878, 44, [16.5, 4.2, -5]],
+      [0xffc184, 38, [15, 4, 7]],
+      // The entrance and the terrace
+      [0xffb26e, 34, [0, 4.2, 9]],
+      [0x5fd3f0, 30, [8, 3.4, 21]]
+    ] as const
+  ).map(([color, intensity, position]) => {
+    const lamp = new THREE.PointLight(color, intensity, 24);
+    lamp.position.fromArray([...position]);
+    return lamp;
+  });
+}
+
+/** Hangs from the ceiling, above a table */
+export function buildPendant(x: number, z: number, y = 2.4): THREE.Object3D[] {
+  const cord = HOUSE_HEIGHT - y;
+  return [
+    cylinder(0.008, 0.008, cord, [x, y + cord / 2, z], FRAME),
+    cylinder(0.05, 0.26, 0.2, [x, y, z], 0xb8862f)
+  ];
+}

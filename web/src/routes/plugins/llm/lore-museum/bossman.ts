@@ -1,13 +1,13 @@
 /**
- * The bot in the lore museum. For now it's always the bossman of a doner shop, whatever its
+ * The bot in the house. For now it's always the bossman of a doner shop, whatever its
  * personality is.
  */
 import * as THREE from 'three';
 import { DONER, mesh } from './accessories';
 import { createCharacter } from './character';
-import { SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './city';
+import { SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
-import { cylinder, glow, place, type Moving } from './hub';
+import { cylinder, glow, place, type Moving } from './living-room';
 
 const WALK_SPEED = 1.7;
 // How close someone has to be for him to turn to them
@@ -30,30 +30,33 @@ const DELIVERY_SHOUTS = [
 /** Where he goes, over and over. He stays a while where there are `seconds` */
 const ROUTE: { x: number; z: number; seconds?: number }[] = [
   // Behind the counter
-  { x: -10.9, z: 8, seconds: 24 },
-  { x: -10.9, z: 5.6 },
-  { x: -8.4, z: 5.4 },
-  { x: -6, z: 2.4 },
-  { x: -2.9, z: -2.8 },
-  // The lounge
-  { x: 3.3, z: -7.6, seconds: 9 },
-  { x: 1.2, z: -12 },
-  // The avenue in the north
-  { x: 0.8, z: -16.5, seconds: 8 },
-  { x: -1.6, z: -12 },
+  { x: 22.9, z: -6, seconds: 24 },
+  { x: 22.9, z: -3.6 },
+  { x: 20.2, z: -3.3 },
+  { x: 14, z: -1.4 },
+  // The couches
+  { x: 6.7, z: -4.2, seconds: 9 },
+  { x: 5.6, z: -0.8 },
+  { x: 0, z: -0.8, seconds: 8 },
+  { x: -9.8, z: -2.2 },
   // The LAN party
-  { x: -3.6, z: -6.6, seconds: 8 },
-  { x: -2.4, z: -3.2 },
-  { x: 2.8, z: -2.6 },
-  // The street in the east
-  { x: 13, z: 0.6, seconds: 8 },
-  { x: 3.4, z: 2.6 },
+  { x: -10.6, z: -6.4, seconds: 9 },
+  { x: -10.4, z: -1.4 },
+  // The arcade
+  { x: -14.8, z: 3.6, seconds: 8 },
+  { x: -6, z: 7 },
   // Where visitors arrive
-  { x: 1.6, z: 5.6, seconds: 9 },
-  { x: -1.2, z: 6.8 },
-  { x: -6, z: 6.6 },
-  { x: -8.4, z: 5.4 },
-  { x: -10.9, z: 5.6 }
+  { x: 1.8, z: 9, seconds: 9 },
+  { x: 0, z: 13 },
+  { x: 0, z: 17.6 },
+  // The terrace
+  { x: -4, z: 21, seconds: 8 },
+  { x: 0, z: 17.6 },
+  { x: 0, z: 13 },
+  { x: 9, z: 8 },
+  { x: 13, z: 1 },
+  { x: 20.2, z: -3.3 },
+  { x: 22.9, z: -3.6 }
 ];
 const LEGS = ROUTE.map((from, i) => {
   const to = ROUTE[(i + 1) % ROUTE.length];
@@ -146,7 +149,7 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
       const [closest] = people
         .map((person) => ({ ...person, distance: Math.hypot(person.x - x, person.z - z) }))
         .toSorted((a, b) => a.distance - b.distance);
-      let wantedYaw = yaw ?? (isInShop ? -Math.PI / 2 : group.rotation.y);
+      let wantedYaw = yaw ?? (isInShop ? Math.PI / 2 : group.rotation.y);
       if (stop !== null && closest && closest.distance < NOTICE_DISTANCE) {
         wantedYaw = Math.atan2(x - closest.x, z - closest.z);
       }

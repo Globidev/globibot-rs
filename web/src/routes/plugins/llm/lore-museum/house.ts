@@ -1,0 +1,151 @@
+/**
+ * The ground floor of the Movie Night Gaming House, where everyone arrives. In meters, with the
+ * middle of the house at x = 0 and z = 0, and the north towards -z.
+ *
+ * From west to east: the LAN hall and the arcade, the cinema, the bossman's kitchen and the dining
+ * table. In the south, behind the windows, is the terrace.
+ */
+import { around, footprint, type Rect } from './city';
+import type { Spot } from './geometry';
+
+export const HOUSE: Rect = { left: -24, right: 24, north: -15, south: 15 };
+export const HOUSE_HEIGHT = 5.2;
+export const TERRACE: Rect = { left: -20, right: 20, north: 15, south: 29 };
+/** Between the house and the terrace, always open */
+export const TERRACE_DOOR = { left: -3, right: 3 };
+/** The east wall is made of glass from here to the south */
+export const EAST_WINDOW_FROM = -1.5;
+/** Between the LAN hall and the cinema */
+export const DIVIDER = { x: -8.5, north: -15, south: -5 };
+
+/** Where people walk: they overlap in the open doorway */
+export const HOUSE_AREAS: Rect[] = [
+  HOUSE,
+  TERRACE,
+  { ...TERRACE_DOOR, north: HOUSE.south - 2, south: TERRACE.north + 2 }
+];
+
+/** Where people arrive: with all of it in front of them, looking north */
+export const ARRIVAL = { x: 0, z: 10.4 };
+
+/** For the map */
+export const HOUSE_ZONES = [
+  { name: 'Cinema', x: 0, z: -7 },
+  { name: 'LAN party', x: -16, z: -8 },
+  { name: 'Arcade', x: -16, z: 7 },
+  { name: 'Dance floor', x: 0, z: 4.4 },
+  { name: 'Doner', x: 18, z: -6 },
+  { name: 'Dining', x: 16, z: 6 },
+  { name: 'Terrace', x: -8, z: 22 },
+  { name: 'Pool', x: 10, z: 22 }
+];
+
+export const SEAT_WIDTH = 0.9;
+export const SEATS_PER_COUCH = 3;
+export const SEAT_HEIGHT = 0.45;
+
+/** Around the fire, open towards the TV on the north wall. The best ones first */
+export const COUCH_SPOTS: Spot[] = [
+  { x: -1.55, y: 0, z: -5.2, rotationY: Math.PI },
+  { x: 1.55, y: 0, z: -5.2, rotationY: Math.PI },
+  { x: -5, y: 0, z: -9.4, rotationY: Math.PI / 2 },
+  { x: 5, y: 0, z: -9.4, rotationY: -Math.PI / 2 },
+  { x: -5, y: 0, z: -6.3, rotationY: Math.PI / 2 },
+  { x: 5, y: 0, z: -6.3, rotationY: -Math.PI / 2 },
+  // The second row
+  { x: 0, y: 0, z: -2.2, rotationY: Math.PI },
+  { x: -3.1, y: 0, z: -2.2, rotationY: Math.PI },
+  { x: 3.1, y: 0, z: -2.2, rotationY: Math.PI }
+];
+export const SEAT_COUNT = COUCH_SPOTS.length * SEATS_PER_COUCH;
+/** Also right behind the couches */
+export const isInLounge = (x: number, z: number) => Math.abs(x) < 6.4 && z > -15 && z < 0.8;
+export const FIRE_SPOT: Spot = { x: 0, y: 0, z: -8.4, rotationY: 0 };
+
+export const RIG_WIDTH = 1.8;
+/** Gaming rigs along two walls, and back to back in the middle of the LAN hall */
+export const RIG_SPOTS: Spot[] = [
+  ...[-7.6, -7.62].flatMap((z, side) =>
+    [-17.4, -15.6, -13.8].map((x) => ({ x, y: 0, z, rotationY: side * Math.PI }))
+  ),
+  ...[-20.4, -18.6, -16.8, -15, -13.2].map((x) => ({ x, y: 0, z: HOUSE.north, rotationY: 0 })),
+  ...[-12.4, -10.6, -8.8, -7, -5.2].map((z) => ({
+    x: HOUSE.left,
+    y: 0,
+    z,
+    rotationY: Math.PI / 2
+  }))
+];
+export const FOOSBALL_SPOT: Spot = { x: -12, y: 0, z: 6, rotationY: 0 };
+export const BILLIARDS_SPOT: Spot = { x: -17.6, y: 0, z: 9.4, rotationY: 0 };
+export const ARCADE_SPOTS: Spot[] = [1.4, 2.8, 4.2, 5.6].map((z) => ({
+  x: HOUSE.left,
+  y: 0,
+  z,
+  rotationY: Math.PI / 2
+}));
+/** The bossman's, against the east wall */
+export const SHOP_SPOT: Spot = { x: HOUSE.right, y: 0, z: -6, rotationY: -Math.PI / 2 };
+export const SHOP_WIDTH = 6.4;
+export const SHOP_DEPTH = 2.5;
+export const TABLE_SPOT: Spot = { x: 17, y: 0, z: 5.4, rotationY: 0 };
+export const DANCE_FLOOR = { x: 0, z: 4, columns: 8, rows: 5, tile: 0.9 };
+export const BEANBAG_SPOTS: Spot[] = [
+  { x: 11.4, y: 0, z: 12.4, rotationY: 0.4 },
+  { x: 13.2, y: 0, z: 13, rotationY: 0 },
+  { x: 21.6, y: 0, z: 12.6, rotationY: -0.6 }
+];
+export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
+export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
+export const POOL: Rect = { left: 5, right: 16.5, north: 19.4, south: 25.4 };
+export const DECKCHAIR_SPOTS: Spot[] = [-13.6, -11.8, -10, -8.2].map((x) => ({
+  x,
+  y: 0,
+  z: 25.6,
+  rotationY: 0
+}));
+
+export const HOUSE_FURNITURE: Rect[] = [
+  ...COUCH_SPOTS.map((spot) => footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9)),
+  ...RIG_SPOTS.map((spot) => footprint(spot, RIG_WIDTH, 0.8)),
+  ...ARCADE_SPOTS.map((spot) => footprint(spot, 0.8, 0.9)),
+  ...PILLAR_SPOTS.map((spot) => around(spot, 0.4, 0.4)),
+  ...BEANBAG_SPOTS.map((spot) => around(spot, 0.9, 0.9)),
+  ...DECKCHAIR_SPOTS.map((spot) => around(spot, 0.7, 1.9)),
+  footprint(SHOP_SPOT, SHOP_WIDTH, SHOP_DEPTH),
+  around(FIRE_SPOT, 1.2, 1.2),
+  around(FOOSBALL_SPOT, 1.44, 0.8),
+  around(BILLIARDS_SPOT, 2.8, 1.6),
+  around(TABLE_SPOT, 1.3, 4),
+  around(POPCORN_SPOT, 0.8, 0.7),
+  around(
+    { x: DIVIDER.x, z: (DIVIDER.north + DIVIDER.south) / 2 },
+    0.2,
+    DIVIDER.south - DIVIDER.north
+  ),
+  around(
+    { x: (POOL.left + POOL.right) / 2, z: (POOL.north + POOL.south) / 2 },
+    POOL.right - POOL.left,
+    POOL.south - POOL.north
+  )
+];
+
+/**
+ * Where someone sits, null when every couch is full. One by one on each couch, and characters look
+ * towards -z: turned the other way than couches
+ */
+export function loungeSeat(seat: number): Spot | null {
+  // ponytail: whoever comes when all seats are taken isn't shown, add couches if that happens
+  if (seat >= SEAT_COUNT) return null;
+  const couch = COUCH_SPOTS[seat % COUCH_SPOTS.length];
+  const place = Math.floor(seat / COUCH_SPOTS.length);
+  const along = (place - (SEATS_PER_COUCH - 1) / 2) * SEAT_WIDTH;
+  const fromWall = 0.45;
+  const [cos, sin] = [Math.cos(couch.rotationY), Math.sin(couch.rotationY)];
+  return {
+    x: couch.x + along * cos + fromWall * sin,
+    y: 0,
+    z: couch.z - along * sin + fromWall * cos,
+    rotationY: couch.rotationY + Math.PI
+  };
+}

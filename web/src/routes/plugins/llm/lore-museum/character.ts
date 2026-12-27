@@ -11,7 +11,7 @@ import {
   newCanvas,
   setLayer
 } from './furniture';
-import { SEAT_HEIGHT } from './city';
+import { SEAT_HEIGHT } from './house';
 import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
 
 const HEAD_SIZE = 0.44;
