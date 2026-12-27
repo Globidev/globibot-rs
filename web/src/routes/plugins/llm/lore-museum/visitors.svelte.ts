@@ -5,6 +5,7 @@ import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Karaoke, KaraokeNow } from './karaoke';
+import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
@@ -96,8 +97,11 @@ type ServerMessage =
       foosball?: FoosballGame;
       claw?: ClawPlayers;
       karaoke?: Karaoke;
+      // Undefined from older versions, which don't have it
+      trivia?: Trivia | null;
     }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
+  | { type: 'trivia_changed'; trivia: Trivia | null }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
@@ -160,6 +164,8 @@ export function connectVisitors(onlorechange: () => void) {
   let foosball = $state.raw<FoosballGame | null>(null);
   // Same
   let karaoke = $state.raw<KaraokeNow | null>(null);
+  let trivia = $state.raw<TriviaNow | null>(null);
+  let hasTrivia = $state(false);
   let claw = $state.raw<ClawPlayers | null>(null);
   // The last one we saw
   let clawDrop = $state.raw<ClawDrop | null>(null);
@@ -200,6 +206,8 @@ export function connectVisitors(onlorechange: () => void) {
       foosball = null;
       claw = null;
       karaoke = null;
+      trivia = null;
+      hasTrivia = false;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -216,6 +224,8 @@ export function connectVisitors(onlorechange: () => void) {
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
+      hasTrivia = message.trivia !== undefined;
+      trivia = untilNow(message.trivia ?? null);
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -248,6 +258,8 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'trivia_changed') {
+      trivia = untilNow(message.trivia);
     } else if (message.type === 'karaoke_changed') {
       karaoke = { ...message.karaoke, receivedAt: performance.now() };
     } else if (message.type === 'claw_dropped') {
@@ -277,6 +289,9 @@ export function connectVisitors(onlorechange: () => void) {
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }
   }
+
+  const untilNow = (sent: Trivia | null): TriviaNow | null =>
+    sent && { ...sent, until: performance.now() + sent.left_ms };
 
   function sit({ member, seat, seconds_left }: SentLounger) {
     // Our clock can be late: whoever had the seat is gone
@@ -399,6 +414,14 @@ export function connectVisitors(onlorechange: () => void) {
       return foosball;
     },
     foosballMoment: () => foosballMoment,
+    get trivia() {
+      return trivia;
+    },
+    /** Whether the plugin knows about it */
+    get hasTrivia() {
+      return hasTrivia;
+    },
+    startTrivia: () => send({ type: 'start_trivia' }),
     get karaoke() {
       return karaoke;
     },

@@ -9,6 +9,7 @@ mod cooldown;
 mod darts;
 mod foosball;
 mod fun;
+mod house_trivia;
 mod image_generation;
 mod images;
 mod karaoke;
@@ -295,6 +296,17 @@ async fn main() -> anyhow::Result<()> {
 
     let museum = Arc::clone(&plugin.inner.museum);
     let foosball = museum.run_foosball();
+    let trivia = {
+        let museum = &museum;
+        let llm_plugin = Arc::clone(&plugin.inner);
+        async move {
+            loop {
+                museum.trivia_wanted().await;
+                let questions = llm_plugin.lore_book.read().trivia_questions();
+                museum.play_trivia(questions).await;
+            }
+        }
+    };
 
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
@@ -331,6 +343,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_claw => {
             tracing::info!("Claw machine saving task has shut down");
+        },
+        _ = trivia => {
+            tracing::info!("Trivia task has shut down");
         },
         _ = foosball => {
             tracing::info!("Foosball task has shut down");
@@ -990,6 +1005,20 @@ impl LoreBook {
         }
 
         prompt
+    }
+
+    /// Other ones every time
+    fn trivia_questions(&self) -> Vec<house_trivia::Question> {
+        let lore = self
+            .lore_by_user
+            .values()
+            .map(|user_lore| {
+                let facts = user_lore.facts.iter().filter(|fact| !fact.outdated);
+                let texts = facts.map(|fact| fact.text.clone()).collect();
+                (user_lore.member.clone(), texts)
+            })
+            .collect_vec();
+        house_trivia::questions(&lore)
     }
 
     /// Suggests a new fact about `for_user_id`

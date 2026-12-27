@@ -44,6 +44,7 @@ use crate::{
     claw::{self, Claw, Plushie},
     darts::{self, Darts},
     foosball::{self, Foosball},
+    house_trivia::{self, Trivia},
     karaoke::{self, Karaoke},
 };
 
@@ -89,6 +90,7 @@ pub struct Museum {
     arcade_changed: Notify,
     claw_changed: Notify,
     foosball_started: Notify,
+    trivia_started: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -117,6 +119,9 @@ struct People {
     foosball: Foosball,
     claw: Claw,
     karaoke: Karaoke,
+    trivia: Option<Trivia>,
+    /// Someone started one, its questions are on their way
+    is_trivia_wanted: bool,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -305,6 +310,7 @@ enum FromVisitor {
     },
     SkipKaraoke,
     LeaveKaraoke,
+    StartTrivia,
     Leave,
 }
 
@@ -330,6 +336,11 @@ enum ToVisitor<'a> {
         foosball: foosball::View<'a>,
         claw: claw::View<'a>,
         karaoke: karaoke::View<'a>,
+        trivia: Option<house_trivia::View<'a>>,
+    },
+    /// `None` once it's over
+    TriviaChanged {
+        trivia: Option<house_trivia::View<'a>>,
     },
     KaraokeChanged {
         karaoke: karaoke::View<'a>,
@@ -435,6 +446,8 @@ impl Museum {
                 foosball: Foosball::default(),
                 claw: Claw::new(claw),
                 karaoke: Karaoke::default(),
+                trivia: None,
+                is_trivia_wanted: false,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -444,6 +457,7 @@ impl Museum {
             arcade_changed: Notify::new(),
             claw_changed: Notify::new(),
             foosball_started: Notify::new(),
+            trivia_started: Notify::new(),
         }
     }
 
@@ -470,6 +484,46 @@ impl Museum {
     pub async fn changed_claw(&self) -> claw::Players {
         self.claw_changed.notified().await;
         self.people.lock().claw.players.clone()
+    }
+
+    pub async fn trivia_wanted(&self) {
+        self.trivia_started.notified().await;
+    }
+
+    /// Until it's over. Right away without questions
+    pub async fn play_trivia(&self, questions: Vec<house_trivia::Question>) {
+        {
+            let mut people = self.people.lock();
+            people.is_trivia_wanted = false;
+            people.trivia = Trivia::new(questions, Instant::now());
+        }
+        loop {
+            let until = {
+                let people = self.people.lock();
+                let trivia = people.trivia.as_ref();
+                self.send(ToVisitor::TriviaChanged {
+                    trivia: trivia.map(|trivia| trivia.view(Instant::now())),
+                });
+                match trivia {
+                    Some(trivia) => trivia.until(),
+                    None => return,
+                }
+            };
+            tokio::time::sleep_until(until.into()).await;
+            let mut people = self.people.lock();
+            let People {
+                visitors, trivia, ..
+            } = &mut *people;
+            let on_floor = visitors
+                .values()
+                .filter(|visitor| visitor.pose.place.is_none())
+                .filter_map(|visitor| {
+                    let lane = house_trivia::lane_at(visitor.pose.x, visitor.pose.z)?;
+                    Some((visitor.id, (visitor.member.clone(), lane)))
+                })
+                .collect();
+            trivia.take_if(|trivia| !trivia.next(&on_floor, Instant::now()));
+        }
     }
 
     /// Moves the ball while someone plays. Never returns
@@ -557,13 +611,27 @@ impl Museum {
 
     fn sing(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
         let People {
-            visitors, karaoke, ..
+            visitors,
+            karaoke,
+            trivia,
+            is_trivia_wanted,
+            ..
         } = people;
         let now = Instant::now();
         let is_visitor = visitors.contains_key(&id);
+        // One show at a time: they're next to each other
+        let is_trivia_on = trivia.is_some() || *is_trivia_wanted;
+        if matches!(message, FromVisitor::StartTrivia)
+            && is_visitor
+            && !is_trivia_on
+            && karaoke.is_idle()
+        {
+            *is_trivia_wanted = true;
+            self.trivia_started.notify_one();
+        }
         let has_changed = match message {
             FromVisitor::QueueKaraoke { video } => {
-                is_visitor && karaoke.queue(id, member, video, now)
+                is_visitor && !is_trivia_on && karaoke.queue(id, member, video, now)
             }
             FromVisitor::PlayKaraoke { at, is_playing } => karaoke.play(id, *at, *is_playing, now),
             FromVisitor::SkipKaraoke => is_visitor && karaoke.skip(now),
@@ -635,6 +703,7 @@ impl Museum {
             foosball: people.foosball.view(),
             claw: people.claw.view(),
             karaoke: people.karaoke.view(now),
+            trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -787,7 +856,8 @@ impl Museum {
             | FromVisitor::QueueKaraoke { .. }
             | FromVisitor::PlayKaraoke { .. }
             | FromVisitor::SkipKaraoke
-            | FromVisitor::LeaveKaraoke => {}
+            | FromVisitor::LeaveKaraoke
+            | FromVisitor::StartTrivia => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -1254,6 +1324,44 @@ mod tests {
         let everyone = parse(&museum.join(3).0);
         assert_eq!(everyone["billiards"]["players"], json!([]));
         assert_eq!(everyone["foosball"]["players"], json!([null, null]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn trivia_asks_whoever_is_on_the_dance_floor() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        let mut on_floor = pose(-3.0);
+        on_floor["place"] = Value::Null;
+        on_floor["z"] = json!(4);
+        send(json!({ "type": "move", "pose": on_floor }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "start_trivia" }));
+        send(json!({ "type": "start_trivia" }));
+        museum.trivia_wanted().await;
+        // No karaoke at the same time
+        send(json!({ "type": "queue_karaoke", "video": "abc-DEF_123" }));
+        assert!(messages.try_recv().is_err());
+
+        let lore = (1..=4).map(|id| {
+            let mut someone = member();
+            someone.user_id = UserId::new(id);
+            (someone, vec!["Has a very big boat".to_string()])
+        });
+        let questions = house_trivia::questions(&lore.collect::<Vec<_>>());
+        assert_eq!(questions.len(), 4);
+        museum.play_trivia(questions).await;
+        let mut phases = Vec::new();
+        while let Ok(changed) = messages.try_recv() {
+            let changed = parse(&changed);
+            if changed["trivia"]["phase"] == "revealing" {
+                assert_eq!(changed["trivia"]["stood"], json!({ "1": 0 }));
+            }
+            phases.push(changed["trivia"]["phase"].clone());
+        }
+        // Ready, four rounds, the scores, then nothing
+        assert_eq!(phases.len(), 1 + 4 * 2 + 1 + 1);
+        assert_eq!(phases.last(), Some(&Value::Null));
     }
 
     #[tokio::test]

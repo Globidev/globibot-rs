@@ -1,4 +1,6 @@
 // The furniture of the house: the cinema, the LAN hall, the arcade, the dining table, the terrace
+import { wrapText } from './geometry';
+import { LANES, laneX, secondsLeft, type Trivia, type TriviaNow } from './trivia';
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import {
@@ -120,7 +122,8 @@ export function createLivingRoom() {
 
   const screens = RIG_SPOTS.map((spot, i) => createScreen(spot, i));
   group.add(...screens.map((screen) => screen.group));
-  const moving = [createFire(), createDanceFloor(), createStringLights(TERRACE_STRINGS)];
+  const danceFloor = createDanceFloor();
+  const moving = [createFire(), danceFloor, createStringLights(TERRACE_STRINGS)];
   group.add(...moving.map((part) => part.group));
 
   return {
@@ -128,6 +131,7 @@ export function createLivingRoom() {
     screens,
     lamps,
     showOnTv: tv.show,
+    showTrivia: danceFloor.showTrivia,
     water: shell.water,
     skyline: shell.skyline,
     /** `people` are the ones in the house, us included */
@@ -555,10 +559,70 @@ function createTv() {
   setTarget(group, { type: 'couch' });
 
   let shown: string | undefined;
+
+  function showTrivia(trivia: TriviaNow) {
+    const left = secondsLeft(trivia, performance.now());
+    const text = JSON.stringify([trivia.phase, trivia.round, left, trivia.scores]);
+    if (text === shown) return;
+    shown = text;
+    const write = (line: string, font: string, color: string, y: number, x = 512, width = 940) => {
+      context.font = `${font} system-ui, sans-serif`;
+      context.fillStyle = color;
+      context.fillText(line, x, y, width);
+    };
+    context.fillStyle = '#1e1b4b';
+    context.fillRect(0, 0, 1024, 576);
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    const { phase, round, rounds, fact, answers, right, scores } = trivia;
+    if (fact === null) {
+      write(phase === 'over' ? 'THE WINNERS' : 'LORE TRIVIA', '800 84px', '#fde047', 110);
+      if (phase === 'ready') {
+        write('Everyone on the dance floor!', '600 52px', '#ffffff', 270);
+        write(`${left}`, '900 130px', '#ffffff', 420);
+      }
+      if (phase === 'over') {
+        const best = scores.slice(0, 5);
+        if (best.length === 0) write('Nobody played', '600 52px', '#ffffff', 290);
+        best.forEach(({ member, points }, i) =>
+          write(`${member.username}  ${points}`, '700 52px', '#ffffff', 220 + i * 70)
+        );
+      }
+      texture.needsUpdate = true;
+      return;
+    }
+    write(`Whose lore is this?  ${round}/${rounds}`, '700 38px', '#c4b5fd', 44, 440, 800);
+    write(`${left}`, '900 60px', left <= 5 ? '#f87171' : '#ffffff', 48, 950, 120);
+    // As big as fits
+    let size = 58;
+    let lines: string[];
+    do {
+      size -= 4;
+      context.font = `700 ${size}px system-ui, sans-serif`;
+      lines = wrapText(fact, 940, (line) => context.measureText(line).width);
+    } while (lines.length * size * 1.2 > 280 && size > 26);
+    lines.forEach((line, i) =>
+      write(line, `700 ${size}px`, '#ffffff', 230 + (i - (lines.length - 1) / 2) * size * 1.2)
+    );
+    answers.forEach(({ username }, lane) => {
+      const [x, y] = [262 + (lane % 2) * 500, 428 + Math.floor(lane / 2) * 84];
+      context.globalAlpha = right === null || right === lane ? 1 : 0.2;
+      context.fillStyle = LANES[lane].color;
+      context.fillRect(x - 240, y - 34, 480, 68);
+      write(`${LANES[lane].letter}  ${username}`, '800 40px', '#0a0a0a', y, x, 450);
+    });
+    context.globalAlpha = 1;
+    texture.needsUpdate = true;
+  }
+
   return {
     group,
-    /** `newYear` is only shown when nothing else is on */
-    show(tv: Tv | null, isWatching: boolean, newYear: NewYear | null) {
+    /** `newYear` is only shown when nothing else is on, and `trivia` instead of everything */
+    show(tv: Tv | null, isWatching: boolean, newYear: NewYear | null, trivia: TriviaNow | null) {
+      if (trivia) {
+        showTrivia(trivia);
+        return;
+      }
       const party = tv ? null : newYear;
       const lines = party ? newYearLines(party, isWatching) : tvLines(tv, isWatching);
       const text = JSON.stringify(lines);
@@ -699,7 +763,7 @@ function createFire(): Moving {
 }
 
 /** Lights up under whoever is on it, under a disco ball */
-function createDanceFloor(): Moving {
+function createDanceFloor(): Moving & { showTrivia: (trivia: Trivia | null) => void } {
   const { x, z, columns, rows, tile } = DANCE_FLOOR;
   const tiles = new THREE.InstancedMesh(
     new THREE.BoxGeometry(tile - 0.05, 0.03, tile - 0.05),
@@ -733,9 +797,66 @@ function createDanceFloor(): Moving {
   ball.position.y = HOUSE_HEIGHT - 1.3;
   const cord = cylinder(0.01, 0.01, 0.9, [0, HOUSE_HEIGHT - 0.45, 0], BLACK);
   const color = new THREE.Color();
+  // Behind the far end of each lane, for who looks at the TV
+  const signs = LANES.map((_, lane) => {
+    const { canvas, context } = newCanvas(512, 192);
+    const texture = canvasTexture(canvas);
+    const sign = glow(new THREE.PlaneGeometry(1.7, 0.64), { map: texture });
+    sign.position.set(laneX(lane), 2.75, (-rows * tile) / 2 - 1.4);
+    sign.visible = false;
+    return { sign, context, texture };
+  });
+  const colors = LANES.map((lane) => new THREE.Color(lane.color));
+  let trivia: Trivia | null = null;
+  let shownAnswers = '';
+  // How far each lane is gone, from 0 to 1
+  const gone = LANES.map(() => 0);
+  let before = 0;
+
+  function drawSigns() {
+    const answers = trivia?.answers ?? [];
+    const json = JSON.stringify([answers, trivia?.right]);
+    if (json === shownAnswers) return;
+    shownAnswers = json;
+    signs.forEach(({ sign, context, texture }, lane) => {
+      const { letter, color } = LANES[lane];
+      const right = trivia?.right ?? null;
+      sign.visible = answers.length > 0 && (right === null || right === lane);
+      if (!sign.visible) return;
+      context.fillStyle = color;
+      context.fillRect(0, 0, 512, 192);
+      context.fillStyle = '#0a0a0a';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.font = '900 84px system-ui, sans-serif';
+      context.fillText(letter, 256, 54);
+      context.font = '700 62px system-ui, sans-serif';
+      context.fillText(answers[lane].username, 256, 140, 480);
+      texture.needsUpdate = true;
+    });
+  }
+
   return {
-    group: place({ x, y: 0, z, rotationY: 0 }, [frame, tiles, ball, cord]),
+    group: place({ x, y: 0, z, rotationY: 0 }, [
+      frame,
+      tiles,
+      ball,
+      cord,
+      ...signs.map(({ sign }) => sign)
+    ]),
+    showTrivia(newTrivia) {
+      trivia = newTrivia;
+      drawSigns();
+    },
     update(seconds, people) {
+      // The clock stands still for who doesn't want motion: the lanes go at once
+      const change = seconds === 0 ? 1 : Math.max(seconds - before, 0) * 2.5;
+      before = seconds;
+      const right = trivia?.right ?? null;
+      gone.forEach((share, lane) => {
+        const isGone = right !== null && lane !== right;
+        gone[lane] = THREE.MathUtils.clamp(share + (isGone ? change : -change), 0, 1);
+      });
       ball.rotation.y = seconds * 0.5;
       spots.forEach((spot, i) => {
         const distances = people.map((person) =>
@@ -745,8 +866,17 @@ function createDanceFloor(): Moving {
         // Slow waves, nothing that flashes
         const wave = Math.sin(seconds * 0.8 + spot.column * 0.7 + Math.sin(spot.row * 1.3));
         const hue = (0.72 + seconds * 0.03 + spot.column * 0.035 + spot.row * 0.05) % 1;
-        tiles.setColorAt(i, color.setHSL(hue, 0.85, 0.2 + 0.09 * wave + 0.4 * near));
+        color.setHSL(hue, 0.85, 0.2 + 0.09 * wave + 0.4 * near);
+        const lane = Math.floor((spot.column / columns) * LANES.length);
+        if (trivia?.fact != null) {
+          color.copy(colors[lane]).multiplyScalar(0.45 + 0.08 * wave + 0.45 * near);
+        }
+        tiles.setColorAt(i, color);
+        // Under the frame, which is black
+        matrix.makeTranslation(spot.x, 0.02 - gone[lane] ** 2, spot.z);
+        tiles.setMatrixAt(i, matrix);
       });
+      tiles.instanceMatrix.needsUpdate = true;
       if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true;
     }
   };

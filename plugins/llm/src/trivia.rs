@@ -169,7 +169,7 @@ impl LlmPlugin {
 
 /// Hides the answer's mention and name from their lore. Very short names are left alone, as
 /// redacting them would mangle unrelated words
-fn redact(lore: &str, mention: &str, name: &str) -> String {
+pub fn redact(lore: &str, mention: &str, name: &str) -> String {
     const MIN_REDACTED_NAME_LEN: usize = 3;
 
     let lore = lore.replace(mention, REDACTED);

@@ -103,6 +103,11 @@ impl Karaoke {
         }
     }
 
+    /// Nobody sings, nobody wants to
+    pub fn is_idle(&self) -> bool {
+        self.songs.is_empty()
+    }
+
     /// Whose voice carries far
     pub fn singer(&self) -> Option<u64> {
         self.playing.as_ref()?;

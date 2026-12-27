@@ -17,6 +17,8 @@
   import type { TableName } from './table-game';
   import KaraokePanel from './KaraokePanel.svelte';
   import { MICROPHONE } from './house';
+  import TriviaPanel from './TriviaPanel.svelte';
+  import { MIN_PEOPLE } from './trivia';
   import TablePanel from './TablePanel.svelte';
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { keepPlaying } from './twitch';
@@ -201,7 +203,15 @@
     return isAtClaw && visitors.claw ? 'claw' : null;
   });
   // Null when we don't hear it
-  let stagePlace = $state.raw<{ isNear: boolean } | null>(null);
+  let stagePlace = $state.raw<{ isNear: boolean; isOnDanceFloor: boolean } | null>(null);
+  // One show at a time
+  let canStartTrivia = $derived(
+    visitors.hasTrivia &&
+      !visitors.trivia &&
+      visitors.karaoke?.songs.length === 0 &&
+      content.doors.filter(({ factCount }) => factCount > 0).length >= MIN_PEOPLE
+  );
+  let isTriviaShown = $derived(visitors.trivia !== null && stagePlace !== null && !isWatching);
   let isPickingSong = $state(false);
   let isSongQueued = $derived(
     visitors.karaoke?.songs.some(({ singer }) => singer === visitors.ownId) ?? false
@@ -210,11 +220,12 @@
   // Our own turn can also come while we're somewhere else
   let hasKaraoke = $derived(
     visitors.karaoke !== null &&
+      !visitors.trivia &&
       !isWatching &&
       (isPickingSong || isSongQueued || (stagePlace !== null && visitors.karaoke.songs.length > 0))
   );
   function pickSong() {
-    if (!visitors.karaoke || isSongQueued) return;
+    if (!visitors.karaoke || visitors.trivia || isSongQueued) return;
     museum?.stopWalking();
     isPickingSong = true;
   }
@@ -279,6 +290,10 @@
               if (visitors.darts) visitors.joinDarts();
               return;
             }
+            if (target.type === 'trivia') {
+              if (canStartTrivia) visitors.startTrivia();
+              return;
+            }
             if (target.type === 'stage') {
               pickSong();
               return;
@@ -316,6 +331,7 @@
           darts: () => visitors.darts,
           onneartable: (table) => (nearTable = table),
           karaoke: () => visitors.karaoke,
+          trivia: () => visitors.trivia,
           onstage: (place) => {
             stagePlace = place;
             if (!place?.isNear) isPickingSong = false;
@@ -651,6 +667,7 @@
       isPlayingDarts ||
       playedTable ||
       hasKaraoke ||
+      isTriviaShown ||
       playedCabinet !== null
         ? 'invisible'
         : ''}"
@@ -758,7 +775,14 @@
           }
         )}
       {/if}
-      {#if stagePlace?.isNear && visitors.karaoke && !isSongQueued && !isPickingSong}
+      {#if stagePlace?.isOnDanceFloor && canStartTrivia && !isPickingSong}
+        {@render mainButton(
+          'icon-[mdi--head-question]',
+          'Lore trivia',
+          houseButton(visitors.startTrivia)
+        )}
+      {/if}
+      {#if stagePlace?.isNear && visitors.karaoke && !visitors.trivia && !isSongQueued && !isPickingSong}
         {@render mainButton('icon-[mdi--microphone-variant]', 'Sing karaoke', pickSong)}
       {/if}
       {#if !isWriting}
@@ -779,6 +803,10 @@
       </button>
     </div>
   </div>
+
+  {#if isTriviaShown && visitors.trivia}
+    <TriviaPanel trivia={visitors.trivia} ownId={visitors.ownId} />
+  {/if}
 
   {#if hasKaraoke}
     <KaraokePanel

@@ -32,6 +32,7 @@ import {
 } from './floors';
 import {
   ARRIVAL,
+  DANCE_FLOOR,
   DARTS_SPOT,
   HOUSE,
   isInLounge,
@@ -81,6 +82,7 @@ import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { STAGE_HEARING_DISTANCE } from './voice.svelte';
 import { createStage } from './stage';
+import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createLivingRoom, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
@@ -144,7 +146,8 @@ type Callbacks = {
   onneartable: (table: TableName | null) => void;
   karaoke: () => Karaoke | null;
   /** Whether we hear the stage, and whether we're close enough to sing */
-  onstage: (place: { isNear: boolean } | null) => void;
+  onstage: (place: { isNear: boolean; isOnDanceFloor: boolean } | null) => void;
+  trivia: () => TriviaNow | null;
   /** See `Shoot` in the plugin */
   onshoot: (direction: [number, number], power: number) => void;
   billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
@@ -209,7 +212,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.9.0';
+const MUSEUM_VERSION = '1.10.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -218,6 +221,8 @@ const RUN_SPEED = 10;
 const MAX_PATH_SPEED = 14;
 // Jumps 0.8 m high
 const JUMP_SPEED = 4.4;
+// Through the dance floor, after a wrong answer
+const FALL_SECONDS = 1.3;
 const GRAVITY = 12;
 // Doorways are lower than the hall
 const MAX_JUMP_IN_DOORWAY = 0.3;
@@ -1099,13 +1104,42 @@ export function createLoreMuseum(
       Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < STAGE_HEARING_DISTANCE;
     const { x, z } = visitor.position;
     const isNear = insideId === null && Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < 3.4;
-    const place = insideId === null && hears(visitor.position) ? { isNear } : null;
+    const isOnDanceFloor = laneAt(x, z) !== null;
+    const place = insideId === null && hears(visitor.position) ? { isNear, isOnDanceFloor } : null;
     isNearStage = isNear && !isPlaying();
     const json = JSON.stringify(place);
     if (json !== stagePlace) callbacks.onstage(place);
     stagePlace = json;
     const audience = positions().filter(hears).length - 1;
     stage.update(seconds, reducedMotion.matches ? 0 : now / 1000, callbacks.karaoke(), audience);
+  }
+
+  // Since when we fall through the dance floor, in seconds
+  let fallAge: number | null = null;
+  let wasRevealed = false;
+  /** After `updateHeight`: nobody lands in the middle of it */
+  function updateTrivia(seconds: number) {
+    const trivia = callbacks.trivia();
+    house.showTrivia(trivia);
+    const isRevealed = trivia?.phase === 'revealing';
+    if (isRevealed && !wasRevealed && hasFallen(trivia, callbacks.ownId())) {
+      getOff();
+      path = [];
+      fallAge = 0;
+    }
+    wasRevealed = isRevealed;
+    if (fallAge === null) return;
+    fallAge += seconds;
+    const isGone = laneAt(visitor.position.x, visitor.position.z) === null;
+    if (fallAge < FALL_SECONDS && !isGone) {
+      // Our eyes stay above the floor
+      jump = { height: reducedMotion.matches ? 0 : -Math.min(4.9 * fallAge ** 2, 1.3), speed: 0 };
+      return;
+    }
+    fallAge = null;
+    jump = { height: 0, speed: 0 };
+    // Back next to it, unless they traveled
+    if (!isGone) visitor.position.z = DANCE_FLOOR.z + 3;
   }
 
   /** The one we play at */
@@ -1783,7 +1817,7 @@ export function createLoreMuseum(
 
   function updateNewYear(seconds: number) {
     const newYear = callbacks.newYear();
-    house.showOnTv(callbacks.tv(), isWatching, newYear);
+    house.showOnTv(callbacks.tv(), isWatching, newYear, callbacks.trivia());
     const isOn = newYear !== null && isCelebrating(newYear) && !reducedMotion.matches;
     fireworks.update(isOn ? newYear.latest!.seconds : null);
     // Around whichever windows we look through
@@ -2260,7 +2294,7 @@ export function createLoreMuseum(
     updateArcade(seconds);
     updateTables(seconds);
     updateStage(seconds, now);
-    if (!isWriting && !isWatching && !isPlaying()) walk(seconds);
+    if (!isWriting && !isWatching && !isPlaying() && fallAge === null) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
     updateMapBoard();
@@ -2270,6 +2304,7 @@ export function createLoreMuseum(
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateElevator(seconds, now);
     updateHeight(seconds);
+    updateTrivia(seconds);
     updateInside();
     updatePlace();
     sendPose(now);
@@ -2411,6 +2446,7 @@ export function createLoreMuseum(
         else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });
         else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
         else if (isNearStage) callbacks.onselect({ type: 'stage' });
+        else if (laneAt(x, z) !== null && insideId === null) callbacks.onselect({ type: 'trivia' });
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;
