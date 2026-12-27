@@ -59,7 +59,9 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie
     the lore trivia is played, a stage for karaoke (YouTube songs, with an option for a death \
     metal voice), the starting line of the Grand Prix (three laps on vehicles), a dining table, \
     and the bossman's doner shop: order at the counter and he brings it to you.
-    - The terrace, with a pool, and a pigeon who never leaves his square metre.
+    - The terrace, with a pool, and a pigeon who never leaves his square metre. At its west end \
+    is a small pub, The Slap & Tuck, whose barman often pours something else than what was \
+    ordered. Drinking makes the room sway for a while.
     - The elevator goes up to the bedrooms, which people claim and decorate, and down to the \
     Museum of Lore. A guard dog naps next to it, between patrols. There's also a \
     parrot, who repeats what people write, and a cat who naps by the fire.
