@@ -142,7 +142,7 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 
 /** When someone asks him, one after the other */
 const ADVICE = [
-  'The guard dog sleeps by the elevator. Pet him, and he will guard you instead, for half a minute.',
+  'The guard dog patrols the house, between naps by the elevator. Pet him, and he will guard you instead, for half a minute.',
   'Mind what you write near the parrot. It has no discretion whatsoever.',
   'One orders at the counter of the bossman, and he brings it wherever one is. Do not run. He will find you.',
   'The lane by the stage is a race track. I did not approve it. Three laps, mind the beanbags.',

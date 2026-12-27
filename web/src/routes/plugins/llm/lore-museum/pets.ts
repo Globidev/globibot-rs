@@ -2,9 +2,10 @@
 // more pride. The llm plugin knows who that is, every page moves them by itself
 import * as THREE from 'three';
 import { buildBubble, buildEmote } from './character';
-import { box, buildVoxelEmoji, mergeBoxes, setTarget } from './furniture';
+import { box, mergeBoxes, setTarget } from './furniture';
 import { FIRE_SPOT, PERCH_SPOT } from './house';
-import { createWalker } from './way';
+import { createRound, type RoutePoint } from './rounds';
+import { createWalker, findWay } from './way';
 
 /** Same as `Follow` in the llm plugin */
 export type Follow = { pet: number; id: number; for_ms: number };
@@ -56,7 +57,55 @@ export const PETS = [
     petted: ['Prrrr.', '*allows it*', '*has had enough*']
   }
 ] satisfies PetKind[];
-const [DOG, PARROT, PIGEON] = [0, 1, 2];
+const [DOG, PARROT, PIGEON, CAT] = [0, 1, 2, 3];
+
+type Rest = 'asleep' | 'sitting';
+/** `yaw` is where they look while they stay */
+type Stop = Point & { yaw: number; seconds: number; rest: Rest };
+
+const CHASE_SPEED = 4.5;
+const DOG_STOPS: Stop[] = [
+  { ...PETS[DOG].home, seconds: 40, rest: 'asleep' },
+  // On duty in front of the elevator
+  { x: 7.5, z: -10, yaw: Math.PI, seconds: 10, rest: 'sitting' },
+  // Hopes that the bossman drops something
+  { x: 19.5, z: -5.5, yaw: -Math.PI / 2, seconds: 14, rest: 'sitting' },
+  // Under the table, nearly
+  { x: 14.5, z: 6.5, yaw: -Math.PI / 2, seconds: 10, rest: 'sitting' },
+  // Who comes in
+  { x: 2.5, z: 12, yaw: 0, seconds: 10, rest: 'sitting' },
+  { x: 7, z: -5, yaw: Math.PI / 2, seconds: 8, rest: 'sitting' }
+];
+const CAT_STOPS: Stop[] = [
+  { ...PETS[CAT].home, seconds: 40, rest: 'asleep' },
+  // The LAN party
+  { x: -10.5, z: -6, yaw: Math.PI / 2, seconds: 10, rest: 'sitting' },
+  { x: -17.5, z: 5, yaw: Math.PI, seconds: 8, rest: 'sitting' },
+  // Stares at the parrot
+  { x: -6, z: 12, yaw: Math.PI, seconds: 16, rest: 'sitting' },
+  // In everyone's way
+  { x: 0, z: 4.5, yaw: 0, seconds: 10, rest: 'sitting' }
+];
+
+/** From one stop to the next, around the furniture */
+function roam(stops: Stop[], speed: number) {
+  const route = stops.flatMap((stop, i): (RoutePoint & Partial<Stop>)[] => {
+    const from = stops.at(i - 1)!;
+    return [...findWay(from, stop).slice(0, -1), stop];
+  });
+  const { roundSeconds, at } = createRound(route, speed);
+  return {
+    roundSeconds,
+    speed,
+    /** `rest` is null while they walk */
+    at(seconds: number) {
+      const { x, z, yaw, stop } = at(seconds);
+      const { yaw: stopYaw = 0, rest = null } = stop === null ? {} : route[stop];
+      return { x, z, yaw: yaw ?? stopYaw, rest };
+    }
+  };
+}
+export const createRounds = () => ({ dog: roam(DOG_STOPS, 1.5), cat: roam(CAT_STOPS, 1.1) });
 
 const PARROT_LINES = [
   'WHO LEFT THE FRIDGE OPEN?',
@@ -114,11 +163,8 @@ function removeSprite(sprite: THREE.Sprite) {
 export function createPets(onsound: (pet: number, distance: number) => void) {
   const group = new THREE.Group();
   const [dog, parrot, pigeon] = [buildDog(), buildParrot(), buildPigeon()];
-  const cat = new THREE.Group();
-  const sleeper = buildVoxelEmoji('🐈', { height: 0.42, voxels: 24, isStone: false });
-  sleeper?.position.set(0, 0.23, 0);
-  if (sleeper) cat.add(sleeper);
-  const pets = [dog.group, parrot.group, pigeon.group, cat].map((body, index) => {
+  const cat = buildCat();
+  const pets = [dog.group, parrot.group, pigeon.group, cat.group].map((body, index) => {
     const { x, y, z, yaw } = PETS[index].home;
     body.position.set(x, y, z);
     body.rotation.y = yaw;
@@ -133,7 +179,11 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
   });
   group.add(buildPerch(), buildPatch());
 
-  const walker = createWalker(4.5);
+  const rounds = createRounds();
+  const walkers = [
+    { index: DOG, animal: dog, round: rounds.dog },
+    { index: CAT, animal: cat, round: rounds.cat }
+  ].map((pet) => ({ ...pet, walker: createWalker(CHASE_SPEED), isAway: false }));
   // Undefined at first: it's too late for what was said before
   let heard: number | null | undefined;
   let repeating: { text: string; in: number } | null = null;
@@ -156,25 +206,39 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
     body.rotation.y += Math.atan2(Math.sin(by), Math.cos(by)) * (1 - Math.exp(-8 * seconds));
   }
 
-  function moveDog(seconds: number, clock: number, owner: Point | null, isPetted: boolean) {
-    const { body } = pets[DOG];
-    const { home } = PETS[DOG];
-    const goal = owner ?? home;
-    const at = { x: body.position.x, z: body.position.z };
-    const distance = Math.hypot(goal.x - at.x, goal.z - at.z);
-    let speed = 0;
-    if (distance > (owner ? 1.4 : 0.05)) {
-      const next = walker.walk(seconds, at, goal);
-      if (next.yaw !== null) {
-        speed = 4.5;
-        body.position.set(next.x, 0, next.z);
-        turn(body, next.yaw, seconds);
-      } else if (!owner) body.position.set(home.x, 0, home.z);
-    } else {
-      walker.stop();
-      turn(body, owner ? Math.atan2(at.x - goal.x, at.z - goal.z) : home.yaw, seconds);
+  /** On their round, unless they follow someone, get petted or have to catch up */
+  function moveWalker(
+    pet: (typeof walkers)[number],
+    seconds: number,
+    clock: number,
+    owner: Point | null,
+    isPetted: boolean
+  ) {
+    const { index, animal, round, walker } = pet;
+    const { body } = pets[index];
+    const usual = round.at(clock);
+    const { x, z } = body.position;
+    if (owner || isPetted) pet.isAway = true;
+    if (!pet.isAway) {
+      body.position.set(usual.x, 0, usual.z);
+      turn(body, usual.yaw, seconds);
+      animal.update(seconds, clock, usual.rest ? 0 : round.speed, usual.rest);
+      return;
     }
-    dog.update(seconds, clock, speed, speed === 0 && !owner && !isPetted);
+    const goal = owner ?? usual;
+    const distance = Math.hypot(goal.x - x, goal.z - z);
+    if (owner ? distance < 1.4 : isPetted) {
+      walker.stop();
+      if (owner) turn(body, Math.atan2(x - goal.x, z - goal.z), seconds);
+      animal.update(seconds, clock, 0, 'sitting');
+      return;
+    }
+    const next = walker.walk(seconds, { x, z }, goal);
+    body.position.set(next.x, 0, next.z);
+    if (next.yaw !== null) turn(body, next.yaw, seconds);
+    animal.update(seconds, clock, next.yaw === null ? 0 : CHASE_SPEED, null);
+    // Where the way ends is a bit next to it
+    if (!owner && Math.hypot(usual.x - next.x, usual.z - next.z) < 0.5) pet.isAway = false;
   }
 
   function moveParrot(seconds: number, clock: number, owner: Point | null) {
@@ -231,7 +295,11 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
       });
 
       const isPetted = (index: number) => now - pets[index].petted < 3000 && pets[index].times > 0;
-      moveDog(seconds, clock, owners[DOG], isPetted(DOG));
+      for (const pet of walkers) {
+        // The cat follows nobody
+        const owner = pet.index === CAT ? null : owners[pet.index];
+        moveWalker(pet, seconds, clock, owner, isPetted(pet.index));
+      }
       moveParrot(seconds, clock, owners[PARROT]);
 
       const patch = PETS[PIGEON].home;
@@ -274,65 +342,142 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
   };
 }
 
-/** Everyone looks towards -z */
+type Animal = {
+  size: number;
+  fur: number;
+  paws: number;
+  // Of the body, the head and the tail, each around its own middle
+  body: THREE.Object3D[];
+  head: THREE.Object3D[];
+  tail: THREE.Object3D[];
+  // How much the tail goes up, and how often it wags
+  tailLift: number;
+  wag: number;
+};
+
 function buildDog() {
-  const [FUR, DARK, PINK] = [0xb98a55, 0x2f2620, 0xd98a8a];
-  const group = new THREE.Group();
-  const upper = new THREE.Group();
-  const head = new THREE.Group();
-  const tail = new THREE.Group();
-  upper.add(
-    mergeBoxes([
+  const [FUR, DARK] = [0xb98a55, 0x2f2620];
+  return buildAnimal({
+    size: 1,
+    fur: FUR,
+    paws: FUR,
+    body: [
       box([0.28, 0.28, 0.68], [0, 0, 0], FUR),
       box([0.285, 0.1, 0.5], [0, 0.1, 0.04], DARK),
       // On duty
       box([0.3, 0.06, 0.07], [0, 0.06, -0.29], 0xb91c1c),
       box([0.05, 0.06, 0.02], [0, 0, -0.35], 0xe0b03c)
-    ]),
-    head,
-    tail
-  );
-  head.position.set(0, 0.2, -0.38);
-  head.add(
-    mergeBoxes([
+    ],
+    head: [
       box([0.25, 0.24, 0.24], [0, 0.04, 0], FUR),
       box([0.14, 0.12, 0.17], [0, -0.02, -0.19], DARK),
       box([0.05, 0.04, 0.02], [0, 0.03, -0.28], 0x111111),
-      box([0.06, 0.02, 0.08], [0, -0.09, -0.2], PINK),
+      box([0.06, 0.02, 0.08], [0, -0.09, -0.2], 0xd98a8a),
       ...[-1, 1].flatMap((side) => [
         box([0.07, 0.15, 0.05], [side * 0.09, 0.2, 0.03], DARK),
         box([0.035, 0.035, 0.02], [side * 0.07, 0.07, -0.12], 0x111111)
       ])
-    ])
-  );
+    ],
+    tail: [box([0.06, 0.06, 0.28], [0, 0, 0.13], DARK)],
+    tailLift: 0.7,
+    wag: 14
+  });
+}
+
+function buildCat() {
+  const [FUR, STRIPE, WHITE] = [0xd98236, 0x9a4f1c, 0xf2ead8];
+  return buildAnimal({
+    size: 0.68,
+    fur: FUR,
+    paws: WHITE,
+    body: [
+      box([0.24, 0.25, 0.62], [0, 0, 0], FUR),
+      box([0.16, 0.16, 0.02], [0, -0.03, -0.315], WHITE),
+      ...[-0.14, 0.04, 0.22].map((z) => box([0.25, 0.14, 0.06], [0, 0.06, z], STRIPE))
+    ],
+    head: [
+      box([0.3, 0.25, 0.23], [0, 0.05, 0], FUR),
+      box([0.16, 0.09, 0.05], [0, -0.02, -0.13], WHITE),
+      box([0.04, 0.03, 0.02], [0, 0.025, -0.155], 0xe58a8a),
+      ...[-0.07, 0, 0.07].map((x) => box([0.03, 0.02, 0.14], [x, 0.18, -0.045], STRIPE)),
+      ...[-1, 1].flatMap((side) => [
+        box([0.1, 0.07, 0.05], [side * 0.095, 0.2, 0.02], FUR),
+        box([0.055, 0.06, 0.05], [side * 0.105, 0.26, 0.02], FUR),
+        box([0.05, 0.05, 0.02], [side * 0.095, 0.2, -0.008], 0xe58a8a),
+        box([0.055, 0.055, 0.02], [side * 0.08, 0.08, -0.11], 0x86c232),
+        box([0.018, 0.05, 0.02], [side * 0.08, 0.08, -0.115], 0x111111),
+        // Whiskers
+        box([0.13, 0.008, 0.008], [side * 0.15, 0, -0.13], WHITE)
+      ])
+    ],
+    tail: [
+      box([0.055, 0.055, 0.34], [0, 0, 0.16], FUR),
+      box([0.06, 0.06, 0.06], [0, 0, 0.2], STRIPE),
+      box([0.057, 0.057, 0.06], [0, 0, 0.35], WHITE)
+    ],
+    tailLift: 1.1,
+    wag: 2.5
+  });
+}
+
+/** On four legs. Everyone looks towards -z */
+function buildAnimal({
+  size,
+  fur,
+  paws,
+  body,
+  head: face,
+  tail: tailParts,
+  tailLift,
+  wag
+}: Animal) {
+  const group = new THREE.Group();
+  const animal = new THREE.Group();
+  animal.scale.setScalar(size);
+  group.add(animal);
+  const upper = new THREE.Group();
+  const head = new THREE.Group();
+  const tail = new THREE.Group();
+  upper.add(mergeBoxes(body), head, tail);
+  head.position.set(0, 0.2, -0.38);
+  head.add(mergeBoxes(face));
   tail.position.set(0, 0.1, 0.33);
-  tail.add(mergeBoxes([box([0.06, 0.06, 0.28], [0, 0, 0.13], DARK)]));
-  tail.rotation.x = -0.7;
+  tail.add(mergeBoxes(tailParts));
   const legs = [-1, 1].flatMap((side) =>
     [-0.25, 0.25].map((z) => {
       const leg = new THREE.Group();
       leg.position.set(side * 0.09, 0.32, z);
-      leg.add(mergeBoxes([box([0.08, 0.32, 0.09], [0, -0.16, 0], FUR)]));
-      return { leg, phase: side * z > 0 ? 0 : Math.PI };
+      leg.add(
+        mergeBoxes([
+          box([0.08, 0.26, 0.09], [0, -0.13, 0], fur),
+          box([0.085, 0.06, 0.11], [0, -0.29, -0.01], paws)
+        ])
+      );
+      return { leg, isBack: z > 0, phase: side * z > 0 ? 0 : Math.PI };
     })
   );
-  group.add(upper, ...legs.map(({ leg }) => leg));
-  let rest = 1;
-  let stride = 0;
+  animal.add(upper, ...legs.map(({ leg }) => leg));
+  // From 0 to 1
+  let [sleep, sit, stride] = [0, 0, 0];
   return {
     group,
-    update(seconds: number, clock: number, speed: number, isAsleep: boolean) {
-      rest += (Number(isAsleep) - rest) * (1 - Math.exp(-6 * seconds));
-      stride += speed * seconds * 3;
+    update(seconds: number, clock: number, speed: number, rest: Rest | null) {
+      const share = 1 - Math.exp(-6 * seconds);
+      sleep += (Number(rest === 'asleep') - sleep) * share;
+      sit += (Number(rest === 'sitting') - sit) * share;
+      stride += ((speed * seconds) / size) * 4;
       // Breathes
-      upper.position.y = 0.42 - 0.27 * rest + 0.008 * Math.sin(clock * 2);
-      upper.position.z = 0;
-      // On its paws
-      head.position.y = 0.2 - 0.14 * rest;
-      head.rotation.set(0, 0, 0.12 * rest);
-      tail.rotation.y = isAsleep ? 0.9 * rest : Math.sin(clock * 14) * 0.6;
-      for (const { leg, phase } of legs) {
-        leg.scale.y = 1 - 0.75 * rest;
+      upper.position.y = 0.42 - 0.27 * sleep - 0.07 * sit + 0.008 * Math.sin(clock * 2);
+      upper.rotation.x = 0.6 * sit;
+      // On its paws when it sleeps, looks around when it sits
+      head.position.y = 0.2 - 0.14 * sleep;
+      head.rotation.set(-0.6 * sit, 0.5 * sit * Math.sin(clock * 0.7), 0.12 * sleep);
+      const nod = speed > 0 ? 0.03 * Math.sin(stride * 2) : 0;
+      head.position.y += nod;
+      tail.rotation.x = -tailLift * (1 - sleep) * (1 - 0.6 * sit);
+      tail.rotation.y = 0.9 * sleep + Math.sin(clock * wag) * 0.5 * (1 - sleep);
+      for (const { leg, isBack, phase } of legs) {
+        leg.scale.y = 1 - 0.75 * sleep - (isBack ? 0.65 * sit : 0);
         leg.position.y = 0.32 * leg.scale.y;
         leg.rotation.x = speed > 0 ? Math.sin(stride + phase) * 0.6 : 0;
       }

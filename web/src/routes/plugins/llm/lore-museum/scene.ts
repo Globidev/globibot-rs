@@ -271,7 +271,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.16.0';
+const MUSEUM_VERSION = '1.17.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
