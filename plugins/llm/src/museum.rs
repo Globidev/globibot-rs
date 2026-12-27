@@ -50,6 +50,7 @@ use crate::{
     house_trivia::{self, Trivia},
     karaoke::{self, Karaoke},
     orders::{self, Orders},
+    outfits::{Outfit, Outfits},
     pets::{self, Pets},
     whiteboard::{self, Whiteboard},
 };
@@ -97,6 +98,7 @@ pub struct Museum {
     messages: broadcast::Sender<Utf8Bytes>,
     voices: broadcast::Sender<Voice>,
     bedrooms_changed: Notify,
+    outfits_changed: Notify,
     darts_records_changed: Notify,
     arcade_changed: Notify,
     claw_changed: Notify,
@@ -134,6 +136,7 @@ struct People {
     /// Of the jukebox, for the whole house
     music: Clips,
     bedrooms: Bedrooms,
+    outfits: Outfits,
     darts: Darts,
     arcade: Arcade,
     billiards: Billiards,
@@ -445,6 +448,10 @@ enum FromVisitor {
         #[serde(default)]
         pictures: Vec<Option<MessageId>>,
     },
+    /// Replaces everything they have on, but not their accessories
+    Dress {
+        outfit: Outfit,
+    },
     JoinDarts,
     /// From the middle of the board, whose doubles end at 1
     ThrowDart {
@@ -562,6 +569,8 @@ enum ToVisitor<'a> {
         tv: Option<&'a Tv>,
         /// The claimed ones, by number
         bedrooms: &'a BTreeMap<u16, Bedroom>,
+        /// Also of who isn't there: people of Discord sit on the couches
+        outfits: &'a Outfits,
         darts: darts::View<'a>,
         arcade: HighScores<'a>,
         billiards: billiards::View<'a>,
@@ -657,6 +666,10 @@ enum ToVisitor<'a> {
         /// `None` when it's free now
         bedroom: Option<&'a Bedroom>,
     },
+    OutfitChanged {
+        user_id: UserId,
+        outfit: &'a Outfit,
+    },
     Tuned {
         screen: usize,
         tv: Option<&'a Tv>,
@@ -718,6 +731,7 @@ impl Museum {
     pub fn new(
         bot: DiscordProfile,
         bedrooms: Bedrooms,
+        outfits: Outfits,
         darts: darts::Records,
         arcade: Arcade,
         claw: claw::Players,
@@ -734,6 +748,7 @@ impl Museum {
                     .collect(),
                 music: Clips::default(),
                 bedrooms,
+                outfits,
                 darts: Darts::new(darts),
                 arcade,
                 billiards: Billiards::default(),
@@ -753,6 +768,7 @@ impl Museum {
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
             voices: broadcast::Sender::new(MAX_LATE_VOICE_PACKETS),
             bedrooms_changed: Notify::new(),
+            outfits_changed: Notify::new(),
             darts_records_changed: Notify::new(),
             arcade_changed: Notify::new(),
             claw_changed: Notify::new(),
@@ -777,6 +793,13 @@ impl Museum {
         self.bedrooms_changed.notified().await;
         tokio::time::sleep(SAVE_AFTER).await;
         self.people.lock().bedrooms.clone()
+    }
+
+    /// Same for what people wear
+    pub async fn changed_outfits(&self) -> Outfits {
+        self.outfits_changed.notified().await;
+        tokio::time::sleep(SAVE_AFTER).await;
+        self.people.lock().outfits.clone()
     }
 
     /// Same for the high scores
@@ -1394,6 +1417,7 @@ impl Museum {
                 .collect(),
             tv: people.screens[0].tv.as_ref(),
             bedrooms: people.bedrooms.all(),
+            outfits: &people.outfits,
             darts: people.darts.view(),
             arcade: people.arcade.high_scores(),
             billiards: people.billiards.view(),
@@ -1428,6 +1452,7 @@ impl Museum {
             visitors,
             screens,
             bedrooms,
+            outfits,
             darts,
             arcade,
             claw,
@@ -1469,6 +1494,17 @@ impl Museum {
         }
         if !changed_bedrooms.is_empty() {
             self.bedrooms_changed.notify_one();
+        }
+
+        if let FromVisitor::Dress { outfit } = &message
+            && visitors.contains_key(&id)
+            && outfits.wear(member.user_id, outfit)
+        {
+            self.send(ToVisitor::OutfitChanged {
+                user_id: member.user_id,
+                outfit,
+            });
+            self.outfits_changed.notify_one();
         }
 
         let now = Instant::now();
@@ -1579,6 +1615,7 @@ impl Museum {
             FromVisitor::ClaimBedroom { .. }
             | FromVisitor::GiveUpBedroom
             | FromVisitor::DecorateBedroom { .. }
+            | FromVisitor::Dress { .. }
             | FromVisitor::JoinDarts
             | FromVisitor::ThrowDart { .. }
             | FromVisitor::SkipDartsTurn
@@ -1863,6 +1900,7 @@ mod tests {
         Museum::new(
             bot(),
             Bedrooms::default(),
+            Outfits::default(),
             darts::Records::default(),
             Arcade::default(),
             claw::Players::default(),
@@ -2119,6 +2157,27 @@ mod tests {
             parse(&messages.try_recv().unwrap()),
             json!({ "type": "bedroom_changed", "number": 4, "bedroom": null })
         );
+    }
+
+    #[tokio::test]
+    async fn outfits_are_seen_by_everyone_and_kept() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let outfit = json!({ "choices": [0, 3], "emojis": ["🐈"], "picture": "12" });
+        let dress = json!({ "type": "dress", "outfit": outfit });
+        send(dress.clone());
+        // Not from outside of the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(dress);
+        assert_eq!(
+            parse(&messages.try_recv().unwrap()),
+            json!({ "type": "outfit_changed", "user_id": "7", "outfit": outfit })
+        );
+        assert_eq!(parse(&museum.join(3).0)["outfits"], json!({ "7": outfit }));
+        museum.outfits_changed.notified().await;
     }
 
     #[tokio::test]

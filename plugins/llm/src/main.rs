@@ -23,6 +23,7 @@ mod new_year;
 mod nightly_lore;
 mod openrouter;
 mod orders;
+mod outfits;
 mod personalities;
 mod pets;
 mod reminders;
@@ -63,6 +64,7 @@ use museum::Museum;
 use openrouter::{
     ContentPart, Message as LlmMessage, Role, TextContentPart, ToolOutput, UrlCitation,
 };
+use outfits::{OUTFITS_KEY, Outfits};
 use parking_lot::{Mutex, RwLock};
 use personalities::{PersonalityPrompt, personality_names};
 use reminders::{REMINDERS_KEY, Reminders};
@@ -172,6 +174,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the bedrooms")?
             .unwrap_or_default();
+        let outfits = storage
+            .get_opt::<Outfits>(OUTFITS_KEY)
+            .await
+            .context("Failed to load the outfits")?
+            .unwrap_or_default();
         let darts_records = storage
             .get_opt::<darts::Records>(DARTS_KEY)
             .await
@@ -209,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
             tool_traces,
             reminders,
             bedrooms,
+            outfits,
             darts_records,
             arcade,
             claw,
@@ -270,6 +278,19 @@ async fn main() -> anyhow::Result<()> {
                 let bedrooms = museum.changed_bedrooms().await;
                 if let Err(err) = storage.set(BEDROOMS_KEY, &bedrooms).await {
                     tracing::error!("Failed to save the bedrooms: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_outfits = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let outfits = museum.changed_outfits().await;
+                if let Err(err) = storage.set(OUTFITS_KEY, &outfits).await {
+                    tracing::error!("Failed to save the outfits: {err:?}");
                 }
             }
         }
@@ -409,6 +430,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_bedrooms => {
             tracing::info!("Bedroom saving task has shut down");
+        },
+        _ = save_outfits => {
+            tracing::info!("Outfit saving task has shut down");
         },
         _ = save_darts_records => {
             tracing::info!("Darts saving task has shut down");
@@ -1618,6 +1642,7 @@ impl LlmPlugin {
         tool_traces: ToolTraces,
         reminders: Reminders,
         bedrooms: Bedrooms,
+        outfits: Outfits,
         darts_records: darts::Records,
         arcade: Arcade,
         claw: claw::Players,
@@ -1715,6 +1740,7 @@ impl LlmPlugin {
             museum: Arc::new(Museum::new(
                 bot_profile.clone(),
                 bedrooms,
+                outfits,
                 darts_records,
                 arcade,
                 claw,
