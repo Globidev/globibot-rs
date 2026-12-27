@@ -16,6 +16,8 @@ export type Settings = {
   hasTwitchChat: boolean;
   // Dark around the TV while it's on
   hasCinemaLights: boolean;
+  // The player as big as possible, when there's room
+  isTheater: boolean;
   // Of the others, from 0 to 1
   voiceVolume: number;
 };
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hasReflections: !window.matchMedia('(pointer: coarse)').matches,
   hasTwitchChat: true,
   hasCinemaLights: true,
+  isTheater: false,
   voiceVolume: 1
 };
 

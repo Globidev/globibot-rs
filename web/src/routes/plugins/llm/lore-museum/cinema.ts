@@ -5,6 +5,7 @@ import { TV } from './tv';
 const FADE_SECONDS = 1.5;
 // Of what's behind the audience
 const DARKNESS = 0.82;
+const THEATER_DARKNESS = 0.97;
 // How much is left of the light on the audience
 const AMBIENT = 0.22;
 const GLOW = 2.4;
@@ -54,7 +55,12 @@ export function createCinemaLights(sky: THREE.HemisphereLight, sun: THREE.Direct
     /** `eye` is where the TV is watched from */
     update(
       seconds: number,
-      { isDark, eye, isStill }: { isDark: boolean; eye: THREE.Vector3; isStill: boolean }
+      {
+        isDark,
+        isTheater,
+        eye,
+        isStill
+      }: { isDark: boolean; isTheater: boolean; eye: THREE.Vector3; isStill: boolean }
     ) {
       const before = darkness;
       const change = isStill ? 1 : seconds / FADE_SECONDS;
@@ -69,9 +75,9 @@ export function createCinemaLights(sky: THREE.HemisphereLight, sun: THREE.Direct
       color.setHSL(0.68 + 0.09 * Math.sin(time * 0.31), 0.65, 0.66);
 
       group.visible = darkness > 0;
-      shade.material.opacity = DARKNESS * share;
+      shade.material.opacity = (isTheater ? THEATER_DARKNESS : DARKNESS) * share;
       shade.position.set(eye.x, eye.y, TV.z + 0.12);
-      glow.material.opacity = 0.55 * share * flicker;
+      glow.material.opacity = (isTheater ? 0.25 : 0.55) * share * flicker;
       glow.material.color.copy(color);
       glow.position.set(TV.x, TV.y, TV.z + 0.13);
 

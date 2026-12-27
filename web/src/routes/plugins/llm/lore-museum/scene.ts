@@ -126,7 +126,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.23.0';
+const MUSEUM_VERSION = '0.24.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -393,7 +393,7 @@ export function createLoreMuseum(
   let deliveredRound = -1;
   const crowd = createCrowd();
   // Who's there, and where the others see them
-  let inAudience: { person: Person; position: THREE.Vector3; yaw: number }[] = [];
+  let inAudience: { person: Person; yaw: number }[] = [];
   // Who spoke last on the couches: the others turn to them
   let looked: { userId: string; at: number } | null = null;
 
@@ -1225,7 +1225,7 @@ export function createLoreMuseum(
     bot.said = null;
     bossman.update(seconds, positions());
     // Until `deliver`
-    bossman.group.scale.setScalar(1);
+    bossman.group.matrixAutoUpdate = true;
     const { x, z } = bossman.group.position;
     bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
@@ -1476,10 +1476,9 @@ export function createLoreMuseum(
 
   /** Back where the others see them, until `updateAudience` */
   function leaveAudience() {
-    for (const { person, position, yaw } of inAudience) {
-      person.group.position.copy(position);
+    for (const { person, yaw } of inAudience) {
       person.group.rotation.y = yaw;
-      person.group.scale.setScalar(1);
+      person.group.matrixAutoUpdate = true;
     }
   }
 
@@ -1499,8 +1498,7 @@ export function createLoreMuseum(
     }
 
     const { clientWidth: width, clientHeight: height } = canvas;
-    const wantsChat = settings.hasTwitchChat && callbacks.tv() !== null;
-    const { audience: rect, fits } = watchLayout(width, height, wantsChat);
+    const { audience: rect, fits, column } = layoutNow();
     // While the camera is nearly there
     const isShown = tvView > 0.5 && fits;
     const people = isShown ? watchers() : [];
@@ -1508,12 +1506,16 @@ export function createLoreMuseum(
     for (const { person } of inAudience) if (!present.has(person)) person.watch(null);
     inAudience = people.map(({ person }) => ({
       person,
-      position: person.group.position.clone(),
       yaw: person.group.rotation.y
     }));
     audience.group.visible = isShown;
     cinema.update(seconds, {
-      isDark: isShown && isWatching && settings.hasCinemaLights && callbacks.tv() !== null,
+      isDark:
+        isShown &&
+        isWatching &&
+        (settings.hasCinemaLights || column !== null) &&
+        callbacks.tv() !== null,
+      isTheater: column !== null,
       eye: tvEye,
       isStill: reducedMotion.matches
     });
@@ -1566,6 +1568,8 @@ export function createLoreMuseum(
       });
     });
     deliver(people);
+    // Not while he walks past the real TV
+    if (column && bossman?.group.matrixAutoUpdate) bossman.group.visible = false;
   }
 
   /** The bossman comes by with a doner for someone, while the TV is on */
@@ -1609,6 +1613,14 @@ export function createLoreMuseum(
     if (isCrowd && tvView > 0.5 && !reducedMotion.matches) audience.start(emoji);
   }
 
+  function layoutNow() {
+    const isOn = callbacks.tv() !== null;
+    return watchLayout(canvas.clientWidth, canvas.clientHeight, {
+      wantsChat: settings.hasTwitchChat && isOn,
+      wantsTheater: settings.isTheater && isOn
+    });
+  }
+
   function updateTvView(seconds: number) {
     const before = tvView;
     const change = reducedMotion.matches ? 1 : seconds / TV_VIEW_SECONDS;
@@ -1616,8 +1628,7 @@ export function createLoreMuseum(
     if (tvView === 1 && before < 1) callbacks.onwatch(true);
     if (tvView === 0) return;
     const { clientWidth, clientHeight } = canvas;
-    const wantsChat = settings.hasTwitchChat && callbacks.tv() !== null;
-    const { player: rect } = watchLayout(clientWidth, clientHeight, wantsChat);
+    const { player: rect } = layoutNow();
     const metersPerPixel = TV.height / rect.height;
     const above = clientHeight / 2 - (rect.top + rect.height / 2);
     const beside = clientWidth / 2 - (rect.left + rect.width / 2);

@@ -18,6 +18,11 @@ const CHAT_BOTTOM = 64;
 
 type Seen = { player: PageRect; audience: PageRect; fits: boolean };
 
+// Theater mode: the player from the top left corner, everything else in a column on the right
+const COLUMN_WIDTH = 352;
+const COLUMN_TOP = 52;
+const MIN_THEATER_WIDTH = 640;
+
 export type PageRect = { left: number; top: number; width: number; height: number };
 
 /**
@@ -28,8 +33,16 @@ export type PageRect = { left: number; top: number; width: number; height: numbe
 export function watchLayout(
   pageWidth: number,
   pageHeight: number,
-  wantsChat: boolean
-): Seen & { chat: PageRect | null } {
+  { wantsChat, wantsTheater }: { wantsChat: boolean; wantsTheater: boolean }
+): Seen & {
+  chat: PageRect | null;
+  // Where everything that isn't the player is in theater mode, null when it's off or doesn't fit
+  column: { left: number; width: number } | null;
+} {
+  if (wantsTheater) {
+    const theater = theaterLayout(pageWidth, pageHeight, wantsChat);
+    if (theater) return theater;
+  }
   const { top, side } = PLAYER_MARGINS;
   if (wantsChat) {
     const beside = playerRect(pageWidth - CHAT_WIDTH - side, pageHeight);
@@ -40,10 +53,35 @@ export function watchLayout(
         width: CHAT_WIDTH,
         height: pageHeight - top - CHAT_BOTTOM
       };
-      return { ...beside, chat };
+      return { ...beside, chat, column: null };
     }
   }
-  return { ...playerRect(pageWidth, pageHeight), chat: null };
+  return { ...playerRect(pageWidth, pageHeight), chat: null, column: null };
+}
+
+function theaterLayout(pageWidth: number, pageHeight: number, wantsChat: boolean) {
+  const maxWidth = pageWidth - COLUMN_WIDTH;
+  const width = Math.min(maxWidth, (pageHeight * TV.width) / TV.height);
+  const height = (width * TV.height) / TV.width;
+  if (width < MIN_THEATER_WIDTH) return null;
+  // No wider than needed: on wide pages the column gets the rest
+  const column = { left: width, width: pageWidth - width };
+  const audienceBottom = pageHeight - CONTROLS_BOTTOM - 4;
+  const audienceTop = wantsChat
+    ? audienceBottom - Math.min(Math.max(pageHeight * 0.24, 130), 260)
+    : COLUMN_TOP;
+  return {
+    player: { left: 0, top: (pageHeight - height) / 2, width, height },
+    audience: {
+      left: column.left + 8,
+      top: audienceTop,
+      width: column.width - 16,
+      height: audienceBottom - audienceTop
+    },
+    fits: true,
+    chat: wantsChat ? { ...column, top: COLUMN_TOP, height: audienceTop - COLUMN_TOP - 4 } : null,
+    column
+  };
 }
 
 function playerRect(pageWidth: number, pageHeight: number): Seen {

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { rowsFor } from './rows';
 import { bottomMargin, CONTROLS_BOTTOM, parseChannel, PLAYER_MARGINS, watchLayout } from './tv';
 
 it('reads the names and the links of channels', () => {
@@ -24,7 +25,15 @@ it('leaves room around the player, and only plays when Twitch would', () => {
     [390, 800, true, false, false],
     [800, 380, true, false, false]
   ] as const) {
-    const { player: rect, chat, audience, ...layout } = watchLayout(width, height, wantsChat);
+    const {
+      player: rect,
+      chat,
+      audience,
+      ...layout
+    } = watchLayout(width, height, {
+      wantsChat,
+      wantsTheater: false
+    });
     expect(layout.fits).toBe(fits);
     expect(chat !== null).toBe(hasChat);
     if (chat) expect(rect.left + rect.width).toBeLessThan(chat.left);
@@ -38,4 +47,37 @@ it('leaves room around the player, and only plays when Twitch would', () => {
       expect(audience.top + audience.height).toBeLessThan(height - CONTROLS_BOTTOM);
     }
   }
+});
+
+it('gives the player nearly the whole page in theater mode, with the rest beside it', () => {
+  for (const [width, height] of [
+    [1000, 640],
+    [1920, 970],
+    // Very wide
+    [2560, 900]
+  ]) {
+    for (const wantsChat of [true, false]) {
+      const layout = watchLayout(width, height, { wantsChat, wantsTheater: true });
+      const { player, audience, chat, column } = layout;
+      const usual = watchLayout(width, height, { wantsChat, wantsTheater: false }).player;
+      expect(player.width).toBeGreaterThan(wantsChat ? usual.width : 0);
+      expect(player.top).toBeGreaterThanOrEqual(0);
+      expect(player.width / player.height).toBeCloseTo(16 / 9);
+      expect(column!.left).toBeGreaterThanOrEqual(player.width);
+      expect(audience.left).toBeGreaterThan(column!.left);
+      expect(audience.left + audience.width).toBeLessThan(width);
+      expect(audience.height).toBeGreaterThan(120);
+      if (chat) expect(chat.top + chat.height).toBeLessThan(audience.top);
+      if (chat) expect(chat.height).toBeGreaterThan(300);
+    }
+  }
+  // It would be smaller than Twitch wants
+  expect(watchLayout(900, 640, { wantsChat: true, wantsTheater: true }).column).toBeNull();
+});
+
+it('seats everyone in as many rows as it takes for them to be big', () => {
+  expect(rowsFor(11, 1200, 170).rows).toBe(1);
+  expect(rowsFor(3, 336, 240).rows).toBe(1);
+  expect(rowsFor(11, 336, 240).rows).toBe(2);
+  expect(rowsFor(15, 336, 800).rows).toBeGreaterThan(2);
 });

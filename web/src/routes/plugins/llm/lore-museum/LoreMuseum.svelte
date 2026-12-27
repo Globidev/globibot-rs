@@ -6,6 +6,7 @@
   import { createPreview } from './preview';
   import { createLoreMuseum, type MuseumContent } from './scene';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+  import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
   import { VEHICLES } from './vehicles';
@@ -79,7 +80,10 @@
   let chatText = $state('');
   let settings = $state(loadSettings());
   let layout = $derived(
-    watchLayout(pageWidth, pageHeight, settings.hasTwitchChat && visitors.tv !== null)
+    watchLayout(pageWidth, pageHeight, {
+      wantsChat: settings.hasTwitchChat && visitors.tv !== null,
+      wantsTheater: settings.isTheater && visitors.tv !== null
+    })
   );
   // The ones who watch with us, and us, between the player and the buttons
   let hasAudience = $derived(isWatching && layout.fits);
@@ -87,7 +91,15 @@
   let areControlsIdle = $state(false);
   let controls = $state<HTMLElement>();
   let idleTimeout: ReturnType<typeof setTimeout>;
-  let hasRoomForChat = $derived(watchLayout(pageWidth, pageHeight, true).chat !== null);
+  let hasRoomForChat = $derived(
+    watchLayout(pageWidth, pageHeight, { wantsChat: true, wantsTheater: settings.isTheater })
+      .chat !== null
+  );
+  let hasRoomForTheater = $derived(
+    watchLayout(pageWidth, pageHeight, { wantsChat: true, wantsTheater: true }).column !== null
+  );
+  // In theater mode, everything is beside the player. Null otherwise
+  let column = $derived(isWatching ? layout.column : null);
   let museumDialog: HTMLDialogElement;
   const voices = untrack(() => createVoices(visitors.talk));
   $effect(() => voices.setVolume(settings.voiceVolume));
@@ -291,7 +303,7 @@
   }
 </script>
 
-{#snippet toggle(name: string, setting: 'hasCinemaLights' | 'hasTwitchChat')}
+{#snippet toggle(name: string, setting: 'hasCinemaLights' | 'hasTwitchChat' | 'isTheater')}
   <button
     onclick={() => {
       settings[setting] = !settings[setting];
@@ -368,7 +380,12 @@
         Tap the floor to walk · drag to look around · hold to point · tap doors to open them
       </span>
     </p>
-    <div class="pointer-events-auto flex shrink-0 flex-wrap justify-end gap-2 text-xs text-white">
+    <div
+      class="flex shrink-0 flex-wrap justify-end gap-2 text-xs text-white transition-opacity duration-500 {column &&
+      areControlsIdle
+        ? 'pointer-events-none opacity-0 focus-within:opacity-100'
+        : 'pointer-events-auto'}"
+    >
       {#if visitors.members.length > 1}
         <span
           title={visitors.members.map(({ username }) => username).join(', ')}
@@ -433,6 +450,7 @@
           })}"
           allow="autoplay; fullscreen"
           allowfullscreen
+          {@attach keepPlaying}
           style:left="{left}px"
           style:top="{top}px"
           style:width="{width}px"
@@ -457,12 +475,13 @@
     <div
       bind:this={controls}
       onfocusin={wakeControls}
-      style:top="{fits ? pageHeight - CONTROLS_BOTTOM : top + height + 8}px"
-      style:left="{left}px"
-      style:width="{width}px"
-      class="absolute flex items-center justify-center gap-2 text-xs transition-opacity duration-500 *:h-9 {fits
-        ? ''
-        : 'flex-wrap'} {areControlsIdle && hasAudience && visitors.tv
+      style:top={fits ? undefined : `${top + height + 8}px`}
+      style:bottom={fits ? `${CONTROLS_BOTTOM - 36}px` : undefined}
+      style:left="{column ? column.left + 4 : left}px"
+      style:width="{column ? column.width - 8 : width}px"
+      class="absolute flex flex-wrap items-center justify-center text-xs transition-opacity duration-500 *:h-9 {column
+        ? 'gap-1'
+        : 'gap-2'} {areControlsIdle && hasAudience && visitors.tv
         ? 'pointer-events-none opacity-0'
         : ''}"
     >
@@ -517,8 +536,11 @@
           Turn off
         </button>
       {/if}
-      {#if visitors.tv && fits}
+      {#if visitors.tv && fits && !column}
         {@render toggle('Cinema', 'hasCinemaLights')}
+      {/if}
+      {#if visitors.tv && hasRoomForTheater}
+        {@render toggle('Theater', 'isTheater')}
       {/if}
       {#if visitors.tv && hasRoomForChat}
         {@render toggle('Twitch chat', 'hasTwitchChat')}
@@ -550,13 +572,19 @@
       {#if error}<p class="text-xs text-red-400">⚠ {error}</p>{/if}
     </div>
   {:else if !sceneError}
-    <div class="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col gap-2 text-sm">
+    <div
+      style:left={column && `${column.left + 4}px`}
+      style:right={column && '4px'}
+      class="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col gap-2 text-sm"
+    >
       <!-- Old messages come back while chatting -->
       <ol
         aria-live="polite"
         class="flex w-fit flex-col items-start justify-end gap-1 {hasAudience && !isChatting
           ? // Next to the emotes. They're also above the heads of whoever said them
-            'absolute bottom-0 left-0 max-h-11 max-w-[calc(50%-11.5rem)] overflow-hidden max-md:sr-only'
+            column
+            ? 'sr-only'
+            : 'absolute bottom-0 left-0 max-h-11 max-w-[calc(50%-11.5rem)] overflow-hidden max-md:sr-only'
           : isWatching
             ? 'max-h-16 max-w-sm overflow-hidden'
             : 'max-w-sm'}"
@@ -607,7 +635,9 @@
         </form>
       {:else}
         <div
-          class="pointer-events-auto mx-auto flex w-fit gap-1 rounded-full bg-black/60 px-2 py-1"
+          class="pointer-events-auto mx-auto flex w-fit rounded-full bg-black/60 px-2 py-1 {column
+            ? '[&>button]:size-8'
+            : 'gap-1'}"
         >
           {#each EMOTES as emoji, i (emoji)}
             <button
