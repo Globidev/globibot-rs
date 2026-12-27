@@ -60,6 +60,9 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGES_PER_SECOND: u32 = 40;
 const MAX_MESSAGE_BYTES: usize = 1024;
 /// Same limit on the website
+/// A bit more than on the website: people move meanwhile
+const TOUCH_DISTANCE: f32 = 4.0;
+const TOUCH_EVERY: Duration = Duration::from_millis(700);
 const MAX_CHAT_CHARS: usize = 200;
 /// Faster than anyone types
 const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
@@ -191,6 +194,24 @@ struct Visitor {
     id: u64,
     member: DiscordProfile,
     pose: Pose,
+    /// When they last slapped someone, or tucked them in
+    #[serde(skip)]
+    touched_at: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Rest {
+    Lying,
+    TuckedIn,
+}
+
+/// What people do to someone close
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Touch {
+    Slap,
+    TuckIn,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -225,6 +246,9 @@ struct Pose {
     /// The button they pressed in the elevator, by index in the website's list of floors
     #[serde(default)]
     going_to: Option<u8>,
+    /// In a bed
+    #[serde(default)]
+    rest: Option<Rest>,
 }
 
 impl Pose {
@@ -244,6 +268,11 @@ enum FromVisitor {
     /// An index in the website's list
     Emote {
         emote: u8,
+    },
+    /// `target` is another visitor
+    Touch {
+        target: u64,
+        touch: Touch,
     },
     /// To everyone in the museum. Not kept: whoever comes later doesn't see it
     Say {
@@ -360,6 +389,8 @@ enum ToVisitor<'a> {
         claw: claw::View<'a>,
         karaoke: karaoke::View<'a>,
         trivia: Option<house_trivia::View<'a>>,
+        /// This version knows about [`Touch`]
+        has_touches: bool,
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
     },
@@ -422,6 +453,11 @@ enum ToVisitor<'a> {
     Emoted {
         id: u64,
         emote: u8,
+    },
+    Touched {
+        id: u64,
+        target: u64,
+        touch: Touch,
     },
     Said {
         id: u64,
@@ -818,6 +854,7 @@ impl Museum {
             claw: people.claw.view(),
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
+            has_touches: true,
             race: people.race.as_ref().map(|race| race.view(now)),
             best_laps: people.best_laps.view(),
         };
@@ -892,7 +929,12 @@ impl Museum {
                 }
                 None => {
                     let member = member.clone();
-                    let visitor = Visitor { id, member, pose };
+                    let visitor = Visitor {
+                        id,
+                        member,
+                        pose,
+                        touched_at: None,
+                    };
                     self.send(ToVisitor::Entered { visitor: &visitor });
                     visitors.insert(id, visitor);
                 }
@@ -900,6 +942,21 @@ impl Museum {
             FromVisitor::Emote { emote } => {
                 if visitors.contains_key(&id) {
                     self.send(ToVisitor::Emoted { id, emote });
+                }
+            }
+            FromVisitor::Touch { target, touch } => {
+                let target_pose = visitors.get(&target).map(|visitor| visitor.pose.clone());
+                let Some((visitor, target_pose)) = visitors.get_mut(&id).zip(target_pose) else {
+                    return;
+                };
+                let is_ready = visitor
+                    .touched_at
+                    .is_none_or(|at| now.duration_since(at) >= TOUCH_EVERY);
+                let can_be_touched = touch == Touch::Slap || target_pose.rest.is_some();
+                let is_close = visitor.pose.is_within(TOUCH_DISTANCE, &target_pose);
+                if id != target && is_ready && can_be_touched && is_close {
+                    visitor.touched_at = Some(now);
+                    self.send(ToVisitor::Touched { id, target, touch });
                 }
             }
             FromVisitor::Say { text } => {
@@ -1220,7 +1277,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null, "going_to": 1 })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null, "going_to": 1, "rest": null })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {
@@ -1508,6 +1565,42 @@ mod tests {
                 assert!(parse(&changed.unwrap())["race"].is_null());
             }
         }
+    }
+
+    #[test]
+    fn people_slap_and_tuck_in_who_is_close() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let send = |id: u64, json: Value| museum.receive(id, &member(), message(json));
+        for (id, x) in [(1, 0.0), (2, 1.5), (3, 9.0), (4, -1.0)] {
+            send(id, json!({ "type": "move", "pose": pose(x) }));
+            messages.try_recv().unwrap();
+        }
+        let touch = |id: u64, target: u64, touch: &str| {
+            send(
+                id,
+                json!({ "type": "touch", "target": target, "touch": touch }),
+            );
+        };
+        // Too far, themselves, nobody, someone who's up
+        touch(1, 3, "slap");
+        touch(1, 1, "slap");
+        touch(1, 42, "slap");
+        touch(1, 2, "tuck_in");
+        assert!(messages.try_recv().is_err());
+        touch(1, 2, "slap");
+        let expected = json!({ "type": "touched", "id": 1, "target": 2, "touch": "slap" });
+        assert_eq!(parse(&messages.try_recv().unwrap()), expected);
+        // Not so fast
+        touch(1, 2, "slap");
+        assert!(messages.try_recv().is_err());
+
+        let mut lying = pose(1.5);
+        lying["rest"] = json!("lying");
+        send(2, json!({ "type": "move", "pose": lying }));
+        messages.try_recv().unwrap();
+        touch(4, 2, "tuck_in");
+        assert_eq!(parse(&messages.try_recv().unwrap())["touch"], "tuck_in");
     }
 
     #[tokio::test]
