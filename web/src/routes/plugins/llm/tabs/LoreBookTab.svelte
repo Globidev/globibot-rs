@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { replaceState } from '$app/navigation';
+  import { afterNavigate, replaceState } from '$app/navigation';
   import { errorText } from '$lib/errorText';
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import globibotLogo from '$lib/assets/globibot.webp';
@@ -201,6 +201,13 @@
     // The link of the nightly lore
     page.url.searchParams.has('museum') ? { startAt: { floor: 'museum' }, lastRoomId: null } : null
   );
+
+  const enterHouse = () => (visit = { startAt: { floor: 'house' }, lastRoomId: null });
+  // Straight in for who comes from our other pages. Not when it's the first page: browsers don't play
+  // any sound before a click
+  afterNavigate(({ type }) => {
+    if (isHouse && type === 'link') enterHouse();
+  });
 
   function leaveMuseum() {
     visit = null;
@@ -494,10 +501,7 @@
 {/snippet}
 
 {#if isHouse}
-  <HouseBanner
-    members={visitors.members}
-    onenter={() => (visit = { startAt: { floor: 'house' }, lastRoomId: null })}
-  />
+  <HouseBanner members={visitors.members} onenter={enterHouse} />
 {:else}
   <div class="flex w-full flex-col gap-4 text-left">
     <button
