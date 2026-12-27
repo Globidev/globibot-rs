@@ -4,6 +4,7 @@ import { madeOf, setSurface, surfaceMaterial, turnSurface, type Surface } from '
 import {
   BED_SPOT,
   BEDROOM,
+  BEDROOM_TV,
   BEDROOM_DOOR,
   BEDROOM_WALL,
   bedroomCount,
@@ -19,6 +20,7 @@ import {
   POSTER_KEYS,
   STATUE_SPOT,
   THING_SPOTS,
+  tvSpot,
   type Bedroom,
   type Bedrooms,
   type ChoiceKey
@@ -41,7 +43,7 @@ import {
 } from './furniture';
 import { buildStarred } from './gallery';
 import { buildFloor } from './house-shell';
-import { buildNeon, buildPlant, buildPoster, glow, place, POSTERS } from './living-room';
+import { buildNeon, buildPlant, buildPoster, buildPouf, glow, place, POSTERS } from './living-room';
 import { DEFAULT_AVATAR } from './preview';
 import type { StarboardPost } from './starboard';
 
@@ -307,6 +309,11 @@ function buildRoom(
       })
     : [];
 
+  const tv = bedroom && tvSpot(bedroom);
+  const poufs = BEDROOM_TV.poufs.map((at) =>
+    place({ ...at, y: 0, rotationY: 0 }, [buildPouf(fabric)])
+  );
+
   const solid = mergeBoxes([
     ...madeOf('plaster', buildRoomWalls(walls)),
     ...(bedroom
@@ -316,7 +323,8 @@ function buildRoom(
             { x: 0.35, y: 0, z: -3.7, rotationY: 0 },
             madeOf('carpet', buildRug(choiceOf(bedroom, 'rug'), fabric))
           ),
-          ...things.map((thing) => thing.solid)
+          ...things.map((thing) => thing.solid),
+          ...(tv ? [place(tv, madeOf('fabric', poufs))] : [])
         ]
       : buildBoxes())
   ]);

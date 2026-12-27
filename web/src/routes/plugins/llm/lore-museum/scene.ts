@@ -17,7 +17,10 @@ import {
   bedroomAt,
   bedroomFurniture,
   corridorOf,
+  BEDROOM_TV,
   bedPlaces,
+  bedroomTv,
+  isAtBedroomTv,
   inBedroom,
   isNearBed,
   type BedPlace,
@@ -45,10 +48,11 @@ import {
   STUDIO,
   SEAT_HEIGHT,
   TABLE_SPOT,
-  seatsOf,
   tvAt,
   tvOfSeat,
   TVS,
+  FIRST_BEDROOM_TV,
+  type TvPlace,
   TERRACE,
   type HouseZone
 } from './house';
@@ -113,14 +117,14 @@ import {
 } from './grand-prix';
 import { createRaceTrack } from './race-track';
 import { createPets, PETS, type Following } from './pets';
-import { chairAt, chairNear, type Chair } from './chairs';
+import { bedroomChairs, chairAt, chairNear, CHAIRS, type Chair } from './chairs';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
 import { beep, playSlap, createElevatorMusic } from './sounds';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
-import { createLivingRoom, SCREEN } from './living-room';
+import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { watchLayout, watchOptions } from './tv';
@@ -306,6 +310,7 @@ export type Reach = {
   isSitting: boolean;
   pizza: boolean;
   jukebox: boolean;
+  tv: boolean;
   /** For how many more seconds we're faster, after a meal */
   energy: number;
   /** What E does, so its button shows the key. Null while lying, playing or watching */
@@ -347,7 +352,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.24.0';
+const MUSEUM_VERSION = '1.25.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -805,21 +810,30 @@ export function createLoreMuseum(
   let isWatching = false;
   // Which one, also right after
   let watchedTv = 0;
+  let watchedPlace: TvPlace = TVS[0].place;
+  /** Null when it isn't there (anymore) */
+  const placeOfTv = (tv: number) => {
+    const number = tv - FIRST_BEDROOM_TV;
+    return TVS[tv]?.place ?? bedroomTv(number, bedrooms[number]);
+  };
   const onTvAt = (tv: number) => callbacks.screens()[tv]?.onTv ?? null;
   const watchesWithUs = (seat: number | null | undefined) =>
     isWatching && seat != null && tvOfSeat(seat) === watchedTv;
-  let ownSeat: number | null = null;
+  let ownSeat: Chair | null = null;
   // From the visitor's eyes (0) to right in front of the TV (1)
   let tvView = 0;
-  // Where the camera goes for it
+  // What's seen around it, from where it is
+  const aroundTv = new THREE.Group();
+  scene.add(aroundTv);
+  // Where the camera goes for it, from there
   let tvEye = new THREE.Vector3();
   const cinema = createCinemaLights(sky, sun, house.lamps);
-  scene.add(cinema.group);
+  aroundTv.add(cinema.group);
   // Who has the last doner of the bossman, while we watch
   let served: { round: number; userId: string; hasIt: boolean } | null = null;
   const donerOf = (userId: string) => (served?.hasIt && served.userId === userId ? 1 << DONER : 0);
   const audience = createAudience();
-  scene.add(audience.group);
+  aroundTv.add(audience.group);
   // The last one he shouted about
   let deliveredRound = -1;
   const crowd = createCrowd();
@@ -1097,9 +1111,13 @@ export function createLoreMuseum(
     else goThrough(userId);
   }
 
-  /** The one of the couches we're at, -1 for none. Older plugins don't have all of them */
+  /** The one we're close to the seats of, -1 for none. Older plugins don't have all of them */
   const closeTv = () => {
-    const tv = insideId === null ? tvAt(visitor.position.x, visitor.position.z) : -1;
+    if (insideId !== null) return -1;
+    const { position } = visitor;
+    const isInBedroom =
+      bedroomNumber !== null && isAtBedroomTv(bedroomNumber, bedrooms[bedroomNumber], position);
+    const tv = isInBedroom ? FIRST_BEDROOM_TV + bedroomNumber! : tvAt(position.x, position.z);
     return tv < callbacks.screens().length ? tv : -1;
   };
 
@@ -1107,26 +1125,28 @@ export function createLoreMuseum(
   function sitDown(tv: number) {
     if (isWatching || insideId !== null || !callbacks.screens()[tv]) return;
     getOff();
+    ownChair = null;
     path = [];
     pressedKeys.clear();
     pointing = null;
     const taken = callbacks.takenSeats();
     const { position } = visitor;
-    const [closest] = seatsOf(tv)
-      .filter((seat) => !taken.has(seat))
-      .map((seat) => {
-        const spot = loungeSeat(seat)!;
-        return { seat, spot, distance: Math.hypot(spot.x - position.x, spot.z - position.z) };
-      })
+    const [closest] = chairs
+      .filter(({ seat }) => seat !== undefined && tvOfSeat(seat) === tv && !taken.has(seat))
+      .map((chair) => ({
+        chair,
+        distance: Math.hypot(chair.x - position.x, chair.z - position.z)
+      }))
       .toSorted((a, b) => a.distance - b.distance);
     isWatching = true;
     watchedTv = tv;
     if (!closest) return;
-    ownSeat = closest.seat;
-    // In front of the couch, for when we stand up
-    const { x, z, rotationY } = closest.spot;
-    position.set(x - 0.85 * Math.sin(rotationY), EYE_HEIGHT, z - 0.85 * Math.cos(rotationY));
-    visitor.yaw = rotationY;
+    ownSeat = closest.chair;
+    // In front of it, for when we stand up. Poufs are smaller than couches
+    const { x, z, yaw, height } = ownSeat;
+    const step = height < SEAT_HEIGHT ? 0.5 : 0.85;
+    position.set(x - step * Math.sin(yaw), EYE_HEIGHT, z - step * Math.cos(yaw));
+    visitor.yaw = yaw;
     visitor.pitch = 0;
   }
 
@@ -1468,11 +1488,17 @@ export function createLoreMuseum(
   // Where we go back to, null when we stand
   let ownChair: { chair: Chair; from: THREE.Vector3 } | null = null;
 
-  const freeChair = () =>
-    insideId === null ? chairNear(visitor.position, positions().slice(1)) : undefined;
+  // The ones of the bedrooms too
+  let chairs = CHAIRS;
+  // ponytail: people of Discord may get the seat of who sits without watching, the plugin only
+  // knows who watches
+  const freeChair = (at: { x: number; z: number } = visitor.position) => {
+    if (insideId !== null) return undefined;
+    const loungers = callbacks.loungers().flatMap(({ seat }) => loungeSeat(seat) ?? []);
+    return chairNear(at, [...positions().slice(1), ...loungers], chairs);
+  };
 
-  function takeChair() {
-    const chair = freeChair();
+  function takeChair(chair = freeChair()) {
     if (!chair || ownChair) return;
     getOff();
     path = [];
@@ -1491,6 +1517,15 @@ export function createLoreMuseum(
     if (Math.hypot(visitor.position.x - chair.x, visitor.position.z - chair.z) < 0.01)
       visitor.position.copy(from);
     ownChair = null;
+  }
+
+  /** What was clicked, when that's a chair next to us */
+  function chairAtHit({ x, z }: THREE.Vector3) {
+    const chair = freeChair({ x, z });
+    const isClicked = chair && Math.hypot(chair.x - x, chair.z - z) < 0.6;
+    const { position } = visitor;
+    const isClose = chair && Math.hypot(chair.x - position.x, chair.z - position.z) < 2.5;
+    return isClicked && isClose ? chair : undefined;
   }
 
   /** Before we walk. Whatever moves us, or puts us in front of something else, gets us up */
@@ -1650,6 +1685,7 @@ export function createLoreMuseum(
       snack: isFree ? snackName() : null,
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
+      tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
       energy: Math.ceil(energy),
@@ -1669,8 +1705,12 @@ export function createLoreMuseum(
     if (ownChair) return 'leaveChair';
     if (inReach.tuck !== null) return 'tuck';
     if (inReach.bed) return 'bed';
-    if (bedroomNumber !== null) return 'bedroom';
     if (closeTv() !== -1) return 'couch';
+    // To claim it, or to decorate ours
+    const host = bedrooms[bedroomNumber ?? -1]?.member.user_id;
+    if (bedroomNumber !== null && (!host || host === callbacks.ownMember()?.user_id)) {
+      return 'bedroom';
+    }
     if (nearCabinet !== null) return 'arcade';
     if (nearTable !== null) return 'table';
     if (isAtBoard) return 'whiteboard';
@@ -2035,9 +2075,11 @@ export function createLoreMuseum(
     }
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
-    else if (hit?.target?.type === 'couch') sitDown(hit.target.tv);
-    else if (hit?.target?.type === 'arcade') playArcade(hit.target.cabinet);
-    else if (hit?.target) callbacks.onselect(hit.target);
+    else if (hit?.target?.type === 'couch' && callbacks.screens()[hit.target.tv]) {
+      sitDown(hit.target.tv);
+    } else if (hit?.target?.type === 'arcade') playArcade(hit.target.cabinet);
+    else if (hit?.target && hit.target.type !== 'couch') callbacks.onselect(hit.target);
+    else if (hit && !hit.isFloor && chairAtHit(hit.point)) takeChair(chairAtHit(hit.point));
     // Without a keyboard, it's the only way to walk
     else if (hit?.isFloor && !isMouse) walkTo(hit.point, hit.roomId);
   }
@@ -2444,7 +2486,8 @@ export function createLoreMuseum(
         pitch: pose.pitch,
         isWriting: pose.is_writing,
         isCrouching: pose.is_crouching,
-        isSitting: pose.seat != null || (pose.place === null && chairAt(pose) !== undefined),
+        isSitting:
+          pose.seat != null || (pose.place === null && chairAt(pose, chairs) !== undefined),
         isTvOn: pose.seat != null && onTvAt(tvOfSeat(pose.seat)) !== null,
         rest: pose.rest,
         point: at ? { at, eye: camera.position } : null
@@ -2571,6 +2614,24 @@ export function createLoreMuseum(
   const fireworks = createFireworks();
   scene.add(fireworks.points);
 
+  // ponytail: only for the room we're in, the others show their usual picture
+  const bedroomPicture = createTvPicture(BEDROOM_TV.screen.width, BEDROOM_TV.screen.height);
+  bedroomPicture.screen.raycast = () => {};
+  scene.add(bedroomPicture.screen);
+  function showBedroomTv(newYear: NewYear | null) {
+    const tv = FIRST_BEDROOM_TV + (bedroomNumber ?? 0);
+    const place = bedroomNumber !== null && callbacks.screens()[tv] ? placeOfTv(tv) : null;
+    const { screen, show } = bedroomPicture;
+    screen.visible = place !== null;
+    if (!place) return;
+    const { x, y, z, rotationY } = place;
+    // Right in front of it
+    screen.position.set(x + 0.004 * Math.sin(rotationY), y, z + 0.004 * Math.cos(rotationY));
+    screen.rotation.y = rotationY;
+    const queue = callbacks.screens()[tv].clips?.queue ?? [];
+    show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null);
+  }
+
   function updateNewYear(seconds: number) {
     const newYear = callbacks.newYear();
     house.tvs.forEach((tv, i) => {
@@ -2579,7 +2640,10 @@ export function createLoreMuseum(
       const trivia = i === 0 ? callbacks.trivia() : null;
       tv.show(onTvAt(i), queue, isWatching && watchedTv === i, newYear, trivia);
     });
-    const channel = callbacks.screens().find(({ onTv }) => onTv && !onTv.isClip)?.onTv?.name;
+    showBedroomTv(newYear);
+    // The butler isn't told about the ones of the bedrooms
+    const screens = callbacks.screens().slice(0, FIRST_BEDROOM_TV);
+    const channel = screens.find(({ onTv }) => onTv && !onTv.isClip)?.onTv?.name;
     const isOn = newYear !== null && isCelebrating(newYear) && !reducedMotion.matches;
     fireworks.update(isOn ? newYear.latest!.seconds : null);
     // Around whichever windows we look through
@@ -2734,8 +2798,7 @@ export function createLoreMuseum(
       : visitor.position.clone();
     if (doorGroup) position.z += PASSAGE_LENGTH;
     const isAtDesk = isWriting && doorGroup !== undefined;
-    const seat = ownSeat === null ? null : loungeSeat(ownSeat);
-    if (seat) position.set(seat.x, 0, seat.z);
+    if (ownSeat) position.set(ownSeat.x, 0, ownSeat.z);
     if (ownBed) position.set(ownBed.x, 0, ownBed.z);
     let point: Pose['point'] = null;
     if (pointing) {
@@ -2749,7 +2812,11 @@ export function createLoreMuseum(
       y: isAtDesk
         ? 0
         : round(
-            ownBed ? ownBed.y + 0.12 : ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height
+            ownBed
+              ? ownBed.y + 0.12
+              : (ownChair?.chair ?? ownSeat)
+                ? (ownChair?.chair ?? ownSeat)!.height - SEAT_HEIGHT
+                : jump.height
           ),
       z: round(isAtDesk ? DESK_FRONT.z : position.z),
       yaw: round(
@@ -2764,7 +2831,7 @@ export function createLoreMuseum(
       accessories: settings.accessories,
       vehicle: ride?.index ?? null,
       point,
-      seat: ownSeat,
+      seat: ownSeat?.seat ?? null,
       going_to: elevatorRide.goingTo && FLOORS.indexOf(elevatorRide.goingTo),
       rest: ownBed?.rest ?? null
     };
@@ -2859,7 +2926,7 @@ export function createLoreMuseum(
               userId: own.member.user_id,
               username: own.member.username,
               // After everyone
-              seat: ownSeat ?? Infinity,
+              seat: ownSeat?.seat ?? Infinity,
               person: ownCharacter
             }
           ]
@@ -2927,10 +2994,10 @@ export function createLoreMuseum(
         (settings.hasCinemaLights || column !== null) &&
         onTvAt(watchedTv) !== null,
       isTheater: column !== null,
-      tv: TVS[watchedTv],
+      tv: watchedPlace,
       eye: tvEye,
-      // Right away when we left the house
-      isStill: reducedMotion.matches || floor !== 'house'
+      // Right away when we left its floor
+      isStill: reducedMotion.matches || floor !== floorAt(watchedPlace)
     });
     if (ownCharacter) ownCharacter.group.visible = false;
     if (!isShown) {
@@ -2964,7 +3031,8 @@ export function createLoreMuseum(
       { width, height },
       {
         eye: tvEye,
-        distance: AUDIENCE_DISTANCE,
+        // Closer to small ones, which are watched from closer
+        distance: (AUDIENCE_DISTANCE * watchedPlace.height) / TVS[0].place.height,
         fov: camera.fov,
         risen: THREE.MathUtils.smoothstep(tvView, 0.5, 1)
       }
@@ -3040,25 +3108,25 @@ export function createLoreMuseum(
     tvView = THREE.MathUtils.clamp(tvView + (isWatching ? change : -change), 0, 1);
     if (tvView === 1 && before < 1) callbacks.onwatch(watchedTv);
     if (tvView === 0) return;
+    watchedPlace = placeOfTv(watchedTv) ?? watchedPlace;
     const { clientWidth, clientHeight } = canvas;
     const { player: rect } = layoutNow();
-    const tv = TVS[watchedTv];
+    const tv = watchedPlace;
     const metersPerPixel = tv.height / rect.height;
     const above = clientHeight / 2 - (rect.top + rect.height / 2);
     const beside = clientWidth / 2 - (rect.left + rect.width / 2);
     const distance =
       (clientHeight * metersPerPixel) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-    const eye = new THREE.Vector3(
-      tv.x + beside * metersPerPixel,
-      tv.y - above * metersPerPixel,
-      tv.z + distance
-    );
+    const eye = new THREE.Vector3(beside * metersPerPixel, -above * metersPerPixel, distance);
+    aroundTv.position.set(tv.x, tv.y, tv.z);
+    aroundTv.rotation.y = tv.rotationY;
+    aroundTv.updateMatrixWorld();
     const share = THREE.MathUtils.smoothstep(tvView, 0, 1);
     tvEye = eye;
-    camera.position.lerp(eye, share);
+    camera.position.lerp(aroundTv.localToWorld(eye.clone()), share);
     camera.rotation.set(
       visitor.pitch * (1 - share),
-      visitor.yaw + angleBetween(visitor.yaw, 0) * share,
+      visitor.yaw + angleBetween(visitor.yaw, tv.rotationY) * share,
       0
     );
   }
@@ -3161,6 +3229,9 @@ export function createLoreMuseum(
       bedrooms = newBedrooms;
       const before = upstairs.count;
       upstairs.show(bedrooms);
+      chairs = [...CHAIRS, ...bedroomChairs(bedrooms)];
+      // It's gone, maybe with the room
+      if (isWatching && !placeOfTv(watchedTv)) standUp();
       bedroomThings = Object.entries(bedrooms).flatMap(([number, bedroom]) =>
         bedroomFurniture(Number(number), bedroom)
       );
@@ -3234,7 +3305,7 @@ export function createLoreMuseum(
     positions,
     sip,
     takeSlice,
-    takeChair,
+    takeChair: () => takeChair(),
     leaveChair,
     sitDown: () => sitDown(closeTv()),
     vanish,

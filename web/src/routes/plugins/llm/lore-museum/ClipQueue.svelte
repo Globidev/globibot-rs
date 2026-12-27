@@ -11,12 +11,14 @@
     tv: number;
     channel: string | null;
     clips: ClipsNow;
+    /** Who decides what's on, null when we can */
+    host: string | null;
     rect: PageRect;
     /** The keyboard goes back to the house */
     onaction: () => void;
     onclose: () => void;
   };
-  let { visitors, tv, channel, clips, rect, onaction, onclose }: Props = $props();
+  let { visitors, tv, channel, clips, host, rect, onaction, onclose }: Props = $props();
 
   let ownId = $derived(authStore.user?.user_id ?? '');
   const act = (action: () => void) => () => {
@@ -82,7 +84,11 @@
     {/snippet}
   </QueueList>
 
-  {#if clips.is_on}
+  {#if host !== null}
+    {#if !clips.is_on && clips.queue.length > 0}
+      <p class="text-gray-300">They start when {host} wants.</p>
+    {/if}
+  {:else if clips.is_on}
     <button
       onclick={act(() => visitors.stopClips(tv))}
       class="cursor-pointer rounded bg-white/10 px-2 py-1.5 hover:bg-white/20"

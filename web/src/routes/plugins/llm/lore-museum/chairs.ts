@@ -1,19 +1,40 @@
-// Everything people can sit on, but the couches of the cinema. Nobody has to be told who sits:
-// whoever is exactly at a chair does
+// Everything people can sit on, in the house, the museum and the bedrooms: new furniture to sit on
+// goes here. Nobody has to be told who sits: whoever is exactly at a chair does. From the ones in
+// front of a TV people can also watch it, that's in their pose
+import {
+  BEDROOM_TV,
+  inBedroom,
+  inFrontOf,
+  spotsOf,
+  tvSpot,
+  type Bedroom,
+  type Bedrooms
+} from './bedrooms';
 import { BENCH_SPOTS } from './city';
 import type { Spot } from './geometry';
 import {
   BAR,
   BEANBAG_SPOTS,
   DECKCHAIR_SPOTS,
+  FIRST_BEDROOM_TV,
+  loungeSeat,
+  POUF_HEIGHT,
+  POUF_SPOTS,
   PUB_STOOLS,
   PUB_TABLES,
   RIG_SPOTS,
-  TABLE_SPOT
+  SEAT_HEIGHT,
+  SEATS_PER_TV,
+  seatsOf,
+  TABLE_SPOT,
+  TVS
 } from './house';
 
-/** `height` is the one of the seat. Whoever sits looks towards `yaw`, 0 is towards -z */
-export type Chair = { x: number; z: number; yaw: number; height: number };
+/**
+ * `height` is the one of the seat. Whoever sits looks towards `yaw`, 0 is towards -z. `seat` is for
+ * the ones a TV is watched from: its number, see `SEATS_PER_TV`
+ */
+export type Chair = { x: number; z: number; yaw: number; height: number; seat?: number };
 type Point = { x: number; z: number };
 
 /** From the middle of a gaming rig, a bit turned */
@@ -30,13 +51,7 @@ const ACCURACY = 0.015;
 
 /** From where something stands to a place of its own */
 function from(spot: Spot, x: number, z: number, yaw: number, height: number): Chair {
-  const [cos, sin] = [Math.cos(spot.rotationY), Math.sin(spot.rotationY)];
-  return {
-    x: spot.x + x * cos + z * sin,
-    z: spot.z - x * sin + z * cos,
-    yaw: spot.rotationY + yaw,
-    height
-  };
+  return { ...inFrontOf(spot, x, z), yaw: spot.rotationY + yaw, height };
 }
 
 export const CHAIRS: Chair[] = [
@@ -62,17 +77,47 @@ export const CHAIRS: Chair[] = [
     })
   ),
   // Two on each bench
-  ...BENCH_SPOTS.flatMap((spot) => [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485)))
+  ...BENCH_SPOTS.flatMap((spot) => [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))),
+  ...POUF_SPOTS.map((spot) => from(spot, 0, 0, 0, POUF_HEIGHT)),
+  // The couches
+  ...TVS.flatMap((_, tv) =>
+    seatsOf(tv).map((seat) => {
+      const { x, z, rotationY } = loungeSeat(seat)!;
+      return { x, z, yaw: rotationY, height: SEAT_HEIGHT, seat };
+    })
+  )
 ];
+
+function chairsOf(number: number, bedroom: Bedroom): Chair[] {
+  const on = (name: string, x: number, z: number, yaw: number, height: number) =>
+    spotsOf(bedroom, name).map((spot) => from(inBedroom(number, spot), x, z, yaw, height));
+  const tv = tvSpot(bedroom);
+  return [
+    ...on('Gaming rig', RIG_CHAIR.x, RIG_CHAIR.z, RIG_CHAIR.yaw, 0.51),
+    ...on('Piano', 0, 0.98, 0, 0.52),
+    ...on('Beanbag', 0, 0.55, Math.PI, 0.42),
+    ...(tv
+      ? BEDROOM_TV.poufs.map(({ x, z }, i) => ({
+          ...from(inBedroom(number, tv), x, z, 0, POUF_HEIGHT),
+          seat: (FIRST_BEDROOM_TV + number) * SEATS_PER_TV + i
+        }))
+      : [])
+  ];
+}
+export const bedroomChairs = (bedrooms: Bedrooms) =>
+  Object.entries(bedrooms).flatMap(([number, bedroom]) => chairsOf(Number(number), bedroom));
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** The one someone sits on */
-export const chairAt = (point: Point) =>
-  CHAIRS.find(({ x, z }) => Math.abs(point.x - x) < ACCURACY && Math.abs(point.z - z) < ACCURACY);
+export const chairAt = (point: Point, chairs = CHAIRS) =>
+  chairs.find(({ x, z }) => Math.abs(point.x - x) < ACCURACY && Math.abs(point.z - z) < ACCURACY);
 
 /** The closest free one within reach */
-export const chairNear = (own: Point, others: Point[]) =>
-  CHAIRS.filter(
-    (chair) => distance(own, chair) < REACH && others.every((other) => distance(other, chair) > 0.3)
-  ).toSorted((a, b) => distance(own, a) - distance(own, b))[0];
+export const chairNear = (own: Point, others: Point[], chairs = CHAIRS) =>
+  chairs
+    .filter(
+      (chair) =>
+        distance(own, chair) < REACH && others.every((other) => distance(other, chair) > 0.3)
+    )
+    .toSorted((a, b) => distance(own, a) - distance(own, b))[0];

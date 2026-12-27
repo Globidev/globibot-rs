@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture, newCanvas } from './furniture';
-import { TVS } from './house';
+import type { TvPlace } from './house';
 
 const FADE_SECONDS = 1.5;
 // Of what's behind the audience
@@ -11,7 +11,7 @@ const AMBIENT = 0.22;
 const GLOW = 2.4;
 
 /**
- * Turns the lights down around a TV. Its glow only looks like it follows the stream: pages can't
+ * Turns the lights down around a TV, seen from the TV itself: `group` goes where it is. Its glow only looks like it follows the stream: pages can't
  * see what Twitch's player shows
  */
 export function createCinemaLights(
@@ -19,15 +19,9 @@ export function createCinemaLights(
   sun: THREE.DirectionalLight,
   lamps: THREE.PointLight[]
 ) {
-  const usual = {
-    sky: sky.intensity,
-    sun: sun.intensity,
-    sunColor: sun.color.clone(),
-    from: sun.position.clone(),
-    lamps: lamps.map(({ intensity }) => intensity)
-  };
+  const usualFrom = sun.position.clone();
   // From the TV, a bit above everyone's head
-  const fromTv = new THREE.Vector3(0, 0.6, -1);
+  const FROM_TV = new THREE.Vector3(0, 0.6, -1);
 
   const group = new THREE.Group();
   group.visible = false;
@@ -37,7 +31,7 @@ export function createCinemaLights(
     new THREE.MeshBasicMaterial({ color: 0x05030a, transparent: true, depthWrite: false })
   );
   const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(TVS[0].width * 2, TVS[0].height * 2.2),
+    new THREE.PlaneGeometry(2, 2.2),
     new THREE.MeshBasicMaterial({
       map: glowTexture(),
       transparent: true,
@@ -57,7 +51,10 @@ export function createCinemaLights(
 
   return {
     group,
-    /** `tv` is the one that's watched, from `eye` */
+    /**
+     * After the lights were set for where we are: they're only dimmed here. `tv` is the one that's
+     * watched, from `eye`
+     */
     update(
       seconds: number,
       {
@@ -69,7 +66,7 @@ export function createCinemaLights(
       }: {
         isDark: boolean;
         isTheater: boolean;
-        tv: { x: number; y: number; z: number };
+        tv: TvPlace;
         eye: THREE.Vector3;
         isStill: boolean;
       }
@@ -88,18 +85,18 @@ export function createCinemaLights(
 
       group.visible = darkness > 0;
       shade.material.opacity = (isTheater ? THEATER_DARKNESS : DARKNESS) * share;
-      shade.position.set(eye.x, eye.y, tv.z + 0.12);
+      shade.position.set(eye.x, eye.y, 0.12);
       glow.material.opacity = (isTheater ? 0.25 : 0.55) * share * flicker;
       glow.material.color.copy(color);
-      glow.position.set(tv.x, tv.y, tv.z + 0.13);
+      glow.position.set(0, 0, 0.13);
+      glow.scale.set(tv.width, tv.height, 1);
 
-      sky.intensity = THREE.MathUtils.lerp(usual.sky, usual.sky * AMBIENT, share);
-      lamps.forEach((lamp, i) => {
-        lamp.intensity = usual.lamps[i] * (1 - 0.85 * share);
-      });
-      sun.intensity = THREE.MathUtils.lerp(usual.sun, GLOW * flicker, share);
-      sun.color.lerpColors(usual.sunColor, color, share);
-      sun.position.lerpVectors(usual.from, fromTv, share);
+      sky.intensity = THREE.MathUtils.lerp(sky.intensity, sky.intensity * AMBIENT, share);
+      for (const lamp of lamps) lamp.intensity *= 1 - 0.85 * share;
+      sun.intensity = THREE.MathUtils.lerp(sun.intensity, GLOW * flicker, share);
+      sun.color.lerp(color, share);
+      const fromTv = FROM_TV.clone().applyAxisAngle(sun.up, tv.rotationY);
+      sun.position.lerpVectors(usualFrom, fromTv, share);
     },
     dispose() {
       for (const mesh of [shade, glow]) {

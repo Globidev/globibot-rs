@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { bedroomAreas } from './bedrooms';
-import { CHAIRS, chairAt, chairNear } from './chairs';
+import { bedroomAreas, bedroomRect, CHOICES, isAtBedroomTv } from './bedrooms';
+import { bedroomChairs, CHAIRS, chairAt, chairNear } from './chairs';
 import { MUSEUM_Z } from './city';
 import { canStandOnFloors, isFurnitureAt } from './floors';
 
@@ -21,5 +21,32 @@ it('can sit down on every chair from next to it', () => {
     const sent = { x: Math.round(chair.x * 100) / 100, z: Math.round(chair.z * 100) / 100 };
     expect(chairAt(sent)).toBe(chair);
     expect(chairNear(chair, [sent])).not.toBe(chair);
+  }
+});
+
+it('has seats in the bedrooms, for who has something to sit on', () => {
+  const member = { user_id: '1', username: 'Alice', avatar_url: null };
+  const spots = ['window', 'middle', 'entrance', 'bedside'];
+  // By index in what can be there
+  for (const [thing, count] of [
+    [0, 0],
+    [1, 4],
+    // Only one TV is watched
+    [4, 4],
+    [7, 4],
+    [9, 4]
+  ]) {
+    const choices = CHOICES.map(({ key }) => (spots.includes(key) ? thing : 0));
+    for (const number of [0, 1, 6]) {
+      const bedroom = { member, name: '', choices };
+      const chairs = bedroomChairs({ [number]: bedroom });
+      expect(chairs).toHaveLength(count);
+      const { left, right, north, south } = bedroomRect(number);
+      for (const { x, z, seat } of chairs) {
+        expect(x > left && x < right && z > north && z < south).toBe(true);
+        if (thing === 4) expect(seat).toBeGreaterThanOrEqual((10 + number) * 100);
+        expect(isAtBedroomTv(number, bedroom, { x, z })).toBe(thing === 4);
+      }
+    }
   }
 });

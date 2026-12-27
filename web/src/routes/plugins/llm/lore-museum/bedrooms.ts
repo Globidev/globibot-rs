@@ -4,6 +4,7 @@
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
+import type { TvPlace } from './house';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
 /** Far from the other floors on the same ground, see `MUSEUM_Z` */
@@ -321,6 +322,50 @@ export const THING_SPOTS = {
   entrance: { x: HALF_WIDTH, y: 0, z: -1.5, rotationY: -Math.PI / 2 },
   bedside: { x: -HALF_WIDTH, y: 0, z: -2, rotationY: Math.PI / 2 }
 } satisfies Partial<Record<ChoiceKey, Spot>>;
+export type ThingKey = keyof typeof THING_SPOTS;
+/** Where a thing stands, if there's one with this name */
+export const spotsOf = (bedroom: Pick<Bedroom, 'choices'>, name: string): Spot[] =>
+  (Object.keys(THING_SPOTS) as ThingKey[])
+    .filter((key) => optionOf(bedroom, key).name === name)
+    .map((key) => THING_SPOTS[key]);
+
+/** The screen of what's called "TV and console", and the poufs in front, from where it stands */
+export const BEDROOM_TV = {
+  screen: { x: 0, y: 1.02, z: 0.207, width: 1.28, height: 0.72 },
+  poufs: [-0.33, 0.33, -0.99, 0.99].map((x) => ({ x, z: 1.8 }))
+};
+const TV_REACH = 1.5;
+
+/** The one people watch, when there's one: the others are only for show */
+export const tvSpot = (bedroom: Pick<Bedroom, 'choices'>): Spot | undefined =>
+  spotsOf(bedroom, 'TV and console')[0];
+
+/** From a point in front of something to where that is */
+export const inFrontOf = (spot: Spot, x: number, z: number) => ({
+  x: spot.x + x * Math.cos(spot.rotationY) + z * Math.sin(spot.rotationY),
+  z: spot.z - x * Math.sin(spot.rotationY) + z * Math.cos(spot.rotationY)
+});
+
+export function bedroomTv(number: number, bedroom: Bedroom | undefined): TvPlace | null {
+  const spot = bedroom && tvSpot(bedroom);
+  if (!spot) return null;
+  const stand = inBedroom(number, spot);
+  const { x, y, z, width, height } = BEDROOM_TV.screen;
+  return { ...inFrontOf(stand, x, z), y, rotationY: stand.rotationY, width, height };
+}
+
+/** Close enough to its poufs to watch it */
+export function isAtBedroomTv(
+  number: number,
+  bedroom: Bedroom | undefined,
+  { x, z }: { x: number; z: number }
+): boolean {
+  const spot = bedroom && tvSpot(bedroom);
+  if (!spot) return false;
+  const poufs = inFrontOf(inBedroom(number, spot), 0, BEDROOM_TV.poufs[0].z);
+  return Math.hypot(poufs.x - x, poufs.z - z) < TV_REACH;
+}
+
 export const STATUE_SPOT: Spot = { x: 0.6, y: 0, z: -6.6, rotationY: 0 };
 
 /** What people bump into, none of it in a free room */

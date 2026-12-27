@@ -57,6 +57,7 @@
   } from './clips';
   import { followSong, playerUrl } from './karaoke';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
+  import { FIRST_BEDROOM_TV } from './house';
   import { VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
   import TouchWheel from './TouchWheel.svelte';
@@ -139,6 +140,11 @@
   // By index in `TVS`, also right after
   let watchedTv = $state(0);
   let screen = $derived(visitors.screens[watchedTv]);
+  // Who decides what's on it, null when we can: only in the bedrooms of others we can't
+  let host = $derived.by(() => {
+    const member = visitors.bedrooms[watchedTv - FIRST_BEDROOM_TV]?.member;
+    return member && member.user_id !== authStore.user?.user_id ? member.username : null;
+  });
   let channelText = $state('');
   // What's wrong with it
   let channelHint = $state('');
@@ -195,7 +201,8 @@
   });
   let isInOwnBedroom = $derived(bedroomNumber !== null && bedroomNumber === ownBedroomNumber);
   let wantsToDecorate = $state(false);
-  let isDecorating = $derived(wantsToDecorate && isInOwnBedroom);
+  // Its panel would be over the player of the TV
+  let isDecorating = $derived(wantsToDecorate && isInOwnBedroom && !isWatching);
   // `?newyear` shows it before it's time, only to us
   const clockShift = new URLSearchParams(location.search).has('newyear')
     ? previewShift(Date.now(), 40)
@@ -272,6 +279,7 @@
     isSitting: false,
     pizza: false,
     jukebox: false,
+    tv: false,
     energy: 0,
     use: null
   });
@@ -698,10 +706,13 @@
     const clip = screen?.clips && clipOf(channelText);
     if (clip) return addClip(clip);
     const channel = parseChannel(channelText);
-    if (channel === null) {
-      channelHint = screen?.clips
-        ? 'Only Twitch channels, Twitch clips and YouTube videos'
-        : "That's not a Twitch channel";
+    if (channel === null || host !== null) {
+      channelHint =
+        host !== null
+          ? `Only ${host} picks channels here. Clips and YouTube videos can be queued`
+          : screen?.clips
+            ? 'Only Twitch channels, Twitch clips and YouTube videos'
+            : "That's not a Twitch channel";
       return;
     }
     visitors.tune(watchedTv, channel);
@@ -1052,12 +1063,12 @@
           keyFor('bed')
         )}
       {/if}
-      {#if reach.use === 'couch'}
+      {#if reach.tv}
         {@render mainButton(
-          'icon-[mdi--sofa]',
-          'Sit on the couch',
+          'icon-[mdi--television]',
+          'Watch TV',
           houseButton(() => museum?.sitDown()),
-          'E'
+          keyFor('couch')
         )}
       {/if}
       {#if reach.pet}
@@ -1138,7 +1149,7 @@
           {/if}
         </span>
       {/if}
-      {#if bedroomNumber !== null}
+      {#if bedroomNumber !== null && !isWatching}
         {#if isInOwnBedroom}
           {#if !isDecorating}
             {@render mainButton(
@@ -1366,6 +1377,7 @@
         tv={watchedTv}
         channel={screen.tv?.channel ?? null}
         clips={screen.clips}
+        {host}
         rect={queueRect}
         onaction={() => museumDialog.focus()}
         onclose={houseButton(() => (settings.hasClipQueue = false))}
@@ -1440,7 +1452,11 @@
         <input
           bind:value={channelText}
           oninput={() => (channelHint = '')}
-          placeholder={screen?.clips ? 'Channel, or clip link' : 'Twitch channel'}
+          placeholder={host !== null
+            ? 'Link of a clip'
+            : screen?.clips
+              ? 'Channel, or clip link'
+              : 'Twitch channel'}
           aria-label={screen?.clips
             ? 'Twitch channel, or the link of a clip or a YouTube video, for everyone'
             : 'Twitch channel, for everyone'}
@@ -1458,7 +1474,7 @@
           type="submit"
           class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
         >
-          {screen?.clips && clipOf(channelText) ? 'Add' : 'Play'}
+          {host !== null || (screen?.clips && clipOf(channelText)) ? 'Add' : 'Play'}
         </button>
       </form>
       {#if channelHint}
@@ -1475,7 +1491,7 @@
           Clips{screen?.clips.queue.length > 0 ? ` (${screen?.clips.queue.length})` : ''}
         </button>
       {/if}
-      {#if screen?.onTv}
+      {#if screen?.onTv && host === null}
         <button
           onclick={() => visitors.tune(watchedTv, '')}
           title="Turn the TV off for everyone"

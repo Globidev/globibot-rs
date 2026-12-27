@@ -71,14 +71,13 @@ export const SEAT_WIDTH = 0.9;
 export const SEATS_PER_COUCH = 3;
 export const SEAT_HEIGHT = 0.45;
 
-/** The TVs, all on north walls, in 16:9. The plugin counts them, so only ever add some at the end */
+/** The middle of a screen, in 16:9 */
+export type TvPlace = Spot & { width: number; height: number };
+/** The ones of the bedrooms come after, by number. Same in the plugin */
+export const FIRST_BEDROOM_TV = 10;
+/** The TVs downstairs, all on north walls. By index in the plugin: only ever add some at the end */
 export const TVS: {
-  /** The middle of its screen */
-  x: number;
-  y: number;
-  z: number;
-  width: number;
-  height: number;
+  place: TvPlace;
   /** The best ones first */
   couches: Spot[];
   /** Where people can sit down from: also right behind the couches */
@@ -86,7 +85,7 @@ export const TVS: {
 }[] = [
   // The cinema, around the fire
   {
-    ...{ x: 0, y: 2.5, z: -14.8, width: 5.12, height: 2.88 },
+    place: { x: 0, y: 2.5, z: -14.8, rotationY: 0, width: 5.12, height: 2.88 },
     couches: [
       { x: -1.55, y: 0, z: -5.2, rotationY: Math.PI },
       { x: 1.55, y: 0, z: -5.2, rotationY: Math.PI },
@@ -103,7 +102,7 @@ export const TVS: {
   },
   // The studio
   {
-    ...{ x: 28.5, y: 2.5, z: STUDIO.north + 0.1, width: 5.12, height: 2.88 },
+    place: { x: 28.5, y: 2.5, z: STUDIO.north + 0.1, rotationY: 0, width: 5.12, height: 2.88 },
     couches: [
       { x: 26.95, y: 0, z: 6.4, rotationY: Math.PI },
       { x: 30.05, y: 0, z: 6.4, rotationY: Math.PI },
@@ -139,6 +138,14 @@ export const RIG_SPOTS: Spot[] = [
     rotationY: Math.PI / 2
   }))
 ];
+/** In front of the TVs, for one each */
+export const POUF_SPOTS: Spot[] = [
+  { x: -1.9, y: 0, z: -9.9, rotationY: 0 },
+  { x: 1.9, y: 0, z: -9.9, rotationY: 0 },
+  { x: 27.6, y: 0, z: 2.4, rotationY: 0 },
+  { x: 29.4, y: 0, z: 2.4, rotationY: 0 }
+];
+export const POUF_HEIGHT = 0.36;
 export const FOOSBALL_SPOT: Spot = { x: -12, y: 0, z: 6, rotationY: 0 };
 export const BILLIARDS_SPOT: Spot = { x: -17.6, y: 0, z: 9.4, rotationY: 0 };
 export const ARCADE_SPOTS: Spot[] = [1.4, 2.8, 4.2, 5.6].map((z) => ({

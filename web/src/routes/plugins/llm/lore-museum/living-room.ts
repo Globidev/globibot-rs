@@ -15,6 +15,8 @@ import {
   HOUSE_HEIGHT,
   PAINT_TABLE,
   POPCORN_SPOT,
+  POUF_HEIGHT,
+  POUF_SPOTS,
   RIG_SPOTS,
   RIG_WIDTH,
   SEAT_HEIGHT,
@@ -65,8 +67,7 @@ export function createLivingRoom() {
     ].map(([x, z]) => place({ x, y: 0, z, rotationY: x }, buildPlant())),
     place(FIRE_SPOT, buildFirePit()),
     ...[-3.9, 3.9].map((x) => place({ x, y: 0, z: -4.6, rotationY: 0 }, buildSideTable())),
-    ...[-1.9, 1.9].map((x) => place({ x, y: 0, z: -9.9, rotationY: 0 }, [pouf(0xb45309)])),
-    ...[27.6, 29.4].map((x) => place({ x, y: 0, z: 2.4, rotationY: 0 }, [pouf(0x0e7490)])),
+    ...POUF_SPOTS.map((spot, i) => place(spot, [buildPouf(i < 2 ? 0xb45309 : 0x0e7490)])),
     place(TABLE_SPOT, buildDiningTable()),
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
@@ -102,10 +103,10 @@ export function createLivingRoom() {
       bulb.position.set(x, 2.29, z);
       return bulb;
     }),
-    place({ x: TVS[0].x, y: 4.5, z: HOUSE.north + 0.1, rotationY: 0 }, [
+    place({ x: TVS[0].place.x, y: 4.5, z: HOUSE.north + 0.1, rotationY: 0 }, [
       buildNeon('MOVIE NIGHT', 6.4, '#ff3d9a', '#ffe3f1')
     ]),
-    place({ x: TVS[1].x, y: 4.5, z: STUDIO.north + 0.05, rotationY: 0 }, [
+    place({ x: TVS[1].place.x, y: 4.5, z: STUDIO.north + 0.05, rotationY: 0 }, [
       buildNeon('SECOND SCREEN', 5, '#fb923c', '#fff1e0')
     ]),
     place({ x: HOUSE.left + 0.05, y: 3.3, z: 3.5, rotationY: Math.PI / 2 }, [
@@ -331,7 +332,8 @@ export const cylinder = (
   color: number
 ) => mesh(new THREE.CylinderGeometry(top, bottom, height, 20), color, position);
 
-const pouf = (color: number) => cylinder(0.32, 0.36, 0.36, [0, 0.18, 0], color);
+export const buildPouf = (color: number) =>
+  cylinder(0.3, 0.33, POUF_HEIGHT, [0, POUF_HEIGHT / 2, 0], color);
 
 function buildFirePit(): THREE.Object3D[] {
   const logs = [0, 1, 2].map((i) => {
@@ -586,21 +588,28 @@ function createScreen(spot: Spot, index: number) {
 
 /** Shows what's on, not the video itself: only whoever sits down gets that, see `watchLayout` */
 function createTv(index: number) {
-  const { x, y, z, width, height } = TVS[index];
-  const { canvas, context } = newCanvas(1024, 576);
-  const texture = canvasTexture(canvas);
-  const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({ map: texture })
-  );
+  const { place: spot } = TVS[index];
+  const { width, height } = spot;
+  const { screen, show } = createTvPicture(width, height);
   screen.position.z = 0.002;
   const body = mergeBoxes([
     box([width + 0.08, height + 0.08, 0.1], [0, 0, -0.05], BLACK),
     // The sound bar
     box([1.7, 0.1, 0.12], [0, -height / 2 - 0.16, -0.05], 0x27272a)
   ]);
-  const group = place({ x, y, z, rotationY: 0 }, [body, screen]);
+  const group = place(spot, [body, screen]);
   setTarget(group, { type: 'couch', tv: index });
+  return { group, show };
+}
+
+/** What a TV shows to who doesn't watch it */
+export function createTvPicture(width: number, height: number) {
+  const { canvas, context } = newCanvas(1024, 576);
+  const texture = canvasTexture(canvas);
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({ map: texture })
+  );
 
   let shown: string | undefined;
 
@@ -660,7 +669,7 @@ function createTv(index: number) {
   }
 
   return {
-    group,
+    screen,
     /** `newYear` is only shown when nothing else is on, and `trivia` instead of everything */
     show(
       tv: OnTv | null,
