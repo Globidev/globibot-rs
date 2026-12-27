@@ -22,6 +22,7 @@ mod nightly_lore;
 mod openrouter;
 mod orders;
 mod personalities;
+mod pets;
 mod reminders;
 mod settings;
 mod starboard;

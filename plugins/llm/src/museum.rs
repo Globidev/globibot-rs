@@ -48,6 +48,7 @@ use crate::{
     house_trivia::{self, Trivia},
     karaoke::{self, Karaoke},
     orders::{self, Orders},
+    pets::{self, Pets},
 };
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
@@ -133,6 +134,7 @@ struct People {
     race: Option<Race>,
     best_laps: BestLaps,
     orders: Orders,
+    pets: Pets,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -365,6 +367,10 @@ enum FromVisitor {
         has_bonus: bool,
     },
     LeaveRace,
+    /// One of the house, by index in the website's list
+    Pet {
+        pet: u8,
+    },
     /// Of the bossman's shop, by index in the website's menu
     OrderFood {
         dish: u8,
@@ -408,6 +414,12 @@ enum ToVisitor<'a> {
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
         orders: orders::View<'a>,
+        /// The ones who follow someone
+        pets: Vec<pets::Follow>,
+    },
+    Petted {
+        pet: u8,
+        id: u64,
     },
     OrdersChanged {
         orders: orders::View<'a>,
@@ -538,6 +550,7 @@ impl Museum {
                 race: None,
                 best_laps,
                 orders: Orders::new(Instant::now()),
+                pets: Pets::default(),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -898,6 +911,7 @@ impl Museum {
             race: people.race.as_ref().map(|race| race.view(now)),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
+            pets: people.pets.view(now),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -915,6 +929,7 @@ impl Museum {
             darts,
             arcade,
             claw,
+            pets,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -1083,6 +1098,11 @@ impl Museum {
             | FromVisitor::TakeOrder
             | FromVisitor::CancelOrder
             | FromVisitor::BinOrder { .. } => {}
+            FromVisitor::Pet { pet } => {
+                if visitors.contains_key(&id) && pets.pet(pet, id, Instant::now()) {
+                    self.send(ToVisitor::Petted { pet, id });
+                }
+            }
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
