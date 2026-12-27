@@ -22,6 +22,7 @@ export type Settings = {
   voiceVolume: number;
   // Says the scores of the darts out loud
   hasAnnouncer: boolean;
+  hasArcadeSounds: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,7 +37,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hasCinemaLights: true,
   isTheater: false,
   voiceVolume: 1,
-  hasAnnouncer: true
+  hasAnnouncer: true,
+  hasArcadeSounds: true
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

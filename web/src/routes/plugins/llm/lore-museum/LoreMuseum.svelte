@@ -12,6 +12,7 @@
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
+  import { GAMES } from './arcade-games';
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
@@ -51,7 +52,10 @@
     ['Space', 'Jump'],
     ['C', 'Crouch'],
     ['V', 'Get on or off your vehicle'],
-    ['E', 'Use the nearest door, sit down at the TV, play darts, claim or decorate a bedroom'],
+    [
+      'E',
+      'Use the nearest door, sit down at the TV, play darts or the arcade, claim or decorate a bedroom'
+    ],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
@@ -145,6 +149,9 @@
     return left <= 10 ? `${left}` : null;
   });
 
+  // By index in `GAMES`: the one in front of us, and the one we play
+  let nearCabinet = $state<number | null>(null);
+  let playedCabinet = $state<number | null>(null);
   let isNearDarts = $state(false);
   let isPlayingDarts = $derived(
     visitors.darts?.players.some(({ id }) => id === visitors.ownId) ?? false
@@ -220,6 +227,15 @@
             bedroomNumber = number;
             wantsToDecorate = false;
           },
+          onnearcabinet: (cabinet) => (nearCabinet = cabinet),
+          onarcade: (cabinet) => (playedCabinet = cabinet),
+          onarcadescore: (cabinet, score) => {
+            const isRecord = score > (visitors.arcade?.[cabinet]?.[0]?.score ?? 0);
+            visitors.addArcadeScore(cabinet, score);
+            // For the others to notice
+            if (isRecord) visitors.emote(EMOTES.indexOf('🎉'));
+          },
+          arcade: () => visitors.arcade,
           onneardarts: (isNear) => (isNearDarts = isNear),
           onthrow: visitors.throwDart,
           darts: () => visitors.darts,
@@ -297,7 +313,7 @@
   }
 
   /** The keyboard goes back to the house */
-  const dartsButton = (action: () => void) => () => {
+  const houseButton = (action: () => void) => () => {
     action();
     museumDialog.focus();
   };
@@ -381,6 +397,7 @@
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
     else if (isPlayingDarts) visitors.leaveDarts();
+    else if (playedCabinet !== null) museum?.leaveArcade();
     else openMenu();
   }
 
@@ -403,7 +420,7 @@
     if (event.target instanceof HTMLInputElement) return;
     if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
     const isOnButton = event.target instanceof HTMLButtonElement;
-    if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton)) {
+    if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton && playedCabinet === null)) {
       event.preventDefault();
       startChatting();
       return;
@@ -512,7 +529,8 @@
     <p
       class="rounded bg-black/60 px-3 py-2 text-xs text-gray-300 {isWriting ||
       isWatching ||
-      isPlayingDarts
+      isPlayingDarts ||
+      playedCabinet !== null
         ? 'invisible'
         : ''}"
     >
@@ -586,6 +604,13 @@
             ownBedroomNumber === null
           )}
         {/if}
+      {/if}
+      {#if nearCabinet !== null}
+        {@const cabinet = nearCabinet}
+        {@render mainButton('icon-[mdi--gamepad-variant]', `Play ${GAMES[cabinet].name}`, () => {
+          museum?.playArcade(cabinet);
+          museumDialog.focus();
+        })}
       {/if}
       {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
         {@render mainButton(
@@ -832,6 +857,29 @@
       {#if voices.notice}
         <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
       {/if}
+      {#if playedCabinet !== null}
+        <div
+          class="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-lg bg-black/70 p-2 text-xs *:rounded *:px-2 *:py-1"
+        >
+          <span>
+            {GAMES[playedCabinet].hint}
+            <span class="text-gray-400 pointer-coarse:hidden">(or arrows and Space)</span>
+          </span>
+          <button
+            onclick={houseButton(() => (settings.hasArcadeSounds = !settings.hasArcadeSounds))}
+            aria-pressed={settings.hasArcadeSounds}
+            class="cursor-pointer bg-white/10 hover:bg-white/20"
+          >
+            Sound {settings.hasArcadeSounds ? 'on' : 'off'}
+          </button>
+          <button
+            onclick={houseButton(() => museum?.leaveArcade())}
+            class="cursor-pointer bg-white/10 hover:bg-white/20"
+          >
+            Leave the game
+          </button>
+        </div>
+      {/if}
       {#if isPlayingDarts && visitors.darts}
         {@const { players, turn, winner } = visitors.darts}
         <div
@@ -864,18 +912,18 @@
             class="pointer-events-auto flex flex-wrap justify-center gap-1.5 *:cursor-pointer *:rounded *:bg-white/10 *:px-2 *:py-1 *:hover:bg-white/20"
           >
             {#if canSkipTurn}
-              <button onclick={dartsButton(visitors.skipDartsTurn)}>Skip their turn</button>
+              <button onclick={houseButton(visitors.skipDartsTurn)}>Skip their turn</button>
             {/if}
-            <button onclick={dartsButton(visitors.newDartsGame)}>
+            <button onclick={houseButton(visitors.newDartsGame)}>
               {winner === null ? 'Start over' : 'Play again'}
             </button>
             <button
-              onclick={dartsButton(() => (settings.hasAnnouncer = !settings.hasAnnouncer))}
+              onclick={houseButton(() => (settings.hasAnnouncer = !settings.hasAnnouncer))}
               aria-pressed={settings.hasAnnouncer}
             >
               Announcer {settings.hasAnnouncer ? 'on' : 'off'}
             </button>
-            <button onclick={dartsButton(visitors.leaveDarts)}>Leave the game</button>
+            <button onclick={houseButton(visitors.leaveDarts)}>Leave the game</button>
           </div>
         </div>
       {/if}
@@ -919,7 +967,7 @@
               {emoji}
             </button>
           {/each}
-          {#if !insideId && !isWatching && !isPlayingDarts}
+          {#if !insideId && !isWatching && !isPlayingDarts && playedCabinet === null}
             {@const vehicle = VEHICLES[settings.vehicle] ?? VEHICLES[0]}
             <button
               onclick={() => {

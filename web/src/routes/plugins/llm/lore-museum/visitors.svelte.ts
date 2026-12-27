@@ -1,5 +1,6 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- the maps aren't reactive, on purpose */
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
 import type { DartsGame } from './darts';
 
@@ -82,7 +83,9 @@ type ServerMessage =
       tv?: Tv | null;
       bedrooms?: Bedrooms;
       darts?: DartsGame;
+      arcade?: HighScores;
     }
+  | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
   | { type: 'tuned'; tv: Tv | null }
@@ -130,6 +133,8 @@ export function connectVisitors(onlorechange: () => void) {
   // Null until we're connected, or when the plugin doesn't have them yet
   let darts = $state.raw<DartsGame | null>(null);
   let nextMessageId = 0;
+  // Same
+  let arcade = $state.raw<HighScores | null>(null);
   let ownId = $state<number | null>(null);
   let ownPose: Pose | null = null;
   let socket: WebSocket;
@@ -172,6 +177,7 @@ export function connectVisitors(onlorechange: () => void) {
       tv = message.tv ?? null;
       bedrooms = message.bedrooms ?? {};
       darts = message.darts ?? null;
+      arcade = message.arcade ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -197,6 +203,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (!deleted) return;
       messages = messages.filter(({ id }) => id !== deleted.id);
       showSaid(deleted.member.user_id, '');
+    } else if (message.type === 'arcade_changed') {
+      arcade = message.arcade;
     } else if (message.type === 'darts_changed') {
       darts = message.darts;
     } else if (message.type === 'tuned') {
@@ -316,6 +324,14 @@ export function connectVisitors(onlorechange: () => void) {
     },
     get darts() {
       return darts;
+    },
+    get arcade() {
+      return arcade;
+    },
+    /** By index in `GAMES` */
+    addArcadeScore(game: number, score: number) {
+      // Older plugins close the connection for messages they don't know
+      if (arcade) send({ type: 'arcade_score', game, score });
     },
     joinDarts: () => send({ type: 'join_darts' }),
     /** From the middle of the board, see `Dart` */

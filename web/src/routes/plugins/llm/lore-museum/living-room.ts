@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import {
-  ARCADE_SPOTS,
   BEANBAG_SPOTS,
   BILLIARDS_SPOT,
   COUCH_SPOTS,
@@ -57,7 +56,6 @@ export function createLivingRoom() {
   const solid = [
     ...buildRugs(),
     ...RIG_SPOTS.map((spot, i) => place(spot, buildRig(RIG_COLORS[i % RIG_COLORS.length]))),
-    ...ARCADE_SPOTS.map((spot, i) => place(spot, buildCabinet(RIG_COLORS[(i * 2) % 6]))),
     ...[
       [-7.9, -5.6],
       [-9.2, -14.4],
@@ -122,20 +120,8 @@ export function createLivingRoom() {
   cat?.rotation.set(0, 0.7, 0);
   if (cat) group.add(cat);
 
-  const games = ARCADE_SPOTS.map((spot, i) => {
-    const texture = canvasTexture(drawGame(i));
-    texture.magFilter = THREE.NearestFilter;
-    const screen = glow(new THREE.PlaneGeometry(0.56, 0.42), { map: texture });
-    screen.position.set(0, 1.34, 0.53);
-    screen.rotation.x = -0.25;
-    const marquee = glow(new THREE.PlaneGeometry(0.66, 0.2), {
-      color: RIG_COLORS[(i * 2) % 6]
-    });
-    marquee.position.set(0, 1.86, 0.711);
-    return place(spot, [screen, marquee]);
-  });
   const screens = RIG_SPOTS.map((spot, i) => createScreen(spot, i));
-  group.add(...games, ...screens.map((screen) => screen.group));
+  group.add(...screens.map((screen) => screen.group));
   const moving = [
     createFire(),
     createFoosball(),

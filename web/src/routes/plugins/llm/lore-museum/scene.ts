@@ -83,6 +83,7 @@ import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
+import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createButler } from './butler';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createFireworks } from './fireworks';
@@ -115,11 +116,17 @@ export type MuseumContent = {
 };
 
 type Callbacks = {
-  onselect: (target: Exclude<Target, { type: 'door' | 'couch' }>) => void;
+  onselect: (target: Exclude<Target, { type: 'door' | 'couch' | 'arcade' }>) => void;
   /** Whose room the visitor is in now, null in the hall */
   onenter: (userId: string | null) => void;
   /** Which bedroom we're in now, null outside of them */
   onbedroom: (number: number | null) => void;
+  /** The arcade cabinet we could play on, null when there's none in front of us */
+  onnearcabinet: (cabinet: number | null) => void;
+  /** The one we play on now, null when we leave it */
+  onarcade: (cabinet: number | null) => void;
+  onarcadescore: (cabinet: number, score: number) => void;
+  arcade: () => HighScores | null;
   /** Whether we're close enough to the darts to play */
   onneardarts: (isNear: boolean) => void;
   /** Ours, with where it lands: see `Dart` */
@@ -181,7 +188,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.4.0';
+const MUSEUM_VERSION = '1.5.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -331,7 +338,11 @@ export function createLoreMuseum(
 
   function updateOwnDoner() {
     ownDoner.visible =
-      isWorn(settings.accessories, DONER) && deskView === 0 && tvView === 0 && dartsView === 0;
+      isWorn(settings.accessories, DONER) &&
+      deskView === 0 &&
+      tvView === 0 &&
+      dartsView === 0 &&
+      arcadeView === 0;
     const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     ownDoner.position.set(Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
     ownDoner.rotation.set(0.15, 0, 0.12);
@@ -864,6 +875,89 @@ export function createLoreMuseum(
     pointing = { at, secondsLeft: POINT_SECONDS };
   }
 
+  const arcade = createArcade({
+    onover: callbacks.onarcadescore,
+    hasSound: () => settings.hasArcadeSounds
+  });
+  house.group.add(arcade.group);
+  let nearCabinet: number | null = null;
+  // From 0 to 1, how close our eyes are to its screen
+  let arcadeView = 0;
+  // Also while we step back from it
+  let viewedCabinet = 0;
+
+  function playArcade(cabinet: number) {
+    if (isPlaying() || isWatching) return;
+    getOff();
+    path = [];
+    pressedKeys.clear();
+    pointing = null;
+    viewedCabinet = cabinet;
+    visitor.yaw = arcade.yaw;
+    visitor.pitch = 0;
+    arcade.play(cabinet);
+    callbacks.onarcade(cabinet);
+  }
+
+  function leaveArcade() {
+    if (arcade.playing === null) return;
+    arcade.play(null);
+    callbacks.onarcade(null);
+  }
+
+  /** Something that keeps us in place, and has the pointer and the keys */
+  const isPlaying = () => dartsPlayer() !== null || arcade.playing !== null;
+
+  function moveKeys(): [number, number] {
+    let [right, forward] = [0, 0];
+    for (const code of pressedKeys) {
+      if (!(code in MOVE_KEYS)) continue;
+      right += MOVE_KEYS[code][0];
+      forward += MOVE_KEYS[code][1];
+    }
+    return [right, forward];
+  }
+
+  function updateArcade(seconds: number) {
+    arcade.showScores(callbacks.arcade());
+    const { x, z } = visitor.position;
+    const near = insideId === null && !isPlaying() ? closestCabinet(x, z) : null;
+    if (near !== nearCabinet) callbacks.onnearcabinet(near);
+    nearCabinet = near;
+    if (arcade.playing === null) return;
+    const spot = playerSpot(arcade.playing);
+    const share = 1 - Math.exp(-5 * seconds);
+    visitor.position.x += (spot.x - x) * share;
+    visitor.position.z += (spot.z - z) * share;
+    arcade.update(seconds, ...moveKeys());
+  }
+
+  /** From our own eyes to something we play on */
+  function lookCloser(
+    share: number,
+    eye: THREE.Vector3,
+    { yaw, pitch }: { yaw: number; pitch: number }
+  ) {
+    const smooth = THREE.MathUtils.smoothstep(share, 0, 1);
+    camera.position.lerp(eye, smooth);
+    camera.rotation.set(
+      THREE.MathUtils.lerp(visitor.pitch, pitch, smooth),
+      visitor.yaw + angleBetween(visitor.yaw, yaw) * smooth,
+      0
+    );
+  }
+
+  function updateArcadeView(seconds: number) {
+    const change = reducedMotion.matches ? 1 : seconds / DARTS_VIEW_SECONDS;
+    arcadeView = THREE.MathUtils.clamp(
+      arcadeView + (arcade.playing !== null ? change : -change),
+      0,
+      1
+    );
+    if (arcadeView === 0) return;
+    lookCloser(arcadeView, arcade.eye(viewedCabinet, camera.fov, camera.aspect), arcade);
+  }
+
   const darts = createDarts();
   house.group.add(darts.group);
   // Where the pointer aims from, and for how long it has been held. Null when nothing is held
@@ -947,13 +1041,10 @@ export function createLoreMuseum(
     const change = reducedMotion.matches ? 1 : seconds / DARTS_VIEW_SECONDS;
     dartsView = THREE.MathUtils.clamp(dartsView + (isOurThrow() ? change : -change), 0, 1);
     if (dartsView === 0) return;
-    const share = THREE.MathUtils.smoothstep(dartsView, 0, 1);
-    camera.position.lerp(darts.eye(camera.fov, camera.aspect), share);
-    camera.rotation.set(
-      visitor.pitch * (1 - share),
-      visitor.yaw + angleBetween(visitor.yaw, DARTS_SPOT.rotationY) * share,
-      0
-    );
+    lookCloser(dartsView, darts.eye(camera.fov, camera.aspect), {
+      yaw: DARTS_SPOT.rotationY,
+      pitch: 0
+    });
   }
 
   function updatePointing(seconds: number) {
@@ -984,6 +1075,11 @@ export function createLoreMuseum(
   function onPointerDown(event: PointerEvent) {
     if (!event.isPrimary || isWatching) return;
     canvas.setPointerCapture(event.pointerId);
+    if (arcade.playing !== null) {
+      arcade.pointAt(rayOf(event));
+      if (event.button === 0) arcade.press();
+      return;
+    }
     if (isOurThrow()) {
       if (event.button === 0) aim = { event, held: 0 };
       return;
@@ -1003,6 +1099,11 @@ export function createLoreMuseum(
     if (!event.isPrimary) return;
     if (isWriting || isWatching) {
       canvas.style.cursor = 'default';
+      return;
+    }
+    if (arcade.playing !== null) {
+      arcade.pointAt(rayOf(event));
+      canvas.style.cursor = 'none';
       return;
     }
     if (isOurThrow()) {
@@ -1048,11 +1149,12 @@ export function createLoreMuseum(
     const isMouse = event.pointerType === 'mouse';
     if (isMouse) pointAt(event);
     // Players stay where they are
-    if (dartsPlayer() !== null) return;
+    if (isPlaying()) return;
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
     else if (hit?.target?.type === 'couch') sitDown();
+    else if (hit?.target?.type === 'arcade') playArcade(hit.target.cabinet);
     else if (hit?.target) callbacks.onselect(hit.target);
     // Without a keyboard, it's the only way to walk
     else if (hit?.isFloor && !isMouse) walkTo(hit.point, hit.roomId);
@@ -1252,13 +1354,7 @@ export function createLoreMuseum(
   }
 
   function walk(seconds: number) {
-    let right = 0;
-    let forward = 0;
-    for (const code of pressedKeys) {
-      if (!(code in MOVE_KEYS)) continue;
-      right += MOVE_KEYS[code][0];
-      forward += MOVE_KEYS[code][1];
-    }
+    const [right, forward] = moveKeys();
     const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
     const speed = isRunning ? RUN_SPEED : WALK_SPEED;
     const distance = (isCrouching() ? speed / 2 : speed) * seconds;
@@ -1755,6 +1851,7 @@ export function createLoreMuseum(
     camera.updateProjectionMatrix();
     updateTvView(seconds);
     updateDartsView(seconds);
+    updateArcadeView(seconds);
     if (deskView === 0 || !room) return;
 
     // Far enough to see the whole parchment, whose lower half would be behind the panel
@@ -2013,7 +2110,8 @@ export function createLoreMuseum(
     updateDoors(seconds);
     const before = visitor.position.clone();
     updateDarts(seconds);
-    if (!isWriting && !isWatching && dartsPlayer() === null) walk(seconds);
+    updateArcade(seconds);
+    if (!isWriting && !isWatching && !isPlaying()) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
     updateMapBoard();
@@ -2101,8 +2199,11 @@ export function createLoreMuseum(
     setWriting(writing: boolean) {
       isWriting = writing;
     },
+    playArcade,
+    leaveArcade,
     travel(to: Destination) {
       standUp();
+      leaveArcade();
       path = [];
       ownDoorId = null;
       pointing = null;
@@ -2125,6 +2226,13 @@ export function createLoreMuseum(
     },
     /** True when the key does something */
     keyDown(code: string): boolean {
+      if (arcade.playing !== null) {
+        const isPress = code === 'Space' || code === 'Enter';
+        if (!isPress && !(code in MOVE_KEYS)) return false;
+        if (isPress && !pressedKeys.has(code)) arcade.press();
+        pressedKeys.add(code);
+        return true;
+      }
       // Players only look around
       if (dartsPlayer() !== null) return false;
       if (isWatching) {
@@ -2136,6 +2244,7 @@ export function createLoreMuseum(
         const { x, z } = visitor.position;
         if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
         else if (insideId === null && isInLounge(x, z)) sitDown();
+        else if (nearCabinet !== null) playArcade(nearCabinet);
         else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
@@ -2170,6 +2279,7 @@ export function createLoreMuseum(
       if (bossman) removeCharacter(bossman.group);
       if (butler) removeCharacter(butler.group);
       fireworks.dispose();
+      arcade.dispose();
       audience.dispose();
       cinema.dispose();
       disposeGroup(ownDoner, new Set());
