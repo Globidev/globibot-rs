@@ -4,6 +4,7 @@ mod billiards;
 mod butler;
 mod chime_in;
 mod claw;
+mod clips;
 mod commands;
 mod context;
 mod cooldown;
@@ -320,6 +321,7 @@ async fn main() -> anyhow::Result<()> {
 
     let museum = Arc::clone(&plugin.inner.museum);
     let races = museum.run_races();
+    let clips = museum.run_clips();
     let foosball = museum.run_foosball();
     let trivia = {
         let museum = &museum;
@@ -395,6 +397,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_best_laps => {
             tracing::info!("Best laps saving task has shut down");
+        },
+        _ = clips => {
+            tracing::info!("Clips task has shut down");
         },
         _ = races => {
             tracing::info!("Races task has shut down");

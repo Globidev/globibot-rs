@@ -79,6 +79,14 @@ pub struct View<'a> {
     skip_in_ms: u64,
 }
 
+/// Whether it looks like the id of one
+pub fn is_youtube_video(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 impl Karaoke {
     pub fn view(&self, now: Instant) -> View<'_> {
         View {
@@ -121,12 +129,8 @@ impl Karaoke {
 
     /// One song each, then they can queue again
     pub fn queue(&mut self, id: u64, member: &DiscordProfile, video: &str, now: Instant) -> bool {
-        let is_video = video.len() == 11
-            && video
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
         let is_queued = self.songs.iter().any(|song| song.singer == id);
-        if !is_video || is_queued || self.songs.len() >= MAX_SONGS {
+        if !is_youtube_video(video) || is_queued || self.songs.len() >= MAX_SONGS {
             return false;
         }
         self.songs.push(Song {
