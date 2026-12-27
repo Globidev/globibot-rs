@@ -39,7 +39,15 @@ export type Pose = {
   seat?: number | null;
   // The button they pressed in the elevator, by index in `FLOORS`. Older versions don't send it
   going_to?: number | null;
+  // In a bed: `x` and `z` are where their feet are, `y` is what they lie on. Older versions don't
+  // send it
+  rest?: Rest | null;
 };
+
+export type Rest = 'lying' | 'tucked_in';
+
+/** What someone did to someone else */
+export type Touch = { id: number; target: number; touch: 'slap' | 'tuck_in' };
 
 export type Visitor = {
   id: number;
@@ -100,6 +108,7 @@ type ServerMessage =
       karaoke?: Karaoke;
       // Undefined from older versions, which don't have it
       trivia?: Trivia | null;
+      has_touches?: boolean;
       race?: Race | null;
       best_laps?: BestLaps;
     }
@@ -118,6 +127,7 @@ type ServerMessage =
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
+  | ({ type: 'touched' } & Touch)
   | { type: 'said'; id: number; text: string }
   | { type: 'left'; id: number }
   | { type: 'discord_said'; message_id: string; lounger: SentLounger; text: string }
@@ -171,6 +181,9 @@ export function connectVisitors(onlorechange: () => void) {
   let karaoke = $state.raw<KaraokeNow | null>(null);
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
+  let hasTouches = $state(false);
+  // Until the scene shows them
+  let touches: Touch[] = [];
   let race = $state.raw<RaceNow | null>(null);
   // Null when the plugin doesn't know about races
   let bestLaps = $state.raw<BestLaps | null>(null);
@@ -216,6 +229,7 @@ export function connectVisitors(onlorechange: () => void) {
       karaoke = null;
       trivia = null;
       hasTrivia = false;
+      hasTouches = false;
       race = null;
       bestLaps = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
@@ -236,6 +250,7 @@ export function connectVisitors(onlorechange: () => void) {
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
+      hasTouches = message.has_touches ?? false;
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       visitors.clear();
@@ -294,6 +309,18 @@ export function connectVisitors(onlorechange: () => void) {
       bedrooms = changed;
     } else if (message.type === 'lore_changed') {
       onlorechange();
+    } else if (message.type === 'touched') {
+      touches = [...touches.slice(-20), message];
+      const by = visitors.get(message.id);
+      const target = visitors.get(message.target);
+      // Only between them
+      if (by && target && message.target === ownId) {
+        keepMessage(
+          by.member,
+          message.touch === 'slap' ? 'slapped you 🖐️' : 'tucked you in 🌙',
+          null
+        );
+      }
     } else {
       const visitor = visitors.get(message.id);
       if (!visitor) return;
@@ -392,6 +419,18 @@ export function connectVisitors(onlorechange: () => void) {
       send({ type: 'move', pose });
     },
     emote: (index: number) => send({ type: 'emote', emote: index }),
+    /** Whether the plugin knows about slapping and tucking in */
+    get hasTouches() {
+      return hasTouches;
+    },
+    touch: (target: number, touch: Touch['touch']) => send({ type: 'touch', target, touch }),
+    /** The ones since the last time */
+    takeTouches(): Touch[] {
+      if (touches.length === 0) return touches;
+      const taken = touches;
+      touches = [];
+      return taken;
+    },
     say: (text: string) => send({ type: 'say', text }),
     /** Of someone close enough, null to stop listening */
     listen: (listener: typeof onvoice) => void (onvoice = listener),

@@ -7,7 +7,7 @@
   import { FLOOR_NAMES, FLOORS, type Floor } from './floors';
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
-  import { createLoreMuseum, type Destination, type MuseumContent } from './scene';
+  import { createLoreMuseum, type Destination, type MuseumContent, type Reach } from './scene';
   import { loadStarboard, type StarboardPost } from './starboard';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
@@ -66,10 +66,14 @@
     ['Space', 'Jump'],
     ['C', 'Crouch'],
     ['V', 'Get on or off your vehicle'],
-    ['E', 'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom'],
+    [
+      'E',
+      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in'
+    ],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
+    ['G', 'Slap whoever is in front of you'],
     ['T, Enter', 'Chat with everyone here'],
     ['Hold F', 'Talk to the people near you'],
     ['Hold, then release', 'At the darts and billiards: throw, or shoot'],
@@ -212,6 +216,7 @@
       visitors.karaoke?.songs.length === 0 &&
       content.doors.filter(({ factCount }) => factCount > 0).length >= MIN_PEOPLE
   );
+  let reach = $state.raw<Reach>({ slap: null, tuck: null, bed: false, isLying: false });
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
   let canJoinRace = $derived(
@@ -348,6 +353,14 @@
           karaoke: () => visitors.karaoke,
           trivia: () => visitors.trivia,
           race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
+          takeTouches: visitors.takeTouches,
+          ontouch: (target, touch) => {
+            if (!visitors.hasTouches) return;
+            visitors.touch(target, touch);
+            // They don't see their own hands
+            ownEmotes.push({ id: nextEmoteId++, emoji: touch === 'slap' ? '🖐️' : '🌙' });
+          },
+          onreach: (newReach) => (reach = newReach),
           onnearstart: (isNear) => (isNearStart = isNear),
           onracegate: visitors.passGate,
           onleaverace: visitors.leaveRace,
@@ -746,10 +759,42 @@
           To the hall
         </button>
       {/if}
+      {#if reach.isLying}
+        {@render mainButton(
+          'icon-[mdi--bed]',
+          'Get up',
+          houseButton(() => museum?.getUp())
+        )}
+      {:else if reach.tuck && visitors.hasTouches}
+        {@render mainButton(
+          'icon-[mdi--bed]',
+          `Tuck ${reach.tuck} in`,
+          houseButton(() => museum?.touch('tuck_in'))
+        )}
+      {:else if reach.bed}
+        {@render mainButton(
+          'icon-[mdi--bed]',
+          'Lie down',
+          houseButton(() => museum?.lieDown())
+        )}
+      {/if}
+      {#if reach.slap && visitors.hasTouches}
+        <button
+          onclick={houseButton(() => museum?.touch('slap'))}
+          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+        >
+          🖐️ Slap {reach.slap} <kbd class="pointer-coarse:hidden">G</kbd>
+        </button>
+      {/if}
       {#if bedroomNumber !== null}
         {#if isInOwnBedroom}
           {#if !isDecorating}
-            {@render mainButton('icon-[mdi--brush]', 'Decorate', () => (wantsToDecorate = true))}
+            {@render mainButton(
+              'icon-[mdi--brush]',
+              'Decorate',
+              () => (wantsToDecorate = true),
+              !reach.bed && !reach.tuck && !reach.isLying
+            )}
           {/if}
         {:else if bedroom}
           <span class="rounded bg-black/60 px-3 py-2">{bedroom.member.username}'s room</span>

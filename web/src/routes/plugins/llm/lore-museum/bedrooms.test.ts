@@ -4,11 +4,13 @@ import {
   bedroomAt,
   bedroomCount,
   bedroomFurniture,
+  bedPlaces,
   bedroomRect,
   CHOICES,
   choiceOf,
   doorOf,
   inBedroom,
+  isNearBed,
   MAX_BEDROOMS,
   type Bedroom
 } from './bedrooms';
@@ -89,4 +91,24 @@ describe('the bedrooms', () => {
     expect(choiceOf(bedroom([3]), 'walls')).toBe(3);
     expect(choiceOf(bedroom([200]), 'walls')).toBe(0);
   });
+});
+
+it('has two places in each bed, with room for whoever tucks them in', () => {
+  const bedroom = { choices: [] } as unknown as Bedroom;
+  for (const number of [0, 1, 6]) {
+    const [bed] = bedroomFurniture(number, bedroom);
+    const places = bedPlaces(number, bedroom);
+    expect(places).toHaveLength(2);
+    for (const { x, z, yaw } of places) {
+      // Their feet, then their head: they look from it towards their feet
+      for (const from of [0, 1.8]) {
+        const at = { x: x + from * Math.sin(yaw), z: z + from * Math.cos(yaw) };
+        expect(at.x > bed.left && at.x < bed.right).toBe(true);
+        expect(at.z > bed.north && at.z < bed.south).toBe(true);
+      }
+      expect(isNearBed(number, { x, z })).toBe(true);
+    }
+    const { x, z } = doorOf(number);
+    expect(isNearBed(number, { x, z })).toBe(false);
+  }
 });

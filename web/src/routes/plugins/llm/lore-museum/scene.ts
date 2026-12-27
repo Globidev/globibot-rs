@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { buildPointer, colorsOf, createCharacter } from './character';
+import { buildBlanket, buildPointer, colorsOf, createCharacter } from './character';
 import {
   citySigns,
   goAroundFountain,
@@ -16,7 +16,10 @@ import {
   bedroomAt,
   bedroomFurniture,
   corridorOf,
+  bedPlaces,
   inBedroom,
+  isNearBed,
+  type BedPlace,
   LANDING,
   type Bedrooms
 } from './bedrooms';
@@ -91,7 +94,7 @@ import {
   type RaceNow
 } from './grand-prix';
 import { createRaceTrack } from './race-track';
-import { beep } from './sounds';
+import { beep, playSlap } from './sounds';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createLivingRoom, SCREEN } from './living-room';
@@ -117,7 +120,9 @@ import {
   type Lounger,
   type Pose,
   type Tv,
-  type Visitor
+  type Visitor,
+  type Rest,
+  type Touch
 } from './visitors.svelte';
 
 export type Room = {
@@ -158,6 +163,10 @@ type Callbacks = {
   /** Whether we hear the stage, and whether we're close enough to sing */
   onstage: (place: { isNear: boolean; isOnDanceFloor: boolean } | null) => void;
   trivia: () => TriviaNow | null;
+  takeTouches: () => Touch[];
+  ontouch: (target: number, touch: Touch['touch']) => void;
+  /** Who and what is close to us changed */
+  onreach: (reach: Reach) => void;
   race: () => { race: RaceNow | null; bestLaps: BestLaps };
   /** We're at the start, or not anymore */
   onnearstart: (isNear: boolean) => void;
@@ -214,6 +223,14 @@ export type Destination =
   | { bedroom: number }
   | { zone: HouseZone };
 
+/** The names of who we can slap and tuck in, and whether we can lie down */
+export type Reach = {
+  slap: string | null;
+  tuck: string | null;
+  bed: boolean;
+  isLying: boolean;
+};
+
 /** Where someone is in the house. Ours has no id */
 export type Position = {
   id: number | null;
@@ -229,7 +246,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.11.0';
+const MUSEUM_VERSION = '1.12.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -241,6 +258,13 @@ const JUMP_SPEED = 4.4;
 // Through the dance floor, after a wrong answer
 const FALL_SECONDS = 1.3;
 const GRAVITY = 12;
+// Slapping and tucking in. The plugin accepts a bit more
+const TOUCH_DISTANCE = 2.6;
+const TOUCH_SECONDS = 1;
+// Whoever is slapped goes back a meter
+const SHOVE_SECONDS = 0.3;
+const SHOVE_SPEED = 6;
+const BED_VIEW_SECONDS = 0.6;
 // Doorways are lower than the hall
 const MAX_JUMP_IN_DOORWAY = 0.3;
 const CROUCH_DEPTH = 0.75;
@@ -1131,6 +1155,151 @@ export function createLoreMuseum(
     stage.update(seconds, reducedMotion.matches ? 0 : now / 1000, callbacks.karaoke(), audience);
   }
 
+  // The place in a bed we're in. We're next to it, for when we get up
+  let ownBed: (BedPlace & { rest: Rest }) | null = null;
+  // Where our eyes are in it, also while we get up. From 0 to 1, how close they are to it
+  let pillow = new THREE.Vector3();
+  let bedView = 0;
+  let ownBlanket: THREE.Group | null = null;
+  let bedrooms: Bedrooms = {};
+  let touchedAgo = Infinity;
+  let shove = { x: 0, z: 0, age: Infinity };
+  let inReach: { slap: number | null; tuck: number | null; bed: boolean } = {
+    slap: null,
+    tuck: null,
+    bed: false
+  };
+  let shownReach = '';
+
+  function lieDown() {
+    const bedroom = bedrooms[bedroomNumber ?? -1];
+    if (bedroomNumber === null || !bedroom || ownBed) return;
+    const others = callbacks.others().filter(({ pose }) => pose.rest != null);
+    const { x, z } = visitor.position;
+    const [place] = bedPlaces(bedroomNumber, bedroom)
+      .filter((place) =>
+        others.every(({ pose }) => Math.hypot(pose.x - place.x, pose.z - place.z) > 0.3)
+      )
+      .toSorted((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    if (!place) return;
+    getOff();
+    path = [];
+    pressedKeys.clear();
+    pointing = null;
+    ownBed = { ...place, rest: 'lying' };
+    // From the feet to the head
+    const [sin, cos] = [Math.sin(place.yaw), Math.cos(place.yaw)];
+    pillow = new THREE.Vector3(place.x + 1.5 * sin, place.y + 0.4, place.z + 1.5 * cos);
+    visitor.yaw = place.yaw;
+    visitor.pitch = 0.15;
+  }
+
+  function getUp() {
+    ownBed = null;
+    if (!ownBlanket) return;
+    scene.remove(ownBlanket);
+    disposeGroup(ownBlanket, new Set());
+    ownBlanket = null;
+  }
+
+  function touch(kind: Touch['touch']) {
+    const target = kind === 'slap' ? inReach.slap : inReach.tuck;
+    if (target === null || touchedAgo < TOUCH_SECONDS) return;
+    touchedAgo = 0;
+    callbacks.ontouch(target, kind);
+  }
+
+  /** Someone slapped or tucked in someone, maybe us */
+  function showTouch({ id, target, touch }: Touch) {
+    const ownId = callbacks.ownId();
+    const [by, whom] = [characters.get(id), characters.get(target)];
+    if (touch === 'slap') {
+      by?.slap();
+      whom?.getSlapped();
+      const at = target === ownId ? visitor.position : whom?.group.position;
+      const distance = at?.distanceTo(visitor.position) ?? Infinity;
+      if (settings.hasArcadeSounds && distance < 12) playSlap(0.35 * (1 - distance / 12));
+    } else by?.showEmote('🌙');
+    if (target !== ownId) return;
+    if (touch === 'tuck_in') {
+      if (!ownBed || ownBed.rest === 'tucked_in') return;
+      ownBed.rest = 'tucked_in';
+      ownBlanket = buildBlanket(colorsOf(callbacks.ownMember()?.user_id ?? '0').shirt);
+      ownBlanket.position.set(ownBed.x, ownBed.y + 0.12, ownBed.z);
+      ownBlanket.rotation.set(Math.PI / 2, ownBed.yaw, 0, 'YXZ');
+      scene.add(ownBlanket);
+      return;
+    }
+    const isInBed = ownBed !== null;
+    getUp();
+    const away = visitor.position.clone();
+    if (by) away.sub(by.group.position);
+    away.setY(0).normalize();
+    // Those who drive or play stay where they are
+    const isHeld = isInBed || ride !== null || isWatching || isWriting || isPlaying();
+    shove = { x: isHeld ? 0 : away.x, z: isHeld ? 0 : away.z, age: 0 };
+    path = [];
+  }
+
+  /** After others moved, before we do */
+  function updateTouches(seconds: number) {
+    touchedAgo += seconds;
+    shove.age += seconds;
+    callbacks.takeTouches().forEach(showTouch);
+    if (shove.age < SHOVE_SECONDS) {
+      const distance = SHOVE_SPEED * (1 - shove.age / SHOVE_SECONDS) * seconds;
+      moveBy(shove.x * distance, shove.z * distance);
+    }
+    // The room was given up
+    if (ownBed && !bedrooms[bedroomNumber ?? -1]) getUp();
+
+    const isFree = !isPlaying() && !isWatching && !isWriting && !ownBed && !isOnGrid;
+    const close = isFree
+      ? callbacks
+          .others()
+          .flatMap(({ id, member, pose }) => {
+            const group = characters.get(id)?.group;
+            if (!group?.visible || pose.place !== insideId) return [];
+            const { x, z } = group.position;
+            const [dx, dz] = [x - visitor.position.x, z - visitor.position.z];
+            const distance = Math.hypot(dx, dz);
+            const turn = Math.abs(angleBetween(visitor.yaw, Math.atan2(-dx, -dz)));
+            // In front of us, or everywhere when they're in our face
+            const isSeen = turn < 1.2 || distance < 0.5;
+            return distance < TOUCH_DISTANCE ? [{ id, member, pose, distance, isSeen }] : [];
+          })
+          .toSorted((a, b) => a.distance - b.distance)
+      : [];
+    const slapped = close.find(({ isSeen }) => isSeen);
+    const tucked = close.find(({ pose }) => pose.rest === 'lying');
+    const bed =
+      isFree &&
+      bedroomNumber !== null &&
+      bedrooms[bedroomNumber] !== undefined &&
+      isNearBed(bedroomNumber, visitor.position);
+    inReach = { slap: slapped?.id ?? null, tuck: tucked?.id ?? null, bed };
+    const reach: Reach = {
+      slap: slapped?.member.username ?? null,
+      tuck: tucked?.member.username ?? null,
+      bed,
+      isLying: ownBed !== null
+    };
+    const json = JSON.stringify(reach);
+    if (json !== shownReach) callbacks.onreach(reach);
+    shownReach = json;
+  }
+
+  /** On the pillow, and what a slap does to our head */
+  function updateBedView(seconds: number) {
+    const change = reducedMotion.matches ? 1 : seconds / BED_VIEW_SECONDS;
+    bedView = THREE.MathUtils.clamp(bedView + (ownBed ? change : -change), 0, 1);
+    if (bedView > 0) camera.position.lerp(pillow, THREE.MathUtils.smoothstep(bedView, 0, 1));
+    if (shove.age < 1 && !reducedMotion.matches) {
+      const hit = Math.exp(-shove.age * 5);
+      camera.rotation.set(visitor.pitch, visitor.yaw + 0.5 * hit, 0.3 * hit);
+    }
+  }
+
   const raceTrack = createRaceTrack();
   house.group.add(raceTrack.group);
   let wasNearStart = false;
@@ -1414,7 +1583,7 @@ export function createLoreMuseum(
     const isClick = press && !press.dragged && event.button === 0;
     press = null;
     canvas.style.cursor = 'grab';
-    if (!isClick || isWatching) return;
+    if (!isClick || isWatching || ownBed) return;
     const hit = pick(event);
     if (isWriting) {
       if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
@@ -1829,6 +1998,7 @@ export function createLoreMuseum(
         isCrouching: pose.is_crouching,
         isSitting: pose.seat != null,
         isTvOn: callbacks.tv() !== null,
+        rest: pose.rest,
         point: at ? { at, eye: camera.position } : null
       });
 
@@ -2052,6 +2222,7 @@ export function createLoreMuseum(
     const isAtDesk = isWriting && doorGroup !== undefined;
     const seat = ownSeat === null ? null : loungeSeat(ownSeat);
     if (seat) position.set(seat.x, 0, seat.z);
+    if (ownBed) position.set(ownBed.x, 0, ownBed.z);
     let point: Pose['point'] = null;
     if (pointing) {
       const at = doorGroup ? doorGroup.worldToLocal(pointing.at.clone()) : pointing.at;
@@ -2060,12 +2231,13 @@ export function createLoreMuseum(
     const pose: Pose = {
       place: doorGroup ? insideId : null,
       x: round(isAtDesk ? DESK_FRONT.x : position.x),
-      y: isAtDesk ? 0 : round(jump.height),
+      // Above their back
+      y: isAtDesk ? 0 : round(ownBed ? ownBed.y + 0.12 : jump.height),
       z: round(isAtDesk ? DESK_FRONT.z : position.z),
       yaw: round(
         isAtDesk
           ? DESK_SPOT.rotationY
-          : (ride?.heading ?? visitor.yaw) - (doorGroup?.rotation.y ?? 0)
+          : (ownBed?.yaw ?? ride?.heading ?? visitor.yaw) - (doorGroup?.rotation.y ?? 0)
       ),
       pitch: round(visitor.pitch),
       door: ownDoorId,
@@ -2075,7 +2247,8 @@ export function createLoreMuseum(
       vehicle: ride?.index ?? null,
       point,
       seat: ownSeat,
-      going_to: elevatorRide.goingTo && FLOORS.indexOf(elevatorRide.goingTo)
+      going_to: elevatorRide.goingTo && FLOORS.indexOf(elevatorRide.goingTo),
+      rest: ownBed?.rest ?? null
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -2390,7 +2563,8 @@ export function createLoreMuseum(
     updateTables(seconds);
     updateStage(seconds, now);
     updateRace(now);
-    const isFree = !isWriting && !isWatching && !isPlaying();
+    updateTouches(seconds);
+    const isFree = !isWriting && !isWatching && !isPlaying() && !ownBed;
     if (isFree && fallAge === null && !isOnGrid) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
@@ -2406,6 +2580,7 @@ export function createLoreMuseum(
     updatePlace();
     sendPose(now);
     updateCamera(seconds);
+    updateBedView(seconds);
     leaveAudience();
     updateCharacters(seconds);
     updateLounge(seconds);
@@ -2443,7 +2618,8 @@ export function createLoreMuseum(
       house.group.add(gallery);
       upstairs.setPosts(posts);
     },
-    showBedrooms(bedrooms: Bedrooms) {
+    showBedrooms(newBedrooms: Bedrooms) {
+      bedrooms = newBedrooms;
       const before = upstairs.count;
       upstairs.show(bedrooms);
       bedroomThings = Object.entries(bedrooms).flatMap(([number, bedroom]) =>
@@ -2483,6 +2659,9 @@ export function createLoreMuseum(
     },
     playArcade,
     leaveArcade,
+    touch,
+    lieDown,
+    getUp,
     /** The button for touch screens */
     holdTable(isHeld: boolean) {
       const table = playedTable();
@@ -2492,6 +2671,7 @@ export function createLoreMuseum(
     showPlushies: (players: ClawPlayers) => upstairs.setPlushies(players),
     travel(to: Destination) {
       standUp();
+      getUp();
       leaveArcade();
       path = [];
       ownDoorId = null;
@@ -2534,11 +2714,18 @@ export function createLoreMuseum(
       if (isWatching) {
         if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
         standUp();
+      } else if (ownBed) {
+        if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
+        getUp();
+      } else if (code === 'KeyG') {
+        if (!pressedKeys.has(code)) touch('slap');
       } else if (code === 'KeyE') {
         // Not again while it's held
         if (pressedKeys.has(code)) return true;
         const { x, z } = visitor.position;
-        if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
+        if (inReach.tuck !== null) touch('tuck_in');
+        else if (inReach.bed) lieDown();
+        else if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
         else if (insideId === null && isInLounge(x, z)) sitDown();
         else if (nearCabinet !== null) playArcade(nearCabinet);
         else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });

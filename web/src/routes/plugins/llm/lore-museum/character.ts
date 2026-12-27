@@ -13,6 +13,7 @@ import {
 } from './furniture';
 import { SEAT_HEIGHT } from './house';
 import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
+import type { Rest } from './visitors.svelte';
 
 const HEAD_SIZE = 0.44;
 const HEAD_HEIGHT = 1.58;
@@ -22,6 +23,7 @@ const ARM_LENGTH = 0.58;
 const NAME_HEIGHT = 2.02;
 const EMOTE_SECONDS = 2.5;
 const GESTURE_SECONDS = 1.8;
+const SLAP_SECONDS = 0.5;
 const MAX_BUBBLE_ZOOM = 1.8;
 const BUBBLE_TIP = { width: 0.095, height: 0.057 };
 /** How high they jump under the TV, when everyone cheers */
@@ -96,6 +98,17 @@ export function buildPointer(color: number) {
   };
 }
 
+/** Over someone who lies in bed, from their feet at y = 0. They look towards -z, and lie on z = 0.12 */
+export function buildBlanket(color: number): THREE.Group {
+  const blanket = new THREE.Group();
+  const light = new THREE.Color(color).offsetHSL(0, 0, 0.2).getHex();
+  blanket.add(
+    box([0.78, 1.22, 0.36], [0, 0.6, -0.03], color),
+    box([0.8, 0.16, 0.38], [0, 1.22, -0.03], light)
+  );
+  return blanket;
+}
+
 /** How they are under the TV */
 export type Watching = {
   gaze: number;
@@ -108,6 +121,8 @@ export type Watching = {
 /** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
 export function createCharacter(userId: string, username: string, avatar: THREE.Texture) {
   const group = new THREE.Group();
+  // To lie down whichever way they're turned
+  group.rotation.order = 'YXZ';
   const { shirt, trousers } = colorsOf(userId);
 
   // Everything above the hips, goes down when crouching
@@ -137,9 +152,14 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     new THREE.MeshBasicMaterial({ map: avatar })
   );
   badge.visible = false;
-  upper.add(leftArm, rightArm, name, badge);
+  // Everything that floats above their head
+  const above = new THREE.Group();
+  above.add(name);
+  upper.add(leftArm, rightArm, above, badge);
+  const blanket = buildBlanket(shirt);
+  blanket.visible = false;
   const pointer = buildPointer(shirt);
-  group.add(upper, leftLeg, rightLeg, pointer.group);
+  group.add(upper, leftLeg, rightLeg, pointer.group, blanket);
 
   let pins = new THREE.Group();
   let pinned = '';
@@ -161,6 +181,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     size: THREE.Vector3;
     secondsLeft: number;
   } | null = null;
+  // Since they slapped someone, and since someone slapped them, in seconds
+  let slapAge = Infinity;
+  let hitAge = Infinity;
   let audience: Watching | null = null;
   // What they do on the couch while nobody talks
   const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -192,7 +215,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
 
   function removeSprite(sprite: THREE.Sprite | undefined) {
     if (!sprite) return;
-    upper.remove(sprite);
+    above.remove(sprite);
     sprite.material.map?.dispose();
     sprite.material.dispose();
   }
@@ -213,7 +236,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (isSpeaking === (speaker !== null)) return;
       if (speaker) removeSprite(speaker);
       speaker = isSpeaking ? buildSpeakingSign() : null;
-      if (speaker) upper.add(speaker);
+      if (speaker) above.add(speaker);
     },
     /**
      * Seen from behind, under the TV: their picture is on the back of the couch. `gaze` is how far
@@ -266,7 +289,14 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);
       emote = { emoji, sprite: buildEmote(emoji), age: 0 };
-      upper.add(emote.sprite);
+      above.add(emote.sprite);
+    },
+    slap() {
+      slapAge = 0;
+    },
+    getSlapped() {
+      hitAge = 0;
+      this.showEmote('💥');
     },
     /** Nothing for an empty text: takes back what they said */
     say(text: string, isShouting = false) {
@@ -277,7 +307,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const tip = buildBubbleTip();
       const size = sprite.scale.clone();
       bubble = { sprite, tip, size, secondsLeft: 4 + text.length * 0.06 };
-      upper.add(sprite, tip);
+      above.add(sprite, tip);
     },
     update(
       seconds: number,
@@ -288,6 +318,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         isCrouching: boolean;
         isSitting: boolean;
         isAsleep?: boolean;
+        // In a bed
+        rest?: Rest | null;
         // To nod along
         isTvOn?: boolean;
         // In the scene, like the eye of who sees it
@@ -345,10 +377,41 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         habit = nextHabit(habit, state.isTvOn ?? false);
         habitAge = 0;
       }
-      const isAsleep = state.isSitting && (state.isAsleep ?? false);
+      const isLying = state.rest != null;
+      group.rotation.x = isLying ? Math.PI / 2 : 0;
+      // Still above them
+      above.rotation.x = isLying ? -Math.PI / 2 : 0;
+      above.position.set(0, isLying ? HEAD_HEIGHT : 0, isLying ? 1.3 : 0);
+      blanket.visible = state.rest === 'tucked_in';
+      if (isLying) head.rotation.x = 0;
+
+      slapAge += seconds;
+      if (slapAge < SLAP_SECONDS) {
+        const share = slapAge / SLAP_SECONDS;
+        // Straight ahead, from the right to the left
+        const height = Math.sin(Math.min(share * 1.6, 1) * Math.PI * 0.5) * (share > 0.8 ? 0.6 : 1);
+        rightArm.rotation.set(
+          (Math.PI / 2) * height,
+          0,
+          THREE.MathUtils.lerp(1.3, -1, THREE.MathUtils.smoothstep(share, 0.2, 0.65))
+        );
+      }
+      hitAge += seconds;
+      const hit = isStill || isLying ? 0 : Math.exp(-hitAge * 4.5);
+      upper.rotation.set(0, 1.1 * hit, 0.35 * hit);
+
+      const isAsleep = state.rest === 'tucked_in' || (state.isSitting && (state.isAsleep ?? false));
       const isIdle = state.isSitting && !isStill && !isAsleep && !audience?.gaze;
       const yaw = isAsleep ? 0 : isIdle ? habit.yaw : (audience?.gaze ?? 0);
-      const tilt = isAsleep ? (sleepPhase < 0.5 ? 0.2 : -0.2) : isIdle ? habit.tilt : 0;
+      const tilt = isLying
+        ? 0
+        : isAsleep
+          ? sleepPhase < 0.5
+            ? 0.2
+            : -0.2
+          : isIdle
+            ? habit.tilt
+            : 0;
       const turned = 1 - Math.exp(-seconds * (isIdle ? 5 : 8));
       head.rotation.y += (yaw - head.rotation.y) * turned;
       head.rotation.z += (tilt - head.rotation.z) * turned;
@@ -364,7 +427,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
       sleep += (Number(isAsleep) - sleep) * (1 - Math.exp(-seconds * 2));
       const breath = isStill ? 0 : 0.05 * Math.sin(performance.now() / 900 + sleepPhase * 6);
-      head.rotation.x -= sleep * (0.55 + breath);
+      if (!isLying) head.rotation.x -= sleep * (0.55 + breath);
       if (audience) {
         if (audience.cheer > 0) {
           raise(leftArm, audience.cheer, 0);
@@ -430,7 +493,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (isAsleep !== (snore !== null)) {
         if (snore) removeSprite(snore);
         snore = isAsleep ? buildSnore() : null;
-        if (snore) upper.add(snore);
+        if (snore) above.add(snore);
       }
       if (snore) {
         // Rises and fades, over and over

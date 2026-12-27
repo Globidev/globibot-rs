@@ -283,6 +283,38 @@ const HALF_WIDTH = BEDROOM.width / 2;
 /** As seen from the door, with their back against a wall. The bed's is its headboard */
 export const BED_SPOT: Spot = { x: -HALF_WIDTH, y: 0, z: -5.1, rotationY: Math.PI / 2 };
 export const BED = { width: 1.7, length: 2.2 };
+// From the ground to the top of the mattress, by what's picked for `bed`
+const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24];
+
+/** How someone lies in a bed: where their feet are, what they lie on, and where they'd look to */
+export type BedPlace = { x: number; y: number; z: number; yaw: number };
+
+/** Both sides of the bed */
+export function bedPlaces(number: number, bedroom: Bedroom): BedPlace[] {
+  const { x, z, rotationY } = inBedroom(number, BED_SPOT);
+  const [cos, sin] = [Math.cos(rotationY), Math.sin(rotationY)];
+  const y = (MATTRESS_HEIGHTS[choiceOf(bedroom, 'bed')] ?? MATTRESS_HEIGHTS[0]) + 0.05;
+  return [-0.38, 0.38].map((side) => ({
+    x: x + side * cos + FEET * sin,
+    y,
+    z: z - side * sin + FEET * cos,
+    yaw: rotationY + Math.PI
+  }));
+}
+// From the headboard
+const FEET = 2;
+
+/** Close enough to lie down */
+export function isNearBed(number: number, { x, z }: { x: number; z: number }): boolean {
+  const { left, right, north, south } = footprint(
+    inBedroom(number, BED_SPOT),
+    BED.width,
+    BED.length
+  );
+  const [dx, dz] = [Math.max(left - x, x - right, 0), Math.max(north - z, z - south, 0)];
+  return Math.hypot(dx, dz) < 0.9;
+}
+
 export const THING_SPOTS = {
   window: { x: HALF_WIDTH, y: 0, z: -5.8, rotationY: -Math.PI / 2 },
   middle: { x: HALF_WIDTH, y: 0, z: -3.6, rotationY: -Math.PI / 2 },
