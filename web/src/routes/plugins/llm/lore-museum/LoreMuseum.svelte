@@ -70,7 +70,7 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in, ask the butler'
+      'Use the nearest door, sit down at the TV, play a game, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, ask the butler'
     ],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
@@ -223,7 +223,8 @@
     tuck: null,
     bed: false,
     isLying: false,
-    butler: false
+    butler: false,
+    pet: null
   });
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
@@ -373,6 +374,9 @@
           karaoke: () => visitors.karaoke,
           trivia: () => visitors.trivia,
           race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
+          pets: visitors.pets,
+          onpet: visitors.pet,
+          lastSaid: () => visitors.messages.findLast(({ discordId }) => discordId === null) ?? null,
           orders: () => visitors.orders,
           ontakeorder: ({ dish }) => {
             visitors.takeOrder();
@@ -804,6 +808,14 @@
           'Lie down',
           houseButton(() => museum?.lieDown())
         )}
+      {/if}
+      {#if reach.pet}
+        <button
+          onclick={houseButton(() => museum?.pet())}
+          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+        >
+          🐾 Pet the {reach.pet}
+        </button>
       {/if}
       {#if reach.butler}
         <button

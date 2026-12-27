@@ -114,6 +114,8 @@ export const BEANBAG_SPOTS: Spot[] = [
 ];
 export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
 export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
+/** Of the parrot */
+export const PERCH_SPOT = { x: -6, z: 13.6 };
 export const POOL: Rect = { left: 5, right: 16.5, north: 19.4, south: 25.4 };
 export const DECKCHAIR_SPOTS: Spot[] = [-13.6, -11.8, -10, -8.2].map((x) => ({
   x,
@@ -139,6 +141,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(BILLIARDS_SPOT, 2.8, 1.6),
   around(TABLE_SPOT, 1.3, 4),
   around(POPCORN_SPOT, 0.8, 0.7),
+  around(PERCH_SPOT, 0.46, 0.46),
   around(
     { x: DIVIDER.x, z: (DIVIDER.north + DIVIDER.south) / 2 },
     0.2,

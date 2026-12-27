@@ -7,6 +7,7 @@ import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Orders, OrdersNow } from './orders';
+import type { Follow, Following } from './pets';
 import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
@@ -113,7 +114,9 @@ type ServerMessage =
       race?: Race | null;
       best_laps?: BestLaps;
       orders?: Orders;
+      pets?: Follow[];
     }
+  | { type: 'petted'; pet: number; id: number }
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'trivia_changed'; trivia: Trivia | null }
@@ -190,6 +193,8 @@ export function connectVisitors(onlorechange: () => void) {
   let race = $state.raw<RaceNow | null>(null);
   // Null when the plugin doesn't know about races
   let bestLaps = $state.raw<BestLaps | null>(null);
+  // Who the pets follow. Null when the plugin doesn't know about them. Read with every frame
+  let pets: Map<number, Following> | null = null;
   // Null when the plugin doesn't take orders
   let orders = $state.raw<OrdersNow | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
@@ -238,6 +243,7 @@ export function connectVisitors(onlorechange: () => void) {
       race = null;
       bestLaps = null;
       orders = null;
+      pets = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -260,6 +266,14 @@ export function connectVisitors(onlorechange: () => void) {
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
+      pets = message.pets
+        ? new Map(
+            message.pets.map(({ pet, id, for_ms }) => [
+              pet,
+              { id, petted: performance.now() - for_ms }
+            ])
+          )
+        : null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -292,6 +306,8 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'petted') {
+      pets?.set(message.pet, { id: message.id, petted: performance.now() });
     } else if (message.type === 'orders_changed') {
       orders = ordersNow(message.orders);
     } else if (message.type === 'race_changed') {
@@ -504,6 +520,11 @@ export function connectVisitors(onlorechange: () => void) {
     },
     get bestLaps() {
       return bestLaps;
+    },
+    pets: () => pets,
+    pet(pet: number) {
+      // Older plugins close the connection for messages they don't know
+      if (pets) send({ type: 'pet', pet });
     },
     get orders() {
       return orders;

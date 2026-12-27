@@ -95,6 +95,7 @@ import {
   type RaceNow
 } from './grand-prix';
 import { createRaceTrack } from './race-track';
+import { createPets, PETS, type Following } from './pets';
 import { beep, playSlap } from './sounds';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
@@ -164,6 +165,11 @@ type Callbacks = {
   /** Whether we hear the stage, and whether we're close enough to sing */
   onstage: (place: { isNear: boolean; isOnDanceFloor: boolean } | null) => void;
   trivia: () => TriviaNow | null;
+  /** Who the pets follow, null when they can't be petted */
+  pets: () => ReadonlyMap<number, Following> | null;
+  onpet: (pet: number) => void;
+  /** The last message written in the house */
+  lastSaid: () => { id: number; text: string } | null;
   orders: () => OrdersNow | null;
   /** The bossman is in front of us with what we ordered */
   ontakeorder: (order: Order) => void;
@@ -229,6 +235,14 @@ export type Destination =
   | { bedroom: number }
   | { zone: HouseZone };
 
+/** Of each of `PETS`, from one pitch to another in some seconds */
+const PET_SOUNDS: [number, number, number][] = [
+  [260, 110, 0.14],
+  [1500, 700, 0.3],
+  [340, 260, 0.35],
+  [70, 60, 0.5]
+];
+
 /** The names of who we can slap and tuck in, and whether we can lie down */
 export type Reach = {
   slap: string | null;
@@ -236,6 +250,8 @@ export type Reach = {
   bed: boolean;
   isLying: boolean;
   butler: boolean;
+  // Which one we can pet
+  pet: string | null;
 };
 
 /** Where someone is in the house. Ours has no id */
@@ -253,7 +269,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.14.0';
+const MUSEUM_VERSION = '1.15.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -456,6 +472,13 @@ export function createLoreMuseum(
   const elevatorRide = createRide();
   const butler = createButler();
   scene.add(butler.group);
+  const pets = createPets((pet, distance) => {
+    const volume = 0.05 * (1 - distance / 12);
+    if (!settings.hasArcadeSounds || volume <= 0 || floorAt(visitor.position) !== 'house') return;
+    beep(PET_SOUNDS[pet], volume);
+  });
+  scene.add(pets.group);
+  let nearPet: number | null = null;
   const floorMirror = createFloorMirror();
   scene.add(floorMirror.mirror);
   let mirrorStrength = 0;
@@ -920,7 +943,8 @@ export function createLoreMuseum(
       [null, museumHub.group],
       [null, upstairs.group],
       [null, elevator.group],
-      [null, butler.group]
+      [null, butler.group],
+      [null, pets.group]
     ];
     for (const [userId, { group }] of rooms) places.push([userId, group]);
     for (const [roomId, group] of places) {
@@ -1223,6 +1247,10 @@ export function createLoreMuseum(
     return Math.hypot(x - visitor.position.x, z - visitor.position.z) < TALK_DISTANCE;
   };
 
+  function petIt() {
+    if (nearPet !== null) callbacks.onpet(nearPet);
+  }
+
   function touch(kind: Touch['touch']) {
     const target = kind === 'slap' ? inReach.slap : inReach.tuck;
     if (target === null || touchedAgo < TOUCH_SECONDS) return;
@@ -1299,12 +1327,17 @@ export function createLoreMuseum(
       bedrooms[bedroomNumber] !== undefined &&
       isNearBed(bedroomNumber, visitor.position);
     inReach = { slap: slapped?.id ?? null, tuck: tucked?.id ?? null, bed };
+    nearPet =
+      isFree && callbacks.pets() && floorAt(visitor.position) === 'house'
+        ? pets.near(visitor.position)
+        : null;
     const reach: Reach = {
       slap: slapped?.member.username ?? null,
       tuck: tucked?.member.username ?? null,
       bed,
       isLying: ownBed !== null,
-      butler: isFree && isNearButler()
+      butler: isFree && isNearButler(),
+      pet: nearPet === null ? null : PETS[nearPet].name
     };
     const json = JSON.stringify(reach);
     if (json !== shownReach) callbacks.onreach(reach);
@@ -1617,6 +1650,10 @@ export function createLoreMuseum(
     if (isPlaying()) return;
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
     else if (hit?.target?.type === 'butler') butler.ask();
+    else if (hit?.target?.type === 'pet') {
+      // Not from across the room
+      if (hit.target.pet === nearPet) petIt();
+    }
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
     else if (hit?.target?.type === 'couch') sitDown();
@@ -2661,6 +2698,17 @@ export function createLoreMuseum(
     const people = [...characters].map(([id, { group }]) => [id, group.position] as const);
     callbacks.onhear({ position: camera.position, yaw: camera.rotation.y }, new Map(people));
     updateNewYear(seconds);
+    pets.update(seconds, {
+      now: performance.now(),
+      follows: callbacks.pets() ?? new Map(),
+      placeOf(id) {
+        const own = id === callbacks.ownId();
+        const place = positions().find((person) => person.id === (own ? null : id));
+        return place && floorAt(place) === 'house' ? place : null;
+      },
+      own: visitor.position,
+      lastSaid: callbacks.lastSaid()
+    });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {
@@ -2732,6 +2780,7 @@ export function createLoreMuseum(
     leaveArcade,
     touch,
     askButler: butler.ask,
+    pet: petIt,
     lieDown,
     getUp,
     /** The button for touch screens */
@@ -2805,6 +2854,7 @@ export function createLoreMuseum(
         else if (isNearStage) callbacks.onselect({ type: 'stage' });
         else if (wasNearStart) callbacks.onselect({ type: 'race' });
         else if (laneAt(x, z) !== null && insideId === null) callbacks.onselect({ type: 'trivia' });
+        else if (nearPet !== null) petIt();
         else if (isNearButler()) butler.ask();
         else toggleClosestDoor();
       } else if (code === 'KeyV') {

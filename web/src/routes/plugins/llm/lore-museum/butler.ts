@@ -130,7 +130,7 @@ const ROUTE: (RoutePoint & { lines?: string[] })[] = [
     lines: [
       'The pool is heated. By what, I have chosen not to ask.',
       'A fine view. I dust the skyline on Thursdays.',
-      'Do not feed the pigeons. They have started to make requests.'
+      'Do not feed the pigeon. That square metre is all he needs, and he fills it.'
     ]
   },
   { x: 0, z: 17.6 },
@@ -140,6 +140,8 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 
 /** When someone asks him, one after the other */
 const ADVICE = [
+  'The guard dog sleeps by the elevator. Pet him, and he will guard you instead, for half a minute.',
+  'Mind what you write near the parrot. It has no discretion whatsoever.',
   'One orders at the counter of the bossman, and he brings it wherever one is. Do not run. He will find you.',
   'The lane by the stage is a race track. I did not approve it. Three laps, mind the beanbags.',
   'The lore trivia is held on the dance floor. Wrong answers go through it.',

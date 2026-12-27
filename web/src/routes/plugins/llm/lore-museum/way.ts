@@ -80,3 +80,46 @@ export function findWay(from: Point, to: Point): Point[] {
   }
   return way;
 }
+
+/** Someone who walks after someone else, in meters per second */
+export function createWalker(speed: number, wayTo = findWay) {
+  let way: Point[] = [];
+  let target: Point | null = null;
+  let age = Infinity;
+  return {
+    /** At the end of the way, maybe not that close to where it goes */
+    isThere: () => way.length === 0,
+    /** Finds the next way right away */
+    stop() {
+      way = [];
+      target = null;
+    },
+    /** Where they are next. `yaw` is null when they stand still */
+    walk(seconds: number, from: Point, to: Point): Point & { yaw: number | null } {
+      age += seconds;
+      const hasMoved = !target || Math.hypot(target.x - to.x, target.z - to.z) > 0.7;
+      if (hasMoved && age > 0.4) {
+        way = wayTo(from, to);
+        target = to;
+        age = 0;
+      }
+      let { x, z } = from;
+      let left = speed * seconds;
+      let yaw: number | null = null;
+      while (way.length > 0) {
+        const [next] = way;
+        const [dx, dz] = [next.x - x, next.z - z];
+        const length = Math.hypot(dx, dz);
+        // Characters look towards -z
+        if (length > 0.001) yaw = Math.atan2(-dx, -dz);
+        const share = length <= left ? 1 : left / length;
+        x += dx * share;
+        z += dz * share;
+        if (share < 1) break;
+        left -= length;
+        way.shift();
+      }
+      return { x, z, yaw };
+    }
+  };
+}

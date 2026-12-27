@@ -601,7 +601,7 @@ function buildName(username: string): THREE.Sprite {
 }
 
 /** What they said, above their name */
-function buildBubble(text: string): THREE.Sprite {
+export function buildBubble(text: string): THREE.Sprite {
   const font = 'system-ui, sans-serif';
   const width = 720;
   const padding = 28;

@@ -1,7 +1,7 @@
 // What people order at the bossman's shop, and how he brings it to them. The llm plugin has the
 // queue
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { findWay } from './way';
+import { createWalker, findWay } from './way';
 
 /** Same as `View` in `orders.rs` of the llm plugin */
 export type Orders = { queue: Order[]; first_for_ms: number };
@@ -80,37 +80,14 @@ export type Delivery = {
  */
 export function createErrand() {
   let at: Point | null = null;
-  let way: Point[] = [];
-  let wayTarget: Point | null = null;
-  let wayAge = Infinity;
+  const walker = createWalker(HURRY, wayTo);
   // The number of the order he has in his hands
   let carried: number | null = null;
 
   function walk(seconds: number, to: Point): number | null {
     if (!at) return null;
-    wayAge += seconds;
-    const hasMoved = !wayTarget || distance(wayTarget, to) > 0.7;
-    if (hasMoved && wayAge > 0.4) {
-      way = wayTo(at, to);
-      wayTarget = to;
-      wayAge = 0;
-    }
-    let left = HURRY * seconds;
-    let yaw: number | null = null;
-    while (way.length > 0 && left > 0) {
-      const next: Point = way[0];
-      const dx: number = next.x - at.x;
-      const dz: number = next.z - at.z;
-      const length = Math.hypot(dx, dz);
-      if (length > 0.001) yaw = Math.atan2(-dx, -dz);
-      if (length <= left) {
-        at = way.shift()!;
-        left -= length;
-      } else {
-        at = { x: at.x + (dx / length) * left, z: at.z + (dz / length) * left };
-        left = 0;
-      }
-    }
+    const { x, z, yaw } = walker.walk(seconds, at, to);
+    at = { x, z };
     return yaw;
   }
 
@@ -136,12 +113,12 @@ export function createErrand() {
       }
       if (customer && distance(at, customer) < REACH) {
         // For the next steps to start from here
-        [way, wayTarget] = [[], null];
+        walker.stop();
         return { ...at, yaw: null, doing: 'serving' as const };
       }
       const yaw = walk(seconds, customer ?? SHOP_EXIT);
       // As close as he can get, e.g. to someone in the pool
-      const isStuck = customer !== null && way.length === 0 && distance(at, customer) < 4;
+      const isStuck = customer !== null && walker.isThere() && distance(at, customer) < 4;
       if (isStuck) return { ...at, yaw: null, doing: 'serving' as const };
       return { ...at, yaw, doing: customer ? ('bringing' as const) : ('waiting' as const) };
     }

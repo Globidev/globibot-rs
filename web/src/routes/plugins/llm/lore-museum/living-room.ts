@@ -23,15 +23,7 @@ import {
   TERRACE
 } from './house';
 import { buildPendant, createLamps, createShell } from './house-shell';
-import {
-  box,
-  buildNamePlate,
-  buildVoxelEmoji,
-  canvasTexture,
-  mergeBoxes,
-  newCanvas,
-  setTarget
-} from './furniture';
+import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
 import { TV } from './tv';
 import type { Tv } from './visitors.svelte';
@@ -114,11 +106,6 @@ export function createLivingRoom() {
   const lan = buildNamePlate(2.2, 'Live', 'What everyone here sees');
   lan.position.set(-16.8, 2.5, HOUSE.north + 0.02);
   group.add(lounge, lan);
-
-  const cat = buildVoxelEmoji('🐈', { height: 0.42, voxels: 24, isStone: false });
-  cat?.position.set(FIRE_SPOT.x - 1.35, 0.23, FIRE_SPOT.z + 0.75);
-  cat?.rotation.set(0, 0.7, 0);
-  if (cat) group.add(cat);
 
   const screens = RIG_SPOTS.map((spot, i) => createScreen(spot, i));
   group.add(...screens.map((screen) => screen.group));
