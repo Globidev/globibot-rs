@@ -35,7 +35,19 @@
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
-  import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
+  import ClipQueue from './ClipQueue.svelte';
+  import {
+    clipOf,
+    clipSong,
+    clipUrl,
+    lookUpClip,
+    MAX_CLIPS,
+    MAX_CLIPS_EACH,
+    twitchClipPlayerUrl,
+    type ClipLink
+  } from './clips';
+  import { followSong, playerUrl } from './karaoke';
+  import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
   import TouchWheel from './TouchWheel.svelte';
@@ -111,7 +123,9 @@
   // On the couch, with the TV in full view
   let isWatching = $state(false);
   let channelText = $state('');
-  let isChannelWrong = $state(false);
+  // What's wrong with it
+  let channelHint = $state('');
+  let isCheckingClip = $state(false);
   let pageWidth = $state(0);
   let pageHeight = $state(0);
   // In the menu, on foot again when an accessory is picked: they're easier to see
@@ -124,10 +138,11 @@
   let chatText = $state('');
   let settings = $state(loadSettings());
   let layout = $derived(
-    watchLayout(pageWidth, pageHeight, {
-      wantsChat: settings.hasTwitchChat && visitors.tv !== null,
-      wantsTheater: settings.isTheater && visitors.tv !== null
-    })
+    watchLayout(
+      pageWidth,
+      pageHeight,
+      watchOptions(settings, visitors.onTv, visitors.clips !== null)
+    )
   );
   // The ones who watch with us, and us, between the player and the buttons
   let hasAudience = $derived(isWatching && layout.fits);
@@ -182,7 +197,7 @@
   });
   // In big in the middle of the page, but never over Twitch's player
   let newYearText = $derived.by(() => {
-    if (!newYear || (isWatching && visitors.tv)) return null;
+    if (!newYear || (isWatching && visitors.onTv)) return null;
     if (newYear.latest && newYear.latest.seconds < 7) return `Happy ${newYear.year}!`;
     const left = Math.ceil(newYear.next?.seconds ?? Infinity);
     return left <= 10 ? `${left}` : null;
@@ -457,7 +472,8 @@
           loungers: visitors.loungers,
           bot: visitors.bot,
           newYear: getNewYear,
-          tv: () => visitors.tv,
+          tv: () => visitors.onTv,
+          clips: () => visitors.clips,
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
           isTalking: () => voices.isTalking,
@@ -466,7 +482,7 @@
             isWatching = watching;
             wakeControls();
             channelText = '';
-            isChannelWrong = false;
+            channelHint = '';
             // Twitch's player may have the keyboard
             museumDialog.focus();
           }
@@ -549,6 +565,18 @@
     wheelPicked = null;
   }
 
+  // Every vote sends all of it again, which would start the player over otherwise
+  let videoClipId = $derived(
+    visitors.clips?.playing?.clip.site === 'youtube' ? visitors.clips.playing.clip.id : null
+  );
+  let controlsHeight = $state(0);
+  const followClip = (id: number) =>
+    followSong({
+      karaoke: () => visitors.clips && clipSong(visitors.clips, performance.now()),
+      isOurs: () => false,
+      onlength: (seconds) => visitors.clipLength(id, seconds)
+    });
+
   function closeWheel() {
     clearTimeout(wheelTimer);
     wheelTimer = undefined;
@@ -618,11 +646,40 @@
   }
 
   function tune() {
+    const clip = visitors.clips && clipOf(channelText);
+    if (clip) return addClip(clip);
     const channel = parseChannel(channelText);
-    isChannelWrong = channel === null;
-    if (channel === null) return;
+    if (channel === null) {
+      channelHint = visitors.clips
+        ? 'Only Twitch channels, Twitch clips and YouTube videos'
+        : "That's not a Twitch channel";
+      return;
+    }
     visitors.tune(channel);
     channelText = '';
+    museumDialog.focus();
+  }
+
+  async function addClip(clip: ClipLink) {
+    if (isCheckingClip) return;
+    const queue = visitors.clips?.queue ?? [];
+    const own = queue.filter(({ member }) => member.user_id === authStore.user?.user_id);
+    const isQueued = queue.some(({ site, video }) => site === clip.site && video === clip.video);
+    if (!isQueued && (own.length >= MAX_CLIPS_EACH || queue.length >= MAX_CLIPS)) {
+      channelHint =
+        own.length >= MAX_CLIPS_EACH
+          ? `You have ${MAX_CLIPS_EACH} clips in the queue already`
+          : 'The queue is full';
+      return;
+    }
+    isCheckingClip = true;
+    const { title, problem } = await lookUpClip(clip);
+    isCheckingClip = false;
+    channelHint = problem ?? '';
+    if (problem) return;
+    visitors.addClip(clip, title);
+    channelText = '';
+    settings.hasClipQueue = true;
     museumDialog.focus();
   }
 
@@ -1129,7 +1186,32 @@
   {#if isWatching}
     {@const { player, fits, chat } = layout}
     {@const { left, top, width, height } = player}
-    {#if visitors.tv && fits}
+    {@const clip = visitors.clips?.playing?.clip}
+    <!-- Over the audience when there's no room beside the player. The buttons are above it, or under -->
+    {@const { audience } = layout}
+    {@const queueRect = chat ?? {
+      ...audience,
+      top: audience.top + (fits ? 0 : controlsHeight + 12),
+      height: audience.height - (fits ? Math.max(controlsHeight - 36, 0) : controlsHeight + 12)
+    }}
+    {#if clip && fits}
+      <!-- Compared by id: every vote sends all of it again. Nothing can be over this one either -->
+      {#key clip.id}
+        <iframe
+          title="{clip.title}, on {clip.site === 'youtube' ? 'YouTube' : 'Twitch'}"
+          src={clip.site === 'youtube' ? playerUrl(clip.video) : twitchClipPlayerUrl(clip.video)}
+          allow="autoplay; fullscreen; encrypted-media"
+          allowfullscreen
+          referrerpolicy="strict-origin-when-cross-origin"
+          {@attach videoClipId !== null && followClip(videoClipId)}
+          style:left="{left}px"
+          style:top="{top}px"
+          style:width="{width}px"
+          style:height="{height}px"
+          class="absolute bg-black"
+        ></iframe>
+      {/key}
+    {:else if !clip && visitors.tv && fits}
       {#key visitors.tv.channel}
         <!-- Nothing can be over it, or Twitch stops playing -->
         <iframe
@@ -1149,7 +1231,15 @@
         ></iframe>
       {/key}
     {/if}
-    {#if visitors.tv && chat}
+    {#if visitors.clips && settings.hasClipQueue}
+      <ClipQueue
+        {visitors}
+        clips={visitors.clips}
+        rect={queueRect}
+        onaction={() => museumDialog.focus()}
+        onclose={houseButton(() => (settings.hasClipQueue = false))}
+      />
+    {:else if visitors.tv && !clip && chat}
       <iframe
         title="Twitch chat of {visitors.tv.channel}"
         src="https://www.twitch.tv/embed/{visitors.tv.channel}/chat?{new URLSearchParams({
@@ -1164,6 +1254,7 @@
     {/if}
     <div
       bind:this={controls}
+      bind:clientHeight={controlsHeight}
       onfocusin={wakeControls}
       style:top={fits ? undefined : `${top + height + 8}px`}
       style:bottom={fits ? `${CONTROLS_BOTTOM - 36}px` : undefined}
@@ -1171,11 +1262,29 @@
       style:width="{column ? column.width - 8 : width}px"
       class="absolute flex flex-wrap items-center justify-center text-xs transition-opacity duration-500 *:h-9 {column
         ? 'gap-1'
-        : 'gap-2'} {areControlsIdle && hasAudience && visitors.tv
+        : 'gap-2'} {areControlsIdle && hasAudience && visitors.onTv
         ? 'pointer-events-none opacity-0'
         : ''}"
     >
-      {#if visitors.tv}
+      {#if clip}
+        <!-- eslint-disable svelte/no-navigation-without-resolve -- another website -->
+        <a
+          href={clipUrl(clip)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Added by {clip.member.username}"
+          class="flex max-w-44 min-w-0 items-center gap-1.5 rounded bg-black/60 px-3 hover:bg-black/80"
+        >
+          <span
+            class="{clip.site === 'youtube'
+              ? 'icon-[mdi--youtube] text-red-500'
+              : 'icon-[mdi--twitch] text-violet-400'} size-4 shrink-0"
+            aria-hidden="true"
+          ></span>
+          <span class="truncate">{clip.title}</span>
+        </a>
+        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+      {:else if visitors.tv}
         <a
           href="https://www.twitch.tv/{visitors.tv.channel}"
           target="_blank"
@@ -1199,14 +1308,18 @@
       >
         <input
           bind:value={channelText}
-          oninput={() => (isChannelWrong = false)}
-          placeholder="Twitch channel"
-          aria-label="Twitch channel, for everyone"
-          aria-invalid={isChannelWrong}
+          oninput={() => (channelHint = '')}
+          placeholder={visitors.clips ? 'Channel, or clip link' : 'Twitch channel'}
+          aria-label={visitors.clips
+            ? 'Twitch channel, or the link of a clip or a YouTube video, for everyone'
+            : 'Twitch channel, for everyone'}
+          aria-invalid={channelHint !== ''}
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          class="w-36 min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {isChannelWrong
+          class="{visitors.clips
+            ? 'w-44'
+            : 'w-36'} min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {channelHint
             ? 'border-red-500'
             : 'border-gray-600'}"
         />
@@ -1214,10 +1327,24 @@
           type="submit"
           class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
         >
-          Play
+          {visitors.clips && clipOf(channelText) ? 'Add' : 'Play'}
         </button>
       </form>
-      {#if visitors.tv}
+      {#if channelHint}
+        <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">{channelHint}</p>
+      {/if}
+      {#if visitors.clips}
+        <button
+          onclick={houseButton(() => (settings.hasClipQueue = !settings.hasClipQueue))}
+          aria-pressed={settings.hasClipQueue}
+          class="shrink-0 cursor-pointer rounded px-3 {settings.hasClipQueue
+            ? 'bg-violet-700 hover:bg-violet-600'
+            : 'bg-black/60 hover:bg-black/80'}"
+        >
+          Clips{visitors.clips.queue.length > 0 ? ` (${visitors.clips.queue.length})` : ''}
+        </button>
+      {/if}
+      {#if visitors.onTv}
         <button
           onclick={() => visitors.tune('')}
           title="Turn the TV off for everyone"
@@ -1226,13 +1353,13 @@
           Turn off
         </button>
       {/if}
-      {#if visitors.tv && fits && !column}
+      {#if visitors.onTv && fits && !column}
         {@render toggle('Cinema', 'hasCinemaLights')}
       {/if}
-      {#if visitors.tv && hasRoomForTheater}
+      {#if visitors.onTv && hasRoomForTheater}
         {@render toggle('Theater', 'isTheater')}
       {/if}
-      {#if visitors.tv && hasRoomForChat}
+      {#if visitors.tv && !clip && hasRoomForChat && !settings.hasClipQueue}
         {@render toggle('Twitch chat', 'hasTwitchChat')}
       {/if}
       <button

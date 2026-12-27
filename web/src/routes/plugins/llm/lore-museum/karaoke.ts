@@ -45,25 +45,32 @@ export function videoOf(text: string): string | null {
 export const searchUrl = (song: string) =>
   `https://www.youtube.com/results?${new URLSearchParams({ search_query: `${song} karaoke` })}`;
 
-/** What's wrong with a video, null when it can be played here. Its owner may only allow YouTube */
-export async function problemWith(video: string): Promise<string | null> {
+/** `problem` is null when it can be played here: its owner may only allow YouTube */
+export async function lookUpVideo(
+  video: string
+): Promise<{ title: string | null; problem: string | null }> {
   const url = `https://www.youtube.com/watch?v=${video}`;
   try {
-    const { status } = await fetch(
+    const response = await fetch(
       `https://www.youtube.com/oembed?${new URLSearchParams({ format: 'json', url })}`
     );
-    if (status === 401 || status === 403) return NOT_ALLOWED;
-    return status === 400 || status === 404 ? "This video doesn't exist" : null;
+    const { status } = response;
+    if (status === 401 || status === 403) return { title: null, problem: NOT_ALLOWED };
+    if (status === 400 || status === 404)
+      return { title: null, problem: "This video doesn't exist" };
+    return { title: (await response.json()).title ?? null, problem: null };
   } catch {
     // The player will tell
-    return null;
+    return { title: null, problem: null };
   }
 }
-export const NOT_ALLOWED =
-  'The owner of this video only lets YouTube play it. Pick another version of the song';
+export const NOT_ALLOWED = 'The owner of this video only lets YouTube play it. Pick another one';
+
+/** What a player follows */
+type Song = Pick<KaraokeNow, 'playing' | 'receivedAt'>;
 
 /** Where the song of the singer is at `now`, in seconds */
-export function songAt({ playing, receivedAt }: KaraokeNow, now: number): number {
+export function songAt({ playing, receivedAt }: Song, now: number): number {
   if (!playing) return 0;
   return playing.at + (playing.is_playing ? (now - receivedAt) / 1000 : 0);
 }
@@ -81,13 +88,15 @@ export const playerUrl = (video: string) =>
  * messages, and would do more on our page than we need
  */
 export function followSong(options: {
-  karaoke: () => KaraokeNow | null;
+  karaoke: () => Song | null;
   /** Whether it's our song: the others follow our player */
   isOurs: () => boolean;
-  onplay: (at: number, isPlaying: boolean) => void;
-  onend: () => void;
+  onplay?: (at: number, isPlaying: boolean) => void;
+  onend?: () => void;
   /** Our song can't be played */
-  onerror: () => void;
+  onerror?: () => void;
+  /** In seconds, once the player knows */
+  onlength?: (seconds: number) => void;
 }) {
   return (iframe: HTMLIFrameElement) => {
     let state: number | null = null;
@@ -96,27 +105,28 @@ export function followSong(options: {
     // The change of the singer's player we already did the same for
     let followed = 0;
     let hasStarted = false;
+    let length = 0;
 
     const post = (message: object) =>
       iframe.contentWindow?.postMessage(JSON.stringify({ id: 1, ...message }), ORIGIN);
     const command = (func: string, ...args: unknown[]) =>
       post({ event: 'command', func, args, channel: 'widget' });
 
-    function lead(karaoke: KaraokeNow) {
+    function lead(karaoke: Song) {
       if (!hasStarted) {
         hasStarted = true;
         command('playVideo');
       }
       const { playing } = karaoke;
-      if (state === ENDED) options.onend();
-      else if (state === PAUSED && playing?.is_playing) options.onplay(at, false);
+      if (state === ENDED) options.onend?.();
+      else if (state === PAUSED && playing?.is_playing) options.onplay?.(at, false);
       else if (state === PLAYING) {
         const drift = Math.abs(songAt(karaoke, performance.now()) - at);
-        if (!playing?.is_playing || drift > MAX_DRIFT_SECONDS) options.onplay(at, true);
+        if (!playing?.is_playing || drift > MAX_DRIFT_SECONDS) options.onplay?.(at, true);
       }
     }
 
-    function follow(karaoke: KaraokeNow) {
+    function follow(karaoke: Song) {
       const { playing } = karaoke;
       if (!playing) return;
       const now = performance.now();
@@ -149,9 +159,13 @@ export function followSong(options: {
     function onmessage({ source, origin, data }: MessageEvent) {
       if (source !== iframe.contentWindow || origin !== ORIGIN || typeof data !== 'string') return;
       const { event, info } = JSON.parse(data);
-      if (event === 'onError' && options.isOurs()) options.onerror();
+      if (event === 'onError' && options.isOurs()) options.onerror?.();
       if (event !== 'initialDelivery' && event !== 'infoDelivery') return;
       state = info?.playerState ?? state ?? -1;
+      if (info?.duration > 0 && !length) {
+        length = info.duration;
+        options.onlength?.(length);
+      }
       if (typeof info?.currentTime !== 'number') return;
       at = info.currentTime;
       update();

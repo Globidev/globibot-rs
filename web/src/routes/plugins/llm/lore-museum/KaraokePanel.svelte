@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { followSong, NOT_ALLOWED, playerUrl, problemWith, searchUrl, videoOf } from './karaoke';
+  import { followSong, NOT_ALLOWED, lookUpVideo, playerUrl, searchUrl, videoOf } from './karaoke';
   import type { VisitorConnection } from './visitors.svelte';
   import type { Voices } from './voice.svelte';
 
@@ -61,7 +61,7 @@
     if (picked) {
       if (isChecking) return;
       isChecking = true;
-      const problem = await problemWith(picked);
+      const { problem } = await lookUpVideo(picked);
       isChecking = false;
       // Cancelled meanwhile
       if (!isPicking) return;

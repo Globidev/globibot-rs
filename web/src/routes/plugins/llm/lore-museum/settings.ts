@@ -7,6 +7,8 @@ export type Settings = {
   // Dragging pulls the view along, instead of turning towards where it goes like in most games
   isLookInverted: boolean;
   // Bits, see `ACCESSORIES`
+  /** Of the clips, next to the TV. Instead of the chat of Twitch */
+  hasClipQueue: boolean;
   accessories: number;
   // Index in `VEHICLES`
   vehicle: number;
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fov: 65,
   lookSpeed: 1,
   isLookInverted: false,
+  hasClipQueue: false,
   accessories: 0,
   vehicle: 0,
   // Phones have enough to do

@@ -26,8 +26,8 @@ import {
 import { buildPendant, createLamps, createShell } from './house-shell';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
-import { TV } from './tv';
-import type { Tv } from './visitors.svelte';
+import type { Clip } from './clips';
+import { TV, type OnTv } from './tv';
 import type { Spot } from './geometry';
 
 export const LEATHER = 0x24453d;
@@ -609,13 +609,19 @@ function createTv() {
   return {
     group,
     /** `newYear` is only shown when nothing else is on, and `trivia` instead of everything */
-    show(tv: Tv | null, isWatching: boolean, newYear: NewYear | null, trivia: TriviaNow | null) {
+    show(
+      tv: OnTv | null,
+      clips: Clip[],
+      isWatching: boolean,
+      newYear: NewYear | null,
+      trivia: TriviaNow | null
+    ) {
       if (trivia) {
         showTrivia(trivia);
         return;
       }
       const party = tv ? null : newYear;
-      const lines = party ? newYearLines(party, isWatching) : tvLines(tv, isWatching);
+      const lines = party ? newYearLines(party, isWatching) : tvLines(tv, clips, isWatching);
       const text = JSON.stringify(lines);
       if (text === shown) return;
       shown = text;
@@ -635,12 +641,37 @@ function createTv() {
 
 type TvLine = [text: string, font: string, color: string, y: number];
 
-function tvLines(tv: Tv | null, isWatching: boolean): TvLine[] {
-  const hint = isWatching ? 'Pick a channel below' : 'Take a seat to pick a channel';
+const shorten = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+
+/** `clips` are the ones in the queue */
+function tvLines(tv: OnTv | null, clips: Clip[], isWatching: boolean): TvLine[] {
+  const hint =
+    clips.length > 0
+      ? isWatching
+        ? 'Play them from the queue'
+        : 'Take a seat to watch them'
+      : isWatching
+        ? 'Pick a channel below, or add a clip'
+        : 'Take a seat to pick a channel';
   const watchHint = isWatching ? '' : 'Take a seat to watch';
+  const waiting = `${clips.length} clip${clips.length > 1 ? 's' : ''} waiting`;
+  const [next] = clips;
+  const nextLine = next
+    ? `Next: ${shorten(next.title, 34)}${clips.length > 1 ? ` (+${clips.length - 1})` : ''}`
+    : '';
+  if (tv?.isClip) {
+    return [
+      ['CLIP QUEUE', '600 36px', '#c4b5fd', 110],
+      [shorten(tv.name, 40), '800 56px', '#ffffff', 210],
+      [`Added by ${tv.member.username}`, '400 38px', '#ddd6fe', 296],
+      [nextLine, '400 36px', '#a5f3fc', 382],
+      [watchHint, '600 38px', '#fcd34d', 480]
+    ];
+  }
   return [
     [tv ? 'ON TWITCH NOW' : 'MOVIE NIGHT', '600 36px', tv ? '#c4b5fd' : '#71717a', 150],
-    [tv?.channel ?? 'Nothing on', '800 104px', '#ffffff', 262],
+    [tv?.name ?? (next ? waiting : 'Nothing on'), '800 104px', '#ffffff', 262],
     [tv ? `Picked by ${tv.member.username}` : '', '400 38px', '#ddd6fe', 366],
     [tv ? watchHint : hint, '600 38px', tv ? '#fcd34d' : '#a1a1aa', 470]
   ];

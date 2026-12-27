@@ -119,7 +119,8 @@ import type { Karaoke } from './karaoke';
 import { createLivingRoom, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
-import { TV, watchLayout } from './tv';
+import type { Clips } from './clips';
+import { TV, watchLayout, watchOptions, type OnTv } from './tv';
 import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
@@ -138,7 +139,6 @@ import {
   type Bot,
   type Lounger,
   type Pose,
-  type Tv,
   type Visitor,
   type Rest,
   type Touch
@@ -237,7 +237,8 @@ type Callbacks = {
   bot: () => Bot | null;
   /** Null when there's no party */
   newYear: () => NewYear | null;
-  tv: () => Tv | null;
+  tv: () => OnTv | null;
+  clips: () => Clips | null;
   takenSeats: () => Set<number>;
   isHeard: (id: number) => boolean;
   /** Ours is on */
@@ -302,7 +303,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.20.0';
+const MUSEUM_VERSION = '1.21.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2419,7 +2420,9 @@ export function createLoreMuseum(
 
   function updateNewYear(seconds: number) {
     const newYear = callbacks.newYear();
-    house.showOnTv(callbacks.tv(), isWatching, newYear, callbacks.trivia());
+    const onTv = callbacks.tv();
+    const queue = callbacks.clips()?.queue ?? [];
+    house.showOnTv(onTv, queue, isWatching, newYear, callbacks.trivia());
     const isOn = newYear !== null && isCelebrating(newYear) && !reducedMotion.matches;
     fireworks.update(isOn ? newYear.latest!.seconds : null);
     // Around whichever windows we look through
@@ -2433,7 +2436,7 @@ export function createLoreMuseum(
       // Once we know who we are
       ownName ? [{ ...own, username: ownName }, ...others] : others,
       {
-        channel: callbacks.tv()?.channel ?? null,
+        channel: onTv && !onTv.isClip ? onTv.name : null,
         singer: karaoke?.playing ? (karaoke.songs[0]?.member.username ?? null) : null,
         isRacing: race?.phase === 'racing',
         asleep:
@@ -2865,11 +2868,11 @@ export function createLoreMuseum(
   }
 
   function layoutNow() {
-    const isOn = callbacks.tv() !== null;
-    return watchLayout(canvas.clientWidth, canvas.clientHeight, {
-      wantsChat: settings.hasTwitchChat && isOn,
-      wantsTheater: settings.isTheater && isOn
-    });
+    return watchLayout(
+      canvas.clientWidth,
+      canvas.clientHeight,
+      watchOptions(settings, callbacks.tv(), callbacks.clips() !== null)
+    );
   }
 
   function updateTvView(seconds: number) {
