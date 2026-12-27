@@ -1,3 +1,4 @@
+mod bedrooms;
 mod chime_in;
 mod commands;
 mod context;
@@ -28,6 +29,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
+use bedrooms::{BEDROOMS_KEY, Bedrooms};
 use chime_in::{Candidate, ChimeIn};
 use commands::{
     AddToLore, AddUserContext, Hype, Llm, LlmCommands, LoreTrivia, ModelCommand, PersonalityChoice,
@@ -144,6 +146,12 @@ async fn main() -> anyhow::Result<()> {
             .context("Failed to load LLM reminders")?
             .unwrap_or_default();
 
+        let bedrooms = storage
+            .get_opt::<Bedrooms>(BEDROOMS_KEY)
+            .await
+            .context("Failed to load the bedrooms")?
+            .unwrap_or_default();
+
         LlmPlugin::from_env(
             guild_id,
             members,
@@ -154,6 +162,7 @@ async fn main() -> anyhow::Result<()> {
             usage,
             tool_traces,
             reminders,
+            bedrooms,
             storage.clone(),
         )
     })
@@ -200,6 +209,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_bedrooms = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let bedrooms = museum.changed_bedrooms().await;
+                if let Err(err) = storage.set(BEDROOMS_KEY, &bedrooms).await {
+                    tracing::error!("Failed to save the bedrooms: {err:?}");
+                }
+            }
+        }
+    };
+
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
     tokio::select! {
@@ -220,6 +242,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_regularly => {
             tracing::info!("Lore saving task has shut down");
+        },
+        _ = save_bedrooms => {
+            tracing::info!("Bedroom saving task has shut down");
         }
     }
 
@@ -1370,6 +1395,7 @@ impl LlmPlugin {
         usage: UsageStats,
         tool_traces: ToolTraces,
         reminders: Reminders,
+        bedrooms: Bedrooms,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1459,7 +1485,7 @@ impl LlmPlugin {
         };
 
         Ok(LlmPlugin {
-            museum: Arc::new(Museum::new(bot_profile.clone())),
+            museum: Arc::new(Museum::new(bot_profile.clone(), bedrooms)),
             bot_id,
             bot_profile,
             admin_id,

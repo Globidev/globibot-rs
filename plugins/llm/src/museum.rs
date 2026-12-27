@@ -29,7 +29,12 @@ use globibot_core::{
 };
 use itertools::Itertools;
 use parking_lot::Mutex;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::{
+    Notify,
+    broadcast::{self, error::RecvError},
+};
+
+use crate::bedrooms::{Bedroom, Bedrooms};
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
 const MAX_LATE_MESSAGES: usize = 256;
@@ -54,6 +59,8 @@ const MAX_VOICE_PACKETS_PER_SECOND: u32 = 50;
 const MAX_VOICE_PACKET_BYTES: usize = 400;
 /// Older ones are skipped for whoever is late: nobody wants to hear them anymore
 const MAX_LATE_VOICE_PACKETS: usize = 64;
+/// After the first change to a bedroom, which is often followed by others
+const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// Twitch's limit
 const MAX_CHANNEL_CHARS: usize = 25;
 
@@ -64,6 +71,7 @@ pub struct Museum {
     /// Sent to while `people` is locked, for changes to arrive in order
     messages: broadcast::Sender<Utf8Bytes>,
     voices: broadcast::Sender<Voice>,
+    bedrooms_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -85,6 +93,7 @@ struct People {
     lounge: Vec<Lounger>,
     // ponytail: not saved either, someone has to turn it on again after a restart
     tv: Option<Tv>,
+    bedrooms: Bedrooms,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -179,6 +188,9 @@ struct Pose {
     /// On the couches, numbered like the ones of [`Lounger`]s
     #[serde(default)]
     seat: Option<usize>,
+    /// The button they pressed in the elevator, by index in the website's list of floors
+    #[serde(default)]
+    going_to: Option<u8>,
 }
 
 impl Pose {
@@ -207,6 +219,16 @@ enum FromVisitor {
     Tune {
         channel: String,
     },
+    /// Takes a free room upstairs, instead of the one they have
+    ClaimBedroom {
+        number: u16,
+    },
+    GiveUpBedroom,
+    /// Replaces everything in their room
+    DecorateBedroom {
+        name: String,
+        choices: Vec<u8>,
+    },
     Leave,
 }
 
@@ -220,6 +242,13 @@ enum ToVisitor<'a> {
         visitors: Vec<&'a Visitor>,
         lounge: Vec<&'a Lounger>,
         tv: Option<&'a Tv>,
+        /// The claimed ones, by number
+        bedrooms: &'a BTreeMap<u16, Bedroom>,
+    },
+    BedroomChanged {
+        number: u16,
+        /// `None` when it's free now
+        bedroom: Option<&'a Bedroom>,
     },
     Tuned {
         tv: Option<&'a Tv>,
@@ -270,18 +299,27 @@ impl ToVisitor<'_> {
 }
 
 impl Museum {
-    pub fn new(bot: DiscordProfile) -> Self {
+    pub fn new(bot: DiscordProfile, bedrooms: Bedrooms) -> Self {
         Self {
             people: Mutex::new(People {
                 bot,
                 visitors: BTreeMap::new(),
                 lounge: Vec::new(),
                 tv: None,
+                bedrooms,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
             voices: broadcast::Sender::new(MAX_LATE_VOICE_PACKETS),
+            bedrooms_changed: Notify::new(),
         }
+    }
+
+    /// To save them: waits until there are changes, and gives them a bit of time to be complete
+    pub async fn changed_bedrooms(&self) -> Bedrooms {
+        self.bedrooms_changed.notified().await;
+        tokio::time::sleep(SAVE_AFTER).await;
+        self.people.lock().bedrooms.clone()
     }
 
     pub fn lore_changed(&self) {
@@ -328,13 +366,44 @@ impl Museum {
             visitors: people.visitors.values().collect(),
             lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
             tv: people.tv.as_ref(),
+            bedrooms: people.bedrooms.all(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
 
     fn receive(&self, id: u64, member: &DiscordProfile, message: FromVisitor) {
         let mut people = self.people.lock();
-        let People { visitors, tv, .. } = &mut *people;
+        let People {
+            visitors,
+            tv,
+            bedrooms,
+            ..
+        } = &mut *people;
+        let changed_bedrooms = match message {
+            FromVisitor::ClaimBedroom { number } if visitors.contains_key(&id) => {
+                bedrooms.claim(member, number)
+            }
+            FromVisitor::GiveUpBedroom => bedrooms.give_up(member.user_id),
+            FromVisitor::DecorateBedroom {
+                ref name,
+                ref choices,
+            } => bedrooms.decorate(member.user_id, name, choices.clone()),
+            // They enter
+            FromVisitor::Move { .. } if !visitors.contains_key(&id) => {
+                bedrooms.update_member(member)
+            }
+            _ => Vec::new(),
+        };
+        for number in &changed_bedrooms {
+            self.send(ToVisitor::BedroomChanged {
+                number: *number,
+                bedroom: bedrooms.get(*number),
+            });
+        }
+        if !changed_bedrooms.is_empty() {
+            self.bedrooms_changed.notify_one();
+        }
+
         match message {
             FromVisitor::Move { pose } => match visitors.get_mut(&id) {
                 Some(visitor) => {
@@ -375,6 +444,9 @@ impl Museum {
                     self.send(ToVisitor::Tuned { tv: tv.as_ref() });
                 }
             }
+            FromVisitor::ClaimBedroom { .. }
+            | FromVisitor::GiveUpBedroom
+            | FromVisitor::DecorateBedroom { .. } => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -595,7 +667,7 @@ mod tests {
     }
 
     fn museum() -> Museum {
-        Museum::new(bot())
+        Museum::new(bot(), Bedrooms::default())
     }
 
     fn message(json: Value) -> FromVisitor {
@@ -603,7 +675,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null, "going_to": 1 })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {
@@ -706,6 +778,37 @@ mod tests {
         assert_eq!(parse(&museum.join(3).0)["tv"]["channel"], "some_channel1");
         tune("");
         assert_eq!(parse(&messages.try_recv().unwrap())["tv"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn bedrooms_are_claimed_and_decorated_for_everyone() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let claim = json!({ "type": "claim_bedroom", "number": 4 });
+        send(claim.clone());
+        // Not from outside of the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(claim);
+        let claimed = parse(&messages.try_recv().unwrap());
+        assert_eq!(claimed["type"], "bedroom_changed");
+        assert_eq!(claimed["bedroom"]["member"]["username"], "Alice");
+        send(json!({ "type": "decorate_bedroom", "name": "Den", "choices": [0, 3] }));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap())["bedroom"]["choices"],
+            json!([0, 3])
+        );
+        assert_eq!(parse(&museum.join(3).0)["bedrooms"]["4"]["name"], "Den");
+        // Right away: they're about to be saved
+        museum.bedrooms_changed.notified().await;
+
+        send(json!({ "type": "give_up_bedroom" }));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap()),
+            json!({ "type": "bedroom_changed", "number": 4, "bedroom": null })
+        );
     }
 
     #[test]
