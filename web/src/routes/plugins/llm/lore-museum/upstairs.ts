@@ -1,5 +1,6 @@
 // The floor of the bedrooms, as decorated by their owners. See `bedrooms.ts` for where they are
 import * as THREE from 'three';
+import { madeOf, setSurface, surfaceMaterial, turnSurface, type Surface } from './surfaces';
 import {
   BED_SPOT,
   BEDROOM,
@@ -301,13 +302,13 @@ function buildRoom(
     : [];
 
   const solid = mergeBoxes([
-    ...buildRoomWalls(walls),
+    ...madeOf('plaster', buildRoomWalls(walls)),
     ...(bedroom
       ? [
-          place(BED_SPOT, buildBed(choiceOf(bedroom, 'bed'), fabric)),
+          place(BED_SPOT, madeOf('fabric', buildBed(choiceOf(bedroom, 'bed'), fabric))),
           place(
             { x: 0.35, y: 0, z: -3.7, rotationY: 0 },
-            buildRug(choiceOf(bedroom, 'rug'), fabric)
+            madeOf('carpet', buildRug(choiceOf(bedroom, 'rug'), fabric))
           ),
           ...things.map((thing) => thing.solid)
         ]
@@ -467,20 +468,17 @@ function buildPosters(bedroom: Bedroom, avatar: THREE.Texture): THREE.Object3D[]
 function buildRoomFloor(number: number, bedroom: Pick<Bedroom, 'choices'>): THREE.Mesh {
   const { canvas, context } = newCanvas(256, 256);
   const { color } = optionOf(bedroom, 'floor');
+  let surface: Surface = 'stone';
   if (color !== undefined) {
     const base = new THREE.Color(color);
     const isWood = choiceOf(bedroom, 'floor') < 2;
+    surface = isWood ? 'wood' : 'carpet';
     for (let i = 0; i < 8; i++) {
       const shade = isWood ? ((i * 5) % 4) * 0.014 : 0;
       context.fillStyle = `#${base.clone().offsetHSL(0, 0, shade).getHexString()}`;
       context.fillRect(i * 32, 0, isWood ? 31 : 32, 256);
       context.fillStyle = 'rgb(0 0 0 / 0.35)';
       if (isWood) context.fillRect(i * 32, (i * 97) % 256, 32, 2);
-    }
-    // Carpets are rough
-    for (let i = 0; !isWood && i < 5000; i++) {
-      context.fillStyle = i % 2 === 0 ? 'rgb(255 255 255 / 0.07)' : 'rgb(0 0 0 / 0.09)';
-      context.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
     }
   } else {
     for (let i = 0; i < 16; i++) {
@@ -499,8 +497,8 @@ function buildRoomFloor(number: number, bedroom: Pick<Bedroom, 'choices'>): THRE
     south: door.z + BEDROOM_DOOR.width / 2
   };
   const floor = new THREE.Mesh(
-    flatGeometry([{ left, right, north, south }, sill], 2),
-    new THREE.MeshStandardMaterial({ map: repeated(canvas), roughness: 0.7 })
+    turnSurface(setSurface(flatGeometry([{ left, right, north, south }, sill], 2), surface)),
+    surfaceMaterial({ map: repeated(canvas), roughness: 0.7 })
   );
   floor.userData.isFloor = true;
   return floor;

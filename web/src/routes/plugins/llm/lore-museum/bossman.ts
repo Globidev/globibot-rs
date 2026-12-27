@@ -3,6 +3,7 @@
  * personality is.
  */
 import * as THREE from 'three';
+import { madeOf } from './surfaces';
 import { DONER, mesh } from './accessories';
 import { createCharacter } from './character';
 import { SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
@@ -275,14 +276,16 @@ export function createShop(): Moving {
   });
   const solid = mergeBoxes([
     // Behind and above
-    box([SHOP_WIDTH, 3.7, 0.04], [0, 1.85, 0.02], CREAM),
-    box([SHOP_WIDTH, 0.5, 0.05], [0, 1.1, 0.025], RED),
+    ...madeOf('tiles', [
+      box([SHOP_WIDTH, 3.7, 0.04], [0, 1.85, 0.02], CREAM),
+      box([SHOP_WIDTH, 0.6, 0.05], [0, 1.2, 0.025], RED)
+    ]),
     box([SHOP_WIDTH, 0.06, SHOP_DEPTH], [0, 3.74, SHOP_DEPTH / 2], 0x2a2024),
     box([SHOP_WIDTH, 0.84, 0.1], [0, 3.3, SHOP_DEPTH - 0.05], 0x1d1720),
     ...[-1, 1].map((side) =>
       box([0.1, 3.7, 0.1], [side * (half - 0.05), 1.85, SHOP_DEPTH - 0.05], 0x2a2024)
     ),
-    ...awning,
+    ...madeOf('fabric', awning),
     // The counter
     box([counter.width, 1, 0.6], [counter.x, 0.5, counter.z], RED),
     box([counter.width, 0.12, 0.62], [counter.x, 0.06, counter.z], 0x2a2024),

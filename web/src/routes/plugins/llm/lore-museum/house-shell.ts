@@ -1,5 +1,7 @@
 // What the house is made of: its walls and windows, its terrace, and the city around it at night
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { setSurface, surfaceMaterial, turnSurface } from './surfaces';
 import { mesh } from './accessories';
 import type { Rect } from './city';
 import { box, canvasTexture, flatGeometry, mergeBoxes, newCanvas, repeated } from './furniture';
@@ -7,6 +9,7 @@ import {
   DIVIDER,
   EAST_WINDOW_FROM,
   HOUSE,
+  HOUSE_FURNITURE,
   HOUSE_HEIGHT,
   PILLAR_SPOTS,
   POOL,
@@ -32,6 +35,14 @@ export function createShell() {
   const group = new THREE.Group();
   const solid = mergeBoxes([...buildWalls(), ...buildWindowFrames(), ...buildTerrace()]);
   const skyline = buildSkyline();
+  // Not around the pool, which shines
+  const shaded = HOUSE_FURNITURE.filter(({ left }) => left !== POOL.left);
+  const walls: Rect[] = [
+    { ...HOUSE, south: HOUSE.north },
+    { ...HOUSE, right: HOUSE.left },
+    { ...HOUSE, left: HOUSE.right, south: EAST_WINDOW_FROM }
+  ];
+  group.add(buildShadows([...shaded, ...walls]));
   group.add(solid, buildFloor([HOUSE]), buildDeck(), buildPanes(), ...buildPool(), skyline);
   const ledStrips = [
     // Right under the ceiling, along the north and the west
@@ -45,6 +56,42 @@ export function createShell() {
   group.add(...ledStrips);
   const water = group.getObjectByName('water') as THREE.Mesh;
   return { group, water, skyline };
+}
+
+const SHADOW_REACH = 0.45;
+
+/** Where little light comes, on the floor around things. Things would seem to float without it */
+function buildShadows(rects: Rect[]): THREE.Mesh {
+  const { canvas, context } = newCanvas(64, 64);
+  const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const at of [0, 0.25, 0.5, 0.75, 1]) {
+    gradient.addColorStop(at, `rgb(0 0 0 / ${0.6 * (1 - at) ** 2})`);
+  }
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 64, 64);
+  const shadows = rects.map(({ left, right, north, south }) => {
+    const geometry = new THREE.PlaneGeometry(1, 1, 3, 3);
+    const { position, uv } = geometry.attributes;
+    const xs = [left - SHADOW_REACH, left, right, right + SHADOW_REACH];
+    const zs = [north - SHADOW_REACH, north, south, south + SHADOW_REACH];
+    // The gradient is only around, whatever the size
+    const shares = [0, 0.5, 0.5, 1];
+    for (let i = 0; i < position.count; i++) {
+      const [column, row] = [i % 4, Math.floor(i / 4)];
+      position.setXYZ(i, xs[column], 0, zs[row]);
+      uv.setXY(i, shares[column], shares[row]);
+    }
+    return geometry;
+  });
+  const result = glow(mergeGeometries(shadows), {
+    map: canvasTexture(canvas),
+    transparent: true,
+    depthWrite: false
+  });
+  // Above the carpets, and over what the floor mirrors
+  result.position.y = 0.045;
+  result.renderOrder = -1;
+  return result;
 }
 
 /** Along x from `from` to `to`, or along z */
@@ -152,8 +199,8 @@ export function buildFloor(areas: Rect[]): THREE.Mesh {
     }
   }
   const floor = new THREE.Mesh(
-    flatGeometry(areas, 2.8),
-    new THREE.MeshStandardMaterial({ map: repeated(canvas), roughness: 0.5 })
+    setSurface(flatGeometry(areas, 2.8), 'wood'),
+    surfaceMaterial({ map: repeated(canvas), roughness: 0.5 })
   );
   floor.userData.isFloor = true;
   return floor;
@@ -168,8 +215,8 @@ function buildDeck(): THREE.Mesh {
     context.fillRect(i * 32, 0, 30, 256);
   }
   const deck = new THREE.Mesh(
-    flatGeometry([TERRACE], 2),
-    new THREE.MeshStandardMaterial({ map: repeated(canvas), roughness: 0.8 })
+    turnSurface(setSurface(flatGeometry([TERRACE], 2), 'wood')),
+    surfaceMaterial({ map: repeated(canvas), roughness: 0.8 })
   );
   deck.userData.isFloor = true;
   return deck;

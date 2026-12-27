@@ -1,6 +1,7 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
 import type { TableName } from './table-game';
 import * as THREE from 'three';
+import { setSurface, surfaceMaterial, surfaceOf } from './surfaces';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   distanceAlong,
@@ -144,6 +145,7 @@ export function mergeBoxes(
     object.updateMatrixWorld(true);
     object.traverse((part) => {
       if (!(part instanceof THREE.Mesh)) return;
+      setSurface(part.geometry, surfaceOf(part, part.material.color), geometries.length);
       const geometry = part.geometry.applyMatrix4(part.matrixWorld);
       const { r, g, b } = part.material.color;
       const colors = Array.from({ length: geometry.attributes.position.count }, () => [r, g, b]);
@@ -154,10 +156,7 @@ export function mergeBoxes(
   }
   const merged = mergeGeometries(geometries);
   for (const geometry of geometries) geometry.dispose();
-  return new THREE.Mesh(
-    merged,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })
-  );
+  return new THREE.Mesh(merged, surfaceMaterial({ vertexColors: true, roughness: 0.7 }));
 }
 
 /**
@@ -187,8 +186,8 @@ export function buildShell(depth: number): THREE.Group {
   entrance.rotation.y = Math.PI;
 
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(ROOM_WIDTH, depth),
-    new THREE.MeshStandardMaterial({ map: plankTexture(depth), roughness: 0.6 })
+    setSurface(new THREE.PlaneGeometry(ROOM_WIDTH, depth), 'wood'),
+    surfaceMaterial({ map: plankTexture(depth), roughness: 0.6 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.z = -depth / 2;
@@ -299,8 +298,8 @@ export function buildHall(city: City): THREE.Group {
 
   const cells = streetCells(city.streets);
   const floor = new THREE.Mesh(
-    flatGeometry(cells, 2.4),
-    new THREE.MeshStandardMaterial({ map: tileTexture(), roughness: 0.5 })
+    setSurface(flatGeometry(cells, 2.4), 'stone'),
+    surfaceMaterial({ map: tileTexture(), roughness: 0.5 })
   );
   floor.userData.isFloor = true;
 
