@@ -162,9 +162,15 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     secondsLeft: number;
   } | null = null;
   let audience: Watching | null = null;
-  // What their head does on the couch while nobody talks: turned and tilted this far, for a while
+  // What they do on the couch while nobody talks
   const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let glance = { yaw: 0, tilt: 0, secondsLeft: THREE.MathUtils.randFloat(0, 6) };
+  let habit: Habit = { type: 'watch', yaw: 0, tilt: 0, seconds: THREE.MathUtils.randFloat(0, 6) };
+  let habitAge = 0;
+  // From 0 to 1, how far they've dozed off
+  let sleep = 0;
+  let snore: THREE.Sprite | null = null;
+  // Not everyone at the same time, nor on the same side
+  const sleepPhase = Math.random();
   // While they talk
   let speaker: THREE.Sprite | null = null;
 
@@ -281,6 +287,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         isWriting: boolean;
         isCrouching: boolean;
         isSitting: boolean;
+        isAsleep?: boolean;
+        // To nod along
+        isTvOn?: boolean;
         // In the scene, like the eye of who sees it
         point: { at: THREE.Vector3; eye: THREE.Vector3 } | null;
       }
@@ -331,13 +340,31 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         else leftArm.rotation.z = 0;
         raise(rightArm, arms[1] * share, inwards);
       } else leftArm.rotation.z = 0;
-      glance.secondsLeft -= seconds;
-      if (glance.secondsLeft < 0) glance = nextGlance(glance.yaw !== 0);
-      const isIdle = state.isSitting && !isStill && !audience?.gaze;
-      const yaw = isIdle ? glance.yaw : (audience?.gaze ?? 0);
+      habitAge += seconds;
+      if (habitAge > habit.seconds) {
+        habit = nextHabit(habit, state.isTvOn ?? false);
+        habitAge = 0;
+      }
+      const isAsleep = state.isSitting && (state.isAsleep ?? false);
+      const isIdle = state.isSitting && !isStill && !isAsleep && !audience?.gaze;
+      const yaw = isAsleep ? 0 : isIdle ? habit.yaw : (audience?.gaze ?? 0);
+      const tilt = isAsleep ? (sleepPhase < 0.5 ? 0.2 : -0.2) : isIdle ? habit.tilt : 0;
       const turned = 1 - Math.exp(-seconds * (isIdle ? 5 : 8));
       head.rotation.y += (yaw - head.rotation.y) * turned;
-      head.rotation.z += ((isIdle ? glance.tilt : 0) - head.rotation.z) * turned;
+      head.rotation.z += (tilt - head.rotation.z) * turned;
+      if (isIdle && habit.type !== 'watch') {
+        // Starts and ends slowly
+        const share = Math.min(1, habitAge * 2, (habit.seconds - habitAge) * 2);
+        if (habit.type === 'nod') head.rotation.x -= 0.13 * share * (1 + Math.sin(habitAge * 10));
+        else {
+          raise(leftArm, 0.95 * share, -0.3);
+          raise(rightArm, 0.95 * share, -0.3);
+          head.rotation.x += 0.3 * share;
+        }
+      }
+      sleep += (Number(isAsleep) - sleep) * (1 - Math.exp(-seconds * 2));
+      const breath = isStill ? 0 : 0.05 * Math.sin(performance.now() / 900 + sleepPhase * 6);
+      head.rotation.x -= sleep * (0.55 + breath);
       if (audience) {
         if (audience.cheer > 0) {
           raise(leftArm, audience.cheer, 0);
@@ -400,6 +427,19 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         }
       }
 
+      if (isAsleep !== (snore !== null)) {
+        if (snore) removeSprite(snore);
+        snore = isAsleep ? buildSnore() : null;
+        if (snore) upper.add(snore);
+      }
+      if (snore) {
+        // Rises and fades, over and over
+        const rising = isStill ? 0.4 : (performance.now() / 3500 + sleepPhase) % 1;
+        snore.visible = !bubble && !emote;
+        snore.position.set(0.12, top + 0.1 + rising * 0.22, 0);
+        snore.scale.setScalar(0.26 + rising * 0.14);
+        snore.material.opacity = Math.sin(rising * Math.PI);
+      }
       if (speaker) {
         const size = audience ? 0.38 : 0.3;
         speaker.position.set(0, top + size * 0.6, 0);
@@ -421,14 +461,27 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   };
 }
 
-/** Mostly at the TV, now and then to a side */
-function nextGlance(wasAside: boolean) {
+type Habit = {
+  type: 'watch' | 'nod' | 'stretch';
+  // Of the head
+  yaw: number;
+  tilt: number;
+  seconds: number;
+};
+
+/** Mostly they look at the TV, now and then to a side. Sometimes they stretch, or nod to its music */
+function nextHabit(last: Habit, isTvOn: boolean): Habit {
   const random = THREE.MathUtils.randFloat;
-  const isAside = Math.random() < (wasAside ? 0.25 : 0.7);
+  const straight = { yaw: 0, tilt: 0 };
+  const dice = Math.random();
+  if (last.type === 'watch' && dice < 0.03) return { type: 'stretch', ...straight, seconds: 2.6 };
+  if (isTvOn && dice > 0.88) return { type: 'nod', ...straight, seconds: random(5, 11) };
+  const isAside = Math.random() < (last.yaw !== 0 ? 0.25 : 0.7);
   return {
+    type: 'watch',
     yaw: isAside ? random(0.35, 1) * (Math.random() < 0.5 ? -1 : 1) : 0,
     tilt: Math.random() < 0.4 ? random(-0.14, 0.14) : 0,
-    secondsLeft: isAside ? random(0.8, 2.5) : random(2, 7)
+    seconds: isAside ? random(0.8, 2.5) : random(2, 7)
   };
 }
 
@@ -519,6 +572,24 @@ function buildBubble(text: string): THREE.Sprite {
   // Grows upwards
   bubble.center.set(0.5, 0);
   return bubble;
+}
+
+/** The emoji is too dark to be seen in here */
+function buildSnore(): THREE.Sprite {
+  const { canvas, context } = newCanvas(128, 128);
+  context.fillStyle = '#ffffff';
+  context.textBaseline = 'alphabetic';
+  for (const [size, x, y] of [
+    [34, 12, 118],
+    [48, 36, 88],
+    [66, 68, 52]
+  ]) {
+    context.font = `800 ${size}px system-ui, sans-serif`;
+    context.fillText('z', x, y);
+  }
+  return new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: canvasTexture(canvas), depthWrite: false })
+  );
 }
 
 /** Sound waves on a green dot */

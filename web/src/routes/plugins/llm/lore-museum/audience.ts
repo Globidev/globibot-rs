@@ -153,9 +153,9 @@ export function createAudience() {
         beside: heightAt(HEADS)
       };
     },
-    /** Puts someone on the couch, `index` from the left */
-    seat(person: THREE.Group, index: number) {
-      const lift = this.cheer(index) * CHEER_HEIGHT;
+    /** Puts someone on the couch, `index` from the left. `cheer` goes from 0 to 1 */
+    seat(person: THREE.Group, index: number, cheer: number) {
+      const lift = cheer * CHEER_HEIGHT;
       person.position.set(xOf(index), lift, 0).applyMatrix4(group.matrixWorld);
       person.rotation.y = 0;
       person.scale.copy(group.scale);

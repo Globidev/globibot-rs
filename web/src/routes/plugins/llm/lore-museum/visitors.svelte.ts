@@ -96,6 +96,10 @@ export const MAX_CHAT_CHARS = 200;
 const MAX_KEPT_MESSAGES = 50;
 
 const RECONNECT_MS = 3000;
+// Before they leave the couch: that's 15 minutes after they last posted
+const ASLEEP_MS = 15 * 60_000;
+
+export const isAsleep = ({ until }: Lounger) => until - Date.now() < ASLEEP_MS;
 // Of voice that couldn't be sent yet, about half a second
 const MAX_WAITING_BYTES = 2000;
 

@@ -57,7 +57,14 @@ import { createHub, SCREEN } from './hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { TV, watchLayout } from './tv';
 import { buildVehicle, VEHICLES } from './vehicles';
-import type { Bot, Lounger, Pose, Tv, Visitor } from './visitors.svelte';
+import {
+  isAsleep,
+  type Bot,
+  type Lounger,
+  type Pose,
+  type Tv,
+  type Visitor
+} from './visitors.svelte';
 
 export type Room = {
   userId: string;
@@ -119,7 +126,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the museum: the minor version
  * for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '0.22.1';
+const MUSEUM_VERSION = '0.23.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1146,6 +1153,7 @@ export function createLoreMuseum(
         isWriting: pose.is_writing,
         isCrouching: pose.is_crouching,
         isSitting: pose.seat != null,
+        isTvOn: callbacks.tv() !== null,
         point: at ? { at, eye: camera.position } : null
       });
 
@@ -1191,6 +1199,8 @@ export function createLoreMuseum(
         isWriting: false,
         isCrouching: false,
         isSitting: true,
+        isAsleep: isAsleep(lounger),
+        isTvOn: callbacks.tv() !== null,
         point: null
       });
     }
@@ -1430,7 +1440,13 @@ export function createLoreMuseum(
   type Person = Pick<ReturnType<typeof createCharacter>, 'group' | 'watch' | 'showEmote'>;
 
   /** On the couches, by seat. Everyone sees them in the same order */
-  function watchers(): { userId: string; username: string; seat: number; person: Person }[] {
+  function watchers(): {
+    userId: string;
+    username: string;
+    seat: number;
+    person: Person;
+    isAsleep?: boolean;
+  }[] {
     const own = callbacks.own();
     return [
       ...(own && isWatching && ownCharacter
@@ -1448,9 +1464,12 @@ export function createLoreMuseum(
           ? []
           : [{ userId: person.userId, username: person.username, seat: person.pose.seat, person }]
       ),
-      ...callbacks.loungers().flatMap(({ member: { user_id, username }, seat }) => {
+      ...callbacks.loungers().flatMap((lounger) => {
+        const { user_id, username } = lounger.member;
         const person = seated.get(user_id);
-        return person ? [{ userId: user_id, username, seat, person }] : [];
+        return person
+          ? [{ userId: user_id, username, seat: lounger.seat, person, isAsleep: isAsleep(lounger) }]
+          : [];
       })
     ].toSorted((a, b) => a.seat - b.seat);
   }
@@ -1519,6 +1538,7 @@ export function createLoreMuseum(
         isWriting: false,
         isCrouching: false,
         isSitting: true,
+        isTvOn: callbacks.tv() !== null,
         point: null
       });
     }
@@ -1536,11 +1556,12 @@ export function createLoreMuseum(
     );
     const isLooking = looked !== null && performance.now() - looked.at < GAZE_MS;
     const spoke = isLooking ? people.findIndex(({ userId }) => userId === looked?.userId) : -1;
-    people.forEach(({ person }, i) => {
-      audience.seat(person.group, i);
+    people.forEach(({ person, isAsleep }, i) => {
+      const cheer = isAsleep ? 0 : audience.cheer(i);
+      audience.seat(person.group, i, cheer);
       person.watch({
         gaze: spoke === -1 ? 0 : audience.gaze(i, spoke),
-        cheer: audience.cheer(i),
+        cheer,
         room: audience.roomAt(i)
       });
     });
