@@ -756,7 +756,7 @@ export function buildStatue(
 export function buildVoxelEmoji(
   emoji: string,
   { height, voxels, isStone }: { height: number; voxels: number; isStone: boolean }
-): THREE.InstancedMesh | null {
+): THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshStandardMaterial> | null {
   // Drawn big then scaled down: small emoji fonts are blurry
   const drawing = newCanvas(256, 256);
   drawing.context.font =

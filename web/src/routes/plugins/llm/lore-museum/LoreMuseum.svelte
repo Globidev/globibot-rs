@@ -13,6 +13,7 @@
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
   import { GAMES } from './arcade-games';
+  import { DROP_MS, triesLeft } from './claw';
   import type { TableName } from './table-game';
   import TablePanel from './TablePanel.svelte';
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
@@ -47,6 +48,12 @@
   const CHAT_SECONDS = 12;
   // Negative for older ones: already gone
   const fadeDelay = (at: number) => `${at + CHAT_SECONDS * 1000 - Date.now()}ms`;
+
+  const TABLE_ICONS: Record<TableName, string> = {
+    billiards: 'icon-[mdi--billiards]',
+    foosball: 'icon-[mdi--soccer]',
+    claw: 'icon-[mdi--teddy-bear]'
+  };
 
   const CONTROLS = [
     ['WASD, arrows', 'Walk'],
@@ -162,12 +169,34 @@
   // How many can still join
   let freePlaces = $derived({
     billiards: visitors.billiards ? 2 - visitors.billiards.players.length : 0,
-    foosball: visitors.foosball?.players.filter((player) => !player).length ?? 0
+    foosball: visitors.foosball?.players.filter((player) => !player).length ?? 0,
+    // Everyone has the claw for themselves
+    claw: visitors.claw ? 1 : 0
   });
+  let isAtClaw = $state(false);
+  let clawTries = $derived(
+    visitors.claw ? triesLeft(visitors.claw, visitors.ownMember()?.user_id ?? '') : 0
+  );
+  $effect(() => {
+    const { clawDrop } = visitors;
+    // Everyone claps, once it's out
+    if (!clawDrop?.is_won || clawDrop.id !== untrack(() => visitors.ownId)) return;
+    const timeout = setTimeout(() => visitors.emote(EMOTES.indexOf('🎉')), DROP_MS);
+    return () => clearTimeout(timeout);
+  });
+  function joinTable(table: TableName) {
+    if (table === 'claw') isAtClaw = true;
+    else visitors.joinTable(table);
+  }
+  function leaveTable(table: TableName) {
+    if (table === 'claw') isAtClaw = false;
+    else visitors.leaveTable(table);
+  }
   let playedTable = $derived.by((): TableName | null => {
     const isUs = (player: { id: number } | null) => player?.id === visitors.ownId;
     if (visitors.billiards?.players.some(isUs)) return 'billiards';
-    return visitors.foosball?.players.some(isUs) ? 'foosball' : null;
+    if (visitors.foosball?.players.some(isUs)) return 'foosball';
+    return isAtClaw && visitors.claw ? 'claw' : null;
   });
   let isNearDarts = $state(false);
   let isPlayingDarts = $derived(
@@ -230,7 +259,7 @@
               return;
             }
             if (target.type === 'table') {
-              if (freePlaces[target.table] > 0) visitors.joinTable(target.table);
+              if (freePlaces[target.table] > 0) joinTable(target.table);
               return;
             }
             created.stopWalking();
@@ -265,6 +294,12 @@
           billiards: () => ({ game: visitors.billiards, shot: visitors.billiardsShot }),
           onfoosball: visitors.playFoosball,
           foosball: () => ({ game: visitors.foosball, moment: visitors.foosballMoment() }),
+          claw: () => ({
+            isPlaying: playedTable === 'claw',
+            triesLeft: clawTries,
+            drop: visitors.clawDrop
+          }),
+          ondropclaw: visitors.dropClaw,
           ownId: () => visitors.ownId,
           onelevator: (newCabin) => (cabin = newCabin),
           onstopwriting: () => (isWriting = false),
@@ -320,6 +355,7 @@
 
   $effect(() => museum?.showStarboard(starboard));
   $effect(() => museum?.showBedrooms(visitors.bedrooms));
+  $effect(() => museum?.showPlushies(visitors.claw ?? {}));
   $effect(() => museum?.setSettings({ ...settings }));
   $effect(() => saveSettings(settings));
   $effect(() => museum?.setDrafts({ ...drafts }));
@@ -409,7 +445,7 @@
     isMapOpen = false;
     closePanel();
     if (isPlayingDarts) visitors.leaveDarts();
-    if (playedTable) visitors.leaveTable(playedTable);
+    if (playedTable) leaveTable(playedTable);
     museum?.travel(to);
     travels++;
   }
@@ -425,7 +461,7 @@
     else if (isDecorating) wantsToDecorate = false;
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
-    else if (playedTable) visitors.leaveTable(playedTable);
+    else if (playedTable) leaveTable(playedTable);
     else openMenu();
   }
 
@@ -651,10 +687,14 @@
       {#if nearTable && freePlaces[nearTable] > 0}
         {@const table = nearTable}
         {@render mainButton(
-          table === 'billiards' ? 'icon-[mdi--billiards]' : 'icon-[mdi--soccer]',
-          freePlaces[table] === 2 ? `Play ${table}` : `Join the ${table}`,
+          TABLE_ICONS[table],
+          table === 'claw'
+            ? 'Play the claw machine'
+            : freePlaces[table] === 2
+              ? `Play ${table}`
+              : `Join the ${table}`,
           () => {
-            visitors.joinTable(table);
+            joinTable(table);
             museumDialog.focus();
           }
         )}
@@ -932,7 +972,10 @@
           table={playedTable}
           {visitors}
           bind:hasSounds={settings.hasArcadeSounds}
-          onhold={(isHeld) => museum?.holdCue(isHeld)}
+          {clawTries}
+          nameOf={(userId) => content.doors.find((door) => door.userId === userId)?.member.username}
+          onleave={() => playedTable && leaveTable(playedTable)}
+          onhold={(isHeld) => museum?.holdTable(isHeld)}
           onaction={() => museumDialog.focus()}
         />
       {/if}

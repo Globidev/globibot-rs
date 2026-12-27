@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Spot } from './geometry';
 
-export type TableName = 'billiards' | 'foosball';
+export type TableName = 'billiards' | 'foosball' | 'claw';
 
 /** A table in the house that people play at, seen from above by who does */
 export type TableGame = {
@@ -20,7 +20,7 @@ export type TableGame = {
   isNear: (x: number, z: number) => boolean;
 };
 
-export type TableView = { eye: THREE.Vector3; yaw: number; pitch: number };
+export type TableView = { eye: THREE.Vector3; yaw: number; pitch: number; near: number };
 
 const PITCH = -1.25;
 
@@ -46,7 +46,9 @@ export function viewFromAbove(
       z + (isUpright ? 0 : back)
     ),
     yaw: isUpright ? -Math.PI / 2 : 0,
-    pitch: PITCH
+    pitch: PITCH,
+    // Lamps hang lower than our eyes on upright screens: only what's under them is drawn
+    near: Math.max(0.05, distance - 0.75)
   };
 }
 

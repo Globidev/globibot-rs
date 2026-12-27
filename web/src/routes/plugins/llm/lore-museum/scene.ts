@@ -86,6 +86,7 @@ import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createButler } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
+import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
@@ -142,6 +143,9 @@ type Callbacks = {
   billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
   onfoosball: (at: number, kicks: boolean) => void;
   foosball: () => { game: FoosballGame | null; moment: FoosballMoment | null };
+  claw: () => { isPlaying: boolean; triesLeft: number; drop: ClawDrop | null };
+  /** With how well the claw is above its prize, from 0 to 1 */
+  ondropclaw: (drop: { x: number; z: number; prize: Plushie | null; accuracy: number }) => void;
   /** Our connection, by which games know us */
   ownId: () => number | null;
   /** We walked into the elevator or out of it, or a button was pressed in it */
@@ -198,7 +202,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.7.0';
+const MUSEUM_VERSION = '1.8.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -560,6 +564,7 @@ export function createLoreMuseum(
     const isFirst = content === null;
     content = newContent;
     const hallJson = JSON.stringify(content.doors);
+    claw.stock(content.doors);
     if (hallJson !== hall.json) {
       // Doors can move when there are more or fewer of them: whoever is in a room moves along
       const inRoom = insideId && fromDoor(insideId, visitor.position);
@@ -1069,9 +1074,15 @@ export function createLoreMuseum(
     onplay: callbacks.onfoosball,
     hasSound: () => settings.hasArcadeSounds
   });
-  const tables = { billiards, foosball };
+  const claw = createClaw({
+    isPlaying: () => callbacks.claw().isPlaying,
+    triesLeft: () => callbacks.claw().triesLeft,
+    ondrop: callbacks.ondropclaw,
+    hasSound: () => settings.hasArcadeSounds
+  });
+  const tables = { billiards, foosball, claw };
   const tableNames = Object.keys(tables) as TableName[];
-  house.group.add(billiards.group, foosball.group);
+  house.group.add(billiards.group, foosball.group, claw.group);
   /** The one we play at */
   const playedTable = () => tableNames.find((name) => tables[name].spot() !== null) ?? null;
   let wasAtTable: TableName | null = null;
@@ -1086,6 +1097,7 @@ export function createLoreMuseum(
     const { game: foosballGame, moment } = callbacks.foosball();
     foosball.show(foosballGame);
     if (moment) foosball.move(moment);
+    claw.show(callbacks.claw().drop);
 
     const { position } = visitor;
     const played = playedTable();
@@ -1121,11 +1133,9 @@ export function createLoreMuseum(
     const change = reducedMotion.matches ? 1 : seconds / DARTS_VIEW_SECONDS;
     tableView = THREE.MathUtils.clamp(tableView + (playedTable() ? change : -change), 0, 1);
     if (tableView === 0) return;
-    // On upright screens we're above the lamps: only what's under them is drawn
-    const { eye, ...angles } = tables[viewedTable].view(camera.fov, camera.aspect);
+    const { eye, near, ...angles } = tables[viewedTable].view(camera.fov, camera.aspect);
     lookCloser(tableView, eye, angles);
-    const toTable = (eye.y - 0.8) / -Math.sin(angles.pitch);
-    camera.near = tableView === 1 ? Math.max(NEAR, toTable - 0.75) : NEAR;
+    camera.near = tableView === 1 ? near : NEAR;
     camera.updateProjectionMatrix();
   }
 
@@ -1174,7 +1184,7 @@ export function createLoreMuseum(
     const table = playedTable();
     if (table) {
       aimAtTable(table, event);
-      // Fingers only aim the cue: there's a button to shoot
+      // Fingers only aim the cue and the claw: there's a button for the rest
       const isPress = table === 'foosball' || event.pointerType === 'mouse';
       if (event.button === 0 && isPress) tables[table].press();
       return;
@@ -2315,7 +2325,12 @@ export function createLoreMuseum(
     playArcade,
     leaveArcade,
     /** The button for touch screens */
-    holdCue: (isHeld: boolean) => (isHeld ? billiards.press() : billiards.release()),
+    holdTable(isHeld: boolean) {
+      const table = playedTable();
+      if (table) tables[table][isHeld ? 'press' : 'release']();
+    },
+    /** By user */
+    showPlushies: (players: ClawPlayers) => upstairs.setPlushies(players),
     travel(to: Destination) {
       standUp();
       leaveArcade();

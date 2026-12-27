@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { ballsLeft, shotMs, SKIP_AFTER_MS } from './billiards';
+  import { DROP_MS, type ClawDrop } from './claw';
   import type { VisitorConnection } from './visitors.svelte';
   import type { TableName } from './table-game';
 
@@ -8,13 +9,21 @@
     table,
     visitors,
     hasSounds = $bindable(),
+    clawTries,
+    nameOf: nameOfUser,
     onhold,
+    onleave,
     onaction
   }: {
     // The one we play at
     table: TableName;
     visitors: VisitorConnection;
     hasSounds: boolean;
+    /** Of today, that we have left */
+    clawTries: number;
+    /** Of someone with lore, by user */
+    nameOf: (userId: string) => string | undefined;
+    onleave: () => void;
     /** The button for touch screens */
     onhold: (isHeld: boolean) => void;
     /** After any click */
@@ -53,6 +62,28 @@
     billiards?.players.find((player) => player.id === id)?.member.username;
   let foosball = $derived(visitors.foosball);
   const SIDES = ['bg-red-600', 'bg-blue-600'];
+  // Ours, or someone else's, while the claw is on its way
+  let isClawBusy = $state(false);
+  let clawResult = $state.raw<ClawDrop | null>(null);
+  $effect(() => {
+    const drop = visitors.clawDrop;
+    if (!drop || drop === untrack(() => firstDrop)) return;
+    isClawBusy = true;
+    clawResult = null;
+    const timeout = setTimeout(() => {
+      isClawBusy = false;
+      clawResult = drop.id === visitors.ownId ? drop : null;
+    }, DROP_MS);
+    return () => clearTimeout(timeout);
+  });
+  let hasBedroom = $derived(
+    Object.values(visitors.bedrooms).some(
+      ({ member }) => member.user_id === visitors.ownMember()?.user_id
+    )
+  );
+  // From before we came
+  const firstDrop = untrack(() => visitors.clawDrop);
+
   let isOver = $derived(table === 'billiards' ? billiards?.is_over : foosball?.winner !== null);
 
   const act = (action: () => void) => () => {
@@ -64,7 +95,25 @@
 <div
   class="mx-auto flex max-w-full flex-col items-center gap-1.5 rounded-lg bg-black/70 p-2 text-xs"
 >
-  {#if table === 'billiards' && billiards}
+  {#if table === 'claw'}
+    <p role="status" class="text-center text-sm font-semibold text-amber-200">
+      {#if isClawBusy}
+        …
+      {:else if clawResult?.is_won && clawResult.prize}
+        You won {nameOfUser(clawResult.prize.from) ?? 'someone'}'s {clawResult.prize.emoji}!
+        {hasBedroom ? "It's on the shelf in your bedroom" : 'Claim a bedroom upstairs to show it'}
+      {:else if clawResult}
+        {clawResult.prize ? 'It slipped!' : 'Nothing there!'}
+        {clawTries > 0 ? 'Again?' : 'Come back tomorrow'}
+      {:else if clawTries === 0}
+        No tries left today: come back tomorrow
+      {:else}
+        <span class="pointer-coarse:hidden">Move the mouse, wait for it to hang still, click</span>
+        <span class="hidden pointer-coarse:inline">Drag, and wait for it to hang still</span>
+      {/if}
+    </p>
+    <p>{clawTries} {clawTries === 1 ? 'try' : 'tries'} left today</p>
+  {:else if table === 'billiards' && billiards}
     {@const { players, turn, is_over, winner } = billiards}
     <p role="status" class="text-center text-sm font-semibold text-amber-200">
       {#if isRolling}
@@ -134,17 +183,24 @@
         Hold, then release to shoot
       </button>
     {/if}
+    {#if table === 'claw' && !isClawBusy && clawTries > 0}
+      <button onclick={act(() => onhold(true))} class="hidden font-semibold pointer-coarse:block">
+        Drop the claw
+      </button>
+    {/if}
     {#if table === 'billiards' && canSkip}
       <button onclick={act(visitors.skipBilliardsTurn)}>Skip their turn</button>
     {/if}
-    <button
-      onclick={act(table === 'billiards' ? visitors.newBilliardsGame : visitors.newFoosballGame)}
-    >
-      {isOver ? 'Play again' : 'Start over'}
-    </button>
+    {#if table !== 'claw'}
+      <button
+        onclick={act(table === 'billiards' ? visitors.newBilliardsGame : visitors.newFoosballGame)}
+      >
+        {isOver ? 'Play again' : 'Start over'}
+      </button>
+    {/if}
     <button onclick={act(() => (hasSounds = !hasSounds))} aria-pressed={hasSounds}>
       Sound {hasSounds ? 'on' : 'off'}
     </button>
-    <button onclick={act(() => visitors.leaveTable(table))}>Leave the game</button>
+    <button onclick={act(onleave)}>Leave the game</button>
   </div>
 </div>

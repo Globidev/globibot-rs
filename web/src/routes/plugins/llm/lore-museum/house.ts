@@ -34,6 +34,7 @@ export const HOUSE_ZONES = [
   { name: 'LAN party', x: -16, z: -8, yaw: 0 },
   { name: 'Arcade', x: -16, z: 7, yaw: Math.PI / 2 },
   { name: 'Darts', x: -20.5, z: -1.7, yaw: Math.PI / 2 },
+  { name: 'Claw machine', x: -21.6, z: 7.3, yaw: Math.PI / 2 },
   { name: 'Billiards', x: -17.6, z: 11.3, yaw: 0 },
   { name: 'Foosball', x: -12, z: 7.5, yaw: 0 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
@@ -89,6 +90,8 @@ export const ARCADE_SPOTS: Spot[] = [1.4, 2.8, 4.2, 5.6].map((z) => ({
   z,
   rotationY: Math.PI / 2
 }));
+/** Next to the arcade */
+export const CLAW_SPOT: Spot = { x: HOUSE.left, y: 0, z: 7.3, rotationY: Math.PI / 2 };
 /** The middle of the board, between the LAN hall and the arcade */
 export const DARTS_SPOT: Spot = { x: HOUSE.left, y: 0, z: -1.7, rotationY: Math.PI / 2 };
 /** The bossman's, against the east wall */
@@ -119,6 +122,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...PILLAR_SPOTS.map((spot) => around(spot, 0.4, 0.4)),
   ...BEANBAG_SPOTS.map((spot) => around(spot, 0.9, 0.9)),
   ...DECKCHAIR_SPOTS.map((spot) => around(spot, 0.7, 1.9)),
+  footprint(CLAW_SPOT, 1.1, 1.05),
   footprint(SHOP_SPOT, SHOP_WIDTH, SHOP_DEPTH),
   around(FIRE_SPOT, 1.2, 1.2),
   around(FOOSBALL_SPOT, 1.44, 0.8),

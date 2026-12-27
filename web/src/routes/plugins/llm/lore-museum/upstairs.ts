@@ -25,6 +25,7 @@ import {
 } from './bedrooms';
 import { buildBed, buildRug, buildThing } from './bedroom-furniture';
 import type { Rect } from './city';
+import { buildShelf, type ClawPlayers, type Plushie } from './claw';
 import {
   box,
   buildNamePlate,
@@ -83,6 +84,7 @@ export function createUpstairs(
   let corridor = new THREE.Group();
   const rooms = new Map<number, Room>();
   let posts = new Map<string, StarboardPost>();
+  let clawPlayers: ClawPlayers = {};
   // Avatars and pictures: they'd flicker with every change of a room otherwise
   const kept = new Set<THREE.Texture>();
   const keepTexture = (url: string) => {
@@ -110,6 +112,8 @@ export function createUpstairs(
     setPosts(newPosts: StarboardPost[]) {
       posts = new Map(newPosts.map((post) => [post.id, post]));
     },
+    /** Won at the claw machine */
+    setPlushies: (players: ClawPlayers) => void (clawPlayers = players),
     show(newBedrooms: Bedrooms) {
       bedrooms = newBedrooms;
       const newCount = bedroomCount(bedrooms);
@@ -136,7 +140,8 @@ export function createUpstairs(
         const bedroom = bedrooms[number];
         // The ones that aren't on the starboard anymore are gone from here too
         const pictures = (bedroom?.pictures ?? []).map((id) => (id && posts.get(id)) || null);
-        const json = JSON.stringify([bedroom ?? null, pictures]);
+        const plushies = clawPlayers[bedroom?.member.user_id ?? '']?.plushies ?? [];
+        const json = JSON.stringify([bedroom ?? null, pictures, plushies]);
         if (old?.json === json) {
           if (old.statue) {
             old.statue.rotation.y = (seconds / STATUE_TURN_SECONDS) * 2 * Math.PI;
@@ -145,7 +150,7 @@ export function createUpstairs(
         }
         isBuilding = true;
         if (old) remove(old.group);
-        const room = buildRoom(number, bedroom, pictures, keepTexture);
+        const room = buildRoom(number, bedroom, pictures, plushies, keepTexture);
         rooms.set(number, { json, ...room });
         group.add(room.group);
       }
@@ -288,6 +293,7 @@ function buildRoom(
   number: number,
   bedroom: Bedroom | undefined,
   pictures: (StarboardPost | null)[],
+  plushies: Plushie[],
   loadTexture: (url: string) => THREE.Texture
 ) {
   const avatar = bedroom ? loadTexture(bedroom.member.avatar_url ?? DEFAULT_AVATAR) : null;
@@ -331,6 +337,8 @@ function buildRoom(
     solid,
     ...strips,
     ...buildDoorSign(bedroom, avatar),
+    // Inside, next to the door
+    place({ x: 1.5, y: 0, z: -BEDROOM_WALL, rotationY: Math.PI }, buildShelf(plushies)),
     ...things.map((thing) => thing.apart)
   ]);
 

@@ -3,9 +3,13 @@ import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
+import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
+
+/** The plugin knows who plays at these */
+type SharedTable = Exclude<TableName, 'claw'>;
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
 export type Pose = {
@@ -89,7 +93,9 @@ type ServerMessage =
       arcade?: HighScores;
       billiards?: BilliardsGame;
       foosball?: FoosballGame;
+      claw?: ClawPlayers;
     }
+  | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
   | { type: 'foosball_moved'; moment: FoosballMoment }
@@ -149,6 +155,10 @@ export function connectVisitors(onlorechange: () => void) {
   let billiardsShot = $state.raw<BilliardsShot | null>(null);
   // Same
   let foosball = $state.raw<FoosballGame | null>(null);
+  // Same
+  let claw = $state.raw<ClawPlayers | null>(null);
+  // The last one we saw
+  let clawDrop = $state.raw<ClawDrop | null>(null);
   // Many times a second: only for who asks
   let foosballMoment: FoosballMoment | null = null;
   let ownId = $state<number | null>(null);
@@ -184,6 +194,7 @@ export function connectVisitors(onlorechange: () => void) {
       darts = null;
       billiards = null;
       foosball = null;
+      claw = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -198,6 +209,7 @@ export function connectVisitors(onlorechange: () => void) {
       arcade = message.arcade ?? null;
       billiards = message.billiards ?? null;
       foosball = message.foosball ?? null;
+      claw = message.claw ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -230,6 +242,9 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'claw_dropped') {
+      claw = message.claw;
+      clawDrop = message;
     } else if (message.type === 'foosball_moved') {
       foosballMoment = message.moment;
     } else if (message.type === 'darts_changed') {
@@ -376,8 +391,16 @@ export function connectVisitors(onlorechange: () => void) {
       return foosball;
     },
     foosballMoment: () => foosballMoment,
-    joinTable: (table: TableName) => send({ type: `join_${table}` }),
-    leaveTable: (table: TableName) => send({ type: `leave_${table}` }),
+    get claw() {
+      return claw;
+    },
+    get clawDrop() {
+      return clawDrop;
+    },
+    dropClaw: (drop: { x: number; z: number; prize: Plushie | null; accuracy: number }) =>
+      send({ type: 'drop_claw', ...drop }),
+    joinTable: (table: SharedTable) => send({ type: `join_${table}` }),
+    leaveTable: (table: SharedTable) => send({ type: `leave_${table}` }),
     /** With a power from 0 to 1 */
     shootBilliards: (direction: [number, number], power: number) =>
       send({ type: 'shoot_billiards', direction, power }),
