@@ -1,5 +1,6 @@
 //! The clips of the big TV: anyone adds some, everyone votes for what's next, and all of them watch
-//! the same thing at the same time. The players are on the website, this keeps the time.
+//! the same thing at the same time. The players are on the website, this keeps the time. The jukebox
+//! has a queue of its own, for the whole house.
 
 use std::time::{Duration, Instant};
 

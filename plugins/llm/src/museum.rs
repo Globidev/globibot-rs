@@ -105,7 +105,7 @@ pub struct Museum {
     butler_heard: Notify,
     /// It started, or something ended early
     race_changed: Notify,
-    /// Another one is on, or how long it is
+    /// Another one is on, or how long it is. Also for the music
     clips_changed: Notify,
     best_laps_changed: Notify,
     whiteboard_changed: Notify,
@@ -132,6 +132,8 @@ struct People {
     tv: Option<Tv>,
     /// On the same TV, instead of the channel
     clips: Clips,
+    /// Of the jukebox, for the whole house
+    music: Clips,
     bedrooms: Bedrooms,
     darts: Darts,
     arcade: Arcade,
@@ -357,6 +359,24 @@ enum FromVisitor {
     PlayClips,
     /// Back to the channel
     StopClips,
+    /// To the queue of the jukebox, which works like the one of the TV
+    AddMusic {
+        video: String,
+        title: String,
+    },
+    VoteMusic {
+        clip: u32,
+    },
+    RemoveMusic {
+        clip: u32,
+    },
+    SkipMusic {
+        clip: u32,
+    },
+    MusicLength {
+        clip: u32,
+        seconds: f64,
+    },
     /// Takes a free room upstairs, instead of the one they have
     ClaimBedroom {
         number: u16,
@@ -491,6 +511,7 @@ enum ToVisitor<'a> {
         foosball: foosball::View<'a>,
         claw: claw::View<'a>,
         clips: clips::View<'a>,
+        music: clips::View<'a>,
         karaoke: karaoke::View<'a>,
         trivia: Option<house_trivia::View<'a>>,
         /// For the pages opened before `touches` was sent
@@ -539,6 +560,9 @@ enum ToVisitor<'a> {
     },
     ClipsChanged {
         clips: clips::View<'a>,
+    },
+    MusicChanged {
+        music: clips::View<'a>,
     },
     KaraokeChanged {
         karaoke: karaoke::View<'a>,
@@ -648,6 +672,7 @@ impl Museum {
                 lounge: Vec::new(),
                 tv: None,
                 clips: Clips::default(),
+                music: Clips::default(),
                 bedrooms,
                 darts: Darts::new(darts),
                 arcade,
@@ -742,10 +767,14 @@ impl Museum {
         }
     }
 
-    /// Goes on to the next clip when one ends
+    /// Goes on to the next clip, or the next music, when one ends
     pub async fn run_clips(&self) {
         loop {
-            let until = self.people.lock().clips.until();
+            let until = {
+                let people = self.people.lock();
+                let ends = [people.clips.until(), people.music.until()];
+                ends.into_iter().flatten().min()
+            };
             let changed = self.clips_changed.notified();
             match until {
                 Some(until) => {
@@ -759,6 +788,12 @@ impl Museum {
             if people.clips.update(has_audience, now) {
                 self.send(ToVisitor::ClipsChanged {
                     clips: people.clips.view(now),
+                });
+            }
+            let is_anyone_here = !people.visitors.is_empty();
+            if people.music.update(is_anyone_here, now) {
+                self.send(ToVisitor::MusicChanged {
+                    music: people.music.view(now),
                 });
             }
         }
@@ -785,6 +820,10 @@ impl Museum {
                 Some(title) => Some(format!("A clip is on the TV: {title}")),
                 None => tv.map(|tv| format!("{} is on the TV (Twitch)", tv.channel)),
             },
+            people
+                .music
+                .title()
+                .map(|title| format!("The jukebox plays: {title}")),
             people
                 .karaoke
                 .singer_name()
@@ -1091,6 +1130,51 @@ impl Museum {
         }
     }
 
+    fn play_music(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let People {
+            visitors, music, ..
+        } = people;
+        // What was left in the queue goes on when someone comes in
+        let is_moving = matches!(message, FromVisitor::Move { .. });
+        if !is_moving && !visitors.contains_key(&id) {
+            return;
+        }
+        let user_id = member.user_id;
+        let has_changed = match message {
+            FromVisitor::AddMusic { video, title } => {
+                music.add(member, (clips::Site::Youtube, video), title, true)
+            }
+            FromVisitor::VoteMusic { clip } => music.vote(user_id, *clip),
+            FromVisitor::RemoveMusic { clip } => music.remove(user_id, *clip),
+            FromVisitor::SkipMusic { clip } => {
+                let everyone = visitors.values().map(|visitor| visitor.member.user_id);
+                music.skip(user_id, *clip, &everyone.unique().collect_vec())
+            }
+            FromVisitor::MusicLength { clip, seconds } => {
+                // Nobody else has to know
+                if music.set_length(*clip, *seconds) {
+                    self.clips_changed.notify_one();
+                }
+                false
+            }
+            FromVisitor::Move { .. } => false,
+            _ => return,
+        };
+        let now = Instant::now();
+        if music.update(true, now) || has_changed {
+            self.clips_changed.notify_one();
+            self.send(ToVisitor::MusicChanged {
+                music: music.view(now),
+            });
+        }
+    }
+
     fn draw(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
         let People {
             visitors,
@@ -1188,6 +1272,7 @@ impl Museum {
             foosball: people.foosball.view(),
             claw: people.claw.view(),
             clips: people.clips.view(now),
+            music: people.music.view(now),
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
             has_touches: true,
@@ -1207,6 +1292,7 @@ impl Museum {
         self.play_at_tables(id, member, &message, &mut people);
         self.sing(id, member, &message, &mut people);
         self.show_clips(id, member, &message, &mut people);
+        self.play_music(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
@@ -1391,6 +1477,11 @@ impl Museum {
             | FromVisitor::ClipLength { .. }
             | FromVisitor::PlayClips
             | FromVisitor::StopClips
+            | FromVisitor::AddMusic { .. }
+            | FromVisitor::VoteMusic { .. }
+            | FromVisitor::RemoveMusic { .. }
+            | FromVisitor::SkipMusic { .. }
+            | FromVisitor::MusicLength { .. }
             | FromVisitor::StartTrivia
             | FromVisitor::JoinRace { .. }
             | FromVisitor::StartRace
@@ -2269,5 +2360,29 @@ mod tests {
         assert_eq!(board["whiteboard"]["strokes"][0]["by"], "7");
         museum.receive(1, &member(), message(json!({ "type": "undo_drawing" })));
         assert_eq!(next(), json!({ "type": "erased", "ids": [1] }));
+    }
+
+    #[test]
+    fn the_jukebox_plays_for_whoever_is_here() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let mut send = |id: u64, json: Value| -> Option<Value> {
+            museum.receive(id, &member(), message(json));
+            std::iter::from_fn(|| messages.try_recv().ok())
+                .map(|message| serde_json::from_str::<Value>(&message).unwrap())
+                .find(|message| message["type"] == "music_changed")
+                .map(|message| message["music"].clone())
+        };
+        let add = json!({ "type": "add_music", "video": "video-----1", "title": "Song" });
+        // Not from outside
+        assert!(send(1, add.clone()).is_none());
+        assert!(send(1, json!({ "type": "move", "pose": pose(1.0) })).is_none());
+        // Without sitting down anywhere
+        let music = send(1, add).unwrap();
+        assert_eq!(music["playing"]["clip"]["title"], "Song");
+        let next = json!({ "type": "add_music", "video": "video-----2", "title": "Other" });
+        assert_eq!(send(1, next).unwrap()["queue"][0]["title"], "Other");
+        let music = send(1, json!({ "type": "skip_music", "clip": 0 })).unwrap();
+        assert_eq!(music["playing"]["clip"]["title"], "Other");
     }
 }

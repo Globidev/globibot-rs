@@ -61,6 +61,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie
     metal voice), the starting line of the Grand Prix (three laps on vehicles), a dining table, \
     and the bossman's doner shop: order at the counter and he brings it to you. \
     Finishing a doner, or a slice of the pizza of the dining table, makes one faster for a while.
+    - By a pillar north-west of the dance floor, a jukebox: anyone queues music from YouTube, \
+    which plays in the whole house, and people vote for what's next.
     - East of the dining table, the studio: a whiteboard as wide as the room, on which everyone \
     draws at once. Whatever is wiped can be brought back.
     - The terrace, with a pool, and a pigeon who never leaves his square metre. At its west end \
