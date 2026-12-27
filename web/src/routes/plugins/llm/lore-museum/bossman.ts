@@ -54,8 +54,10 @@ const ROUTE: { x: number; z: number; seconds?: number }[] = [
   { x: -4, z: 21, seconds: 8 },
   { x: 0, z: 17.6 },
   { x: 0, z: 13 },
-  { x: 9, z: 8 },
-  { x: 13, z: 1 },
+  // Between the dance floor and the stage
+  { x: 6.2, z: 9.6 },
+  { x: 6.2, z: -1 },
+  { x: 13, z: -0.6 },
   { x: 20.2, z: -3.3 },
   { x: 22.9, z: -3.6 }
 ];

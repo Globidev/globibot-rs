@@ -62,6 +62,8 @@ export type Target =
   | { type: 'darts' }
   | { type: 'arcade'; cabinet: number }
   | { type: 'table'; table: TableName }
+  // To sing
+  | { type: 'stage' }
   // To watch the TV
   | { type: 'couch' }
   // To claim the one we're in, or decorate ours

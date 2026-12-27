@@ -36,6 +36,7 @@ import {
   HOUSE,
   isInLounge,
   loungeSeat,
+  MICROPHONE,
   SEAT_COUNT,
   TERRACE,
   type HouseZone
@@ -78,6 +79,9 @@ import {
 } from './geometry';
 import { DEFAULT_AVATAR } from './preview';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { STAGE_HEARING_DISTANCE } from './voice.svelte';
+import { createStage } from './stage';
+import type { Karaoke } from './karaoke';
 import { createLivingRoom, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
@@ -138,6 +142,9 @@ type Callbacks = {
   darts: () => DartsGame | null;
   /** The table we could play at, null when there's none in front of us */
   onneartable: (table: TableName | null) => void;
+  karaoke: () => Karaoke | null;
+  /** Whether we hear the stage, and whether we're close enough to sing */
+  onstage: (place: { isNear: boolean } | null) => void;
   /** See `Shoot` in the plugin */
   onshoot: (direction: [number, number], power: number) => void;
   billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
@@ -202,7 +209,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.8.0';
+const MUSEUM_VERSION = '1.9.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -1083,6 +1090,24 @@ export function createLoreMuseum(
   const tables = { billiards, foosball, claw };
   const tableNames = Object.keys(tables) as TableName[];
   house.group.add(billiards.group, foosball.group, claw.group);
+  const stage = createStage();
+  house.group.add(stage.group);
+  let stagePlace = '';
+  let isNearStage = false;
+  function updateStage(seconds: number, now: number) {
+    const hears = ({ x, z }: { x: number; z: number }) =>
+      Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < STAGE_HEARING_DISTANCE;
+    const { x, z } = visitor.position;
+    const isNear = insideId === null && Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < 3.4;
+    const place = insideId === null && hears(visitor.position) ? { isNear } : null;
+    isNearStage = isNear && !isPlaying();
+    const json = JSON.stringify(place);
+    if (json !== stagePlace) callbacks.onstage(place);
+    stagePlace = json;
+    const audience = positions().filter(hears).length - 1;
+    stage.update(seconds, reducedMotion.matches ? 0 : now / 1000, callbacks.karaoke(), audience);
+  }
+
   /** The one we play at */
   const playedTable = () => tableNames.find((name) => tables[name].spot() !== null) ?? null;
   let wasAtTable: TableName | null = null;
@@ -2234,6 +2259,7 @@ export function createLoreMuseum(
     updateDarts(seconds);
     updateArcade(seconds);
     updateTables(seconds);
+    updateStage(seconds, now);
     if (!isWriting && !isWatching && !isPlaying()) walk(seconds);
     updateRide(before, seconds);
     updateReflections(seconds);
@@ -2384,6 +2410,7 @@ export function createLoreMuseum(
         else if (nearCabinet !== null) playArcade(nearCabinet);
         else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });
         else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
+        else if (isNearStage) callbacks.onselect({ type: 'stage' });
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;

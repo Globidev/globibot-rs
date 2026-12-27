@@ -37,6 +37,7 @@ export const HOUSE_ZONES = [
   { name: 'Claw machine', x: -21.6, z: 7.3, yaw: Math.PI / 2 },
   { name: 'Billiards', x: -17.6, z: 11.3, yaw: 0 },
   { name: 'Foosball', x: -12, z: 7.5, yaw: 0 },
+  { name: 'Karaoke', x: 6.6, z: 6, yaw: -Math.PI / 2 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
@@ -90,6 +91,11 @@ export const ARCADE_SPOTS: Spot[] = [1.4, 2.8, 4.2, 5.6].map((z) => ({
   z,
   rotationY: Math.PI / 2
 }));
+/** With its back to the dining table, open towards the dance floor */
+export const STAGE_SPOT: Spot = { x: 11.8, y: 0, z: 6, rotationY: -Math.PI / 2 };
+export const STAGE = { width: 5.2, depth: 3.4 };
+/** At the microphone, looking at the audience */
+export const MICROPHONE = { name: 'The microphone', x: 9.75, z: 6, yaw: Math.PI / 2 };
 /** Next to the arcade */
 export const CLAW_SPOT: Spot = { x: HOUSE.left, y: 0, z: 7.3, rotationY: Math.PI / 2 };
 /** The middle of the board, between the LAN hall and the arcade */
@@ -122,6 +128,9 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...PILLAR_SPOTS.map((spot) => around(spot, 0.4, 0.4)),
   ...BEANBAG_SPOTS.map((spot) => around(spot, 0.9, 0.9)),
   ...DECKCHAIR_SPOTS.map((spot) => around(spot, 0.7, 1.9)),
+  // Only the wall of the stage and its speakers: people walk on it
+  footprint(STAGE_SPOT, STAGE.width, 0.7),
+  around({ x: 9.3, z: 6 }, 0.2, 0.2),
   footprint(CLAW_SPOT, 1.1, 1.05),
   footprint(SHOP_SPOT, SHOP_WIDTH, SHOP_DEPTH),
   around(FIRE_SPOT, 1.2, 1.2),

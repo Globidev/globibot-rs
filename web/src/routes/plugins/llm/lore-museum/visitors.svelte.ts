@@ -4,6 +4,7 @@ import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
+import type { Karaoke, KaraokeNow } from './karaoke';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
@@ -94,7 +95,9 @@ type ServerMessage =
       billiards?: BilliardsGame;
       foosball?: FoosballGame;
       claw?: ClawPlayers;
+      karaoke?: Karaoke;
     }
+  | { type: 'karaoke_changed'; karaoke: Karaoke }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
@@ -156,6 +159,7 @@ export function connectVisitors(onlorechange: () => void) {
   // Same
   let foosball = $state.raw<FoosballGame | null>(null);
   // Same
+  let karaoke = $state.raw<KaraokeNow | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
   // The last one we saw
   let clawDrop = $state.raw<ClawDrop | null>(null);
@@ -195,6 +199,7 @@ export function connectVisitors(onlorechange: () => void) {
       billiards = null;
       foosball = null;
       claw = null;
+      karaoke = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -210,6 +215,7 @@ export function connectVisitors(onlorechange: () => void) {
       billiards = message.billiards ?? null;
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
+      karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -242,6 +248,8 @@ export function connectVisitors(onlorechange: () => void) {
       billiardsShot = message.shot ?? billiardsShot;
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
+    } else if (message.type === 'karaoke_changed') {
+      karaoke = { ...message.karaoke, receivedAt: performance.now() };
     } else if (message.type === 'claw_dropped') {
       claw = message.claw;
       clawDrop = message;
@@ -391,6 +399,15 @@ export function connectVisitors(onlorechange: () => void) {
       return foosball;
     },
     foosballMoment: () => foosballMoment,
+    get karaoke() {
+      return karaoke;
+    },
+    /** The id of a video on YouTube */
+    queueKaraoke: (video: string) => send({ type: 'queue_karaoke', video }),
+    playKaraoke: (at: number, isPlaying: boolean) =>
+      send({ type: 'play_karaoke', at, is_playing: isPlaying }),
+    skipKaraoke: () => send({ type: 'skip_karaoke' }),
+    leaveKaraoke: () => send({ type: 'leave_karaoke' }),
     get claw() {
       return claw;
     },

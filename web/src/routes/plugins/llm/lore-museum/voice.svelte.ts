@@ -1,14 +1,19 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- the map isn't reactive, on purpose */
 import type { Vector3Like } from 'three';
+import { createGrowl } from './growl';
 
 // Voices, through the same connection as everything else: Opus packets of 20 ms, which the llm
 // plugin passes on to whoever is close enough. The browser does the compression.
 
 /** Same in the llm plugin, which doesn't send anything from further away */
 const HEARING_DISTANCE = 14;
+/** Same for whoever sings on the stage */
+export const STAGE_HEARING_DISTANCE = 24;
 // Up to here they're as loud as can be
 const CLOSE_DISTANCE = 2.5;
+const STAGE_CLOSE_DISTANCE = 9;
 const BITS_PER_SECOND = 28_000;
+const SINGING_BITS_PER_SECOND = 64_000;
 const PLAYED_RATE = 48_000;
 // Waiting for the first packet's followers: the network isn't regular
 const DELAY_SECONDS = 0.12;
@@ -22,12 +27,18 @@ const MIC_IDLE_MS = 60_000;
 const NOTICE_MS = 5000;
 
 // Collects 20 ms of the microphone at a time
-const COLLECTOR = `registerProcessor('collector', class extends AudioWorkletProcessor {
+const COLLECTOR = `const createGrowl = ${createGrowl};
+registerProcessor('collector', class extends AudioWorkletProcessor {
   frame = new Float32Array(sampleRate / 50);
   filled = 0;
+  growl = null;
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => (this.growl = data ? createGrowl(sampleRate) : null);
+  }
   process([[samples]]) {
     for (const sample of samples ?? []) {
-      this.frame[this.filled++] = sample;
+      this.frame[this.filled++] = this.growl ? this.growl(sample) : sample;
       if (this.filled < this.frame.length) continue;
       this.port.postMessage(this.frame);
       this.frame = new Float32Array(sampleRate / 50);
@@ -82,7 +93,14 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   // The microphone is on for its meter, nobody hears it
   let isTesting = $state(false);
   let level = $state(0);
-  let mic = $state.raw<{ label: string; stop: () => void } | null>(null);
+  let mic = $state.raw<{
+    label: string;
+    growl: (isGrowling: boolean) => void;
+    stop: () => void;
+  } | null>(null);
+  // On stage: it stays on, for more than words
+  let isSinging = false;
+  let isGrowling = false;
   let isAsking = false;
   // The key or the button is down
   let isHeld = false;
@@ -150,7 +168,13 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   async function openMic() {
     const ask = (deviceId?: ConstrainDOMString) =>
       navigator.mediaDevices.getUserMedia({
-        audio: { deviceId, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        audio: {
+          deviceId,
+          echoCancellation: true,
+          // They take singing for noise
+          noiseSuppression: !isSinging,
+          autoGainControl: !isSinging
+        }
       });
     const stream = microphone
       ? await ask({ exact: microphone }).catch((why) => {
@@ -181,12 +205,14 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
         }
       });
       const { sampleRate } = context;
-      encoder.configure({ ...OPUS, sampleRate, bitrate: BITS_PER_SECOND });
+      const bitrate = isSinging ? SINGING_BITS_PER_SECOND : BITS_PER_SECOND;
+      encoder.configure({ ...OPUS, sampleRate, bitrate });
       const collector = new AudioWorkletNode(context, 'collector', {
         numberOfOutputs: 0,
         channelCount: 1,
         channelCountMode: 'explicit'
       });
+      collector.port.postMessage(isGrowling);
       let sent = 0;
       collector.port.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>>) => {
         if (isTesting) level = Math.max(levelOf(data), level * 0.9);
@@ -205,6 +231,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       context.createMediaStreamSource(stream).connect(collector);
       return {
         label: stream.getAudioTracks()[0].label,
+        growl: (isGrowling: boolean) => collector.port.postMessage(isGrowling),
         stop() {
           close();
           if (encoder.state !== 'closed') encoder.close();
@@ -303,15 +330,39 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   }
 
   function stopTalking() {
-    if (!isHeld) return;
+    if (!isHeld || isSinging) return;
     isHeld = false;
     if (!isTalking) return;
     tailTimeout = setTimeout(() => (isTalking = false), TAIL_MS);
     closeMicLater();
   }
 
+  function toggleSinging() {
+    if (!isSinging) return;
+    const wasTalking = isTalking;
+    isTalking = false;
+    isHeld = false;
+    if (!wasTalking) startTalking();
+  }
+
   return {
     isSupported,
+    /** On stage the microphone stays on, without holding a key */
+    setSinging(sings: boolean) {
+      if (!isSupported || sings === isSinging) return;
+      isSinging = sings;
+      isHeld = false;
+      clearTimeout(tailTimeout);
+      // It's opened differently
+      closeMic();
+      if (sings) startTalking();
+    },
+    /** Mutes it, or tries again */
+    toggleSinging,
+    setGrowling(growls: boolean) {
+      isGrowling = growls;
+      mic?.growl(growls);
+    },
     get isTalking() {
       return isTalking;
     },
@@ -360,7 +411,11 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     isHeard: (id: number) =>
       performance.now() - (speakers.get(id)?.heardAt ?? -Infinity) < TALKING_MS,
     /** Where everyone is, with every frame. Forgets the speakers who aren't there */
-    place(ear: { position: Vector3Like; yaw: number }, people: Map<number, Vector3Like>) {
+    place(
+      ear: { position: Vector3Like; yaw: number },
+      people: Map<number, Vector3Like>,
+      singer: number | null = null
+    ) {
       if (!output) return;
       const { listener } = output.context;
       const { x, y, z } = ear.position;
@@ -382,6 +437,9 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
           removeSpeaker(id);
           continue;
         }
+        // From the speakers of the stage
+        panner.maxDistance = id === singer ? STAGE_HEARING_DISTANCE : HEARING_DISTANCE;
+        panner.refDistance = id === singer ? STAGE_CLOSE_DISTANCE : CLOSE_DISTANCE;
         panner.positionX.value = position.x;
         // From their mouth, about as high as our ears
         panner.positionY.value = y;

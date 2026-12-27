@@ -15,6 +15,8 @@
   import { GAMES } from './arcade-games';
   import { DROP_MS, triesLeft } from './claw';
   import type { TableName } from './table-game';
+  import KaraokePanel from './KaraokePanel.svelte';
+  import { MICROPHONE } from './house';
   import TablePanel from './TablePanel.svelte';
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { keepPlaying } from './twitch';
@@ -198,6 +200,25 @@
     if (visitors.foosball?.players.some(isUs)) return 'foosball';
     return isAtClaw && visitors.claw ? 'claw' : null;
   });
+  // Null when we don't hear it
+  let stagePlace = $state.raw<{ isNear: boolean } | null>(null);
+  let isPickingSong = $state(false);
+  let isSongQueued = $derived(
+    visitors.karaoke?.songs.some(({ singer }) => singer === visitors.ownId) ?? false
+  );
+  let singer = $derived(visitors.karaoke?.playing ? visitors.karaoke.songs[0].singer : null);
+  // Our own turn can also come while we're somewhere else
+  let hasKaraoke = $derived(
+    visitors.karaoke !== null &&
+      !isWatching &&
+      (isPickingSong || isSongQueued || (stagePlace !== null && visitors.karaoke.songs.length > 0))
+  );
+  function pickSong() {
+    if (!visitors.karaoke || isSongQueued) return;
+    museum?.stopWalking();
+    isPickingSong = true;
+  }
+
   let isNearDarts = $state(false);
   let isPlayingDarts = $derived(
     visitors.darts?.players.some(({ id }) => id === visitors.ownId) ?? false
@@ -258,6 +279,10 @@
               if (visitors.darts) visitors.joinDarts();
               return;
             }
+            if (target.type === 'stage') {
+              pickSong();
+              return;
+            }
             if (target.type === 'table') {
               if (freePlaces[target.table] > 0) joinTable(target.table);
               return;
@@ -290,6 +315,11 @@
           onthrow: visitors.throwDart,
           darts: () => visitors.darts,
           onneartable: (table) => (nearTable = table),
+          karaoke: () => visitors.karaoke,
+          onstage: (place) => {
+            stagePlace = place;
+            if (!place?.isNear) isPickingSong = false;
+          },
           onshoot: visitors.shootBilliards,
           billiards: () => ({ game: visitors.billiards, shot: visitors.billiardsShot }),
           onfoosball: visitors.playFoosball,
@@ -315,7 +345,7 @@
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
           isTalking: () => voices.isTalking,
-          onhear: voices.place,
+          onhear: (ear, people) => voices.place(ear, people, singer),
           onwatch: (watching) => {
             isWatching = watching;
             wakeControls();
@@ -456,6 +486,7 @@
     else if (isMapOpen) isMapOpen = false;
     else if (starred) starredId = null;
     else if (isChatting) isChatting = false;
+    else if (isPickingSong) isPickingSong = false;
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
@@ -466,7 +497,13 @@
   }
 
   const areKeysForMuseum = () =>
-    !isMenuOpen && !isMapOpen && !starred && !isChatting && !selected && !isWriting;
+    !isMenuOpen &&
+    !isMapOpen &&
+    !starred &&
+    !isChatting &&
+    !isPickingSong &&
+    !selected &&
+    !isWriting;
   // The keyboard would be left with a closed form otherwise
   $effect(() => {
     if (areKeysForMuseum()) museumDialog.focus();
@@ -613,6 +650,7 @@
       isWatching ||
       isPlayingDarts ||
       playedTable ||
+      hasKaraoke ||
       playedCabinet !== null
         ? 'invisible'
         : ''}"
@@ -720,6 +758,9 @@
           }
         )}
       {/if}
+      {#if stagePlace?.isNear && visitors.karaoke && !isSongQueued && !isPickingSong}
+        {@render mainButton('icon-[mdi--microphone-variant]', 'Sing karaoke', pickSong)}
+      {/if}
       {#if !isWriting}
         <button
           onclick={openMap}
@@ -738,6 +779,16 @@
       </button>
     </div>
   </div>
+
+  {#if hasKaraoke}
+    <KaraokePanel
+      {visitors}
+      {voices}
+      bind:isPicking={isPickingSong}
+      onstage={() => travel({ zone: MICROPHONE })}
+      onaction={() => museumDialog.focus()}
+    />
+  {/if}
 
   {#if isWatching}
     {@const { player, fits, chat } = layout}

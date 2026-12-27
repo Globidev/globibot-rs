@@ -1,0 +1,143 @@
+// The karaoke of the gaming house. Songs are videos on YouTube: the player of the singer says where
+// the song is, ours follows a bit later, for their voice to be in time with the music.
+import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+
+/** Same as `View` in the llm plugin */
+export type Karaoke = {
+  // The first one is on stage. `singer` is a visitor
+  songs: { id: number; singer: number; member: DiscordMember; video: string }[];
+  // Null until the singer starts
+  playing: { at: number; is_playing: boolean; changes: number } | null;
+  applause: number;
+  last: { member: DiscordMember; applause: number } | null;
+  skip_in_ms: number;
+};
+/** With when it was true, by the clock of the page */
+export type KaraokeNow = Karaoke & { receivedAt: number };
+
+const ORIGIN = 'https://www.youtube-nocookie.com';
+// About as long as a voice needs to get here
+const VOICE_DELAY_SECONDS = 0.3;
+const MAX_DRIFT_SECONDS = 0.4;
+// It has to load what's there first
+const SEEK_EVERY_MS = 4000;
+const CHECK_MS = 500;
+const ENDED = 0;
+const PLAYING = 1;
+const PAUSED = 2;
+
+/** The id in a link to YouTube, or alone. Null when it's something else */
+export function videoOf(text: string): string | null {
+  const isId = (id: string | null | undefined) => (id && /^[\w-]{11}$/.test(id) ? id : null);
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//.test(text.trim()) ? text.trim() : `https://${text.trim()}`);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  if (host === 'youtu.be') return isId(url.pathname.slice(1));
+  if (host !== 'youtube.com' && host !== 'youtube-nocookie.com') return null;
+  const inPath = /^\/(?:embed|shorts|live)\/([^/]+)/.exec(url.pathname)?.[1];
+  return isId(url.searchParams.get('v') ?? inPath);
+}
+
+export const searchUrl = (song: string) =>
+  `https://www.youtube.com/results?${new URLSearchParams({ search_query: `${song} karaoke` })}`;
+
+/** Where the song of the singer is at `now`, in seconds */
+export function songAt({ playing, receivedAt }: KaraokeNow, now: number): number {
+  if (!playing) return 0;
+  return playing.at + (playing.is_playing ? (now - receivedAt) / 1000 : 0);
+}
+
+export const playerUrl = (video: string) =>
+  `${ORIGIN}/embed/${video}?${new URLSearchParams({
+    enablejsapi: '1',
+    playsinline: '1',
+    rel: '0',
+    origin: location.origin
+  })}`;
+
+/**
+ * For the iframe of the player. YouTube's own script (youtube.com/iframe_api) sends it the same
+ * messages, and would do more on our page than we need
+ */
+export function followSong(options: {
+  karaoke: () => KaraokeNow | null;
+  /** Whether it's our song: the others follow our player */
+  isOurs: () => boolean;
+  onplay: (at: number, isPlaying: boolean) => void;
+  onend: () => void;
+}) {
+  return (iframe: HTMLIFrameElement) => {
+    let state: number | null = null;
+    let at = 0;
+    let soughtAt = -Infinity;
+    // The change of the singer's player we already did the same for
+    let followed = 0;
+    let hasStarted = false;
+
+    const post = (message: object) =>
+      iframe.contentWindow?.postMessage(JSON.stringify({ id: 1, ...message }), ORIGIN);
+    const command = (func: string, ...args: unknown[]) =>
+      post({ event: 'command', func, args, channel: 'widget' });
+
+    function lead(karaoke: KaraokeNow) {
+      if (!hasStarted) {
+        hasStarted = true;
+        command('playVideo');
+      }
+      const { playing } = karaoke;
+      if (state === ENDED) options.onend();
+      else if (state === PAUSED && playing?.is_playing) options.onplay(at, false);
+      else if (state === PLAYING) {
+        const drift = Math.abs(songAt(karaoke, performance.now()) - at);
+        if (!playing?.is_playing || drift > MAX_DRIFT_SECONDS) options.onplay(at, true);
+      }
+    }
+
+    function follow(karaoke: KaraokeNow) {
+      const { playing } = karaoke;
+      if (!playing) return;
+      const now = performance.now();
+      if (playing.changes !== followed) {
+        // Only once: whoever pauses theirs doesn't want it
+        followed = playing.changes;
+        command(playing.is_playing ? 'playVideo' : 'pauseVideo');
+      }
+      const wanted = Math.max(songAt(karaoke, now) - VOICE_DELAY_SECONDS, 0);
+      const isOff = Math.abs(wanted - at) > MAX_DRIFT_SECONDS;
+      if (state !== PLAYING || !playing.is_playing || !isOff || now - soughtAt < SEEK_EVERY_MS)
+        return;
+      soughtAt = now;
+      command('seekTo', wanted, true);
+    }
+
+    function update() {
+      const karaoke = options.karaoke();
+      // Not ready yet
+      if (state === null) return post({ event: 'listening', channel: 'widget' });
+      if (!karaoke) return;
+      if (options.isOurs()) lead(karaoke);
+      else follow(karaoke);
+    }
+
+    function onmessage({ source, origin, data }: MessageEvent) {
+      if (source !== iframe.contentWindow || origin !== ORIGIN || typeof data !== 'string') return;
+      const { event, info } = JSON.parse(data);
+      if (event !== 'initialDelivery' && event !== 'infoDelivery') return;
+      state = info?.playerState ?? state ?? -1;
+      if (typeof info?.currentTime !== 'number') return;
+      at = info.currentTime;
+      update();
+    }
+
+    window.addEventListener('message', onmessage);
+    const interval = setInterval(update, CHECK_MS);
+    return () => {
+      window.removeEventListener('message', onmessage);
+      clearInterval(interval);
+    };
+  };
+}
