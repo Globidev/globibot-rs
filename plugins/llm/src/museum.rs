@@ -34,7 +34,10 @@ use tokio::sync::{
     broadcast::{self, error::RecvError},
 };
 
-use crate::bedrooms::{Bedroom, Bedrooms};
+use crate::{
+    bedrooms::{Bedroom, Bedrooms},
+    darts::{self, Darts},
+};
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
 const MAX_LATE_MESSAGES: usize = 256;
@@ -72,6 +75,7 @@ pub struct Museum {
     messages: broadcast::Sender<Utf8Bytes>,
     voices: broadcast::Sender<Voice>,
     bedrooms_changed: Notify,
+    darts_records_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -94,6 +98,7 @@ struct People {
     // ponytail: not saved either, someone has to turn it on again after a restart
     tv: Option<Tv>,
     bedrooms: Bedrooms,
+    darts: Darts,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -232,6 +237,16 @@ enum FromVisitor {
         #[serde(default)]
         pictures: Vec<Option<MessageId>>,
     },
+    JoinDarts,
+    /// From the middle of the board, whose doubles end at 1
+    ThrowDart {
+        x: f32,
+        y: f32,
+    },
+    /// Someone else's turn, who isn't playing it
+    SkipDartsTurn,
+    NewDartsGame,
+    LeaveDarts,
     Leave,
 }
 
@@ -247,6 +262,10 @@ enum ToVisitor<'a> {
         tv: Option<&'a Tv>,
         /// The claimed ones, by number
         bedrooms: &'a BTreeMap<u16, Bedroom>,
+        darts: darts::View<'a>,
+    },
+    DartsChanged {
+        darts: darts::View<'a>,
     },
     BedroomChanged {
         number: u16,
@@ -302,7 +321,7 @@ impl ToVisitor<'_> {
 }
 
 impl Museum {
-    pub fn new(bot: DiscordProfile, bedrooms: Bedrooms) -> Self {
+    pub fn new(bot: DiscordProfile, bedrooms: Bedrooms, darts: darts::Records) -> Self {
         Self {
             people: Mutex::new(People {
                 bot,
@@ -310,12 +329,20 @@ impl Museum {
                 lounge: Vec::new(),
                 tv: None,
                 bedrooms,
+                darts: Darts::new(darts),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
             voices: broadcast::Sender::new(MAX_LATE_VOICE_PACKETS),
             bedrooms_changed: Notify::new(),
+            darts_records_changed: Notify::new(),
         }
+    }
+
+    /// To save them: waits until there are changes
+    pub async fn changed_darts_records(&self) -> darts::Records {
+        self.darts_records_changed.notified().await;
+        self.people.lock().darts.records.clone()
     }
 
     /// To save them: waits until there are changes, and gives them a bit of time to be complete
@@ -370,6 +397,7 @@ impl Museum {
             lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
             tv: people.tv.as_ref(),
             bedrooms: people.bedrooms.all(),
+            darts: people.darts.view(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -380,6 +408,7 @@ impl Museum {
             visitors,
             tv,
             bedrooms,
+            darts,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -406,6 +435,23 @@ impl Museum {
         }
         if !changed_bedrooms.is_empty() {
             self.bedrooms_changed.notify_one();
+        }
+
+        let now = Instant::now();
+        let have_darts_changed = match message {
+            FromVisitor::JoinDarts => visitors.contains_key(&id) && darts.join(id, member, now),
+            FromVisitor::ThrowDart { x, y } => darts.throw(id, x, y, now),
+            FromVisitor::SkipDartsTurn => darts.skip(id, now),
+            FromVisitor::NewDartsGame => darts.new_game(id, now),
+            FromVisitor::LeaveDarts | FromVisitor::Leave => darts.leave(id, now),
+            _ => false,
+        };
+        if have_darts_changed {
+            let view = darts.view();
+            if view.has_winner() {
+                self.darts_records_changed.notify_one();
+            }
+            self.send(ToVisitor::DartsChanged { darts: view });
         }
 
         match message {
@@ -450,7 +496,12 @@ impl Museum {
             }
             FromVisitor::ClaimBedroom { .. }
             | FromVisitor::GiveUpBedroom
-            | FromVisitor::DecorateBedroom { .. } => {}
+            | FromVisitor::DecorateBedroom { .. }
+            | FromVisitor::JoinDarts
+            | FromVisitor::ThrowDart { .. }
+            | FromVisitor::SkipDartsTurn
+            | FromVisitor::NewDartsGame
+            | FromVisitor::LeaveDarts => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -671,7 +722,7 @@ mod tests {
     }
 
     fn museum() -> Museum {
-        Museum::new(bot(), Bedrooms::default())
+        Museum::new(bot(), Bedrooms::default(), darts::Records::default())
     }
 
     fn message(json: Value) -> FromVisitor {
@@ -813,6 +864,38 @@ mod tests {
             parse(&messages.try_recv().unwrap()),
             json!({ "type": "bedroom_changed", "number": 4, "bedroom": null })
         );
+    }
+
+    #[tokio::test]
+    async fn darts_are_for_visitors_until_they_leave() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        assert_eq!(parse(&everyone)["darts"]["players"], json!([]));
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        send(json!({ "type": "join_darts" }));
+        // Not from outside of the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "join_darts" }));
+        let joined = parse(&messages.try_recv().unwrap());
+        assert_eq!(joined["type"], "darts_changed");
+        assert_eq!(joined["darts"]["turn"], 2);
+
+        send(json!({ "type": "throw_dart", "x": 0.0, "y": 0.6 }));
+        let thrown = parse(&messages.try_recv().unwrap());
+        assert_eq!(thrown["darts"]["thrown"][0]["field"], "T20");
+        assert_eq!(thrown["darts"]["players"][0]["left"], 241);
+        // 301 is 5 times T20, then 1
+        for y in [0.6, 0.6, 0.6, 0.6] {
+            send(json!({ "type": "throw_dart", "x": 0.0, "y": y }));
+        }
+        send(json!({ "type": "throw_dart", "x": 0.1, "y": 0.3 }));
+        museum.changed_darts_records().await;
+        assert_eq!(parse(&museum.join(3).0)["darts"]["records"][0]["best"], 6);
+
+        send(json!({ "type": "leave" }));
+        assert_eq!(parse(&museum.join(3).0)["darts"]["players"], json!([]));
     }
 
     #[test]

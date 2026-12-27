@@ -3,6 +3,7 @@ mod chime_in;
 mod commands;
 mod context;
 mod cooldown;
+mod darts;
 mod fun;
 mod image_generation;
 mod images;
@@ -39,6 +40,7 @@ use commands::{
 };
 use context::{ChannelContext, ContextMessage, SavedContext};
 use cooldown::Cooldowns;
+use darts::DARTS_KEY;
 use fun::{Vibe, sanitize_llm_output};
 use image_generation::{DailyCounts, ImageSettings};
 use images::{Consent, MessageImages};
@@ -154,6 +156,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the bedrooms")?
             .unwrap_or_default();
+        let darts_records = storage
+            .get_opt::<darts::Records>(DARTS_KEY)
+            .await
+            .context("Failed to load the darts records")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -166,6 +173,7 @@ async fn main() -> anyhow::Result<()> {
             tool_traces,
             reminders,
             bedrooms,
+            darts_records,
             storage.clone(),
         )
     })
@@ -227,6 +235,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_darts_records = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let records = museum.changed_darts_records().await;
+                if let Err(err) = storage.set(DARTS_KEY, &records).await {
+                    tracing::error!("Failed to save the darts records: {err:?}");
+                }
+            }
+        }
+    };
+
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
     tokio::select! {
@@ -256,6 +277,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_bedrooms => {
             tracing::info!("Bedroom saving task has shut down");
+        },
+        _ = save_darts_records => {
+            tracing::info!("Darts saving task has shut down");
         }
     }
 
@@ -1411,6 +1435,7 @@ impl LlmPlugin {
         tool_traces: ToolTraces,
         reminders: Reminders,
         bedrooms: Bedrooms,
+        darts_records: darts::Records,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1500,7 +1525,7 @@ impl LlmPlugin {
         };
 
         Ok(LlmPlugin {
-            museum: Arc::new(Museum::new(bot_profile.clone(), bedrooms)),
+            museum: Arc::new(Museum::new(bot_profile.clone(), bedrooms, darts_records)),
             bot_id,
             bot_profile,
             admin_id,
