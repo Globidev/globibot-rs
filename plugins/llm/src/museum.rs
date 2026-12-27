@@ -128,10 +128,8 @@ struct People {
     visitors: BTreeMap<u64, Visitor>,
     // ponytail: not saved, the couches are empty after a restart until people post again
     lounge: Vec<Lounger>,
-    // ponytail: not saved either, someone has to turn it on again after a restart
-    tv: Option<Tv>,
-    /// On the same TV, instead of the channel
-    clips: Clips,
+    /// The TVs: the one of the cinema, then the one of the studio
+    screens: [Screen; 2],
     /// Of the jukebox, for the whole house
     music: Clips,
     bedrooms: Bedrooms,
@@ -152,7 +150,26 @@ struct People {
     whiteboard: Whiteboard,
 }
 
-/// What the TV of the lounge shows to everyone
+/// One of the TVs, with couches of its own
+// ponytail: not saved, someone has to turn it on again after a restart
+#[derive(Debug, Default)]
+struct Screen {
+    tv: Option<Tv>,
+    /// Instead of the channel
+    clips: Clips,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct ScreenView<'a> {
+    tv: Option<&'a Tv>,
+    clips: clips::View<'a>,
+}
+
+/// Seats are numbered from the first of their TV: 0 in the cinema, 100 in the studio. Same on the
+/// website
+const SEATS_PER_SCREEN: usize = 100;
+
+/// The channel a TV shows to everyone
 #[derive(Debug, serde::Serialize)]
 struct Tv {
     /// On twitch.tv
@@ -160,11 +177,11 @@ struct Tv {
     member: DiscordProfile,
 }
 
-/// Who sits in front of it
-fn audience(visitors: &BTreeMap<u64, Visitor>) -> Vec<UserId> {
+/// Who sits in front of a TV
+fn audience(visitors: &BTreeMap<u64, Visitor>, screen: usize) -> Vec<UserId> {
     let seated = visitors
         .values()
-        .filter(|visitor| visitor.pose.seat.is_some());
+        .filter(|visitor| visitor.pose.screen() == Some(screen));
     seated
         .map(|visitor| visitor.member.user_id)
         .unique()
@@ -301,6 +318,11 @@ struct Pose {
 }
 
 impl Pose {
+    /// The TV they sit in front of
+    fn screen(&self) -> Option<usize> {
+        Some(self.seat? / SEATS_PER_SCREEN)
+    }
+
     fn is_within(&self, distance: f32, other: &Self) -> bool {
         // Positions in different rooms can't be compared
         self.place == other.place && (self.x - other.x).hypot(self.z - other.z) < distance
@@ -330,35 +352,54 @@ enum FromVisitor {
         #[serde(default)]
         is_near_butler: bool,
     },
-    /// Changes the channel of the TV for everyone, empty to turn it off
+    /// Changes the channel of a TV for everyone, empty to turn it off. `screen` is which TV, in all of
+    /// these: older pages only know the first one
     Tune {
+        #[serde(default)]
+        screen: usize,
         channel: String,
     },
     /// To the queue of the TV
     AddClip {
+        #[serde(default)]
+        screen: usize,
         site: clips::Site,
         video: String,
         title: String,
     },
     /// Or takes the vote back
     VoteClip {
+        #[serde(default)]
+        screen: usize,
         clip: u32,
     },
     RemoveClip {
+        #[serde(default)]
+        screen: usize,
         clip: u32,
     },
     SkipClip {
+        #[serde(default)]
+        screen: usize,
         clip: u32,
     },
     /// What their player says
     ClipLength {
+        #[serde(default)]
+        screen: usize,
         clip: u32,
         seconds: f64,
     },
     /// Instead of the channel
-    PlayClips,
+    PlayClips {
+        #[serde(default)]
+        screen: usize,
+    },
     /// Back to the channel
-    StopClips,
+    StopClips {
+        #[serde(default)]
+        screen: usize,
+    },
     /// To the queue of the jukebox, which works like the one of the TV
     AddMusic {
         video: String,
@@ -502,6 +543,8 @@ enum ToVisitor<'a> {
         bot: &'a DiscordProfile,
         visitors: Vec<&'a Visitor>,
         lounge: Vec<&'a Lounger>,
+        screens: Vec<ScreenView<'a>>,
+        /// The first screen, for the pages that only know this one. Same for `clips`
         tv: Option<&'a Tv>,
         /// The claimed ones, by number
         bedrooms: &'a BTreeMap<u16, Bedroom>,
@@ -559,6 +602,7 @@ enum ToVisitor<'a> {
         trivia: Option<house_trivia::View<'a>>,
     },
     ClipsChanged {
+        screen: usize,
         clips: clips::View<'a>,
     },
     MusicChanged {
@@ -600,6 +644,7 @@ enum ToVisitor<'a> {
         bedroom: Option<&'a Bedroom>,
     },
     Tuned {
+        screen: usize,
         tv: Option<&'a Tv>,
     },
     Entered {
@@ -670,8 +715,7 @@ impl Museum {
                 bot,
                 visitors: BTreeMap::new(),
                 lounge: Vec::new(),
-                tv: None,
-                clips: Clips::default(),
+                screens: Default::default(),
                 music: Clips::default(),
                 bedrooms,
                 darts: Darts::new(darts),
@@ -772,8 +816,9 @@ impl Museum {
         loop {
             let until = {
                 let people = self.people.lock();
-                let ends = [people.clips.until(), people.music.until()];
-                ends.into_iter().flatten().min()
+                let screens = people.screens.iter().map(|screen| &screen.clips);
+                let all = screens.chain([&people.music]);
+                all.filter_map(Clips::until).min()
             };
             let changed = self.clips_changed.notified();
             match until {
@@ -783,12 +828,15 @@ impl Museum {
                 None => changed.await,
             }
             let now = Instant::now();
-            let mut people = self.people.lock();
-            let has_audience = !audience(&people.visitors).is_empty();
-            if people.clips.update(has_audience, now) {
-                self.send(ToVisitor::ClipsChanged {
-                    clips: people.clips.view(now),
-                });
+            let people = &mut *self.people.lock();
+            for (screen, Screen { clips, .. }) in people.screens.iter_mut().enumerate() {
+                let has_audience = !audience(&people.visitors, screen).is_empty();
+                if clips.update(has_audience, now) {
+                    self.send(ToVisitor::ClipsChanged {
+                        screen,
+                        clips: clips.view(now),
+                    });
+                }
             }
             let is_anyone_here = !people.visitors.is_empty();
             if people.music.update(is_anyone_here, now) {
@@ -808,7 +856,19 @@ impl Museum {
     pub fn ask_butler(&self) -> Option<Situation> {
         let people = &mut *self.people.lock();
         let transcript = people.butler.transcript(Instant::now(), claw::today())?;
-        let tv = people.tv.as_ref();
+        let screens = ["the TV of the cinema", "the TV of the studio"];
+        let on_screens =
+            people
+                .screens
+                .iter()
+                .zip(screens)
+                .filter_map(|(screen, name)| match screen.clips.title() {
+                    Some(title) => Some(format!("A clip is on {name}: {title}")),
+                    None => {
+                        let tv = screen.tv.as_ref()?;
+                        Some(format!("{} is on {name} (Twitch)", tv.channel))
+                    }
+                });
         let race = people.race.as_ref().filter(|race| race.is_racing());
         let asleep = people
             .visitors
@@ -816,10 +876,6 @@ impl Museum {
             .filter(|visitor| visitor.pose.rest.is_some())
             .map(|visitor| format!("{} is in bed", visitor.member.username));
         let news = [
-            match people.clips.title() {
-                Some(title) => Some(format!("A clip is on the TV: {title}")),
-                None => tv.map(|tv| format!("{} is on the TV (Twitch)", tv.channel)),
-            },
             people
                 .music
                 .title()
@@ -837,7 +893,10 @@ impl Museum {
         Some(Situation {
             transcript,
             people: people.visitors.values().map(|v| v.member.clone()).collect(),
-            news: news.into_iter().flatten().chain(asleep).collect(),
+            news: on_screens
+                .chain(news.into_iter().flatten())
+                .chain(asleep)
+                .collect(),
         })
     }
 
@@ -1089,42 +1148,59 @@ impl Museum {
         people: &mut People,
     ) {
         let People {
-            visitors,
-            tv,
-            clips,
-            ..
+            visitors, screens, ..
         } = people;
         if !visitors.contains_key(&id) {
             return;
         }
+        let screen = match message {
+            FromVisitor::AddClip { screen, .. }
+            | FromVisitor::VoteClip { screen, .. }
+            | FromVisitor::RemoveClip { screen, .. }
+            | FromVisitor::SkipClip { screen, .. }
+            | FromVisitor::ClipLength { screen, .. }
+            | FromVisitor::PlayClips { screen }
+            | FromVisitor::StopClips { screen }
+            | FromVisitor::Tune { screen, .. } => Some(*screen),
+            FromVisitor::Move { pose } => pose.screen(),
+            _ => None,
+        };
+        let Some((screen, Screen { tv, clips })) =
+            screen.and_then(|screen| Some((screen, screens.get_mut(screen)?)))
+        else {
+            return;
+        };
         let now = Instant::now();
         let user_id = member.user_id;
         let has_changed = match message {
-            FromVisitor::AddClip { site, video, title } => {
-                clips.add(member, (*site, video), title, tv.is_none())
+            FromVisitor::AddClip {
+                site, video, title, ..
+            } => clips.add(member, (*site, video), title, tv.is_none()),
+            FromVisitor::VoteClip { clip, .. } => clips.vote(user_id, *clip),
+            FromVisitor::RemoveClip { clip, .. } => clips.remove(user_id, *clip),
+            FromVisitor::SkipClip { clip, .. } => {
+                clips.skip(user_id, *clip, &audience(visitors, screen))
             }
-            FromVisitor::VoteClip { clip } => clips.vote(user_id, *clip),
-            FromVisitor::RemoveClip { clip } => clips.remove(user_id, *clip),
-            FromVisitor::SkipClip { clip } => clips.skip(user_id, *clip, &audience(visitors)),
-            FromVisitor::ClipLength { clip, seconds } => {
+            FromVisitor::ClipLength { clip, seconds, .. } => {
                 // Nobody else has to know
                 if clips.set_length(*clip, *seconds) {
                     self.clips_changed.notify_one();
                 }
                 false
             }
-            FromVisitor::PlayClips => clips.start(),
+            FromVisitor::PlayClips { .. } => clips.start(),
             // Another channel, or the TV is off
-            FromVisitor::StopClips | FromVisitor::Tune { .. } => clips.stop(),
+            FromVisitor::StopClips { .. } | FromVisitor::Tune { .. } => clips.stop(),
             FromVisitor::Move { .. } => false,
             _ => return,
         };
-        // Their pose isn't kept yet
-        let sits_down = matches!(message, FromVisitor::Move { pose } if pose.seat.is_some());
-        let has_audience = sits_down || !audience(visitors).is_empty();
+        // They sit there then, but their pose isn't kept yet
+        let sits_down = matches!(message, FromVisitor::Move { .. });
+        let has_audience = sits_down || !audience(visitors, screen).is_empty();
         if clips.update(has_audience, now) || has_changed {
             self.clips_changed.notify_one();
             self.send(ToVisitor::ClipsChanged {
+                screen,
                 clips: clips.view(now),
             });
         }
@@ -1264,14 +1340,22 @@ impl Museum {
             bot: &people.bot,
             visitors: people.visitors.values().collect(),
             lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
-            tv: people.tv.as_ref(),
+            screens: people
+                .screens
+                .iter()
+                .map(|Screen { tv, clips }| ScreenView {
+                    tv: tv.as_ref(),
+                    clips: clips.view(now),
+                })
+                .collect(),
+            tv: people.screens[0].tv.as_ref(),
             bedrooms: people.bedrooms.all(),
             darts: people.darts.view(),
             arcade: people.arcade.high_scores(),
             billiards: people.billiards.view(),
             foosball: people.foosball.view(),
             claw: people.claw.view(),
-            clips: people.clips.view(now),
+            clips: people.screens[0].clips.view(now),
             music: people.music.view(now),
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
@@ -1298,7 +1382,7 @@ impl Museum {
         self.draw(id, member, &message, &mut people);
         let People {
             visitors,
-            tv,
+            screens,
             bedrooms,
             darts,
             arcade,
@@ -1406,15 +1490,21 @@ impl Museum {
                     }
                 }
             }
-            FromVisitor::Tune { channel } => {
+            FromVisitor::Tune { screen, channel } => {
                 let channel_name = channel_name(&channel);
                 let is_valid = channel.is_empty() || channel_name.is_some();
-                if is_valid && visitors.contains_key(&id) {
+                if let Some(Screen { tv, .. }) = screens.get_mut(screen)
+                    && is_valid
+                    && visitors.contains_key(&id)
+                {
                     *tv = channel_name.map(|channel| Tv {
                         channel,
                         member: member.clone(),
                     });
-                    self.send(ToVisitor::Tuned { tv: tv.as_ref() });
+                    self.send(ToVisitor::Tuned {
+                        screen,
+                        tv: tv.as_ref(),
+                    });
                 }
             }
             FromVisitor::ArcadeScore { game, score } => {
@@ -1475,8 +1565,8 @@ impl Museum {
             | FromVisitor::RemoveClip { .. }
             | FromVisitor::SkipClip { .. }
             | FromVisitor::ClipLength { .. }
-            | FromVisitor::PlayClips
-            | FromVisitor::StopClips
+            | FromVisitor::PlayClips { .. }
+            | FromVisitor::StopClips { .. }
             | FromVisitor::AddMusic { .. }
             | FromVisitor::VoteMusic { .. }
             | FromVisitor::RemoveMusic { .. }
@@ -1885,6 +1975,44 @@ mod tests {
         send(json!({ "type": "skip_clip", "clip": clip }));
         let changed = parse(&messages.try_recv().unwrap());
         assert_eq!(changed["clips"]["is_on"], false);
+    }
+
+    #[test]
+    fn every_tv_has_its_own_channel_clips_and_audience() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let mut seated = pose(1.0);
+        // In the cinema
+        seated["seat"] = json!(3);
+        send(json!({ "type": "move", "pose": seated }));
+        send(json!({ "type": "tune", "channel": "first" }));
+        send(json!({ "type": "tune", "screen": 1, "channel": "second" }));
+        send(json!({ "type": "stop_clips", "screen": 1 }));
+        send(json!({
+            "type": "add_clip", "screen": 1, "site": "youtube", "video": "abc-DEF_123",
+            "title": "Cat"
+        }));
+        send(json!({ "type": "play_clips", "screen": 1 }));
+        // There's no such TV
+        send(json!({ "type": "tune", "screen": 2, "channel": "third" }));
+        let everyone = parse(&museum.join(3).0);
+        assert_eq!(everyone["tv"]["channel"], "first");
+        let screens = &everyone["screens"];
+        assert_eq!(screens[0]["tv"]["channel"], "first");
+        assert_eq!(screens[1]["tv"]["channel"], "second");
+        assert_eq!(screens[0]["clips"]["queue"], json!([]));
+        assert_eq!(screens[1]["clips"]["is_on"], true);
+        assert!(screens[1]["clips"]["playing"].is_null());
+        while messages.try_recv().is_ok() {}
+
+        // To the studio
+        seated["seat"] = json!(103);
+        send(json!({ "type": "move", "pose": seated }));
+        let received = [(); 2].map(|_| parse(&messages.try_recv().unwrap()));
+        let changed = received.iter().find(|m| m["type"] == "clips_changed");
+        assert_eq!(changed.unwrap()["screen"], 1);
+        assert_eq!(changed.unwrap()["clips"]["playing"]["clip"]["title"], "Cat");
     }
 
     #[tokio::test]
