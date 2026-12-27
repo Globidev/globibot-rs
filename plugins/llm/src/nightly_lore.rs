@@ -31,7 +31,7 @@ const DAY_SECS: u64 = 24 * 3600;
 /// Quieter days are skipped
 const MIN_MESSAGES: usize = 20;
 const MAX_SUGGESTIONS: usize = 5;
-const HOUSE_URL: &str = "https://globibot.com/house";
+pub const HOUSE_URL: &str = "https://globibot.com/house";
 /// Opens the museum over the lore book
 const MUSEUM_URL: &str = "https://globibot.com/plugins/llm?museum#lore_book";
 

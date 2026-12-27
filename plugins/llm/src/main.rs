@@ -9,6 +9,7 @@ mod images;
 mod lore_emojis;
 mod message_search;
 mod museum;
+mod new_year;
 mod nightly_lore;
 mod openrouter;
 mod personalities;
@@ -174,6 +175,7 @@ async fn main() -> anyhow::Result<()> {
     let send_reminders = reminders::send_when_due(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let lore_emojis = lore_emojis::pick_when_missing(Arc::clone(&plugin.inner));
     let starboard = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone());
+    let new_year = new_year::call_everyone(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let nightly_lore = nightly_lore::run_every_night(Arc::clone(&plugin.inner), plugin.rpc.clone());
 
     // ponytail: saves every channel each minute, a restart loses up to a minute of context
@@ -242,6 +244,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = nightly_lore => {
             tracing::info!("Nightly lore task has shut down");
+        },
+        _ = new_year => {
+            tracing::info!("New year task has shut down");
         },
         _ = save_regularly => {
             tracing::info!("Lore saving task has shut down");
