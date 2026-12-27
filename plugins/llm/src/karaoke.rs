@@ -104,6 +104,11 @@ impl Karaoke {
     }
 
     /// Nobody sings, nobody wants to
+    /// By name
+    pub fn singer_name(&self) -> Option<&str> {
+        Some(&self.songs.first()?.member.username)
+    }
+
     pub fn is_idle(&self) -> bool {
         self.songs.is_empty()
     }

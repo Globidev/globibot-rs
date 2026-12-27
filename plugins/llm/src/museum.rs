@@ -41,6 +41,7 @@ use crate::{
     arcade::{Arcade, HighScores},
     bedrooms::{Bedroom, Bedrooms},
     billiards::{self, Billiards},
+    butler::{Butler, Situation},
     claw::{self, Claw, Plushie},
     darts::{self, Darts},
     foosball::{self, Foosball},
@@ -97,6 +98,7 @@ pub struct Museum {
     claw_changed: Notify,
     foosball_started: Notify,
     trivia_started: Notify,
+    butler_heard: Notify,
     /// It started, or something ended early
     race_changed: Notify,
     best_laps_changed: Notify,
@@ -135,6 +137,7 @@ struct People {
     best_laps: BestLaps,
     orders: Orders,
     pets: Pets,
+    butler: Butler,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -281,6 +284,9 @@ enum FromVisitor {
     /// To everyone in the museum. Not kept: whoever comes later doesn't see it
     Say {
         text: String,
+        /// Close enough to the butler, who walks on the website. Older ones don't say so
+        #[serde(default)]
+        is_near_butler: bool,
     },
     /// Changes the channel of the TV for everyone, empty to turn it off
     Tune {
@@ -414,6 +420,8 @@ enum ToVisitor<'a> {
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
         orders: orders::View<'a>,
+        /// This version has a butler who listens
+        has_butler: bool,
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
     },
@@ -489,6 +497,9 @@ enum ToVisitor<'a> {
         target: u64,
         touch: Touch,
     },
+    ButlerSaid {
+        text: &'a str,
+    },
     Said {
         id: u64,
         text: &'a str,
@@ -551,6 +562,7 @@ impl Museum {
                 best_laps,
                 orders: Orders::new(Instant::now()),
                 pets: Pets::default(),
+                butler: Butler::default(),
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -561,6 +573,7 @@ impl Museum {
             claw_changed: Notify::new(),
             foosball_started: Notify::new(),
             trivia_started: Notify::new(),
+            butler_heard: Notify::new(),
             race_changed: Notify::new(),
             best_laps_changed: Notify::new(),
         }
@@ -618,6 +631,46 @@ impl Museum {
                 race: people.race.as_ref().map(|race| race.view(now)),
             });
         }
+    }
+
+    /// Someone wrote something close to the butler
+    pub async fn butler_heard(&self) {
+        self.butler_heard.notified().await;
+    }
+
+    /// What he has to say something about, `None` when that's nothing new
+    pub fn ask_butler(&self) -> Option<Situation> {
+        let people = &mut *self.people.lock();
+        let transcript = people.butler.transcript(Instant::now(), claw::today())?;
+        let tv = people.tv.as_ref();
+        let race = people.race.as_ref().filter(|race| race.is_racing());
+        let asleep = people
+            .visitors
+            .values()
+            .filter(|visitor| visitor.pose.rest.is_some())
+            .map(|visitor| format!("{} is in bed", visitor.member.username));
+        let news = [
+            tv.map(|tv| format!("{} is on the TV (Twitch)", tv.channel)),
+            people
+                .karaoke
+                .singer_name()
+                .map(|name| format!("{name} is on the karaoke stage")),
+            race.map(|_| "A Grand Prix race goes through the house".to_string()),
+            people
+                .trivia
+                .is_some()
+                .then(|| "The lore trivia is being played".to_string()),
+        ];
+        Some(Situation {
+            transcript,
+            people: people.visitors.values().map(|v| v.member.clone()).collect(),
+            news: news.into_iter().flatten().chain(asleep).collect(),
+        })
+    }
+
+    pub fn say_as_butler(&self, text: &str) {
+        self.people.lock().butler.say(text, Instant::now());
+        self.send(ToVisitor::ButlerSaid { text });
     }
 
     pub async fn trivia_wanted(&self) {
@@ -911,6 +964,7 @@ impl Museum {
             race: people.race.as_ref().map(|race| race.view(now)),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
+            has_butler: true,
             pets: people.pets.view(now),
         };
         (everyone.to_json(), self.messages.subscribe())
@@ -930,6 +984,7 @@ impl Museum {
             arcade,
             claw,
             pets,
+            butler,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -1016,12 +1071,19 @@ impl Museum {
                     self.send(ToVisitor::Touched { id, target, touch });
                 }
             }
-            FromVisitor::Say { text } => {
+            FromVisitor::Say {
+                text,
+                is_near_butler,
+            } => {
                 // One line, whatever was sent
                 let text = text.split_whitespace().join(" ");
                 let is_sendable = !text.is_empty() && text.chars().count() <= MAX_CHAT_CHARS;
                 if is_sendable && visitors.contains_key(&id) {
                     self.send(ToVisitor::Said { id, text: &text });
+                    if is_near_butler {
+                        butler.hear(&member.username, &text, Instant::now());
+                        self.butler_heard.notify_one();
+                    }
                 }
             }
             FromVisitor::Tune { channel } => {
@@ -1631,6 +1693,24 @@ mod tests {
                 assert!(parse(&changed.unwrap())["race"].is_null());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn the_butler_hears_who_is_close() {
+        let museum = museum();
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        send(json!({ "type": "move", "pose": pose(0.0) }));
+        send(json!({ "type": "say", "text": "psst" }));
+        assert!(museum.ask_butler().is_none());
+        send(json!({ "type": "say", "text": "good  evening", "is_near_butler": true }));
+        museum.butler_heard().await;
+        let situation = museum.ask_butler().unwrap();
+        assert_eq!(situation.transcript, "Alice: good evening");
+        assert_eq!(situation.people.len(), 1);
+        let (_, mut messages) = museum.join(9);
+        museum.say_as_butler("Is it?");
+        let said = parse(&messages.try_recv().unwrap());
+        assert_eq!(said, json!({ "type": "butler_said", "text": "Is it?" }));
     }
 
     #[test]

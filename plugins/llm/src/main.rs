@@ -1,6 +1,7 @@
 mod arcade;
 mod bedrooms;
 mod billiards;
+mod butler;
 mod chime_in;
 mod claw;
 mod commands;
@@ -332,6 +333,27 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let butler = {
+        let museum = &museum;
+        let llm_plugin = Arc::clone(&plugin.inner);
+        async move {
+            loop {
+                museum.butler_heard().await;
+                tokio::time::sleep(butler::LISTEN_FOR).await;
+                let Some(situation) = museum.ask_butler() else {
+                    continue;
+                };
+                let lore = llm_plugin.lore_book.read().known_facts(&situation);
+                match butler::answer(&llm_plugin.llm_client, &situation, &lore).await {
+                    Ok(Some(answer)) => museum.say_as_butler(&answer),
+                    Ok(None) => {}
+                    Err(err) => tracing::error!("The butler is speechless: {err:?}"),
+                }
+                tokio::time::sleep(butler::PAUSE).await;
+            }
+        }
+    };
+
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
     tokio::select! {
@@ -349,6 +371,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = nightly_lore => {
             tracing::info!("Nightly lore task has shut down");
+        },
+        _ = butler => {
+            tracing::info!("Butler task has shut down");
         },
         _ = new_year => {
             tracing::info!("New year task has shut down");
@@ -1035,6 +1060,19 @@ impl LoreBook {
         }
 
         prompt
+    }
+
+    /// Of the ones the butler thinks of, by name
+    fn known_facts(&self, situation: &butler::Situation) -> Vec<(String, Vec<String>)> {
+        self.lore_by_user
+            .values()
+            .filter(|user_lore| situation.is_about(&user_lore.member))
+            .map(|user_lore| {
+                let facts = user_lore.facts.iter().filter(|fact| !fact.outdated);
+                let texts = facts.map(|fact| fact.text.clone()).collect();
+                (user_lore.member.username.clone(), texts)
+            })
+            .collect()
     }
 
     /// Other ones every time

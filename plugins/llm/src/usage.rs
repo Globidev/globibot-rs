@@ -33,6 +33,8 @@ pub enum UsageKind {
     NightlyLore,
     /// Whether to join a conversation without being pinged
     ChimeInCheck,
+    /// What the butler of the gaming house says
+    Butler,
 }
 
 /// The `usage` object of an OpenRouter response

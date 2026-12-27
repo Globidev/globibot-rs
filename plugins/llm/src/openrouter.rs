@@ -54,6 +54,7 @@ impl Client {
             session_id: session_id.into(),
             tools: None,
             tool_choice: None,
+            reasoning_effort: None,
         };
         let client = self.clone();
 
@@ -61,6 +62,26 @@ impl Client {
             let (message, _) = client.send(kind, &req).await?;
             Ok(message.content.unwrap_or_default())
         }
+    }
+
+    /// Like `complete`, for someone who waits for a short answer: the model hardly thinks first
+    pub async fn complete_quickly(
+        &self,
+        kind: UsageKind,
+        model: &str,
+        system_prompt: String,
+        message: Message,
+    ) -> anyhow::Result<String> {
+        let req = Request {
+            model: model.to_string(),
+            messages: vec![Message::text(Role::System, system_prompt), message],
+            session_id: None,
+            tools: None,
+            tool_choice: None,
+            reasoning_effort: Some("low"),
+        };
+        let (message, _) = self.send(kind, &req).await?;
+        Ok(message.content.unwrap_or_default())
     }
 
     /// Like `complete`, but the model can call `tools`: each call is answered with
@@ -92,6 +113,7 @@ impl Client {
             session_id: Some(session_id),
             tools: Some(tools),
             tool_choice: None,
+            reasoning_effort: None,
         };
 
         for round in 1..=MAX_TOOL_ROUNDS {
@@ -394,6 +416,9 @@ struct Request<'tools> {
     tools: Option<&'tools [serde_json::Value]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_choice: Option<&'static str>,
+    /// The default of the model when it's absent
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

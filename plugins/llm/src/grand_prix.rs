@@ -168,6 +168,10 @@ impl Race {
         self.until
     }
 
+    pub fn is_racing(&self) -> bool {
+        self.phase == Phase::Racing
+    }
+
     pub fn is_over(&self) -> bool {
         self.phase == Phase::Over
     }
