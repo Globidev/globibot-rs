@@ -1,7 +1,10 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import { ACCESSORIES, DONER, isWorn, toggleAccessory } from './accessories';
+  import { authStore } from '../../../../lib/stores/auth.svelte';
+  import BedroomPanel from './BedroomPanel.svelte';
   import CityMap from './CityMap.svelte';
+  import { FLOOR_NAMES, FLOORS, type Floor } from './floors';
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
   import { createLoreMuseum, type Destination, type MuseumContent } from './scene';
@@ -44,7 +47,8 @@
     ['Space', 'Jump'],
     ['C', 'Crouch'],
     ['V', 'Get on or off your vehicle'],
-    ['E', 'Use the nearest door, or sit down at the TV'],
+    ['E', 'Use the nearest door, sit down at the TV, claim or decorate a bedroom'],
+    [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['T, Enter', 'Chat with everyone here'],
@@ -104,6 +108,20 @@
   $effect(() => voices.setVolume(settings.voiceVolume));
   // Whose room we're in, null in the hall
   let insideId = $state<string | null>(null);
+  // In the elevator, waiting for someone to press a button
+  let cabin = $state.raw<{ floor: Floor; goingTo: Floor | null } | null>(null);
+  // The bedroom we're in, claimed or not
+  let bedroomNumber = $state<number | null>(null);
+  let bedroom = $derived(visitors.bedrooms[bedroomNumber ?? -1]);
+  let ownBedroomNumber = $derived.by(() => {
+    const own = Object.entries(visitors.bedrooms).find(
+      ([, { member }]) => member.user_id === authStore.user?.user_id
+    );
+    return own ? Number(own[0]) : null;
+  });
+  let isInOwnBedroom = $derived(bedroomNumber !== null && bedroomNumber === ownBedroomNumber);
+  let wantsToDecorate = $state(false);
+  let isDecorating = $derived(wantsToDecorate && isInOwnBedroom);
   let error = $derived(errors[selected?.userId ?? insideId ?? '']);
   let sceneError = $state(false);
   let museum = $state.raw<ReturnType<typeof createLoreMuseum>>();
@@ -117,6 +135,12 @@
               settings.accessories = toggleAccessory(settings.accessories, DONER);
               return;
             }
+            if (target.type === 'bedroom') {
+              // Moving out of the one we have needs a click on the button
+              if (isInOwnBedroom) wantsToDecorate = !wantsToDecorate;
+              else if (ownBedroomNumber === null) claimBedroom();
+              return;
+            }
             created.stopWalking();
             isMapOpen = target.type === 'map';
             isWriting = target.type === 'desk';
@@ -127,6 +151,11 @@
             selectedKey = null;
             if (userId !== null) onenter(userId);
           },
+          onbedroom: (number) => {
+            bedroomNumber = number;
+            wantsToDecorate = false;
+          },
+          onelevator: (newCabin) => (cabin = newCabin),
           onstopwriting: () => (isWriting = false),
           onride: (riding) => (isRiding = riding),
           own: visitors.own,
@@ -177,6 +206,7 @@
     return preview.dispose;
   }
 
+  $effect(() => museum?.showBedrooms(visitors.bedrooms));
   $effect(() => museum?.setSettings({ ...settings }));
   $effect(() => saveSettings(settings));
   $effect(() => museum?.setDrafts({ ...drafts }));
@@ -193,6 +223,19 @@
     museumDialog.focus();
     visitors.emote(index);
     if (!hasAudience) ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
+  }
+
+  /** The free one we're in. We decorate it right away */
+  function claimBedroom() {
+    if (bedroomNumber === null || bedroom) return;
+    visitors.claimBedroom(bedroomNumber);
+    wantsToDecorate = true;
+    museumDialog.focus();
+  }
+
+  function goTo(floor: Floor) {
+    museum?.goTo(floor);
+    museumDialog.focus();
   }
 
   function wakeControls() {
@@ -257,6 +300,7 @@
     else if (isChatting) isChatting = false;
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
+    else if (isDecorating) wantsToDecorate = false;
     else openMenu();
   }
 
@@ -294,6 +338,11 @@
       return;
     }
     const digit = /^Digit(\d)$/.exec(event.code);
+    const floor = cabin && FLOORS[Number(digit?.[1]) - 1];
+    if (floor) {
+      goTo(floor);
+      return;
+    }
     if (digit && Number(digit[1]) in EMOTE_KEYS) {
       if (!event.repeat) emote(EMOTE_KEYS[Number(digit[1])]);
       return;
@@ -301,6 +350,19 @@
     if (museum?.keyDown(event.code)) event.preventDefault();
   }
 </script>
+
+{#snippet mainButton(icon: string, name: string, onclick: () => void)}
+  <button
+    {onclick}
+    class="flex cursor-pointer items-center gap-1.5 rounded bg-amber-400 px-3 py-2 font-semibold text-amber-950 hover:bg-amber-300"
+  >
+    <span class="{icon} size-4" aria-hidden="true"></span>
+    {name}
+    {#if isInOwnBedroom || ownBedroomNumber === null}
+      <kbd class="pointer-coarse:hidden">E</kbd>
+    {/if}
+  </button>
+{/snippet}
 
 {#snippet toggle(name: string, setting: 'hasCinemaLights' | 'hasTwitchChat' | 'isTheater')}
   <button
@@ -415,6 +477,21 @@
         >
           To the hall
         </button>
+      {/if}
+      {#if bedroomNumber !== null}
+        {#if isInOwnBedroom}
+          {#if !isDecorating}
+            {@render mainButton('icon-[mdi--brush]', 'Decorate', () => (wantsToDecorate = true))}
+          {/if}
+        {:else if bedroom}
+          <span class="rounded bg-black/60 px-3 py-2">{bedroom.member.username}'s room</span>
+        {:else}
+          {@render mainButton(
+            'icon-[mdi--key-variant]',
+            ownBedroomNumber === null ? 'Claim this room' : 'Move here with everything you have',
+            claimBedroom
+          )}
+        {/if}
       {/if}
       {#if !isWriting}
         <button
@@ -551,6 +628,49 @@
         Stand up
       </button>
     </div>
+  {/if}
+
+  {#if cabin}
+    <div
+      role="group"
+      aria-label="Elevator"
+      class="absolute inset-x-0 bottom-20 mx-auto flex w-56 flex-col gap-1.5 rounded-lg bg-black/75 p-2 text-sm"
+    >
+      {#each FLOORS as floor, i (floor)}
+        {@const isHere = floor === cabin.floor}
+        <button
+          onclick={() => goTo(floor)}
+          disabled={isHere || cabin.goingTo !== null}
+          class="flex items-center justify-between rounded px-3 py-2 {floor === cabin.goingTo
+            ? 'bg-amber-400 font-semibold text-amber-950'
+            : isHere
+              ? 'text-gray-400'
+              : 'cursor-pointer bg-white/10 enabled:hover:bg-white/20'}"
+        >
+          {FLOOR_NAMES[floor]}
+          {#if isHere}
+            <span class="text-xs">You're here</span>
+          {:else}
+            <kbd class="text-xs opacity-70 pointer-coarse:hidden">{i + 1}</kbd>
+          {/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if isDecorating && bedroom}
+    <BedroomPanel
+      {bedroom}
+      ondecorate={visitors.decorateBedroom}
+      ongiveup={() => {
+        visitors.giveUpBedroom();
+        wantsToDecorate = false;
+      }}
+      onclose={() => {
+        wantsToDecorate = false;
+        museumDialog.focus();
+      }}
+    />
   {/if}
 
   {#if selected || isWriting}
@@ -740,6 +860,8 @@
         </div>
         <CityMap
           doors={content.doors}
+          bedrooms={visitors.bedrooms}
+          {ownBedroomNumber}
           positions={() => museum?.positions() ?? []}
           ontravel={travel}
         />

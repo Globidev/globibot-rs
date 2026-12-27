@@ -1,0 +1,290 @@
+/**
+ * The floor above the house: a corridor away from the elevator, towards +z, with rooms on both
+ * sides. Everyone can claim one and decorate it. In meters.
+ */
+import { around, footprint, type Rect } from './city';
+import type { Spot } from './geometry';
+import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+
+/** Far from the other floors on the same ground, see `MUSEUM_Z` */
+export const BEDROOMS_Z = 1000;
+/** Inside. The door is in the middle of one of the shorter walls */
+export const BEDROOM = { width: 6, depth: 7, height: 3.2 };
+/** Between the corridor and a room */
+export const BEDROOM_WALL = 0.2;
+export const BEDROOM_DOOR = { width: 1.5, height: 2.3 };
+/** From one door to the next */
+export const DOOR_EVERY = BEDROOM.width + 0.2;
+
+/** In front of the elevator */
+export const LANDING: Rect = {
+  left: -6,
+  right: 6,
+  north: BEDROOMS_Z,
+  south: BEDROOMS_Z + 9
+};
+export const CORRIDOR_WIDTH = 5;
+
+/** Same limit in the llm plugin */
+export const MAX_BEDROOMS = 40;
+const MIN_BEDROOMS = 12;
+const FREE_BEDROOMS = 4;
+/** Same limit in the llm plugin */
+export const MAX_BEDROOM_NAME_CHARS = 20;
+
+/** Same as in the llm plugin */
+export type Bedroom = {
+  member: DiscordMember;
+  // In neon letters above the bed, empty for none
+  name: string;
+  // Indexes in the options of `CHOICES`. See `choiceOf` for the missing ones
+  choices: number[];
+};
+/** The claimed ones, by number */
+export type Bedrooms = Record<number, Bedroom>;
+
+/** How many there are: always some free ones, in pairs facing each other */
+export function bedroomCount(bedrooms: Bedrooms): number {
+  const taken = Object.keys(bedrooms).map(Number);
+  let count = Math.max(MIN_BEDROOMS, ...taken.map((number) => number + 1));
+  count += count % 2;
+  while (count < MAX_BEDROOMS && count - taken.length < FREE_BEDROOMS) count += 2;
+  return Math.min(count, MAX_BEDROOMS);
+}
+
+/** West (-1) or east (1) of the corridor */
+const sideOf = (number: number) => (number % 2 === 0 ? -1 : 1);
+
+/** In the wall of the corridor, seen from it: the room is towards its -z */
+export function doorOf(number: number): Spot {
+  const side = sideOf(number);
+  return {
+    x: (side * CORRIDOR_WIDTH) / 2,
+    y: 0,
+    z: LANDING.south + (Math.floor(number / 2) + 0.5) * DOOR_EVERY,
+    rotationY: (-side * Math.PI) / 2
+  };
+}
+
+/** From a spot as seen from its door */
+export function inBedroom(number: number, { x, y, z, rotationY }: Spot): Spot {
+  const door = doorOf(number);
+  const side = sideOf(number);
+  return { x: door.x - side * z, y, z: door.z + side * x, rotationY: door.rotationY + rotationY };
+}
+
+/** Behind a door, from one distance to another. Negative ones are in the corridor */
+function behindDoor(number: number, width: number, from: number, to: number): Rect {
+  const { x, z } = doorOf(number);
+  const xs = [from, to].map((distance) => x + sideOf(number) * distance);
+  return {
+    left: Math.min(...xs),
+    right: Math.max(...xs),
+    north: z - width / 2,
+    south: z + width / 2
+  };
+}
+export const bedroomRect = (number: number) =>
+  behindDoor(number, BEDROOM.width, BEDROOM_WALL, BEDROOM_WALL + BEDROOM.depth);
+
+export const corridorOf = (count: number): Rect => ({
+  left: -CORRIDOR_WIDTH / 2,
+  right: CORRIDOR_WIDTH / 2,
+  north: LANDING.south,
+  south: LANDING.south + (count / 2) * DOOR_EVERY + 2
+});
+
+const numbersOf = (count: number) => Array.from({ length: count }, (_, number) => number);
+
+/** Where people walk: they overlap where one leads to the other */
+export function bedroomAreas(count: number): Rect[] {
+  const corridor = corridorOf(count);
+  return [
+    LANDING,
+    { ...corridor, north: corridor.north - 2 },
+    ...numbersOf(count).flatMap((number) => [
+      bedroomRect(number),
+      behindDoor(number, 2.4, -2, BEDROOM_WALL + 2)
+    ])
+  ];
+}
+
+/** The number of the room someone is in, its doorway included */
+export function bedroomAt({ x, z }: { x: number; z: number }, count: number): number | null {
+  const number = numbersOf(count).find((number) => {
+    const { left, right, north, south } = behindDoor(
+      number,
+      BEDROOM.width,
+      0,
+      BEDROOM_WALL + BEDROOM.depth
+    );
+    return x > left && x < right && z > north && z < south;
+  });
+  return number ?? null;
+}
+
+export type Option = { name: string; color?: number; emoji?: string };
+const NOTHING: Option = { name: 'Nothing', emoji: '∅' };
+
+/** What goes against a wall: see `bedroom-furniture.ts` for what they look like */
+const THINGS: Option[] = [
+  NOTHING,
+  { name: 'Gaming rig', emoji: '🖥️' },
+  { name: 'Arcade cabinet', emoji: '🕹️' },
+  { name: 'Bookshelf', emoji: '📚' },
+  { name: 'TV and console', emoji: '📺' },
+  { name: 'Aquarium', emoji: '🐠' },
+  { name: 'Guitar and amp', emoji: '🎸' },
+  { name: 'Piano', emoji: '🎹' },
+  { name: 'Plant', emoji: '🪴' },
+  { name: 'Beanbag', emoji: '🫘' },
+  { name: 'Popcorn machine', emoji: '🍿' },
+  { name: 'Mini fridge', emoji: '🧃' },
+  { name: 'Telescope', emoji: '🔭' },
+  { name: 'Sleeping cat', emoji: '🐈' }
+];
+const POSTERS: Option[] = [
+  NOTHING,
+  { name: 'The Large Doner', emoji: '🥙' },
+  { name: 'The Globinator', emoji: '🤖' },
+  { name: 'Lore of the Rings', emoji: '📓' },
+  { name: 'Sleepless on the Couch', emoji: '🛋️' },
+  { name: 'Attack of the Tomatoes', emoji: '🍅' },
+  { name: 'Duck Hard', emoji: '🦆' },
+  { name: 'Your own portrait', emoji: '🖼️' }
+];
+
+/** Everything is sent as indexes: add new choices and options at the end */
+export const CHOICES = [
+  {
+    key: 'walls',
+    name: 'Walls',
+    usual: 0,
+    options: [
+      { name: 'Night blue', color: 0x33466b },
+      { name: 'Plum', color: 0x5a3560 },
+      { name: 'Forest', color: 0x35574a },
+      { name: 'Charcoal', color: 0x33343b },
+      { name: 'Terracotta', color: 0xa65a3e },
+      { name: 'Rose', color: 0xb87c8a },
+      { name: 'Sky', color: 0x6f98b8 },
+      { name: 'Cream', color: 0xd8c8ab }
+    ]
+  },
+  {
+    key: 'floor',
+    name: 'Floor',
+    usual: 0,
+    options: [
+      { name: 'Oak', color: 0x8f6643 },
+      { name: 'Walnut', color: 0x573a28 },
+      { name: 'Grey carpet', color: 0x6b6f78 },
+      { name: 'Checkers', emoji: '🏁' }
+    ]
+  },
+  {
+    key: 'light',
+    name: 'Light',
+    usual: 0,
+    options: [
+      { name: 'Warm', color: 0xffa860 },
+      { name: 'White', color: 0xffeedd },
+      { name: 'Pink', color: 0xff4fa8 },
+      { name: 'Purple', color: 0x9360ff },
+      { name: 'Blue', color: 0x3f83ff },
+      { name: 'Turquoise', color: 0x2fe0cf },
+      { name: 'Green', color: 0x55e066 },
+      { name: 'Red', color: 0xff4034 }
+    ]
+  },
+  {
+    key: 'bed',
+    name: 'Bed',
+    usual: 0,
+    options: [
+      { name: 'Double bed', emoji: '🛏️' },
+      { name: 'Bunk bed', emoji: '🪜' },
+      { name: 'Race car', emoji: '🏎️' },
+      { name: 'Four-poster', emoji: '👑' },
+      { name: 'Mattress on the floor', emoji: '😴' }
+    ]
+  },
+  {
+    key: 'fabric',
+    name: 'Blanket and rug',
+    usual: 0,
+    options: [
+      { name: 'Red', color: 0xb3262f },
+      { name: 'Orange', color: 0xd9772b },
+      { name: 'Yellow', color: 0xe0b23c },
+      { name: 'Green', color: 0x3f8a55 },
+      { name: 'Blue', color: 0x3463b8 },
+      { name: 'Purple', color: 0x7443b0 },
+      { name: 'Pink', color: 0xd96a9f },
+      { name: 'White', color: 0xe6e2da }
+    ]
+  },
+  {
+    key: 'rug',
+    name: 'Rug',
+    usual: 1,
+    options: [
+      NOTHING,
+      { name: 'Round', emoji: '⚪' },
+      { name: 'Rectangle', emoji: '⬜' },
+      { name: 'Stripes', emoji: '🦓' }
+    ]
+  },
+  { key: 'window', name: 'By the window', usual: 1, options: THINGS },
+  { key: 'middle', name: 'Facing the bed', usual: 3, options: THINGS },
+  { key: 'entrance', name: 'Right of the door', usual: 8, options: THINGS },
+  { key: 'bedside', name: 'Left of the door', usual: 0, options: THINGS },
+  { key: 'posterLeft', name: 'Poster left of the window', usual: 1, options: POSTERS },
+  { key: 'posterRight', name: 'Poster right of the window', usual: 0, options: POSTERS },
+  { key: 'posterDoor', name: 'Poster next to the door', usual: 0, options: POSTERS },
+  {
+    key: 'statue',
+    name: 'Statue',
+    usual: 0,
+    options: [
+      NOTHING,
+      ...['🏆', '🦆', '🐙', '🦖', '🗿', '👑', '🎮', '🍕', '💀', '🦄', '👽', '🍌', '🥙', '❤️'].map(
+        (emoji) => ({ name: emoji, emoji })
+      )
+    ]
+  }
+] as const satisfies { key: string; name: string; usual: number; options: Option[] }[];
+export type ChoiceKey = (typeof CHOICES)[number]['key'];
+
+/** The index of what's chosen, also when it was chosen before there was a choice */
+export function choiceOf({ choices }: Pick<Bedroom, 'choices'>, key: ChoiceKey): number {
+  const index = CHOICES.findIndex((choice) => choice.key === key);
+  const { usual, options } = CHOICES[index];
+  const chosen = choices[index] ?? usual;
+  return chosen < options.length ? chosen : usual;
+}
+
+export function optionOf(bedroom: Pick<Bedroom, 'choices'>, key: ChoiceKey): Option {
+  return CHOICES.find((choice) => choice.key === key)!.options[choiceOf(bedroom, key)];
+}
+
+const HALF_WIDTH = BEDROOM.width / 2;
+/** As seen from the door, with their back against a wall. The bed's is its headboard */
+export const BED_SPOT: Spot = { x: -HALF_WIDTH, y: 0, z: -5.1, rotationY: Math.PI / 2 };
+export const BED = { width: 1.7, length: 2.2 };
+export const THING_SPOTS = {
+  window: { x: HALF_WIDTH, y: 0, z: -5.8, rotationY: -Math.PI / 2 },
+  middle: { x: HALF_WIDTH, y: 0, z: -3.6, rotationY: -Math.PI / 2 },
+  entrance: { x: HALF_WIDTH, y: 0, z: -1.5, rotationY: -Math.PI / 2 },
+  bedside: { x: -HALF_WIDTH, y: 0, z: -2, rotationY: Math.PI / 2 }
+} satisfies Partial<Record<ChoiceKey, Spot>>;
+export const STATUE_SPOT: Spot = { x: 0.6, y: 0, z: -6.6, rotationY: 0 };
+
+/** What people bump into, none of it in a free room */
+export const bedroomFurniture = (number: number, bedroom: Bedroom): Rect[] => [
+  footprint(inBedroom(number, BED_SPOT), BED.width, BED.length),
+  ...Object.entries(THING_SPOTS)
+    .filter(([key]) => choiceOf(bedroom, key as ChoiceKey) !== 0)
+    .map(([, spot]) => footprint(inBedroom(number, spot), 1.5, 0.8)),
+  ...(choiceOf(bedroom, 'statue') === 0 ? [] : [around(inBedroom(number, STATUE_SPOT), 0.5, 0.5)])
+];

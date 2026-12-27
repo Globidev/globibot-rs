@@ -57,7 +57,9 @@ export type Target =
   | { type: 'map' }
   | { type: 'shop' }
   // To watch the TV
-  | { type: 'couch' };
+  | { type: 'couch' }
+  // To claim the one we're in, or decorate ours
+  | { type: 'bedroom' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

@@ -1,0 +1,351 @@
+// What people decorate their bedrooms with, by the options of `CHOICES`. Everything has its back at
+// z = 0 and faces +z
+import * as THREE from 'three';
+import { mesh } from './accessories';
+import { BED } from './bedrooms';
+import { box, buildVoxelEmoji, canvasTexture } from './furniture';
+import {
+  buildBeanbag,
+  buildCabinet,
+  buildPlant,
+  buildPopcornMachine,
+  buildRig,
+  cylinder,
+  DARK_WOOD,
+  drawGame,
+  glow,
+  SCREEN,
+  WOOD
+} from './living-room';
+
+const BLACK = 0x18181b;
+const METAL = 0x9ca3af;
+const WHITE = 0xece7dd;
+
+/** `solid` can be merged with everything else, `apart` can't: it glows or is see-through */
+type Built = { solid?: THREE.Object3D[]; apart?: THREE.Object3D[] };
+
+function screen(width: number, height: number, game: number, position: [number, number, number]) {
+  const map = canvasTexture(drawGame(game));
+  map.magFilter = THREE.NearestFilter;
+  const result = glow(new THREE.PlaneGeometry(width, height), { map });
+  result.position.set(...position);
+  return result;
+}
+
+/** In the order of the options, the first one being nothing */
+const THINGS: ((color: number) => Built)[] = [
+  () => ({}),
+  (color) => ({
+    solid: buildRig(color),
+    apart: [screen(SCREEN.width, SCREEN.height, 0, [-0.12, 1.24, 0.228])]
+  }),
+  (color) => {
+    const game = screen(0.56, 0.42, 1, [0, 1.34, 0.53]);
+    game.rotation.x = -0.25;
+    const marquee = glow(new THREE.PlaneGeometry(0.66, 0.2), { color });
+    marquee.position.set(0, 1.86, 0.711);
+    return { solid: buildCabinet(color), apart: [game, marquee] };
+  },
+  () => ({ solid: buildBookshelf() }),
+  (color) => ({
+    solid: [
+      box([1.6, 0.45, 0.42], [0, 0.225, 0.24], DARK_WOOD),
+      box([1.36, 0.8, 0.05], [0, 1.02, 0.18], BLACK),
+      box([0.3, 0.16, 0.2], [0, 0.54, 0.16], BLACK),
+      box([0.3, 0.07, 0.22], [0.52, 0.485, 0.26], WHITE),
+      ...[-0.5, -0.3].map((x) => box([0.15, 0.04, 0.1], [x, 0.47, 0.34], color))
+    ],
+    apart: [screen(1.28, 0.72, 0, [0, 1.02, 0.207])]
+  }),
+  () => buildAquarium(),
+  (color) => ({ solid: buildGuitar(color) }),
+  () => ({ solid: buildPiano() }),
+  () => ({ solid: buildPlant().map(inward(0.45)) }),
+  // Its back is the higher side
+  (color) => ({
+    solid: buildBeanbag(color).map((part) => {
+      part.position.z = 0.55 - part.position.z;
+      return part;
+    })
+  }),
+  () => ({ solid: buildPopcornMachine().map(inward(0.35)) }),
+  (color) => ({
+    solid: [
+      box([0.62, 0.95, 0.58], [0, 0.5, 0.32], WHITE),
+      box([0.6, 0.015, 0.02], [0, 0.72, 0.615], METAL),
+      box([0.03, 0.3, 0.04], [-0.24, 0.52, 0.63], METAL),
+      ...[-0.16, 0, 0.13].map((x, i) =>
+        cylinder(0.035, 0.035, 0.13, [x, 1.04, 0.3], [color, 0x16a34a, 0xfacc15][i])
+      ),
+      box([0.14, 0.1, 0.01], [0.1, 0.55, 0.618], color)
+    ]
+  }),
+  () => ({ solid: buildTelescope() }),
+  (color) => {
+    const cat = buildVoxelEmoji('🐈', { height: 0.42, voxels: 24, isStone: false });
+    cat?.position.set(0, 0.31, 0.5);
+    cat?.rotation.set(0, 0.3, 0);
+    return {
+      solid: [
+        cylinder(0.44, 0.4, 0.14, [0, 0.07, 0.5], color),
+        cylinder(0.34, 0.34, 0.02, [0, 0.15, 0.5], WHITE)
+      ],
+      apart: cat ? [cat] : []
+    };
+  }
+];
+export const buildThing = (index: number, color: number): Built => THINGS[index]?.(color) ?? {};
+
+/** From things built around their middle to things against a wall */
+const inward =
+  (distance: number) =>
+  (part: THREE.Object3D): THREE.Object3D => {
+    part.position.z += distance;
+    return part;
+  };
+
+function buildBookshelf(): THREE.Object3D[] {
+  const COLORS = [0x9f1239, 0x1d4ed8, 0xd97706, 0x166534, 0x6b21a8, 0xe7e5e4, 0x0f766e];
+  const shelves = [0.08, 0.55, 1.02, 1.49, 1.96];
+  const books = shelves.slice(0, 4).flatMap((y, row) =>
+    Array.from({ length: 13 }, (_, i) => {
+      // Some of them are missing
+      if ((i * 5 + row * 7) % 11 === 0) return [];
+      const height = 0.27 + ((i * 3 + row) % 4) * 0.03;
+      return [
+        box(
+          [0.075, height, 0.24],
+          [-0.55 + i * 0.092, y + 0.02 + height / 2, 0.18],
+          COLORS[(i * 2 + row * 3) % COLORS.length]
+        )
+      ];
+    }).flat()
+  );
+  return [
+    ...shelves.map((y) => box([1.36, 0.04, 0.34], [0, y, 0.18], WOOD)),
+    ...[-0.68, 0.68].map((x) => box([0.05, 2, 0.34], [x, 1, 0.18], WOOD)),
+    box([1.36, 2, 0.02], [0, 1, 0.02], DARK_WOOD),
+    ...books
+  ];
+}
+
+function buildAquarium(): Built {
+  const water = glow(new THREE.BoxGeometry(1.24, 0.56, 0.4), {
+    color: 0x2aa9e0,
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false
+  });
+  water.position.set(0, 1.03, 0.28);
+  // Lit by the water: nothing else reaches them
+  const fish = Array.from({ length: 6 }, (_, i) => {
+    const color = [0xff8a2a, 0xffd23f, 0xff5c8a][i % 3];
+    const body = glow(new THREE.SphereGeometry(0.05, 10, 8).scale(1.5, 1, 0.6), { color });
+    body.position.set(-0.48 + i * 0.19, 0.88 + ((i * 7) % 5) * 0.075, 0.2 + ((i * 3) % 4) * 0.05);
+    const tail = glow(new THREE.ConeGeometry(0.045, 0.07, 4).rotateZ(Math.PI / 2), { color });
+    tail.position.x = i % 2 === 0 ? -0.09 : 0.09;
+    if (i % 2 === 0) tail.rotation.y = Math.PI;
+    body.add(tail);
+    return body;
+  });
+  return {
+    solid: [
+      box([1.34, 0.72, 0.46], [0, 0.36, 0.28], DARK_WOOD),
+      box([1.3, 0.05, 0.46], [0, 0.745, 0.28], 0xd8c08a),
+      box([1.3, 0.05, 0.46], [0, 1.34, 0.28], BLACK),
+      ...[-0.4, 0.1, 0.45].map((x, i) =>
+        mesh(new THREE.ConeGeometry(0.05, 0.3 + i * 0.06, 5), 0x2f9e57, [x, 0.92 + i * 0.03, 0.2])
+      )
+    ],
+    apart: [...fish, water]
+  };
+}
+
+function buildGuitar(color: number): THREE.Object3D[] {
+  const guitar = new THREE.Group();
+  guitar.position.set(0.42, 0.06, 0.36);
+  guitar.rotation.set(-0.16, 0, 0);
+  const half = (radius: number, y: number) => {
+    const part = cylinder(radius, radius, 0.07, [0, y, 0], color);
+    part.rotation.x = Math.PI / 2;
+    return part;
+  };
+  guitar.add(
+    half(0.2, 0.2),
+    half(0.15, 0.44),
+    box([0.055, 0.7, 0.04], [0, 0.85, 0.03], WOOD),
+    box([0.1, 0.17, 0.035], [0, 1.27, 0.02], DARK_WOOD),
+    box([0.12, 0.2, 0.012], [0, 0.32, 0.042], WHITE),
+    box([0.03, 0.03, 0.02], [0, 0.18, 0.045], METAL)
+  );
+  return [
+    guitar,
+    box([0.7, 0.62, 0.34], [-0.3, 0.33, 0.24], BLACK),
+    box([0.62, 0.42, 0.02], [-0.3, 0.27, 0.42], 0x57534e),
+    box([0.62, 0.08, 0.02], [-0.3, 0.55, 0.42], 0xb8862f),
+    ...[0, 1, 2, 3].map((i) => box([0.03, 0.03, 0.02], [-0.48 + i * 0.12, 0.55, 0.435], BLACK))
+  ];
+}
+
+function buildPiano(): THREE.Object3D[] {
+  return [
+    box([1.45, 1.15, 0.32], [0, 0.575, 0.18], BLACK),
+    box([1.45, 0.1, 0.34], [0, 0.68, 0.48], BLACK),
+    box([1.3, 0.02, 0.16], [0, 0.74, 0.54], WHITE),
+    ...Array.from({ length: 24 }, (_, i) =>
+      i % 7 === 2 || i % 7 === 6
+        ? []
+        : [box([0.028, 0.02, 0.09], [-0.61 + i * 0.053, 0.755, 0.505], BLACK)]
+    ).flat(),
+    ...[-0.66, 0.66].map((x) => box([0.07, 0.65, 0.07], [x, 0.325, 0.6], BLACK)),
+    box([0.5, 0.3, 0.02], [0, 0.98, 0.36], WHITE),
+    box([0.7, 0.08, 0.32], [0, 0.48, 0.98], 0x7f1d1d),
+    ...[-0.28, 0.28].map((x) => box([0.05, 0.46, 0.26], [x, 0.23, 0.98], BLACK))
+  ];
+}
+
+function buildTelescope(): THREE.Object3D[] {
+  const legs = [0, 1, 2].map((i) => {
+    const leg = cylinder(0.014, 0.018, 1.1, [0, 0, 0], WOOD);
+    const angle = (i * 2 * Math.PI) / 3;
+    leg.position.set(0.17 * Math.sin(angle), 0.52, 0.5 + 0.17 * Math.cos(angle));
+    leg.rotation.set(-0.32 * Math.cos(angle), 0, 0.32 * Math.sin(angle));
+    return leg;
+  });
+  const tube = new THREE.Group();
+  tube.position.set(0, 1.12, 0.5);
+  // At the stars, through the window
+  tube.rotation.set(0, 0, -1.05);
+  tube.add(
+    cylinder(0.075, 0.065, 0.85, [0, 0.1, 0], WHITE),
+    cylinder(0.085, 0.085, 0.08, [0, 0.52, 0], 0xb8862f),
+    cylinder(0.03, 0.03, 0.16, [0, -0.4, 0], BLACK)
+  );
+  return [...legs, tube];
+}
+
+/** With its headboard at z = 0 */
+export function buildBed(index: number, fabric: number): THREE.Object3D[] {
+  const { width, length } = BED;
+  const middle = length / 2;
+  /** On which someone sleeps, `y` being its top */
+  const bedding = (y: number, size = width): THREE.Object3D[] => {
+    const blanket = new THREE.Color(fabric);
+    return [
+      box([size - 0.1, 0.2, length - 0.12], [0, y - 0.1, middle], WHITE),
+      box([size - 0.04, 0.07, length * 0.66], [0, y + 0.01, length * 0.64], fabric),
+      box(
+        [size - 0.03, 0.08, 0.22],
+        [0, y + 0.012, length * 0.33],
+        blanket.offsetHSL(0, 0, 0.12).getHex()
+      ),
+      ...(size > 1.2 ? [-0.38, 0.38] : [0]).map((x) => {
+        const pillow = box([0.6, 0.13, 0.36], [x, y + 0.06, 0.32], 0xffffff);
+        pillow.rotation.x = 0.18;
+        return pillow;
+      })
+    ];
+  };
+  const legs = (height: number, y = height / 2) =>
+    [-1, 1].flatMap((side) =>
+      [0.06, length - 0.06].map((z) =>
+        box([0.09, height, 0.09], [side * (width / 2 - 0.05), y, z], WOOD)
+      )
+    );
+
+  if (index === 1) {
+    const upper = bedding(1.62, 1.3);
+    return [
+      ...bedding(0.55),
+      ...upper,
+      ...legs(1.95),
+      box([width, 0.1, length], [0, 0.32, middle], WOOD),
+      box([width, 0.08, length], [0, 1.4, middle], WOOD),
+      // So that nobody falls off, and the way up
+      box([0.05, 0.1, length], [width / 2 - 0.05, 1.88, middle], WOOD),
+      box([0.05, 0.1, length], [-width / 2 + 0.05, 1.88, middle], WOOD),
+      ...[0.45, 0.8, 1.15].map((y) =>
+        box([0.5, 0.05, 0.05], [width / 2 - 0.4, y, length + 0.02], WOOD)
+      ),
+      ...[-0.25, 0.25].map((x) =>
+        box([0.05, 1.8, 0.05], [width / 2 - 0.4 + x, 0.9, length + 0.02], WOOD)
+      )
+    ];
+  }
+  if (index === 2) {
+    const wheels = [-1, 1].flatMap((side) =>
+      [0.5, 1.8].flatMap((z) =>
+        [
+          [0.27, BLACK, 0.2],
+          [0.14, METAL, 0.23]
+        ].map(([radius, color, thickness]) => {
+          const wheel = cylinder(radius, radius, thickness, [side * 0.86, 0.27, z], color);
+          wheel.rotation.z = Math.PI / 2;
+          return wheel;
+        })
+      )
+    );
+    const hood = box([width, 0.3, 0.5], [0, 0.4, length + 0.05], fabric);
+    hood.rotation.x = 0.22;
+    return [
+      ...bedding(0.62, 1.5),
+      box([width, 0.42, length], [0, 0.36, middle], fabric),
+      ...[-1, 1].map((side) =>
+        box([0.1, 0.3, length], [side * (width / 2 - 0.05), 0.62, middle], fabric)
+      ),
+      hood,
+      // The spoiler, its number and the headlights
+      box([width + 0.1, 0.07, 0.34], [0, 1.15, 0.17], fabric),
+      ...[-0.6, 0.6].map((x) => box([0.08, 0.5, 0.2], [x, 0.9, 0.14], BLACK)),
+      ...[-0.6, 0.6].map((x) =>
+        mesh(new THREE.SphereGeometry(0.1, 12, 8), 0xfff3c4, [x, 0.42, length + 0.28])
+      ),
+      ...wheels
+    ];
+  }
+  if (index === 3) {
+    return [
+      ...bedding(0.62),
+      ...legs(2.15),
+      box([width, 0.16, length], [0, 0.36, middle], WOOD),
+      box([width, 1.1, 0.07], [0, 0.55, 0.03], WOOD),
+      ...[0.06, length - 0.06].map((z) => box([width, 0.08, 0.08], [0, 2.15, z], WOOD)),
+      ...[-1, 1].flatMap((side) => [
+        box([0.08, 0.08, length], [side * (width / 2 - 0.05), 2.15, middle], WOOD),
+        box([0.05, 1.5, 0.3], [side * (width / 2 - 0.05), 1.36, 0.24], fabric),
+        box([0.05, 0.22, length], [side * (width / 2 - 0.05), 2.03, middle], fabric)
+      ])
+    ];
+  }
+  if (index === 4) return bedding(0.24);
+  return [
+    ...bedding(0.55),
+    box([width + 0.06, 0.24, length], [0, 0.24, middle], WOOD),
+    box([width + 0.16, 1.05, 0.08], [0, 0.525, 0.04], WOOD),
+    // A bedside table with a book
+    box([0.42, 0.46, 0.38], [width / 2 + 0.36, 0.23, 0.24], DARK_WOOD),
+    box([0.2, 0.04, 0.14], [width / 2 + 0.36, 0.48, 0.28], fabric)
+  ];
+}
+
+/** Around the middle of the room */
+export function buildRug(index: number, fabric: number): THREE.Object3D[] {
+  const light = new THREE.Color(fabric).lerp(new THREE.Color(0xffffff), 0.35).getHex();
+  if (index === 1) {
+    return [1.35, 1.1, 0.75, 0.4].map((radius, i) =>
+      cylinder(radius, radius, 0.012, [0, 0.012 + i * 0.006, 0], i % 2 === 0 ? fabric : light)
+    );
+  }
+  if (index === 2) {
+    return [0, 0.25, 0.4].map((edge, i) =>
+      box([2.3 - edge, 0.012, 3.2 - edge], [0, 0.012 + i * 0.006, 0], i % 2 === 0 ? fabric : light)
+    );
+  }
+  if (index === 3) {
+    return Array.from({ length: 9 }, (_, i) =>
+      box([2.3, 0.014, 0.35], [0, 0.014, -1.4 + i * 0.35], i % 2 === 0 ? fabric : WHITE)
+    );
+  }
+  return [];
+}

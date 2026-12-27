@@ -1,6 +1,7 @@
 // What the house is made of: its walls and windows, its terrace, and the city around it at night
 import * as THREE from 'three';
 import { mesh } from './accessories';
+import type { Rect } from './city';
 import { box, canvasTexture, flatGeometry, mergeBoxes, newCanvas, repeated } from './furniture';
 import {
   DIVIDER,
@@ -30,7 +31,8 @@ const HALF = HOUSE_HEIGHT / 2;
 export function createShell() {
   const group = new THREE.Group();
   const solid = mergeBoxes([...buildWalls(), ...buildWindowFrames(), ...buildTerrace()]);
-  group.add(solid, buildFloor(), buildDeck(), buildPanes(), ...buildPool(), buildSkyline());
+  const skyline = buildSkyline();
+  group.add(solid, buildFloor([HOUSE]), buildDeck(), buildPanes(), ...buildPool(), skyline);
   const ledStrips = [
     // Right under the ceiling, along the north and the west
     [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
@@ -42,7 +44,7 @@ export function createShell() {
   });
   group.add(...ledStrips);
   const water = group.getObjectByName('water') as THREE.Mesh;
-  return { group, water };
+  return { group, water, skyline };
 }
 
 /** Along x from `from` to `to`, or along z */
@@ -138,7 +140,7 @@ function buildPanes(): THREE.Mesh {
   return panes;
 }
 
-function buildFloor(): THREE.Mesh {
+export function buildFloor(areas: Rect[]): THREE.Mesh {
   const { canvas, context } = newCanvas(512, 512);
   // Long planks, each a bit different
   const shades = ['#6f4a2f', '#7b5335', '#674329', '#825a3a', '#74502f', '#6b4629'];
@@ -150,7 +152,7 @@ function buildFloor(): THREE.Mesh {
     }
   }
   const floor = new THREE.Mesh(
-    flatGeometry([HOUSE], 2.8),
+    flatGeometry(areas, 2.8),
     new THREE.MeshStandardMaterial({ map: repeated(canvas), roughness: 0.5 })
   );
   floor.userData.isFloor = true;

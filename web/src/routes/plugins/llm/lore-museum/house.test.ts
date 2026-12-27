@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createRide } from './elevator';
 import {
   CABINS,
@@ -7,8 +7,7 @@ import {
   floorAt,
   inFrontOfCabin,
   isFurnitureAt,
-  ridingTo,
-  SHAFTS
+  rideAt
 } from './floors';
 import { ARRIVAL, HOUSE, HOUSE_ZONES, loungeSeat, SEAT_COUNT, TERRACE } from './house';
 import { layoutCity } from './city';
@@ -62,29 +61,56 @@ it('lets people walk from the entrance to every part of the house', () => {
   expect(isFree(CABINS.house.x - 1.5, CABINS.house.z)).toBe(false);
 });
 
-it('takes people to the other floor together, and lets them out', () => {
-  const people = [
-    { ride: createRide(), at: { ...CABINS.house } },
-    // Comes in a second later
-    { ride: createRide(), at: { x: CABINS.house.x + 1, z: CABINS.house.z + 4 } }
-  ];
-  let secondsTogether = 0;
-  for (let time = 0; time < 12; time += 0.05) {
-    if (Math.abs(time - 1) < 0.001) people[1].at.z = CABINS.house.z;
-    people.forEach(({ ride, at }, i) => ride.update(0.05, at, [people[1 - i].at]));
-    if (people.every(({ at }) => ridingTo(at) === 'museum')) secondsTogether += 0.05;
-    for (const { at } of people) expect(canStandOnFloors(streets, at.x, at.z)).toBe(true);
-  }
-  expect(secondsTogether).toBeGreaterThan(2);
-  for (const { at, ride } of people) {
-    expect(floorAt(at)).toBe('museum');
-    expect(cabinAt(at)).toBe('museum');
-    // It waits for them to leave before it takes them back
-    expect(ride.isShut(at)).toBe(false);
-  }
-  // Where they were in it
-  expect(people[1].at.x - people[0].at.x).toBeCloseTo(1);
-  const { x, z } = inFrontOfCabin('museum');
-  expect(isFree(x, z)).toBe(true);
-  expect(floorAt(SHAFTS.museum)).toBeNull();
+describe('the elevator', () => {
+  type Rider = { ride: ReturnType<typeof createRide>; at: { x: number; z: number } };
+  const step = (people: Rider[]) =>
+    people.forEach(({ ride, at }, i) =>
+      ride.update(
+        0.05,
+        at,
+        people
+          .filter((_, k) => k !== i)
+          .map((other) => ({ ...other.at, goingTo: other.ride.goingTo }))
+      )
+    );
+
+  it('takes everyone in it to the floor someone picks, and nobody else', () => {
+    const { house, bedrooms } = CABINS;
+    const people: Rider[] = [
+      { ride: createRide(), at: { ...house } },
+      { ride: createRide(), at: { x: house.x + 1, z: house.z } },
+      // Comes in once they left
+      { ride: createRide(), at: { x: house.x, z: house.z + 4 } },
+      // On another floor
+      { ride: createRide(), at: { ...bedrooms } }
+    ];
+    for (let i = 0; i < 40; i++) step(people);
+    // It waits for a button, and not the one of this floor
+    people[0].ride.press(people[0].at, 'house');
+    expect(people[0].ride.isShut(people[0].at)).toBe(false);
+    people[0].ride.press(people[0].at, 'museum');
+    expect(people[0].ride.isShut(people[0].at)).toBe(true);
+
+    let secondsTogether = 0;
+    for (let i = 0; i < 200; i++) {
+      if (i === 40) people[2].at.z = house.z;
+      step(people);
+      const isTogether = people.slice(0, 2).every(({ at }) => rideAt(at)?.to === 'museum');
+      if (isTogether) secondsTogether += 0.05;
+      for (const { at } of people.slice(0, 3)) {
+        expect(canStandOnFloors(streets, at.x, at.z)).toBe(true);
+      }
+    }
+    expect(secondsTogether).toBeGreaterThan(2);
+    for (const { at, ride } of people.slice(0, 3)) {
+      expect(cabinAt(at)).toBe('museum');
+      expect(floorAt(at)).toBe('museum');
+      expect(ride.isShut(at)).toBe(false);
+    }
+    expect(cabinAt(people[3].at)).toBe('bedrooms');
+    // Where they were in it
+    expect(people[1].at.x - people[0].at.x).toBeCloseTo(1);
+    const { x, z } = inFrontOfCabin('museum');
+    expect(isFree(x, z)).toBe(true);
+  });
 });

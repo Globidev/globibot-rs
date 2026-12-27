@@ -1,32 +1,55 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import {
+    bedroomCount,
+    bedroomRect,
+    corridorOf,
+    LANDING,
+    optionOf,
+    type Bedrooms
+  } from './bedrooms';
   import { layoutCity, type Rect } from './city';
-  import { floorAt, type Floor } from './floors';
+  import { FLOOR_NAMES, floorAt, FLOORS, type Floor } from './floors';
+  import { DEFAULT_AVATAR } from './preview';
   import type { Door } from './furniture';
   import { HOUSE, HOUSE_AREAS, HOUSE_FURNITURE, HOUSE_ZONES, POOL, TERRACE } from './house';
   import type { Destination, Position } from './scene';
 
   type Props = {
     doors: Door[];
+    bedrooms: Bedrooms;
+    ownBedroomNumber: number | null;
     // Where everyone is right now. We're the one without an id
     positions: () => Position[];
     ontravel: (to: Destination) => void;
   };
-  const { doors, positions, ontravel }: Props = $props();
+  const { doors, bedrooms, ownBedroomNumber, positions, ontravel }: Props = $props();
 
   const POSITIONS_MS = 250;
-  const FLOORS: { floor: Floor; name: string }[] = [
-    { floor: 'house', name: 'The house' },
-    { floor: 'museum', name: 'Museum of Lore' }
-  ];
+
+  // The bedrooms are shown with the elevator on the left: their corridor is long
+  const sideways = ({ left, right, north, south }: Rect): Rect => ({
+    left: north,
+    right: south,
+    north: -right,
+    south: -left
+  });
 
   let city = $derived(layoutCity(doors));
   // The one we're on at first
   let floor = $state<Floor>(untrack(() => floorAt(positions()[0]) ?? 'house'));
+  let count = $derived(bedroomCount(bedrooms));
   let bounds = $derived(
-    floor === 'museum'
-      ? city.bounds
-      : { left: HOUSE.left, right: HOUSE.right, north: HOUSE.north, south: TERRACE.south }
+    {
+      museum: city.bounds,
+      house: { left: HOUSE.left, right: HOUSE.right, north: HOUSE.north, south: TERRACE.south },
+      bedrooms: sideways({
+        left: bedroomRect(0).left,
+        right: bedroomRect(1).right,
+        north: LANDING.north,
+        south: corridorOf(count).south
+      })
+    }[floor]
   );
   // In a part of the map 50 m wide, for both floors to have markers of the same size
   let size = $derived(Math.max(bounds.right - bounds.left, bounds.south - bounds.north) / 110);
@@ -76,16 +99,26 @@
     </form>
     <ul class="max-h-32 min-h-0 flex-1 overflow-y-auto sm:max-h-none sm:basis-0">
       {#if !search.trim()}
-        {#each FLOORS as { floor, name } (floor)}
+        {#each FLOORS as floor (floor)}
           <li>
             <button
               onclick={() => ontravel({ floor })}
               class="w-full cursor-pointer rounded px-2 py-1.5 text-left text-amber-200 hover:bg-white/10"
             >
-              Go to: {name}
+              Go to: {FLOOR_NAMES[floor]}
             </button>
           </li>
         {/each}
+        {#if ownBedroomNumber !== null}
+          <li>
+            <button
+              onclick={() => ontravel({ bedroom: ownBedroomNumber })}
+              class="w-full cursor-pointer rounded px-2 py-1.5 text-left text-amber-200 hover:bg-white/10"
+            >
+              Go to: Your room
+            </button>
+          </li>
+        {/if}
       {/if}
       {#each found as { userId, member, pendingCount } (userId)}
         <li>
@@ -118,7 +151,7 @@
 
   <div class="flex min-h-0 w-full flex-col gap-2">
     <div class="flex gap-2" role="group" aria-label="Floor">
-      {#each FLOORS as { floor: other, name } (other)}
+      {#each FLOORS as other (other)}
         <button
           onclick={() => (floor = other)}
           aria-pressed={floor === other}
@@ -126,7 +159,7 @@
             ? 'bg-amber-400 font-semibold text-amber-950'
             : 'bg-white/10 hover:bg-white/20'}"
         >
-          {name}
+          {FLOOR_NAMES[other]}
           {#if on(other).length > 0}
             <span class="text-xs tabular-nums opacity-80">{on(other).length} here</span>
           {/if}
@@ -140,7 +173,7 @@
         ? 'bg-[#f3ead7]'
         : 'bg-[#141a2c]'}"
       role="group"
-      aria-label="Map: {floor === 'museum' ? 'Museum of Lore' : 'The house'}"
+      aria-label="Map: {FLOOR_NAMES[floor]}"
     >
       {#if floor === 'house'}
         {#each HOUSE_AREAS as area, i (i)}
@@ -157,6 +190,53 @@
           <text {x} y={z} text-anchor="middle" font-size="1.5" font-weight="600" fill="#fde9c8">
             {name}
           </text>
+        {/each}
+      {:else if floor === 'bedrooms'}
+        {#each [LANDING, corridorOf(count)] as area, i (i)}
+          {@render rect(sideways(area), '#6f4a2f')}
+        {/each}
+        {#each { length: count }, number (number)}
+          {@const bedroom = bedrooms[number]}
+          {@const { left, right, north, south } = sideways(bedroomRect(number))}
+          {@const walls = bedroom && optionOf(bedroom, 'walls').color?.toString(16)}
+          <!-- The way there without a pointer is to walk -->
+          <g
+            onclick={() => ontravel({ bedroom: number })}
+            class="cursor-pointer hover:brightness-125"
+            aria-hidden="true"
+          >
+            <rect
+              x={left}
+              y={north}
+              width={right - left}
+              height={south - north}
+              rx="0.3"
+              fill={walls ? `#${walls.padStart(6, '0')}` : '#2b3144'}
+              stroke={number === ownBedroomNumber ? '#fbbf24' : 'none'}
+              stroke-width="0.25"
+            />
+            {#if bedroom}
+              <image
+                href={bedroom.member.avatar_url ?? DEFAULT_AVATAR}
+                x={(left + right) / 2 - 1.5}
+                y={(north + south) / 2 - 2}
+                width="3"
+                height="3"
+                style:clip-path="circle(50%)"
+              />
+            {/if}
+            <text
+              x={(left + right) / 2}
+              y={(north + south) / 2 + (bedroom ? 2.3 : 0.3)}
+              text-anchor="middle"
+              font-size="0.9"
+              fill={bedroom ? '#ffffff' : '#8b93ab'}
+              textLength={bedroom && bedroom.member.username.length > 11 ? 5.6 : undefined}
+              lengthAdjust="spacingAndGlyphs"
+            >
+              {bedroom?.member.username ?? 'Free'}
+            </text>
+          </g>
         {/each}
       {:else}
         {#each city.streets as street, i (i)}
@@ -204,8 +284,9 @@
       {/if}
       <!-- We're the first, drawn last to be on top -->
       {#each on(floor).toReversed() as { id, x, z, username, avatarUrl } (id)}
+        {@const [left, top] = floor === 'bedrooms' ? [z, -x] : [x, z]}
         <g
-          style:transform="translate({x}px, {z}px)"
+          style:transform="translate({left}px, {top}px)"
           style:transition="transform {POSITIONS_MS}ms linear"
           class="pointer-events-none motion-reduce:transition-none!"
         >

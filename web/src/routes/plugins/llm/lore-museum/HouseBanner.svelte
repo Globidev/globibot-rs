@@ -14,6 +14,7 @@
 
   const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
   const FLOORS = [
+    ['icon-[mdi--bed]', 'Upstairs', 'Bedrooms: claim yours and decorate it'],
     ['icon-[mdi--sofa]', 'The house', 'Watch streams together, LAN hall, arcade, doners, pool'],
     ['icon-[mdi--bank]', 'The basement', 'The Museum of Lore: a room for each of us']
   ];

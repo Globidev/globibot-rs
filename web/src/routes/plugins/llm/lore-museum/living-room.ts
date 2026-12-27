@@ -145,6 +145,7 @@ export function createLivingRoom() {
     lamps,
     showOnTv: tv.show,
     water: shell.water,
+    skyline: shell.skyline,
     /** `people` are the ones in the house, us included */
     update(now: number, people: { x: number; z: number }[]) {
       const seconds = now / 1000;
@@ -195,7 +196,7 @@ export function buildNeon(text: string, width: number, color: string, core: stri
 }
 
 type Poster = { emoji: string; title: string; tagline: string; colors: [string, string] };
-const POSTERS: Poster[] = [
+export const POSTERS: Poster[] = [
   {
     emoji: '🥙',
     title: 'THE LARGE DONER',
@@ -234,7 +235,7 @@ const POSTERS: Poster[] = [
   }
 ];
 
-function buildPoster({ emoji, title, tagline, colors }: Poster): THREE.Object3D[] {
+export function buildPoster({ emoji, title, tagline, colors }: Poster): THREE.Object3D[] {
   const { canvas, context } = newCanvas(512, 768);
   const gradient = context.createLinearGradient(0, 0, 0, 768);
   gradient.addColorStop(0, colors[0]);
@@ -284,7 +285,7 @@ export function place({ x, y, z, rotationY }: Spot, parts: THREE.Object3D[]): TH
   const group = new THREE.Group();
   group.position.set(x, y, z);
   group.rotation.y = rotationY;
-  group.add(...parts);
+  if (parts.length > 0) group.add(...parts);
   return group;
 }
 
@@ -359,7 +360,7 @@ function buildSideTable(): THREE.Object3D[] {
   ];
 }
 
-function buildPlant(): THREE.Object3D[] {
+export function buildPlant(): THREE.Object3D[] {
   const leaves = Array.from({ length: 9 }, (_, i) => {
     const leaf = mesh(
       new THREE.ConeGeometry(0.09, 0.9, 5).translate(0, 0.45, 0),
@@ -372,7 +373,7 @@ function buildPlant(): THREE.Object3D[] {
   return [cylinder(0.26, 0.2, 0.46, [0, 0.23, 0], 0xc2673f), ...leaves];
 }
 
-function buildCabinet(color: number): THREE.Object3D[] {
+export function buildCabinet(color: number): THREE.Object3D[] {
   const panel = box([0.72, 0.05, 0.36], [0, 0.98, 0.72], BLACK);
   panel.rotation.x = 0.2;
   const screen = box([0.68, 0.56, 0.05], [0, 1.34, 0.5], BLACK);
@@ -451,7 +452,7 @@ function buildDiningTable(): THREE.Object3D[] {
   ];
 }
 
-function buildBeanbag(color: number): THREE.Object3D[] {
+export function buildBeanbag(color: number): THREE.Object3D[] {
   const seat = mesh(new THREE.SphereGeometry(0.5, 14, 10), color, [0, 0.26, 0]);
   seat.scale.set(1, 0.6, 1);
   const back = mesh(new THREE.SphereGeometry(0.36, 12, 8), color, [0, 0.5, 0.2]);
@@ -472,7 +473,7 @@ function buildDeckchair(): THREE.Object3D[] {
   ];
 }
 
-function buildPopcornMachine(): THREE.Object3D[] {
+export function buildPopcornMachine(): THREE.Object3D[] {
   const RED = 0xc81e1e;
   const popcorn = Array.from({ length: 40 }, (_, i) =>
     mesh(new THREE.SphereGeometry(0.045, 6, 4), i % 3 === 0 ? 0xfff6d8 : 0xfbe6a2, [
@@ -494,7 +495,7 @@ function buildPopcornMachine(): THREE.Object3D[] {
 }
 
 /** Against a wall, like couches. Its screen is apart, see `createScreen` */
-function buildRig(color: number): THREE.Object3D[] {
+export function buildRig(color: number): THREE.Object3D[] {
   const chair = new THREE.Group();
   chair.position.set(0.15, 0, 1.25);
   // Someone just got up
@@ -627,7 +628,7 @@ function createTv() {
 }
 
 /** Space invaders, falling blocks or a waiting screen */
-function drawGame(index: number): HTMLCanvasElement {
+export function drawGame(index: number): HTMLCanvasElement {
   const { canvas, context } = newCanvas(160, 90);
   context.fillStyle = '#0b1020';
   context.fillRect(0, 0, 160, 90);

@@ -8,10 +8,28 @@ import {
   MUSEUM_Z,
   PORTRAIT_SPOT,
   streetCells,
-  type City
+  type City,
+  type Rect
 } from './city';
+import {
+  bedroomAreas,
+  bedroomAt,
+  bedroomFurniture,
+  corridorOf,
+  inBedroom,
+  LANDING,
+  type Bedrooms
+} from './bedrooms';
 import { createElevator, createRide } from './elevator';
-import { canStandOnFloors, floorAt, inFrontOfCabin, isFurnitureAt, type Floor } from './floors';
+import {
+  cabinAt,
+  canStandOnFloors,
+  floorAt,
+  FLOORS,
+  inFrontOfCabin,
+  isFurnitureAt,
+  type Floor
+} from './floors';
 import { ARRIVAL, HOUSE, isInLounge, loungeSeat, SEAT_COUNT, TERRACE } from './house';
 import { buildDoner, DONER, isWorn } from './accessories';
 import { createAudience } from './audience';
@@ -55,6 +73,7 @@ import { createLivingRoom, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { TV, watchLayout } from './tv';
+import { createUpstairs } from './upstairs';
 import { buildVehicle, VEHICLES } from './vehicles';
 import {
   isAsleep,
@@ -84,6 +103,10 @@ type Callbacks = {
   onselect: (target: Exclude<Target, { type: 'door' | 'couch' }>) => void;
   /** Whose room the visitor is in now, null in the hall */
   onenter: (userId: string | null) => void;
+  /** Which bedroom we're in now, null outside of them */
+  onbedroom: (number: number | null) => void;
+  /** We walked into the elevator or out of it, or a button was pressed in it */
+  onelevator: (cabin: { floor: Floor; goingTo: Floor | null } | null) => void;
   /** A click somewhere else while writing */
   onstopwriting: () => void;
   /** Where we are, for the others to see us. Only when it changes, at most every `POSE_MS` */
@@ -113,7 +136,7 @@ type Callbacks = {
 };
 
 /** Where to start, or to travel to: in front of someone's door, or where people come to a floor */
-export type Destination = { userId: string } | { floor: Floor };
+export type Destination = { userId: string } | { floor: Floor } | { bedroom: number };
 
 /** Where someone is in the house. Ours has no id */
 export type Position = {
@@ -122,13 +145,15 @@ export type Position = {
   z: number;
   username: string;
   avatarUrl: string;
+  // The button they pressed in the elevator
+  goingTo: Floor | null;
 };
 
 /**
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.0.0';
+const MUSEUM_VERSION = '1.1.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -217,6 +242,7 @@ const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
 // The house is lit by its lamps at night, the museum from its ceiling
 const LIGHTS = {
   house: { sky: [0xffe2cc, 0x4a3840, 1.5], sun: [0x93a8ff, 0.45] },
+  bedrooms: { sky: [0xffe2cc, 0x4a3840, 1.1], sun: [0x93a8ff, 0.35] },
   museum: { sky: [0xfff1dd, 0x4a3328, 2.1], sun: [0xffe2b8, 1.1] }
 } as const;
 
@@ -244,15 +270,24 @@ export function createLoreMuseum(
   const sun = new THREE.DirectionalLight();
   sun.position.set(2, 5, 4);
   scene.add(sun);
-  function light(floor: Floor) {
+  /** `eye` is where the floor is looked at from */
+  function light(floor: Floor, eye: THREE.Vector3) {
     const [color, groundColor, intensity] = LIGHTS[floor].sky;
     sky.color.set(color);
     sky.groundColor.set(groundColor);
     sky.intensity = intensity;
     sun.color.set(LIGHTS[floor].sun[0]);
     sun.intensity = LIGHTS[floor].sun[1];
+    upstairs.group.visible = floor === 'bedrooms';
+    if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
+    house.lamps.forEach((lamp, i) => {
+      const { position, color, intensity, distance } = houseLamps[i];
+      lamp.position.copy(position);
+      lamp.color.copy(color);
+      lamp.intensity = intensity;
+      lamp.distance = distance;
+    });
   }
-  light('house');
 
   const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, 0.05, 300);
   camera.rotation.order = 'YXZ';
@@ -293,6 +328,10 @@ export function createLoreMuseum(
   house.group.add(shop.group);
   const museumHub = createMuseumHub();
   scene.add(museumHub.group);
+  const houseLamps = house.lamps.map((lamp) => lamp.clone());
+  const upstairs = createUpstairs(house.skyline, loadAvatar);
+  scene.add(upstairs.group);
+  light('house', new THREE.Vector3());
   const elevator = createElevator();
   scene.add(elevator.group);
   const elevatorRide = createRide();
@@ -305,7 +344,7 @@ export function createLoreMuseum(
   function updateReflections(seconds: number) {
     if (!surroundings && hall.doors.size > 0) {
       scene.updateMatrixWorld();
-      light('museum');
+      light('museum', SURROUNDINGS_FROM);
       surroundings = captureSurroundings(renderer, scene, SURROUNDINGS_FROM);
       for (const pool of [...museumHub.water, house.water])
         makeShiny(pool, surroundings.texture, 0.7);
@@ -420,11 +459,34 @@ export function createLoreMuseum(
   let looked: { userId: string; at: number } | null = null;
 
   function arrive(floor: Floor = 'house') {
-    // Out of the elevator, looking at the fountain
+    // Out of the elevator, looking at the fountain or down the corridor
     const { x, z } = floor === 'house' ? ARRIVAL : inFrontOfCabin(floor);
     visitor.position.set(x, EYE_HEIGHT, z);
-    visitor.yaw = floor === 'house' ? 0 : Math.atan2(x, z - MUSEUM_Z);
+    visitor.yaw = { house: 0, museum: Math.atan2(x, z - MUSEUM_Z), bedrooms: Math.PI }[floor];
     visitor.pitch = 0;
+  }
+
+  /** Right behind its door */
+  function arriveInBedroom(number: number) {
+    if (number >= upstairs.count) return arrive('bedrooms');
+    const { x, z, rotationY } = inBedroom(number, { x: 0, y: 0, z: -1.2, rotationY: 0 });
+    visitor.position.set(x, EYE_HEIGHT, z);
+    visitor.yaw = rotationY;
+    visitor.pitch = 0;
+  }
+
+  // Where people walk, wherever that depends on who's there
+  let areas: Rect[] = [];
+  let bedroomThings: Rect[] = [];
+  function updateAreas() {
+    areas = [...hall.city.streets, ...bedroomAreas(upstairs.count)];
+    floorMirror.cover([
+      HOUSE,
+      TERRACE,
+      LANDING,
+      corridorOf(upstairs.count),
+      ...streetCells(hall.city.streets)
+    ]);
   }
 
   function show(newContent: MuseumContent) {
@@ -460,6 +522,7 @@ export function createLoreMuseum(
 
     if (!isFirst) return;
     if ('floor' in startAt) return arrive(startAt.floor);
+    if ('bedroom' in startAt) return arriveInBedroom(startAt.bedroom);
     const start = hall.doors.get(startAt.userId)?.group;
     if (!start) return arrive('museum');
     visitor.position.copy(start.localToWorld(new THREE.Vector3(0, EYE_HEIGHT, 3.4)));
@@ -500,7 +563,7 @@ export function createLoreMuseum(
     level.add(group);
     group.updateMatrixWorld(true);
     hall = { json, city, group, doors: doorsByUser, mapBoard };
-    floorMirror.cover([HOUSE, TERRACE, ...streetCells(city.streets)]);
+    updateAreas();
     shineWindows();
     clearness.clear();
   }
@@ -590,7 +653,7 @@ export function createLoreMuseum(
   /** Whose doorway we're in: between the hall and the room */
   function doorwayId(): string | null {
     const { x, z } = visitor.position;
-    if (canStandOnFloors(hall.city.streets, x, z)) return null;
+    if (canStandOnFloors(areas, x, z)) return null;
     for (const userId of insideId === null ? rooms.keys() : [insideId]) {
       const position = fromDoor(userId, visitor.position);
       const room = rooms.get(userId);
@@ -714,6 +777,7 @@ export function createLoreMuseum(
       [null, hall.group],
       [null, house.group],
       [null, museumHub.group],
+      [null, upstairs.group],
       [null, elevator.group]
     ];
     for (const [userId, { group }] of rooms) places.push([userId, group]);
@@ -841,7 +905,7 @@ export function createLoreMuseum(
 
   // ponytail: visitors walk through furniture, only walls and closed doors stop them
   function canStand(x: number, z: number): boolean {
-    if (canStandOnFloors(hall.city.streets, x, z)) return true;
+    if (canStandOnFloors(areas, x, z)) return true;
     const point = new THREE.Vector3(x, 0, z);
     if (insideId !== null) {
       const position = fromDoor(insideId, point);
@@ -862,6 +926,10 @@ export function createLoreMuseum(
     });
   }
 
+  const isBlocked = ({ x, z }: { x: number; z: number }) =>
+    isFurnitureAt(x, z) ||
+    bedroomThings.some((r) => x > r.left && x < r.right && z > r.north && z < r.south);
+
   function moveBy(x: number, z: number): boolean {
     const { position } = visitor;
     const isShutIn = elevatorRide.isShut(position);
@@ -876,7 +944,7 @@ export function createLoreMuseum(
       if (!canStand(to.x, to.z)) continue;
       if (isShutIn && !elevatorRide.isShut(to)) continue;
       // Whoever is in it already can get out
-      if (isFurnitureAt(to.x, to.z) && !isFurnitureAt(position.x, position.z)) continue;
+      if (isBlocked(to) && !isBlocked(position)) continue;
       position.x = to.x;
       position.z = to.z;
       return true;
@@ -887,7 +955,7 @@ export function createLoreMuseum(
   function getOn() {
     const { x, z } = visitor.position;
     // Not inside: they stay at the door
-    if (insideId !== null || !canStandOnFloors(hall.city.streets, x, z)) return;
+    if (insideId !== null || !canStandOnFloors(areas, x, z)) return;
     const index = VEHICLES[settings.vehicle] ? settings.vehicle : 0;
     const vehicle = buildVehicle(
       index,
@@ -936,7 +1004,7 @@ export function createLoreMuseum(
   function updateRide(before: THREE.Vector3, seconds: number) {
     if (!ride) return;
     const { x, z } = visitor.position;
-    if (!canStandOnFloors(hall.city.streets, x, z)) {
+    if (!canStandOnFloors(areas, x, z)) {
       // In a doorway
       getOff();
       return;
@@ -964,6 +1032,23 @@ export function createLoreMuseum(
     elevator.update(seconds, time, own, others, elevatorRide.isShut(own));
   }
 
+  let bedroomNumber: number | null = null;
+  let elevatorState = '';
+  /** Tells the page about where we are */
+  function updatePlace() {
+    const number = bedroomAt(visitor.position, upstairs.count);
+    if (number !== bedroomNumber) {
+      bedroomNumber = number;
+      callbacks.onbedroom(number);
+    }
+    const floor = cabinAt(visitor.position);
+    const cabin = floor ? { floor, goingTo: elevatorRide.goingTo } : null;
+    const state = JSON.stringify(cabin);
+    if (state === elevatorState) return;
+    elevatorState = state;
+    callbacks.onelevator(cabin);
+  }
+
   /** Everyone here, for the maps. We're the first, without an id */
   function positions(): Position[] {
     const { x, z } = visitor.position;
@@ -971,11 +1056,21 @@ export function createLoreMuseum(
       const at = toScene(pose)?.position;
       const { username, avatar_url } = member;
       return at
-        ? [{ id, x: at.x, z: at.z, username, avatarUrl: avatar_url ?? DEFAULT_AVATAR }]
+        ? [
+            {
+              id,
+              x: at.x,
+              z: at.z,
+              username,
+              avatarUrl: avatar_url ?? DEFAULT_AVATAR,
+              goingTo: FLOORS[pose.going_to ?? -1] ?? null
+            }
+          ]
         : [];
     });
     const avatarUrl = callbacks.ownMember()?.avatar_url ?? DEFAULT_AVATAR;
-    return [{ id: null, x, z, username: 'You', avatarUrl }, ...others];
+    const { goingTo } = elevatorRide;
+    return [{ id: null, x, z, username: 'You', avatarUrl, goingTo }, ...others];
   }
 
   function updateMapBoard() {
@@ -1347,8 +1442,10 @@ export function createLoreMuseum(
     screenCamera.position.y += eyeHeight - (pose.is_crouching ? CROUCH_DEPTH : 0);
     screenCamera.rotation.set(pose.pitch, group.rotation.y, 0);
     // Details are most of what there is to see in a room, too small in the hall
-    if (pose.place === null) screenCamera.layers.disable(DETAILS_LAYER);
+    const floor = floorAt(group.position) ?? 'museum';
+    if (pose.place === null && floor !== 'bedrooms') screenCamera.layers.disable(DETAILS_LAYER);
     else screenCamera.layers.enable(DETAILS_LAYER);
+    if (floor === 'bedrooms') upstairs.update(now / 1000, group.position);
 
     if (!pictures[nextScreen]) {
       const { width, height } = SCREEN_PIXELS;
@@ -1364,9 +1461,10 @@ export function createLoreMuseum(
     for (const object of hidden) object.visible = false;
     ownCharacter.group.visible = true;
     renderer.setRenderTarget(picture);
-    light(floorAt(group.position) ?? 'museum');
+    light(floor, group.position);
+    upstairs.group.updateMatrixWorld();
     renderer.render(scene, screenCamera);
-    light('house');
+    light('house', camera.position);
     renderer.setRenderTarget(null);
     for (const object of hidden) object.visible = true;
     ownCharacter.group.visible = false;
@@ -1413,7 +1511,8 @@ export function createLoreMuseum(
       accessories: settings.accessories,
       vehicle: ride?.index ?? null,
       point,
-      seat: ownSeat
+      seat: ownSeat,
+      going_to: elevatorRide.goingTo && FLOORS.indexOf(elevatorRide.goingTo)
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -1437,7 +1536,7 @@ export function createLoreMuseum(
       );
     };
     const { x, z } = visitor.position;
-    const candidates = canStandOnFloors(hall.city.streets, x, z) ? [] : [...rooms.keys()];
+    const candidates = canStandOnFloors(areas, x, z) ? [] : [...rooms.keys()];
     const nowInside =
       insideId !== null && isBehind(insideId) ? insideId : (candidates.find(isBehind) ?? null);
     if (nowInside === insideId) return;
@@ -1558,7 +1657,10 @@ export function createLoreMuseum(
     audience.group.visible = isShown;
     // Before the cinema dims them
     const floor = floorAt(visitor.position) ?? 'museum';
-    light(floor);
+    light(floor, visitor.position);
+    if (floor === 'bedrooms') {
+      upstairs.update(reducedMotion.matches ? 0 : performance.now() / 1000, visitor.position);
+    }
     cinema.update(seconds, {
       isDark:
         isShown &&
@@ -1728,6 +1830,7 @@ export function createLoreMuseum(
     updateElevator(seconds, now);
     updateHeight(seconds);
     updateInside();
+    updatePlace();
     sendPose(now);
     updateCamera(seconds);
     leaveAudience();
@@ -1760,6 +1863,20 @@ export function createLoreMuseum(
 
   return {
     show,
+    showBedrooms(bedrooms: Bedrooms) {
+      const before = upstairs.count;
+      upstairs.show(bedrooms);
+      bedroomThings = Object.entries(bedrooms).flatMap(([number, bedroom]) =>
+        bedroomFurniture(Number(number), bedroom)
+      );
+      if (upstairs.count === before) return;
+      updateAreas();
+      const { x, z } = visitor.position;
+      // The end of the corridor went away with us in it
+      if (floorAt(visitor.position) === 'bedrooms' && !canStand(x, z)) arrive('bedrooms');
+    },
+    /** In the elevator */
+    goTo: (floor: Floor) => elevatorRide.press(visitor.position, floor),
     setSettings(newSettings: Settings) {
       settings = newSettings;
       if (!ride || ride.index === settings.vehicle) return;
@@ -1790,6 +1907,7 @@ export function createLoreMuseum(
       pointing = null;
       getOff();
       if ('floor' in to) return arrive(to.floor);
+      if ('bedroom' in to) return arriveInBedroom(to.bedroom);
       const doorGroup = hall.doors.get(to.userId)?.group;
       if (!doorGroup) return arrive('museum');
       // Within reach of the door
@@ -1812,7 +1930,8 @@ export function createLoreMuseum(
         // Not again while it's held
         if (pressedKeys.has(code)) return true;
         const { x, z } = visitor.position;
-        if (insideId === null && isInLounge(x, z)) sitDown();
+        if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
+        else if (insideId === null && isInLounge(x, z)) sitDown();
         else toggleClosestDoor();
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;
@@ -1850,6 +1969,7 @@ export function createLoreMuseum(
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();
       surroundings?.dispose();
+      upstairs.dispose();
       for (const screen of house.screens) screen.dispose();
       for (const { group } of [house, museumHub, elevator]) disposeGroup(group, new Set());
       disposeGroup(level, new Set());

@@ -1,5 +1,6 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- the maps aren't reactive, on purpose */
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import type { Bedroom, Bedrooms } from './bedrooms';
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
 export type Pose = {
@@ -24,6 +25,8 @@ export type Pose = {
   point?: [number, number, number] | null;
   // On the couches, see `loungeSeat`. Older versions don't send it
   seat?: number | null;
+  // The button they pressed in the elevator, by index in `FLOORS`. Older versions don't send it
+  going_to?: number | null;
 };
 
 export type Visitor = {
@@ -76,7 +79,9 @@ type ServerMessage =
       visitors: SentVisitor[];
       lounge: SentLounger[];
       tv?: Tv | null;
+      bedrooms?: Bedrooms;
     }
+  | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
   | { type: 'tuned'; tv: Tv | null }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
@@ -118,6 +123,7 @@ export function connectVisitors(onlorechange: () => void) {
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
+  let bedrooms = $state.raw<Bedrooms>({});
   let nextMessageId = 0;
   let ownId: number | null = null;
   let ownPose: Pose | null = null;
@@ -157,6 +163,7 @@ export function connectVisitors(onlorechange: () => void) {
       ownId = message.your_id;
       if (message.bot) bot = { member: message.bot, said: null };
       tv = message.tv ?? null;
+      bedrooms = message.bedrooms ?? {};
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -184,6 +191,11 @@ export function connectVisitors(onlorechange: () => void) {
       showSaid(deleted.member.user_id, '');
     } else if (message.type === 'tuned') {
       tv = message.tv;
+    } else if (message.type === 'bedroom_changed') {
+      const changed = { ...bedrooms };
+      if (message.bedroom) changed[message.number] = message.bedroom;
+      else delete changed[message.number];
+      bedrooms = changed;
     } else if (message.type === 'lore_changed') {
       onlorechange();
     } else {
@@ -281,6 +293,14 @@ export function connectVisitors(onlorechange: () => void) {
     },
     /** Empty to turn the TV off */
     tune: (channel: string) => send({ type: 'tune', channel }),
+    get bedrooms() {
+      return bedrooms;
+    },
+    /** Moves us out of the one we have */
+    claimBedroom: (number: number) => send({ type: 'claim_bedroom', number }),
+    giveUpBedroom: () => send({ type: 'give_up_bedroom' }),
+    decorateBedroom: (name: string, choices: number[]) =>
+      send({ type: 'decorate_bedroom', name, choices }),
     leave() {
       ownPose = null;
       send({ type: 'leave' });

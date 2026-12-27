@@ -1,12 +1,11 @@
 // The elevator between the floors of the house: a cabin on each, and one for each way it goes
 import * as THREE from 'three';
 import { box, buildNamePlate, mergeBoxes } from './furniture';
-import { CABIN, cabinAt, CABINS, FLOORS, otherFloor, ridingTo, SHAFTS, type Floor } from './floors';
+import { CABIN, cabinAt, CABINS, FLOOR_NAMES, FLOORS, rideAt, RIDES, type Floor } from './floors';
 import { glow, place } from './living-room';
 
-// Of someone who stands in it
-const CLOSES_AFTER = 1;
-const LEAVES_AFTER = 1.9;
+// After a button is pressed, which closes the doors
+const LEAVES_AFTER = 1;
 const RIDE_SECONDS = 3.2;
 const DOOR_SECONDS = 0.7;
 // Of someone in front of it
@@ -19,44 +18,53 @@ const WOOD = 0x5a3a24;
 
 type Point = { x: number; z: number };
 
-const NAMES: Record<Floor, string> = { house: 'The house', museum: 'Museum of Lore' };
-const arrowTo = (floor: Floor) => (floor === 'museum' ? '▼' : '▲');
+/** `goingTo` is the button they pressed */
+export type Passenger = Point & { goingTo: Floor | null };
 
-/** Where someone who rides it goes, without anything to press: there are two floors */
+const isAbove = (floor: Floor, other: Floor) => FLOORS.indexOf(floor) < FLOORS.indexOf(other);
+
+/** Takes someone to the floor they pick, with everyone who's in the cabin with them */
 export function createRide() {
+  let goingTo: Floor | null = null;
   let waited = 0;
   let ridden = 0;
-  // They have to walk out before it takes them back
-  let hasArrived = false;
   return {
-    /** Whether they can still walk out */
+    get goingTo() {
+      return goingTo;
+    },
+    press(own: Point, floor: Floor) {
+      const current = cabinAt(own);
+      if (current && current !== floor) goingTo ??= floor;
+    },
+    /** Whether they can't walk out anymore */
     isShut: (own: Point) =>
-      ridingTo(own) !== undefined ||
-      (cabinAt(own) !== undefined && !hasArrived && waited > CLOSES_AFTER),
-    /** Moves `own` to the next place. `others` who leave take whoever is in the cabin along */
-    update(seconds: number, own: Point, others: Point[]) {
-      const goal = ridingTo(own);
-      if (goal) {
+      rideAt(own) !== undefined || (goingTo !== null && cabinAt(own) !== undefined),
+    /** Moves `own` to the next place */
+    update(seconds: number, own: Point, others: Passenger[]) {
+      const ride = rideAt(own);
+      if (ride) {
         ridden += seconds;
-        if (ridden < RIDE_SECONDS) return;
-        move(own, SHAFTS[goal], CABINS[goal]);
-        hasArrived = true;
+        if (ridden >= RIDE_SECONDS) move(own, ride, CABINS[ride.to]);
         return;
       }
       ridden = 0;
       const floor = cabinAt(own);
       if (!floor) {
+        goingTo = null;
         waited = 0;
-        hasArrived = false;
         return;
       }
-      if (hasArrived) return;
+      // Whoever pressed first, or who already left if we came in right after
+      goingTo ??=
+        others.find((other) => cabinAt(other) === floor && other.goingTo)?.goingTo ?? null;
+      goingTo ??= others.map(rideAt).find((ride) => ride?.from === floor)?.to ?? null;
+      if (goingTo === null) return;
       waited += seconds;
-      const to = otherFloor(floor);
-      if (others.some((other) => ridingTo(other) === to)) waited = Math.max(waited, CLOSES_AFTER);
       if (waited < LEAVES_AFTER) return;
+      const next = RIDES.find(({ from, to }) => from === floor && to === goingTo);
+      goingTo = null;
       waited = 0;
-      move(own, CABINS[floor], SHAFTS[to]);
+      if (next) move(own, CABINS[floor], next);
     }
   };
 }
@@ -69,16 +77,17 @@ function move(own: Point, from: Point, to: Point) {
 export function createElevator() {
   const group = new THREE.Group();
   const cabins = FLOORS.map((floor) => {
-    const cabin = buildCabin(otherFloor(floor), true);
+    const cabin = buildCabin(FLOOR_NAMES[floor], true);
     cabin.group.position.set(CABINS[floor].x, 0, CABINS[floor].z);
     group.add(cabin.group);
     return { floor, ...cabin, openness: 0 };
   });
-  const shafts = FLOORS.map((floor) => {
-    const cabin = buildCabin(floor, false);
-    cabin.group.position.set(SHAFTS[floor].x, 0, SHAFTS[floor].z);
+  const rides = RIDES.map(({ from, to, x, z }) => {
+    const isGoingUp = isAbove(to, from);
+    const cabin = buildCabin(`${isGoingUp ? '▲' : '▼'} ${FLOOR_NAMES[to]}`, false);
+    cabin.group.position.set(x, 0, z);
     group.add(cabin.group);
-    return { floor, ...cabin };
+    return { isGoingUp, ...cabin };
   });
 
   return {
@@ -102,12 +111,13 @@ export function createElevator() {
         );
         cabin.open(THREE.MathUtils.smoothstep(cabin.openness, 0, 1));
       }
-      for (const { floor, slide } of shafts) slide(floor === 'museum' ? time : -time);
+      for (const { isGoingUp, slide } of rides) slide(isGoingUp ? -time : time);
     }
   };
 }
 
-function buildCabin(to: Floor, isOnFloor: boolean) {
+/** `title` is what it says inside */
+function buildCabin(title: string, isOnFloor: boolean) {
   const { width, depth, height, opening } = CABIN;
   const [w, d] = [width / 2, depth / 2];
   const side = (width - opening) / 2;
@@ -138,13 +148,14 @@ function buildCabin(to: Floor, isOnFloor: boolean) {
   lamp.rotation.x = Math.PI / 2;
   lamp.position.y = height - 0.01;
 
-  const inside = buildNamePlate(1.5, `${arrowTo(to)} ${NAMES[to]}`);
+  const inside = buildNamePlate(1.5, title);
   inside.position.set(0, 2.47, d - 0.06);
   inside.rotation.y = Math.PI;
   const outside = buildNamePlate(
     1.9,
-    `${arrowTo(to)} ${NAMES[to]}`,
-    'Step in, it leaves by itself'
+    'Elevator',
+    FLOORS.map((floor) => FLOOR_NAMES[floor]).join(' · '),
+    56
   );
   outside.position.set(0, height + 0.35, d + 0.08);
 
