@@ -201,7 +201,7 @@ struct Visitor {
     id: u64,
     member: DiscordProfile,
     pose: Pose,
-    /// When they last slapped someone, or tucked them in
+    /// When they last did something to someone, see [`Touch`]
     #[serde(skip)]
     touched_at: Option<Instant>,
 }
@@ -218,7 +218,26 @@ enum Rest {
 #[serde(rename_all = "snake_case")]
 enum Touch {
     Slap,
+    /// Someone lying in a bed
     TuckIn,
+    HighFive,
+    Hug,
+    Kiss,
+    Pat,
+    Poke,
+}
+
+impl Touch {
+    /// For the website to only send the ones this version knows about
+    const ALL: [Self; 7] = [
+        Self::Slap,
+        Self::TuckIn,
+        Self::HighFive,
+        Self::Hug,
+        Self::Kiss,
+        Self::Pat,
+        Self::Poke,
+    ];
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -415,8 +434,9 @@ enum ToVisitor<'a> {
         claw: claw::View<'a>,
         karaoke: karaoke::View<'a>,
         trivia: Option<house_trivia::View<'a>>,
-        /// This version knows about [`Touch`]
+        /// For the pages opened before `touches` was sent
         has_touches: bool,
+        touches: [Touch; 7],
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
         orders: orders::View<'a>,
@@ -961,6 +981,7 @@ impl Museum {
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
             has_touches: true,
+            touches: Touch::ALL,
             race: people.race.as_ref().map(|race| race.view(now)),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
@@ -1064,7 +1085,7 @@ impl Museum {
                 let is_ready = visitor
                     .touched_at
                     .is_none_or(|at| now.duration_since(at) >= TOUCH_EVERY);
-                let can_be_touched = touch == Touch::Slap || target_pose.rest.is_some();
+                let can_be_touched = touch != Touch::TuckIn || target_pose.rest.is_some();
                 let is_close = visitor.pose.is_within(TOUCH_DISTANCE, &target_pose);
                 if id != target && is_ready && can_be_touched && is_close {
                     visitor.touched_at = Some(now);
@@ -1763,6 +1784,8 @@ mod tests {
         // Not so fast
         touch(1, 2, "slap");
         assert!(messages.try_recv().is_err());
+        touch(2, 1, "high_five");
+        assert_eq!(parse(&messages.try_recv().unwrap())["touch"], "high_five");
 
         let mut lying = pose(1.5);
         lying["rest"] = json!("lying");
