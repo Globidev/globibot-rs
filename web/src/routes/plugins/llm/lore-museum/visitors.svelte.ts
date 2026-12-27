@@ -1,4 +1,5 @@
 /* eslint-disable svelte/prefer-svelte-reactivity -- the maps aren't reactive, on purpose */
+import { TOUCHES, type TouchName } from './touches';
 import { VANISH } from './vanish';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { HighScores } from './arcade';
@@ -50,7 +51,7 @@ export type Pose = {
 export type Rest = 'lying' | 'tucked_in';
 
 /** What someone did to someone else */
-export type Touch = { id: number; target: number; touch: 'slap' | 'tuck_in' };
+export type Touch = { id: number; target: number; touch: TouchName };
 
 export type Visitor = {
   id: number;
@@ -112,6 +113,8 @@ type ServerMessage =
       // Undefined from older versions, which don't have it
       trivia?: Trivia | null;
       has_touches?: boolean;
+      // Newer versions say which ones they know
+      touches?: TouchName[];
       race?: Race | null;
       best_laps?: BestLaps;
       orders?: Orders;
@@ -197,7 +200,7 @@ export function connectVisitors(onlorechange: () => void) {
   let karaoke = $state.raw<KaraokeNow | null>(null);
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
-  let hasTouches = $state(false);
+  let knownTouches = $state.raw<TouchName[]>([]);
   // Whether he hears what's written close to him
   let hasButler = $state(false);
   // Until the scene shows it
@@ -253,7 +256,7 @@ export function connectVisitors(onlorechange: () => void) {
       karaoke = null;
       trivia = null;
       hasTrivia = false;
-      hasTouches = false;
+      knownTouches = [];
       hasButler = false;
       race = null;
       bestLaps = null;
@@ -277,7 +280,7 @@ export function connectVisitors(onlorechange: () => void) {
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
-      hasTouches = message.has_touches ?? false;
+      knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
       hasButler = message.has_butler ?? false;
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
@@ -359,11 +362,8 @@ export function connectVisitors(onlorechange: () => void) {
       const target = visitors.get(message.target);
       // Only between them
       if (by && target && message.target === ownId) {
-        keepMessage(
-          by.member,
-          message.touch === 'slap' ? 'slapped you 🖐️' : 'tucked you in 🌙',
-          null
-        );
+        const touch = TOUCHES[message.touch];
+        if (touch) keepMessage(by.member, `${touch.told} ${touch.emoji}`, null);
       }
     } else {
       const visitor = visitors.get(message.id);
@@ -468,9 +468,9 @@ export function connectVisitors(onlorechange: () => void) {
       send({ type: 'move', pose });
     },
     emote: (index: number) => send({ type: 'emote', emote: index }),
-    /** Whether the plugin knows about slapping and tucking in */
-    get hasTouches() {
-      return hasTouches;
+    /** The ones the plugin knows about */
+    get knownTouches() {
+      return knownTouches;
     },
     touch: (target: number, touch: Touch['touch']) => send({ type: 'touch', target, touch }),
     /** The ones since the last time */

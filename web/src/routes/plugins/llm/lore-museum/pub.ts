@@ -1,6 +1,6 @@
 // The Slap & Tuck, a small pub next to the terrace: the room, its barman and what he serves
 import * as THREE from 'three';
-import { DRINKS, SNACKS } from './accessories';
+import { DRINKS } from './accessories';
 import { BARREL_STOOL_DISTANCE, BARREL_STOOLS } from './chairs';
 import { createCharacter } from './character';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
@@ -49,7 +49,7 @@ export function pour(asked: number, luck: number): number {
   return (asked + 1 + other) % DRINKS.length;
 }
 
-/** Of one person: what's left of their drink or their slice, and what it does to them */
+/** Of one person: what's left of what they drink or eat, and what drinks do to them */
 export function createSnacking() {
   // Someone can still hold one from an earlier visit
   let sips = SIPS;
@@ -63,10 +63,10 @@ export function createSnacking() {
       return tipsiness;
     },
     fill: () => void (sips = SIPS),
-    /** Of one of `SNACKS`. Whether it's over after it */
-    sip(snack: number): boolean {
+    /** Whether it's over after it */
+    sip(isStrong = false): boolean {
       sips = Math.max(sips - 1, 0);
-      if (SNACKS[snack].isStrong) tipsiness = Math.min(tipsiness + TIPSY_PER_SIP, 1);
+      if (isStrong) tipsiness = Math.min(tipsiness + TIPSY_PER_SIP, 1);
       return sips === 0;
     },
     update(seconds: number) {

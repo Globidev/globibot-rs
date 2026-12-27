@@ -38,6 +38,8 @@
   import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
   import { VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
+  import TouchWheel from './TouchWheel.svelte';
+  import { TOUCHES, WHEEL, WHEEL_RADIUS, type TouchName } from './touches';
   import { BUTLER, EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
@@ -82,11 +84,11 @@
       'E',
       'Use the nearest door, sit down, play a game, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, order at the bar, ask the butler'
     ],
-    ['R', 'Take a sip, or a bite'],
+    ['R', 'Take a sip, or a bite. A whole doner or slice of pizza makes you faster for a while'],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
-    ['G', 'Slap whoever is in front of you'],
+    ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
     ['T, Enter', 'Chat with everyone here'],
     ['Hold F', 'Talk to the people near you'],
     ['Hold, then release', 'At the darts and billiards: throw, or shoot'],
@@ -242,7 +244,8 @@
     snack: null,
     chair: false,
     isSitting: false,
-    pizza: false
+    pizza: false,
+    energy: 0
   });
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
@@ -401,6 +404,10 @@
             if (changed === null || (changed === held && snack !== null)) return;
             settings.accessories = toggleAccessory(settings.accessories, FIRST_SNACK + changed);
           },
+          onfinishdoner: () => {
+            holdDoners(heldDoners - 1);
+            ownEmotes.push({ id: nextEmoteId++, emoji: '⚡' });
+          },
           takeButlerAnswer: visitors.takeButlerAnswer,
           // The parrot wouldn't dare to repeat the butler
           lastSaid: () =>
@@ -416,10 +423,10 @@
           onbinorder: visitors.binOrder,
           takeTouches: visitors.takeTouches,
           ontouch: (target, touch) => {
-            if (!visitors.hasTouches) return;
+            if (!visitors.knownTouches.includes(touch)) return;
             visitors.touch(target, touch);
             // They don't see their own hands
-            ownEmotes.push({ id: nextEmoteId++, emoji: touch === 'slap' ? '🖐️' : '🌙' });
+            ownEmotes.push({ id: nextEmoteId++, emoji: TOUCHES[touch].emoji });
           },
           onreach: (newReach) => (reach = newReach),
           onnearstart: (isNear) => (isNearStart = isNear),
@@ -520,6 +527,61 @@
     museumDialog.focus();
   };
 
+  // What G does: the last one, or a wheel to choose from while it's held
+  const WHEEL_AFTER_MS = 180;
+  let wheelTouches = $derived(WHEEL.filter((touch) => visitors.knownTouches.includes(touch)));
+  let lastTouch = $state<TouchName>('slap');
+  let wheel = $state.raw<{ x: number; y: number } | null>(null);
+  let wheelPicked = $state<number | null>(null);
+  let wheelTimer: ReturnType<typeof setTimeout> | undefined;
+  let mouse: { x: number; y: number } | null = null;
+
+  /** Around the mouse, or in the middle of the page */
+  function openWheel(at: { x: number; y: number } | null) {
+    const inside = (value: number, size: number) => {
+      const margin = Math.min(WHEEL_RADIUS + 50, size / 2);
+      return Math.min(Math.max(value, margin), size - margin);
+    };
+    wheel = {
+      x: inside(at?.x ?? pageWidth / 2, pageWidth),
+      y: inside(at?.y ?? pageHeight / 2, pageHeight)
+    };
+    wheelPicked = null;
+  }
+
+  function closeWheel() {
+    clearTimeout(wheelTimer);
+    wheelTimer = undefined;
+    wheel = null;
+  }
+  // They walked away
+  $effect(() => {
+    if (!reach.slap) closeWheel();
+  });
+
+  function pickTouch(touch: TouchName | null) {
+    closeWheel();
+    museumDialog.focus();
+    if (!touch) return;
+    lastTouch = touch;
+    museum?.touch(touch);
+  }
+
+  function pressTouchKey() {
+    if (!reach.slap || wheelTouches.length === 0) return;
+    closeWheel();
+    if (wheelTouches.length === 1) return pickTouch(wheelTouches[0]);
+    wheelTimer = setTimeout(() => {
+      wheelTimer = undefined;
+      openWheel(mouse);
+    }, WHEEL_AFTER_MS);
+  }
+
+  function releaseTouchKey() {
+    if (wheelTimer !== undefined) pickTouch(lastTouch);
+    else if (wheel) pickTouch(wheelTouches[wheelPicked ?? -1] ?? null);
+  }
+
   /** The free one we're in. We decorate it right away */
   function claimBedroom() {
     if (bedroomNumber === null || bedroom) return;
@@ -593,7 +655,8 @@
 
   /** Goes back one step. The house is only left from the menu */
   function goBack() {
-    if (isMenuOpen) isMenuOpen = false;
+    if (wheel) closeWheel();
+    else if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
     else if (starred) starredId = null;
     else if (isChatting) isChatting = false;
@@ -657,7 +720,15 @@
       if (!event.repeat) voices.startTalking();
       return;
     }
+    if (event.code === 'KeyG') {
+      if (!event.repeat) pressTouchKey();
+      return;
+    }
     const digit = /^Digit(\d)$/.exec(event.code);
+    if (wheel && digit) {
+      pickTouch(wheelTouches[Number(digit[1]) - 1] ?? null);
+      return;
+    }
     const floor = cabin && FLOORS[Number(digit?.[1]) - 1];
     if (floor) {
       goTo(floor);
@@ -711,10 +782,12 @@
     // Here for the same reason: we would walk forever
     museum?.keyUp(event.code);
     if (event.code === 'KeyF') voices.stopTalking();
+    if (event.code === 'KeyG') releaseTouchKey();
     // Jumping isn't pressing the button that was clicked last
     if (event.code === 'Space' && areKeysForMuseum()) event.preventDefault();
   }}
   onblur={() => {
+    closeWheel();
     museum?.stopWalking();
     voices.stopTalking();
   }}
@@ -733,7 +806,10 @@
     event.preventDefault();
     goBack();
   }}
-  onpointermove={wakeControls}
+  onpointermove={(event) => {
+    if (event.pointerType === 'mouse') mouse = { x: event.clientX, y: event.clientY };
+    wakeControls();
+  }}
   onpointerdown={(event) => {
     wakeControls();
     voices.wake();
@@ -833,7 +909,7 @@
           'Get up',
           houseButton(() => museum?.getUp())
         )}
-      {:else if reach.tuck && visitors.hasTouches}
+      {:else if reach.tuck && visitors.knownTouches.includes('tuck_in')}
         {@render mainButton(
           'icon-[mdi--bed]',
           `Tuck ${reach.tuck} in`,
@@ -889,11 +965,9 @@
           onclick={houseButton(() => museum?.sip())}
           class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
         >
-          {reach.snack === 'Pizza slice'
-            ? '🍕 Take a bite'
-            : reach.snack === 'Tea'
-              ? '🍵 Take a sip'
-              : '🍺 Take a sip'}
+          {{ Doner: '🥙 Take a bite', 'Pizza slice': '🍕 Take a bite', Tea: '🍵 Take a sip' }[
+            reach.snack
+          ] ?? '🍺 Take a sip'}
           <kbd class="pointer-coarse:hidden">R</kbd>
         </button>
       {/if}
@@ -905,13 +979,31 @@
           🎩 Ask the butler
         </button>
       {/if}
-      {#if reach.slap && visitors.hasTouches}
-        <button
-          onclick={houseButton(() => museum?.touch('slap'))}
-          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
+      {#if reach.energy > 0}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-300">⚡ Faster: {reach.energy} s</span
         >
-          🖐️ Slap {reach.slap} <kbd class="pointer-coarse:hidden">G</kbd>
-        </button>
+      {/if}
+      {#if reach.slap && wheelTouches.length > 0}
+        <span class="flex rounded bg-black/60">
+          <button
+            onclick={houseButton(() => museum?.touch(lastTouch))}
+            class="cursor-pointer rounded px-3 py-2 hover:bg-black/80"
+          >
+            {TOUCHES[lastTouch].emoji}
+            {TOUCHES[lastTouch].label(reach.slap)}
+            <kbd class="pointer-coarse:hidden">G</kbd>
+          </button>
+          {#if wheelTouches.length > 1}
+            <button
+              onclick={houseButton(() => openWheel(null))}
+              aria-label="Something else"
+              title="Something else (hold G)"
+              class="grid cursor-pointer place-items-center rounded px-2 hover:bg-black/80"
+            >
+              <span class="icon-[mdi--dots-horizontal] size-5" aria-hidden="true"></span>
+            </button>
+          {/if}
+        </span>
       {/if}
       {#if bedroomNumber !== null}
         {#if isInOwnBedroom}
@@ -1424,6 +1516,16 @@
         </div>
       {/if}
     </div>
+  {/if}
+  {#if wheel && reach.slap}
+    <TouchWheel
+      options={wheelTouches}
+      username={reach.slap}
+      x={wheel.x}
+      y={wheel.y}
+      bind:picked={wheelPicked}
+      onpick={pickTouch}
+    />
   {/if}
   {#each ownEmotes as { id, emoji } (id)}
     <span

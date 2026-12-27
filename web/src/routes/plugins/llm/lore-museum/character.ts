@@ -21,6 +21,7 @@ import {
 } from './furniture';
 import { SEAT_HEIGHT } from './house';
 import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
+import type { TouchName } from './touches';
 import type { Rest } from './visitors.svelte';
 
 const HEAD_SIZE = 0.44;
@@ -32,6 +33,7 @@ const NAME_HEIGHT = 2.02;
 const EMOTE_SECONDS = 2.5;
 const GESTURE_SECONDS = 1.8;
 const SLAP_SECONDS = 0.5;
+const TOUCH_SECONDS = 1.3;
 const MAX_BUBBLE_ZOOM = 1.8;
 const BUBBLE_TIP = { width: 0.095, height: 0.057 };
 /** How high they jump under the TV, when everyone cheers */
@@ -192,6 +194,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // Since they slapped someone, and since someone slapped them, in seconds
   let slapAge = Infinity;
   let hitAge = Infinity;
+  // The other things people do to each other
+  let touch: { name: TouchName; isOurs: boolean; age: number } | null = null;
   let audience: Watching | null = null;
   // What they do on the couch while nobody talks
   const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -219,6 +223,36 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   function raise(arm: THREE.Group, height: number, swing: number) {
     arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, Math.PI, height);
     arm.rotation.z = swing * height * (arm === leftArm ? 1 : -1);
+  }
+
+  function showTouch({ name, isOurs, age }: NonNullable<typeof touch>) {
+    const share = Math.min(1, age / 0.2, (TOUCH_SECONDS - age) / 0.3);
+    const ahead = Math.PI / 2;
+    // Both do these two
+    if (name === 'hug') {
+      leftArm.rotation.set(ahead * share, 0, 0.4 * share);
+      rightArm.rotation.set(ahead * share, 0, -0.4 * share);
+      if (!isStill) upper.rotation.z += 0.08 * share * Math.sin(age * 8);
+    } else if (name === 'high_five') {
+      // Back a bit, then the clap
+      const clap = age < 0.35 ? 2.7 : 2.25;
+      rightArm.rotation.set(clap * share, 0, 0);
+    } else if (!isOurs) {
+      if (name === 'pat') head.rotation.x -= 0.22 * share * (1 + Math.sin(age * 12));
+      if (name === 'poke' && !isStill) upper.rotation.x += 0.12 * Math.exp(-age * 5);
+    } else if (name === 'kiss') {
+      // From the mouth to them
+      const sent = THREE.MathUtils.smoothstep(age, 0.4, 0.7);
+      rightArm.rotation.set(
+        THREE.MathUtils.lerp(2.5, ahead, sent) * share,
+        0,
+        THREE.MathUtils.lerp(-0.5, 0, sent) * share
+      );
+    } else if (name === 'pat') {
+      rightArm.rotation.set((2.25 + 0.18 * Math.sin(age * 12)) * share, 0, -0.25 * share);
+    } else if (name === 'poke') {
+      rightArm.rotation.set((ahead - 0.45 * Math.abs(Math.cos(age * 7))) * share, 0, -0.2 * share);
+    }
   }
 
   function removeSprite(sprite: THREE.Sprite | undefined) {
@@ -301,6 +335,10 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     },
     slap() {
       slapAge = 0;
+    },
+    /** What they do to someone, or what someone does to them. Slaps are apart */
+    touch(name: TouchName, isOurs: boolean) {
+      touch = { name, isOurs, age: 0 };
     },
     getSlapped() {
       hitAge = 0;
@@ -409,6 +447,11 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       hitAge += seconds;
       const hit = isStill || isLying ? 0 : Math.exp(-hitAge * 4.5);
       upper.rotation.set(0, 1.1 * hit, 0.35 * hit);
+      if (touch) {
+        touch.age += seconds;
+        if (touch.age > TOUCH_SECONDS) touch = null;
+        else if (!isLying) showTouch(touch);
+      }
 
       const isAsleep = state.rest === 'tucked_in' || (state.isSitting && (state.isAsleep ?? false));
       const isIdle = state.isSitting && !isStill && !isAsleep && !audience?.gaze;

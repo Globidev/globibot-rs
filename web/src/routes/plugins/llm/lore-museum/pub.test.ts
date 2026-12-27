@@ -27,19 +27,14 @@ it('pours something else now and then', () => {
 
 it('empties the glass, and wears off', () => {
   const drinking = createSnacking();
-  const strong = DRINKS.findIndex(({ isStrong }) => isStrong);
-  const tea = DRINKS.findIndex(({ isStrong }) => !isStrong);
   drinking.fill();
-  expect(Array.from({ length: 4 }, () => drinking.sip(tea))).toEqual([
-    ...[false, false, false],
-    true
-  ]);
+  expect(Array.from({ length: 4 }, () => drinking.sip())).toEqual([...[false, false, false], true]);
   expect(drinking.tipsiness).toBe(0);
   drinking.fill();
-  drinking.sip(strong);
+  drinking.sip(true);
   expect(drinking.level).toBe(0.75);
   expect(drinking.tipsiness).toBeGreaterThan(0);
-  for (let i = 0; i < 50; i++) drinking.sip(strong);
+  for (let i = 0; i < 50; i++) drinking.sip(true);
   expect(drinking.tipsiness).toBe(1);
   drinking.update(1000);
   expect(drinking.tipsiness).toBe(0);

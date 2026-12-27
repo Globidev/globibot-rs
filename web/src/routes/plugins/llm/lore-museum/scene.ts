@@ -1,3 +1,4 @@
+import { TOUCHES } from './touches';
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { buildBlanket, buildPointer, colorsOf, createCharacter } from './character';
@@ -186,6 +187,8 @@ type Callbacks = {
   onpet: (pet: number) => void;
   /** What we hold from now on, by index in `SNACKS`. Null once it's empty */
   onhold: (drink: number | null) => void;
+  /** One doner less in our hands */
+  onfinishdoner: () => void;
   /** What the butler answers to someone, only once */
   takeButlerAnswer: () => string | null;
   /** The last message written in the house */
@@ -280,6 +283,8 @@ export type Reach = {
   chair: boolean;
   isSitting: boolean;
   pizza: boolean;
+  /** For how many more seconds we're faster, after a meal */
+  energy: number;
 };
 
 /** Where someone is in the house. Ours has no id */
@@ -297,9 +302,14 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const SIP_SECONDS = 0.9;
-const MUSEUM_VERSION = '1.19.2';
+const MUSEUM_VERSION = '1.20.0';
 
+const SIP_SECONDS = 0.9;
+// How long food makes us faster, and by how much
+const DONER_ENERGY_SECONDS = 30;
+const PIZZA_ENERGY_SECONDS = 15;
+const MAX_ENERGY_SECONDS = 60;
+const ENERGY_SPEED = 1.5;
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
 const RUN_SPEED = 10;
@@ -316,6 +326,9 @@ const TOUCH_SECONDS = 1;
 // Whoever is slapped goes back a meter
 const SHOVE_SECONDS = 0.3;
 const SHOVE_SPEED = 6;
+// Of the way a shove goes, and how far from them we stop when we step forward
+const SHOVE_DISTANCE = (SHOVE_SECONDS * SHOVE_SPEED) / 2;
+const UP_CLOSE = 0.75;
 const BED_VIEW_SECONDS = 0.6;
 // Doorways are lower than the hall
 const MAX_JUMP_IN_DOORWAY = 0.3;
@@ -464,7 +477,17 @@ export function createLoreMuseum(
   });
   camera.add(...ownSnacks.map(({ group }) => group));
   const snacking = createSnacking();
+  // The doner that's in our hands for the shortest time
+  const eating = createSnacking();
+  let isDonerRaised = false;
   let sippedAgo = Infinity;
+  let energy = 0;
+
+  const eatenDoner = () =>
+    ownDoners.findLast((held) => isWorn(settings.accessories, held.accessory));
+  /** What's in our hands to drink or eat */
+  const snackName = () =>
+    SNACKS[heldSnack(settings.accessories) ?? -1]?.name ?? (eatenDoner() ? 'Doner' : null);
 
   /** `asked` is an index of `DRINKS` */
   function orderDrink(asked: number) {
@@ -488,14 +511,28 @@ export function createLoreMuseum(
   /** Or takes a bite */
   function sip() {
     const snack = heldSnack(settings.accessories);
-    if (snack === null || sippedAgo < SIP_SECONDS) return;
+    if (snackName() === null || sippedAgo < SIP_SECONDS) return;
     sippedAgo = 0;
-    if (snacking.sip(snack)) callbacks.onhold(null);
+    isDonerRaised = snack === null;
+    if (snack === null) {
+      if (!eating.sip()) return;
+      eating.fill();
+      callbacks.onfinishdoner();
+      energize(DONER_ENERGY_SECONDS);
+    } else if (snacking.sip(SNACKS[snack].isStrong)) {
+      callbacks.onhold(null);
+      if (snack === PIZZA) energize(PIZZA_ENERGY_SECONDS);
+    }
+  }
+
+  function energize(seconds: number) {
+    energy = Math.min(energy + seconds, MAX_ENERGY_SECONDS);
   }
 
   /** What the drinks do to our head, after the camera is where it should be */
   function updateSnacking(seconds: number, now: number) {
     snacking.update(seconds);
+    energy = Math.max(energy - seconds, 0);
     sippedAgo += seconds;
     const isFree = !isPlaying() && !isWatching && !isWriting;
     if (!isFree || reducedMotion.matches) return;
@@ -508,21 +545,29 @@ export function createLoreMuseum(
   function updateOwnDoner() {
     const isShown = deskView === 0 && tvView === 0 && dartsView === 0 && arcadeView === 0;
     const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-    for (const { accessory, doner, side } of ownDoners) {
-      doner.visible = isShown && isWorn(settings.accessories, accessory);
-      doner.position.set(side * Math.min(0.58, halfWidth * 0.75), -0.43, -0.8);
-      doner.rotation.set(0.15, 0, side * 0.12);
-    }
-    const held = heldSnack(settings.accessories);
     // Up to our mouth and back
     const raised = sippedAgo < SIP_SECONDS ? Math.sin((sippedAgo / SIP_SECONDS) * Math.PI) : 0;
+    const eaten = eatenDoner();
+    // The next one is a whole one
+    if (!eaten) eating.fill();
+    for (const held of ownDoners) {
+      const { accessory, doner, side } = held;
+      doner.visible = isShown && isWorn(settings.accessories, accessory);
+      const up = held === eaten && isDonerRaised ? raised : 0;
+      const aside = side * Math.min(0.58, halfWidth * 0.75);
+      doner.position.set(aside * (1 - 0.8 * up), -0.43 + 0.16 * up, -0.8 + 0.2 * up);
+      doner.rotation.set(0.15 + 0.4 * up, 0, side * 0.12);
+      doner.scale.y = held === eaten ? 0.4 + 0.6 * eating.level : 1;
+    }
+    const held = heldSnack(settings.accessories);
     ownSnacks.forEach(({ group: glass, fill }, i) => {
       glass.visible = isShown && i === held;
       if (!glass.visible) return;
       fill(snacking.level);
       const aside = Math.min(0.5, halfWidth * 0.7);
-      glass.position.set(aside * (1 - 0.75 * raised), -0.36 + 0.16 * raised, -0.8 + 0.2 * raised);
-      glass.rotation.set(0.1 + 0.7 * raised, 0, 0);
+      const up = isDonerRaised ? 0 : raised;
+      glass.position.set(aside * (1 - 0.75 * up), -0.36 + 0.16 * up, -0.8 + 0.2 * up);
+      glass.rotation.set(0.1 + 0.7 * up, 0, 0);
     });
   }
 
@@ -1300,7 +1345,7 @@ export function createLoreMuseum(
   let ownBlanket: THREE.Group | null = null;
   let bedrooms: Bedrooms = {};
   let touchedAgo = Infinity;
-  let shove = { x: 0, z: 0, age: Infinity };
+  let shove = { x: 0, z: 0, age: Infinity, isHit: false };
   let inReach: { slap: number | null; tuck: number | null; bed: boolean } = {
     slap: null,
     tuck: null,
@@ -1405,23 +1450,39 @@ export function createLoreMuseum(
   }
 
   function touch(kind: Touch['touch']) {
-    const target = kind === 'slap' ? inReach.slap : inReach.tuck;
+    const target = kind === 'tuck_in' ? inReach.tuck : inReach.slap;
     if (target === null || touchedAgo < TOUCH_SECONDS) return;
     touchedAgo = 0;
+    const at = characters.get(target)?.group.position;
+    if (TOUCHES[kind].isUpClose && at && !ride && !ownChair) {
+      const way = at.clone().sub(visitor.position).setY(0);
+      way.setLength(Math.max(way.length() - UP_CLOSE, 0) / SHOVE_DISTANCE);
+      shove = { x: way.x, z: way.z, age: 0, isHit: false };
+    }
     callbacks.ontouch(target, kind);
   }
 
-  /** Someone slapped or tucked in someone, maybe us */
+  /** Someone did something to someone, maybe to us */
   function showTouch({ id, target, touch }: Touch) {
     const ownId = callbacks.ownId();
     const [by, whom] = [characters.get(id), characters.get(target)];
+    // Someone's newer version may have more of them
+    if (!TOUCHES[touch]) return;
+    const { emoji, reply } = TOUCHES[touch];
     if (touch === 'slap') {
       by?.slap();
       whom?.getSlapped();
+    } else {
+      by?.touch(touch, true);
+      by?.showEmote(emoji);
+      whom?.touch(touch, false);
+      if (reply) whom?.showEmote(reply);
+    }
+    if (touch === 'slap' || touch === 'high_five') {
       const at = target === ownId ? visitor.position : whom?.group.position;
       const distance = at?.distanceTo(visitor.position) ?? Infinity;
       if (settings.hasArcadeSounds && distance < 12) playSlap(0.35 * (1 - distance / 12));
-    } else by?.showEmote('🌙');
+    }
     if (target !== ownId) return;
     if (touch === 'tuck_in') {
       if (!ownBed || ownBed.rest === 'tucked_in') return;
@@ -1432,6 +1493,7 @@ export function createLoreMuseum(
       scene.add(ownBlanket);
       return;
     }
+    if (touch !== 'slap') return;
     const isInBed = ownBed !== null;
     getUp();
     leaveChair();
@@ -1440,7 +1502,7 @@ export function createLoreMuseum(
     away.setY(0).normalize();
     // Those who drive or play stay where they are
     const isHeld = isInBed || ride !== null || isWatching || isWriting || isPlaying();
-    shove = { x: isHeld ? 0 : away.x, z: isHeld ? 0 : away.z, age: 0 };
+    shove = { x: isHeld ? 0 : away.x, z: isHeld ? 0 : away.z, age: 0, isHit: true };
     path = [];
   }
 
@@ -1496,10 +1558,11 @@ export function createLoreMuseum(
         isFree && isAtBar(visitor.position) && heldSnack(settings.accessories) === null
           ? DRINKS[pumpAt(visitor.position)].name
           : null,
-      snack: isFree ? (SNACKS[heldSnack(settings.accessories) ?? -1]?.name ?? null) : null,
+      snack: isFree ? snackName() : null,
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
-      pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null
+      pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
+      energy: Math.ceil(energy)
     };
     const json = JSON.stringify(reach);
     if (json !== shownReach) callbacks.onreach(reach);
@@ -1511,7 +1574,7 @@ export function createLoreMuseum(
     const change = reducedMotion.matches ? 1 : seconds / BED_VIEW_SECONDS;
     bedView = THREE.MathUtils.clamp(bedView + (ownBed ? change : -change), 0, 1);
     if (bedView > 0) camera.position.lerp(pillow, THREE.MathUtils.smoothstep(bedView, 0, 1));
-    if (shove.age < 1 && !reducedMotion.matches) {
+    if (shove.isHit && shove.age < 1 && !reducedMotion.matches) {
       const hit = Math.exp(-shove.age * 5);
       camera.rotation.set(visitor.pitch, visitor.yaw + 0.5 * hit, 0.3 * hit);
     }
@@ -2026,7 +2089,8 @@ export function createLoreMuseum(
   function walk(seconds: number) {
     const [right, forward] = moveKeys();
     const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
-    const speed = isRunning ? RUN_SPEED : WALK_SPEED;
+    const boost = energy > 0 ? ENERGY_SPEED : 1;
+    const speed = (isRunning ? RUN_SPEED : WALK_SPEED) * boost;
     const distance = (isCrouching() ? speed / 2 : speed) * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
     if (ride && (step.lengthSq() > 0 || path.length === 0)) {
@@ -2044,7 +2108,9 @@ export function createLoreMuseum(
           step.length() * 1.5,
           WALK_SPEED,
           ride ? VEHICLES[ride.index].speed : MAX_PATH_SPEED
-        ) * seconds;
+        ) *
+        (ride ? 1 : boost) *
+        seconds;
       if (ride && step.length() > 0.05) {
         const turn = angleBetween(ride.heading, Math.atan2(-step.x, -step.z));
         ride.heading += turn * (1 - Math.exp(-TURN_SPEED * seconds));
@@ -3036,10 +3102,8 @@ export function createLoreMuseum(
         if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
         getUp();
       } else if (code === 'KeyR') {
-        if (heldSnack(settings.accessories) === null) return false;
+        if (snackName() === null) return false;
         if (!pressedKeys.has(code)) sip();
-      } else if (code === 'KeyG') {
-        if (!pressedKeys.has(code)) touch('slap');
       } else if (code === 'KeyE') {
         // Not again while it's held
         if (pressedKeys.has(code)) return true;

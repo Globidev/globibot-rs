@@ -156,7 +156,9 @@ const ADVICE = [
   'Do sit down in the cinema. Whoever holds the remote holds the power.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',
-  'Should someone displease you, the G key is customary. I saw nothing.'
+  'Should someone displease you, the G key is customary. I saw nothing.',
+  'Hold the G key for gentler ways to greet someone. I am partial to none of them.',
+  'Eating a whole doner makes one run about like a startled horse. Kindly finish it outside.'
 ];
 
 /** What goes on in the house: he has something to say about it. Names, null for nothing */
