@@ -33,6 +33,7 @@ mod tool_traces;
 mod tools;
 mod trivia;
 mod usage;
+mod whiteboard;
 
 use anyhow::Context;
 use arcade::{ARCADE_KEY, Arcade};
@@ -73,6 +74,7 @@ use tool_traces::{Outcome, TOOL_TRACES_KEY, ToolCallRecord, ToolTrace, ToolTrace
 use tools::LlmTool;
 use trivia::TriviaRounds;
 use usage::{USAGE_KEY, UsageKind, UsageStats};
+use whiteboard::{WHITEBOARD_KEY, Whiteboard};
 
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -190,6 +192,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the best laps of the Grand Prix")?
             .unwrap_or_default();
+        let whiteboard = storage
+            .get_opt::<Whiteboard>(WHITEBOARD_KEY)
+            .await
+            .context("Failed to load the whiteboard")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -206,6 +213,7 @@ async fn main() -> anyhow::Result<()> {
             arcade,
             claw,
             best_laps,
+            whiteboard,
             storage.clone(),
         )
     })
@@ -319,6 +327,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_whiteboard = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let whiteboard = museum.changed_whiteboard().await;
+                if let Err(err) = storage.set(WHITEBOARD_KEY, &whiteboard).await {
+                    tracing::error!("Failed to save the whiteboard: {err:?}");
+                }
+            }
+        }
+    };
+
     let museum = Arc::clone(&plugin.inner.museum);
     let races = museum.run_races();
     let clips = museum.run_clips();
@@ -397,6 +418,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_best_laps => {
             tracing::info!("Best laps saving task has shut down");
+        },
+        _ = save_whiteboard => {
+            tracing::info!("Whiteboard saving task has shut down");
         },
         _ = clips => {
             tracing::info!("Clips task has shut down");
@@ -1598,6 +1622,7 @@ impl LlmPlugin {
         arcade: Arcade,
         claw: claw::Players,
         best_laps: BestLaps,
+        whiteboard: Whiteboard,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1694,6 +1719,7 @@ impl LlmPlugin {
                 arcade,
                 claw,
                 best_laps,
+                whiteboard,
             )),
             bot_id,
             bot_profile,

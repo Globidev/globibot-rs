@@ -51,6 +51,7 @@ use crate::{
     karaoke::{self, Karaoke},
     orders::{self, Orders},
     pets::{self, Pets},
+    whiteboard::{self, Whiteboard},
 };
 
 /// Messages a connection can be late by before it gets everyone's pose again instead
@@ -83,6 +84,8 @@ const MAX_VOICE_PACKET_BYTES: usize = 400;
 const MAX_LATE_VOICE_PACKETS: usize = 64;
 /// After the first change to a bedroom, which is often followed by others
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// People draw for a while, and all of it is saved each time
+const SAVE_WHITEBOARD_AFTER: Duration = Duration::from_secs(10);
 /// Twitch's limit
 const MAX_CHANNEL_CHARS: usize = 25;
 
@@ -105,6 +108,7 @@ pub struct Museum {
     /// Another one is on, or how long it is
     clips_changed: Notify,
     best_laps_changed: Notify,
+    whiteboard_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -143,6 +147,7 @@ struct People {
     orders: Orders,
     pets: Pets,
     butler: Butler,
+    whiteboard: Whiteboard,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -449,6 +454,18 @@ enum FromVisitor {
     BinOrder {
         number: u32,
     },
+    /// They want to see it from now on. Only they get it
+    ShowWhiteboard,
+    Draw {
+        line: whiteboard::Line,
+    },
+    /// Their last stroke
+    UndoDrawing,
+    /// What everyone drew, or only `by`
+    WipeWhiteboard {
+        by: Option<UserId>,
+    },
+    BringBackDrawing,
     Leave,
 }
 
@@ -484,9 +501,24 @@ enum ToVisitor<'a> {
         orders: orders::View<'a>,
         /// This version has a butler who listens
         has_butler: bool,
+        /// Same for the whiteboard. It's only sent to who asks for it: it's big
+        has_whiteboard: bool,
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
     },
+    Whiteboard {
+        whiteboard: whiteboard::View<'a>,
+    },
+    Drawn {
+        #[serde(flatten)]
+        drawn: whiteboard::Drawn,
+    },
+    /// These strokes are gone
+    Erased {
+        ids: Vec<u64>,
+    },
+    /// A lot changed: who wants to see it has to ask again
+    WhiteboardChanged,
     Petted {
         pet: u8,
         id: u64,
@@ -607,6 +639,7 @@ impl Museum {
         arcade: Arcade,
         claw: claw::Players,
         best_laps: BestLaps,
+        whiteboard: Whiteboard,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -629,6 +662,7 @@ impl Museum {
                 orders: Orders::new(Instant::now()),
                 pets: Pets::default(),
                 butler: Butler::default(),
+                whiteboard,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -643,6 +677,7 @@ impl Museum {
             race_changed: Notify::new(),
             clips_changed: Notify::new(),
             best_laps_changed: Notify::new(),
+            whiteboard_changed: Notify::new(),
         }
     }
 
@@ -675,6 +710,13 @@ impl Museum {
     pub async fn changed_best_laps(&self) -> BestLaps {
         self.best_laps_changed.notified().await;
         self.people.lock().best_laps.clone()
+    }
+
+    /// Same for the drawing
+    pub async fn changed_whiteboard(&self) -> Whiteboard {
+        self.whiteboard_changed.notified().await;
+        tokio::time::sleep(SAVE_WHITEBOARD_AFTER).await;
+        self.people.lock().whiteboard.clone()
     }
 
     /// Moves races on when their time is up
@@ -1049,6 +1091,52 @@ impl Museum {
         }
     }
 
+    fn draw(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let People {
+            visitors,
+            whiteboard,
+            ..
+        } = people;
+        if !visitors.contains_key(&id) {
+            return;
+        }
+        match message {
+            FromVisitor::Draw { line } => {
+                let Some((drawn, gone)) = whiteboard.draw(id, member, line) else {
+                    return;
+                };
+                self.send(ToVisitor::Drawn { drawn });
+                if !gone.is_empty() {
+                    self.send(ToVisitor::Erased { ids: gone });
+                }
+            }
+            FromVisitor::UndoDrawing => {
+                let Some(stroke) = whiteboard.undo(member.user_id) else {
+                    return;
+                };
+                self.send(ToVisitor::Erased { ids: vec![stroke] });
+            }
+            FromVisitor::WipeWhiteboard { .. } | FromVisitor::BringBackDrawing => {
+                let has_changed = match message {
+                    FromVisitor::WipeWhiteboard { by } => whiteboard.wipe(*by),
+                    _ => whiteboard.bring_back(),
+                };
+                if !has_changed {
+                    return;
+                }
+                self.send(ToVisitor::WhiteboardChanged);
+            }
+            _ => return,
+        }
+        self.whiteboard_changed.notify_one();
+    }
+
+    fn whiteboard(&self) -> Utf8Bytes {
+        let people = self.people.lock();
+        let whiteboard = people.whiteboard.view();
+        ToVisitor::Whiteboard { whiteboard }.to_json()
+    }
+
     pub fn lore_changed(&self) {
         self.send(ToVisitor::LoreChanged);
     }
@@ -1108,6 +1196,7 @@ impl Museum {
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
             has_butler: true,
+            has_whiteboard: true,
             pets: people.pets.view(now),
         };
         (everyone.to_json(), self.messages.subscribe())
@@ -1120,6 +1209,7 @@ impl Museum {
         self.show_clips(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
+        self.draw(id, member, &message, &mut people);
         let People {
             visitors,
             tv,
@@ -1310,7 +1400,12 @@ impl Museum {
             | FromVisitor::OrderFood { .. }
             | FromVisitor::TakeOrder
             | FromVisitor::CancelOrder
-            | FromVisitor::BinOrder { .. } => {}
+            | FromVisitor::BinOrder { .. }
+            | FromVisitor::ShowWhiteboard
+            | FromVisitor::Draw { .. }
+            | FromVisitor::UndoDrawing
+            | FromVisitor::WipeWhiteboard { .. }
+            | FromVisitor::BringBackDrawing => {}
             FromVisitor::Pet { pet } => {
                 if visitors.contains_key(&id) && pets.pet(pet, id, Instant::now()) {
                     self.send(ToVisitor::Petted { pet, id });
@@ -1410,6 +1505,11 @@ impl Museum {
                                     continue;
                                 }
                                 last_chat = Some(Instant::now());
+                            }
+                            // What was drawn before can still be on its way: the website skips what
+                            // it has
+                            if matches!(message, FromVisitor::ShowWhiteboard) {
+                                send(socket, Message::Text(self.whiteboard())).await?;
                             }
                             self.receive(id, member, message);
                         }
@@ -1548,6 +1648,7 @@ mod tests {
             Arcade::default(),
             claw::Players::default(),
             BestLaps::default(),
+            Whiteboard::default(),
         )
     }
 
@@ -2141,5 +2242,32 @@ mod tests {
         museum.receive(2, &member(), message(json!({ "type": "leave" })));
         assert_eq!(next().unwrap(), json!({ "type": "left", "id": 2 }));
         assert_eq!(parse(&museum.join(4).0)["visitors"], json!([]));
+    }
+
+    #[test]
+    fn everyone_sees_what_is_drawn() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let mut next = || -> Value { serde_json::from_str(&messages.try_recv().unwrap()).unwrap() };
+        let line = json!({ "is_new": true, "color": 2, "width": 10, "points": [1, 2, 3, 4] });
+        let draw = json!({ "type": "draw", "line": line });
+        // Not from outside
+        museum.receive(1, &member(), message(draw.clone()));
+        museum.receive(
+            1,
+            &member(),
+            message(json!({ "type": "move", "pose": pose(1.0) })),
+        );
+        assert_eq!(next()["type"], "entered");
+        museum.receive(1, &member(), message(draw));
+        let drawn = next();
+        assert_eq!(
+            (&drawn["type"], &drawn["stroke"]["points"], &drawn["from"]),
+            (&json!("drawn"), &json!([1, 2, 3, 4]), &json!(0))
+        );
+        let board: Value = serde_json::from_str(&museum.whiteboard()).unwrap();
+        assert_eq!(board["whiteboard"]["strokes"][0]["by"], "7");
+        museum.receive(1, &member(), message(json!({ "type": "undo_drawing" })));
+        assert_eq!(next(), json!({ "type": "erased", "ids": [1] }));
     }
 }
