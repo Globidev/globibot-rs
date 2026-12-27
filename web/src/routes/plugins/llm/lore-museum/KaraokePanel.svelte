@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { followSong, playerUrl, searchUrl, videoOf } from './karaoke';
+  import { followSong, NOT_ALLOWED, playerUrl, problemWith, searchUrl, videoOf } from './karaoke';
   import type { VisitorConnection } from './visitors.svelte';
   import type { Voices } from './voice.svelte';
 
@@ -55,9 +55,21 @@
     return () => clearTimeout(timeout);
   });
 
-  function pick() {
+  let isChecking = $state(false);
+  async function pick() {
     const picked = videoOf(text);
     if (picked) {
+      if (isChecking) return;
+      isChecking = true;
+      const problem = await problemWith(picked);
+      isChecking = false;
+      // Cancelled meanwhile
+      if (!isPicking) return;
+      if (problem) {
+        hint = problem;
+        text = '';
+        return;
+      }
       visitors.queueKaraoke(picked);
       text = hint = '';
       isPicking = false;
@@ -105,7 +117,12 @@
           karaoke: () => visitors.karaoke,
           isOurs: () => isSinging,
           onplay: visitors.playKaraoke,
-          onend: visitors.leaveKaraoke
+          onend: visitors.leaveKaraoke,
+          onerror: () => {
+            visitors.leaveKaraoke();
+            hint = NOT_ALLOWED;
+            isPicking = true;
+          }
         })}
         class="aspect-video min-h-50 w-full rounded bg-black"
       ></iframe>
@@ -120,7 +137,7 @@
       }}
       class="flex flex-col gap-1.5"
     >
-      <label for="karaoke-song">
+      <label for="karaoke-song" aria-live="polite">
         {hint || 'Look for a song on YouTube, or paste the link of a karaoke video'}
       </label>
       <div class="flex gap-1">
@@ -135,6 +152,7 @@
         />
         <button
           type="submit"
+          disabled={isChecking}
           class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
         >
           {videoOf(text) ? 'Sing it' : 'Search'}

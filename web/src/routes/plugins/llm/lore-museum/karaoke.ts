@@ -45,6 +45,23 @@ export function videoOf(text: string): string | null {
 export const searchUrl = (song: string) =>
   `https://www.youtube.com/results?${new URLSearchParams({ search_query: `${song} karaoke` })}`;
 
+/** What's wrong with a video, null when it can be played here. Its owner may only allow YouTube */
+export async function problemWith(video: string): Promise<string | null> {
+  const url = `https://www.youtube.com/watch?v=${video}`;
+  try {
+    const { status } = await fetch(
+      `https://www.youtube.com/oembed?${new URLSearchParams({ format: 'json', url })}`
+    );
+    if (status === 401 || status === 403) return NOT_ALLOWED;
+    return status === 400 || status === 404 ? "This video doesn't exist" : null;
+  } catch {
+    // The player will tell
+    return null;
+  }
+}
+export const NOT_ALLOWED =
+  'The owner of this video only lets YouTube play it. Pick another version of the song';
+
 /** Where the song of the singer is at `now`, in seconds */
 export function songAt({ playing, receivedAt }: KaraokeNow, now: number): number {
   if (!playing) return 0;
@@ -69,6 +86,8 @@ export function followSong(options: {
   isOurs: () => boolean;
   onplay: (at: number, isPlaying: boolean) => void;
   onend: () => void;
+  /** Our song can't be played */
+  onerror: () => void;
 }) {
   return (iframe: HTMLIFrameElement) => {
     let state: number | null = null;
@@ -117,7 +136,11 @@ export function followSong(options: {
     function update() {
       const karaoke = options.karaoke();
       // Not ready yet
-      if (state === null) return post({ event: 'listening', channel: 'widget' });
+      if (state === null) {
+        post({ event: 'listening', channel: 'widget' });
+        command('addEventListener', 'onError');
+        return;
+      }
       if (!karaoke) return;
       if (options.isOurs()) lead(karaoke);
       else follow(karaoke);
@@ -126,6 +149,7 @@ export function followSong(options: {
     function onmessage({ source, origin, data }: MessageEvent) {
       if (source !== iframe.contentWindow || origin !== ORIGIN || typeof data !== 'string') return;
       const { event, info } = JSON.parse(data);
+      if (event === 'onError' && options.isOurs()) options.onerror();
       if (event !== 'initialDelivery' && event !== 'infoDelivery') return;
       state = info?.playerState ?? state ?? -1;
       if (typeof info?.currentTime !== 'number') return;
