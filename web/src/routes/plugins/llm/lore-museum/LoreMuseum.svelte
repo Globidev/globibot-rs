@@ -199,7 +199,7 @@
   });
   let isAtClaw = $state(false);
   let clawTries = $derived(
-    visitors.claw ? triesLeft(visitors.claw, visitors.ownMember()?.user_id ?? '') : 0
+    visitors.claw ? triesLeft(visitors.claw, authStore.user?.user_id ?? '') : 0
   );
   $effect(() => {
     const { clawDrop } = visitors;
