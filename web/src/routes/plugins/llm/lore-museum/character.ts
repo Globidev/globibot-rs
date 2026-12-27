@@ -162,6 +162,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     secondsLeft: number;
   } | null = null;
   let audience: Watching | null = null;
+  // What their head does on the couch while nobody talks: turned and tilted this far, for a while
+  const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let glance = { yaw: 0, tilt: 0, secondsLeft: THREE.MathUtils.randFloat(0, 6) };
   // While they talk
   let speaker: THREE.Sprite | null = null;
 
@@ -213,9 +216,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     watch(state: Watching | null) {
       badge.visible = state !== null && state.room.beside === undefined;
       name.visible = state === null;
-      if (!state) head.rotation.y = 0;
       // The couch stays where it is when they jump
-      else badge.position.set(0, 0.7 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
+      if (state) badge.position.set(0, 0.7 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
       audience = state;
     },
     /** Wears the first of these emojis on their chest */
@@ -329,12 +331,18 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         else leftArm.rotation.z = 0;
         raise(rightArm, arms[1] * share, inwards);
       } else leftArm.rotation.z = 0;
+      glance.secondsLeft -= seconds;
+      if (glance.secondsLeft < 0) glance = nextGlance(glance.yaw !== 0);
+      const isIdle = state.isSitting && !isStill && !audience?.gaze;
+      const yaw = isIdle ? glance.yaw : (audience?.gaze ?? 0);
+      const turned = 1 - Math.exp(-seconds * (isIdle ? 5 : 8));
+      head.rotation.y += (yaw - head.rotation.y) * turned;
+      head.rotation.z += ((isIdle ? glance.tilt : 0) - head.rotation.z) * turned;
       if (audience) {
         if (audience.cheer > 0) {
           raise(leftArm, audience.cheer, 0);
           raise(rightArm, audience.cheer, 0);
         }
-        head.rotation.y += (audience.gaze - head.rotation.y) * (1 - Math.exp(-seconds * 8));
       }
       // Above the head, there's less room under the TV
       const top = audience
@@ -410,6 +418,17 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       emote.sprite.position.y = top + 0.23 + emote.age * (audience ? 0.04 : 0.12);
       emote.sprite.material.opacity = Math.min(1, (EMOTE_SECONDS - emote.age) * 2);
     }
+  };
+}
+
+/** Mostly at the TV, now and then to a side */
+function nextGlance(wasAside: boolean) {
+  const random = THREE.MathUtils.randFloat;
+  const isAside = Math.random() < (wasAside ? 0.25 : 0.7);
+  return {
+    yaw: isAside ? random(0.35, 1) * (Math.random() < 0.5 ? -1 : 1) : 0,
+    tilt: Math.random() < 0.4 ? random(-0.14, 0.14) : 0,
+    secondsLeft: isAside ? random(0.8, 2.5) : random(2, 7)
   };
 }
 
