@@ -472,8 +472,18 @@
     if (areKeysForMuseum()) museumDialog.focus();
   });
 
+  /** Browsers don't tell us about keys that are released while their menu is open */
+  function oncontextmenu(event: MouseEvent) {
+    const target = event.target as Element;
+    // There it's of use
+    if (target.closest('a, input')) museum?.stopWalking();
+    else event.preventDefault();
+  }
+
   function onkeydown(event: KeyboardEvent) {
     voices.wake();
+    // Nor do Macs, while this one is down
+    if (event.key === 'Meta') museum?.stopWalking();
     // Not left to `cancel`: browsers close dialogs that prevent it twice in a row
     if (event.code === 'Escape' && !event.isComposing) {
       event.preventDefault();
@@ -572,6 +582,7 @@
     wakeControls();
     voices.wake();
   }}
+  {oncontextmenu}
   {onkeydown}
   onkeyup={(event) => {
     museum?.keyUp(event.code);
