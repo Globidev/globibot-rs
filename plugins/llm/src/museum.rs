@@ -44,6 +44,7 @@ use crate::{
     claw::{self, Claw, Plushie},
     darts::{self, Darts},
     foosball::{self, Foosball},
+    grand_prix::{self, BestLaps, Race},
     house_trivia::{self, Trivia},
     karaoke::{self, Karaoke},
 };
@@ -91,6 +92,9 @@ pub struct Museum {
     claw_changed: Notify,
     foosball_started: Notify,
     trivia_started: Notify,
+    /// It started, or something ended early
+    race_changed: Notify,
+    best_laps_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -122,6 +126,8 @@ struct People {
     trivia: Option<Trivia>,
     /// Someone started one, its questions are on their way
     is_trivia_wanted: bool,
+    race: Option<Race>,
+    best_laps: BestLaps,
 }
 
 /// What the TV of the lounge shows to everyone
@@ -311,6 +317,23 @@ enum FromVisitor {
     SkipKaraoke,
     LeaveKaraoke,
     StartTrivia,
+    /// The first one picks the vehicle, by index in the website's list
+    JoinRace {
+        vehicle: u8,
+    },
+    /// Without waiting for more people
+    StartRace,
+    /// How many they went through since the start
+    PassGate {
+        gates: u16,
+    },
+    FinishLap {
+        ms: u32,
+        /// See [`grand_prix`]
+        path: Vec<i16>,
+        has_bonus: bool,
+    },
+    LeaveRace,
     Leave,
 }
 
@@ -337,6 +360,15 @@ enum ToVisitor<'a> {
         claw: claw::View<'a>,
         karaoke: karaoke::View<'a>,
         trivia: Option<house_trivia::View<'a>>,
+        race: Option<grand_prix::View<'a>>,
+        best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
+    },
+    /// `None` once it's over
+    RaceChanged {
+        race: Option<grand_prix::View<'a>>,
+    },
+    BestLapsChanged {
+        best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
     },
     /// `None` once it's over
     TriviaChanged {
@@ -432,6 +464,7 @@ impl Museum {
         darts: darts::Records,
         arcade: Arcade,
         claw: claw::Players,
+        best_laps: BestLaps,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -448,6 +481,8 @@ impl Museum {
                 karaoke: Karaoke::default(),
                 trivia: None,
                 is_trivia_wanted: false,
+                race: None,
+                best_laps,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -458,6 +493,8 @@ impl Museum {
             claw_changed: Notify::new(),
             foosball_started: Notify::new(),
             trivia_started: Notify::new(),
+            race_changed: Notify::new(),
+            best_laps_changed: Notify::new(),
         }
     }
 
@@ -484,6 +521,35 @@ impl Museum {
     pub async fn changed_claw(&self) -> claw::Players {
         self.claw_changed.notified().await;
         self.people.lock().claw.players.clone()
+    }
+
+    /// To save them: waits until there are changes
+    pub async fn changed_best_laps(&self) -> BestLaps {
+        self.best_laps_changed.notified().await;
+        self.people.lock().best_laps.clone()
+    }
+
+    /// Moves races on when their time is up
+    pub async fn run_races(&self) {
+        loop {
+            let until = self.people.lock().race.as_ref().map(Race::until);
+            let changed = self.race_changed.notified();
+            match until {
+                Some(until) => {
+                    _ = tokio::time::timeout_at(until.into(), changed).await;
+                }
+                None => changed.await,
+            }
+            let now = Instant::now();
+            let mut people = self.people.lock();
+            if people.race.as_ref().is_none_or(|race| now < race.until()) {
+                continue;
+            }
+            people.race.take_if(|race| !race.next(now));
+            self.send(ToVisitor::RaceChanged {
+                race: people.race.as_ref().map(|race| race.view(now)),
+            });
+        }
     }
 
     pub async fn trivia_wanted(&self) {
@@ -609,6 +675,54 @@ impl Museum {
         }
     }
 
+    fn drive(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let People {
+            visitors,
+            race,
+            best_laps,
+            ..
+        } = people;
+        let now = Instant::now();
+        if let FromVisitor::JoinRace { vehicle } = message
+            && visitors.contains_key(&id)
+            && race.as_ref().is_none_or(Race::is_over)
+        {
+            *race = Race::new(*vehicle, now);
+        }
+        let Some(race) = race else {
+            return;
+        };
+        let has_changed = match message {
+            FromVisitor::JoinRace { .. } => {
+                visitors.contains_key(&id) && race.join(id, member, now)
+            }
+            FromVisitor::StartRace => race.start(id, now),
+            FromVisitor::PassGate { gates } => race.pass_gate(id, *gates, now),
+            FromVisitor::FinishLap {
+                ms,
+                path,
+                has_bonus,
+            } => {
+                let is_best = race.finish_lap(id, (*ms, path), *has_bonus, best_laps, now);
+                if is_best == Some(true) {
+                    self.best_laps_changed.notify_one();
+                    self.send(ToVisitor::BestLapsChanged {
+                        best_laps: best_laps.view(),
+                    });
+                }
+                is_best.is_some()
+            }
+            FromVisitor::LeaveRace | FromVisitor::Leave => race.leave(id, now),
+            _ => false,
+        };
+        if has_changed {
+            self.race_changed.notify_one();
+            self.send(ToVisitor::RaceChanged {
+                race: Some(race.view(now)),
+            });
+        }
+    }
+
     fn sing(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
         let People {
             visitors,
@@ -704,6 +818,8 @@ impl Museum {
             claw: people.claw.view(),
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
+            race: people.race.as_ref().map(|race| race.view(now)),
+            best_laps: people.best_laps.view(),
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -712,6 +828,7 @@ impl Museum {
         let mut people = self.people.lock();
         self.play_at_tables(id, member, &message, &mut people);
         self.sing(id, member, &message, &mut people);
+        self.drive(id, member, &message, &mut people);
         let People {
             visitors,
             tv,
@@ -857,7 +974,12 @@ impl Museum {
             | FromVisitor::PlayKaraoke { .. }
             | FromVisitor::SkipKaraoke
             | FromVisitor::LeaveKaraoke
-            | FromVisitor::StartTrivia => {}
+            | FromVisitor::StartTrivia
+            | FromVisitor::JoinRace { .. }
+            | FromVisitor::StartRace
+            | FromVisitor::PassGate { .. }
+            | FromVisitor::FinishLap { .. }
+            | FromVisitor::LeaveRace => {}
             FromVisitor::Leave => {
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
@@ -1089,6 +1211,7 @@ mod tests {
             darts::Records::default(),
             Arcade::default(),
             claw::Players::default(),
+            BestLaps::default(),
         )
     }
 
@@ -1362,6 +1485,29 @@ mod tests {
         // Ready, four rounds, the scores, then nothing
         assert_eq!(phases.len(), 1 + 4 * 2 + 1 + 1);
         assert_eq!(phases.last(), Some(&Value::Null));
+    }
+
+    #[tokio::test]
+    async fn races_end_without_anyone() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        send(json!({ "type": "join_race", "vehicle": 1 }));
+        // Only once they're in the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(0.0) }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "join_race", "vehicle": 1 }));
+        let race = parse(&messages.try_recv().unwrap())["race"].clone();
+        assert_eq!(race["racers"][0]["member"]["username"], "Alice");
+        send(json!({ "type": "leave_race" }));
+        messages.try_recv().unwrap();
+        tokio::select! {
+            _ = museum.run_races() => {}
+            changed = messages.recv() => {
+                assert!(parse(&changed.unwrap())["race"].is_null());
+            }
+        }
     }
 
     #[tokio::test]

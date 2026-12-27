@@ -9,6 +9,7 @@ mod cooldown;
 mod darts;
 mod foosball;
 mod fun;
+mod grand_prix;
 mod house_trivia;
 mod image_generation;
 mod images;
@@ -50,6 +51,7 @@ use context::{ChannelContext, ContextMessage, SavedContext};
 use cooldown::Cooldowns;
 use darts::DARTS_KEY;
 use fun::{Vibe, sanitize_llm_output};
+use grand_prix::{BEST_LAPS_KEY, BestLaps};
 use image_generation::{DailyCounts, ImageSettings};
 use images::{Consent, MessageImages};
 use museum::Museum;
@@ -179,6 +181,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the plushies of the claw machine")?
             .unwrap_or_default();
+        let best_laps = storage
+            .get_opt::<BestLaps>(BEST_LAPS_KEY)
+            .await
+            .context("Failed to load the best laps of the Grand Prix")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -194,6 +201,7 @@ async fn main() -> anyhow::Result<()> {
             darts_records,
             arcade,
             claw,
+            best_laps,
             storage.clone(),
         )
     })
@@ -294,7 +302,21 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_best_laps = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let best_laps = museum.changed_best_laps().await;
+                if let Err(err) = storage.set(BEST_LAPS_KEY, &best_laps).await {
+                    tracing::error!("Failed to save the best laps of the Grand Prix: {err:?}");
+                }
+            }
+        }
+    };
+
     let museum = Arc::clone(&plugin.inner.museum);
+    let races = museum.run_races();
     let foosball = museum.run_foosball();
     let trivia = {
         let museum = &museum;
@@ -343,6 +365,12 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_claw => {
             tracing::info!("Claw machine saving task has shut down");
+        },
+        _ = save_best_laps => {
+            tracing::info!("Best laps saving task has shut down");
+        },
+        _ = races => {
+            tracing::info!("Races task has shut down");
         },
         _ = trivia => {
             tracing::info!("Trivia task has shut down");
@@ -1524,6 +1552,7 @@ impl LlmPlugin {
         darts_records: darts::Records,
         arcade: Arcade,
         claw: claw::Players,
+        best_laps: BestLaps,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1619,6 +1648,7 @@ impl LlmPlugin {
                 darts_records,
                 arcade,
                 claw,
+                best_laps,
             )),
             bot_id,
             bot_profile,
