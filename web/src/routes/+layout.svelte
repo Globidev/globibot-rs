@@ -6,6 +6,7 @@
   import { pluginStore } from '../lib/stores/plugins';
   import { authStore } from '../lib/stores/auth.svelte';
   import { onDestroy, onMount } from 'svelte';
+  import { resolve } from '$app/paths';
   import DiscordLogin from '../lib/components/DiscordLogin.svelte';
 
   const { children } = $props();
@@ -42,6 +43,7 @@
     </a>
 
     <div class="flex items-center gap-4 text-sm sm:gap-6">
+      <a href={resolve('/house')}>The house</a>
       <NavbarPlugins />
 
       <a
