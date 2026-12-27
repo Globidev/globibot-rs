@@ -32,6 +32,7 @@ import {
   newCanvas,
   setTarget
 } from './furniture';
+import { clockText, isCelebrating, type NewYear } from './newyear';
 import { TV } from './tv';
 import type { Tv } from './visitors.svelte';
 import type { Spot } from './geometry';
@@ -74,7 +75,11 @@ export function createLivingRoom() {
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
     place(POPCORN_SPOT, buildPopcornMachine()),
-    ...PENDANTS.flatMap(([x, z]) => buildPendant(x, z))
+    ...PENDANTS.flatMap(([x, z]) => buildPendant(x, z)),
+    // What the lights of the terrace hang from
+    ...TERRACE_STRINGS.map(({ to: { x, y, z } }) =>
+      cylinder(0.035, 0.045, y + 0.05, [x, (y + 0.05) / 2, z], BLACK)
+    )
   ];
   const couches = mergeBoxes(COUCH_SPOTS.map((spot, i) => place(spot, buildCouch(i))));
   setTarget(couches, { type: 'couch' });
@@ -596,27 +601,20 @@ function createTv() {
   const group = place({ ...TV, rotationY: 0 }, [body, screen]);
   setTarget(group, { type: 'couch' });
 
-  let shown: Tv | null | undefined;
+  let shown: string | undefined;
   return {
     group,
-    show(tv: Tv | null) {
-      if (tv === shown) return;
-      shown = tv;
-      context.fillStyle = tv ? '#4c1d95' : '#111115';
+    /** `newYear` is only shown when nothing else is on */
+    show(tv: Tv | null, isWatching: boolean, newYear: NewYear | null) {
+      const party = tv ? null : newYear;
+      const lines = party ? newYearLines(party, isWatching) : tvLines(tv, isWatching);
+      const text = JSON.stringify(lines);
+      if (text === shown) return;
+      shown = text;
+      context.fillStyle = tv ? '#4c1d95' : party ? '#1b1440' : '#111115';
       context.fillRect(0, 0, 1024, 576);
       context.textAlign = 'center';
       context.textBaseline = 'middle';
-      const lines = [
-        [tv ? 'ON TWITCH NOW' : 'MOVIE NIGHT', '600 36px', tv ? '#c4b5fd' : '#71717a', 150],
-        [tv?.channel ?? 'Nothing on', '800 104px', '#ffffff', 262],
-        [tv ? `Picked by ${tv.member.username}` : '', '400 38px', '#ddd6fe', 366],
-        [
-          tv ? 'Take a seat to watch' : 'Take a seat to pick a channel',
-          '600 38px',
-          tv ? '#fcd34d' : '#a1a1aa',
-          470
-        ]
-      ] as const;
       for (const [text, font, color, y] of lines) {
         context.font = `${font} system-ui, sans-serif`;
         context.fillStyle = color;
@@ -625,6 +623,37 @@ function createTv() {
       texture.needsUpdate = true;
     }
   };
+}
+
+type TvLine = [text: string, font: string, color: string, y: number];
+
+function tvLines(tv: Tv | null, isWatching: boolean): TvLine[] {
+  const hint = isWatching ? 'Pick a channel below' : 'Take a seat to pick a channel';
+  const watchHint = isWatching ? '' : 'Take a seat to watch';
+  return [
+    [tv ? 'ON TWITCH NOW' : 'MOVIE NIGHT', '600 36px', tv ? '#c4b5fd' : '#71717a', 150],
+    [tv?.channel ?? 'Nothing on', '800 104px', '#ffffff', 262],
+    [tv ? `Picked by ${tv.member.username}` : '', '400 38px', '#ddd6fe', 366],
+    [tv ? watchHint : hint, '600 38px', tv ? '#fcd34d' : '#a1a1aa', 470]
+  ];
+}
+
+function newYearLines(newYear: NewYear, isWatching: boolean): TvLine[] {
+  const { year, next, latest } = newYear;
+  if (latest && (isCelebrating(newYear) || !next)) {
+    return [
+      ['HAPPY NEW YEAR', '600 52px', '#fcd34d', 140],
+      [`${year}`, '800 200px', '#ffffff', 290],
+      [`It's midnight in ${latest.city}`, '400 40px', '#ddd6fe', 450]
+    ];
+  }
+  if (!next) return [];
+  return [
+    [`${year} IN ${next.city.toUpperCase()} IN`, '600 48px', '#fcd34d', 130],
+    [clockText(next.seconds), '800 170px', '#ffffff', 280],
+    ['Fireworks on the terrace at midnight', '400 40px', '#ddd6fe', 410],
+    [isWatching ? '' : 'Take a seat to pick a channel', '600 34px', '#a1a1aa', 490]
+  ];
 }
 
 /** Space invaders, falling blocks or a waiting screen */

@@ -110,9 +110,9 @@ export function buildGallery(posts: StarboardPost[], loadTexture: LoadTexture): 
   const picks = picksOfTheDay(posts, Math.floor(Date.now() / DAY_MS));
   const result = new THREE.Group();
   if (picks.length === 0) return result;
-  const neon = buildNeon('HALL OF FAME', 5, '#ffb020', '#fff4d6');
+  const neon = buildNeon('HALL OF FAME', 4.4, '#ffb020', '#fff4d6');
   result.add(
-    place({ x: GALLERY.x, y: 4.72, z: GALLERY.z + 0.05, rotationY: 0 }, [neon]),
+    place({ x: GALLERY.x, y: 4.5, z: GALLERY.z + 0.05, rotationY: 0 }, [neon]),
     ...picks.map((post, i) => place(GALLERY_SPOTS[i], [buildStarred(post, loadTexture, 1.75, 1.1)]))
   );
   return result;

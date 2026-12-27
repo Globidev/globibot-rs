@@ -11,6 +11,7 @@
   import { loadStarboard, type StarboardPost } from './starboard';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+  import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
   import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout } from './tv';
@@ -124,6 +125,24 @@
   let isInOwnBedroom = $derived(bedroomNumber !== null && bedroomNumber === ownBedroomNumber);
   let wantsToDecorate = $state(false);
   let isDecorating = $derived(wantsToDecorate && isInOwnBedroom);
+  // `?newyear` shows it before it's time, only to us
+  const clockShift = new URLSearchParams(location.search).has('newyear')
+    ? previewShift(Date.now(), 40)
+    : 0;
+  const getNewYear = () => newYearAt(Date.now() + clockShift);
+  let newYear = $state.raw(getNewYear());
+  $effect(() => {
+    const interval = setInterval(() => (newYear = getNewYear()), 200);
+    return () => clearInterval(interval);
+  });
+  // In big in the middle of the page, but never over Twitch's player
+  let newYearText = $derived.by(() => {
+    if (!newYear || (isWatching && visitors.tv)) return null;
+    if (newYear.latest && newYear.latest.seconds < 7) return `Happy ${newYear.year}!`;
+    const left = Math.ceil(newYear.next?.seconds ?? Infinity);
+    return left <= 10 ? `${left}` : null;
+  });
+
   // ponytail: loaded once, what's starred while we're here shows up on the next visit
   let starboard = $state.raw<StarboardPost[]>([]);
   loadStarboard().then((posts) => (starboard = posts));
@@ -173,6 +192,7 @@
           others: visitors.others,
           loungers: visitors.loungers,
           bot: visitors.bot,
+          newYear: getNewYear,
           tv: () => visitors.tv,
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
@@ -458,6 +478,17 @@
         ? 'pointer-events-none opacity-0 focus-within:opacity-100'
         : 'pointer-events-auto'}"
     >
+      {#if newYear}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200 tabular-nums">
+          {#if newYear.latest && isCelebrating(newYear)}
+            🎆 Happy New Year, {newYear.latest.city}!
+          {:else if newYear.next}
+            🎆 {newYear.next.city} in {clockText(newYear.next.seconds)}
+          {:else}
+            🎆 Happy {newYear.year}!
+          {/if}
+        </span>
+      {/if}
       {#if visitors.members.length > 1}
         <span
           title={visitors.members.map(({ username }) => username).join(', ')}
@@ -766,9 +797,9 @@
         </form>
       {:else}
         <div
-          class="pointer-events-auto mx-auto flex w-fit rounded-full bg-black/60 px-2 py-1 {column
+          class="pointer-events-auto mx-auto flex w-fit max-w-full rounded-full bg-black/60 px-2 py-1 {column
             ? '[&>button]:size-8'
-            : 'gap-1'}"
+            : 'sm:gap-1 [&>button]:min-w-0'}"
         >
           {#each EMOTES as emoji, i (emoji)}
             <button
@@ -840,6 +871,17 @@
       {emoji}
     </span>
   {/each}
+
+  {#key newYearText}
+    {#if newYearText}
+      <p
+        role="status"
+        class="new-year pointer-events-none absolute inset-x-0 top-1/4 text-center text-8xl font-extrabold text-amber-200 sm:text-9xl"
+      >
+        {newYearText}
+      </p>
+    {/if}
+  {/key}
 
   {#key travels}
     {#if travels > 0}
@@ -1070,6 +1112,20 @@
 
   .arriving {
     animation: fade-out 0.5s ease-in forwards;
+  }
+
+  .new-year {
+    text-shadow:
+      0 0 0.1em #ff9f1c,
+      0 0 0.4em #ff3d9a;
+    animation: pop 0.3s ease-out;
+  }
+
+  @keyframes pop {
+    from {
+      transform: scale(1.6);
+      opacity: 0;
+    }
   }
 
   .own-emote {

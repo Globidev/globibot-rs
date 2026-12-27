@@ -223,7 +223,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       badge.visible = state !== null && state.room.beside === undefined;
       name.visible = state === null;
       // The couch stays where it is when they jump
-      if (state) badge.position.set(0, 0.7 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
+      if (state) badge.position.set(0, 1.1 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
       audience = state;
     },
     /** Wears the first of these emojis on their chest */

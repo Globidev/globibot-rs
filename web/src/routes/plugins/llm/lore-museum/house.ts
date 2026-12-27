@@ -28,18 +28,19 @@ export const HOUSE_AREAS: Rect[] = [
 /** Where people arrive: with all of it in front of them, looking north */
 export const ARRIVAL = { x: 0, z: 10.4 };
 
-/** For the map */
+/** For the map. Whoever travels to one arrives close to it, looking towards `yaw` */
 export const HOUSE_ZONES = [
-  { name: 'Cinema', x: 0, z: -7 },
-  { name: 'LAN party', x: -16, z: -8 },
-  { name: 'Arcade', x: -16, z: 7 },
-  { name: 'Dance floor', x: 0, z: 4.4 },
-  { name: 'Doner', x: 18, z: -6 },
-  { name: 'Dining', x: 16, z: 6 },
-  { name: 'Hall of Fame', x: 17.5, z: -12.4 },
-  { name: 'Terrace', x: -8, z: 22 },
-  { name: 'Pool', x: 10, z: 22 }
+  { name: 'Cinema', x: 0, z: -7, yaw: 0 },
+  { name: 'LAN party', x: -16, z: -8, yaw: 0 },
+  { name: 'Arcade', x: -16, z: 7, yaw: Math.PI / 2 },
+  { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
+  { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
+  { name: 'Dining', x: 16, z: 6, yaw: 0 },
+  { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
+  { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
+  { name: 'Pool', x: 10, z: 22, yaw: Math.PI }
 ];
+export type HouseZone = (typeof HOUSE_ZONES)[number];
 
 export const SEAT_WIDTH = 0.9;
 export const SEATS_PER_COUCH = 3;

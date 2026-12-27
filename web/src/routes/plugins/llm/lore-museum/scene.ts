@@ -30,7 +30,15 @@ import {
   isFurnitureAt,
   type Floor
 } from './floors';
-import { ARRIVAL, HOUSE, isInLounge, loungeSeat, SEAT_COUNT, TERRACE } from './house';
+import {
+  ARRIVAL,
+  HOUSE,
+  isInLounge,
+  loungeSeat,
+  SEAT_COUNT,
+  TERRACE,
+  type HouseZone
+} from './house';
 import { buildDoner, DONER, isWorn } from './accessories';
 import { createAudience } from './audience';
 import { createBossman, createShop, deliveryAt } from './bossman';
@@ -74,6 +82,9 @@ import { createMuseumHub } from './museum-hub';
 import { captureSurroundings, createFloorMirror, makeShiny, usePageColors } from './reflections';
 import { TV, watchLayout } from './tv';
 import { createUpstairs } from './upstairs';
+import { createButler } from './butler';
+import { createFireworks } from './fireworks';
+import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildGallery } from './gallery';
 import type { StarboardPost } from './starboard';
 import { buildVehicle, VEHICLES } from './vehicles';
@@ -123,6 +134,8 @@ type Callbacks = {
   loungers: () => Lounger[];
   /** Null until we know it */
   bot: () => Bot | null;
+  /** Null when there's no party */
+  newYear: () => NewYear | null;
   tv: () => Tv | null;
   takenSeats: () => Set<number>;
   isHeard: (id: number) => boolean;
@@ -138,7 +151,11 @@ type Callbacks = {
 };
 
 /** Where to start, or to travel to: in front of someone's door, or where people come to a floor */
-export type Destination = { userId: string } | { floor: Floor } | { bedroom: number };
+export type Destination =
+  | { userId: string }
+  | { floor: Floor }
+  | { bedroom: number }
+  | { zone: HouseZone };
 
 /** Where someone is in the house. Ours has no id */
 export type Position = {
@@ -155,7 +172,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.2.0';
+const MUSEUM_VERSION = '1.3.0';
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 4.5;
@@ -470,6 +487,19 @@ export function createLoreMuseum(
     visitor.pitch = 0;
   }
 
+  /** As close as possible to the middle of it */
+  function arriveInZone({ x, z, yaw }: HouseZone) {
+    const spot = Array.from({ length: 160 }, (_, i) => {
+      // Further and further, in a spiral
+      const [angle, distance] = [i * 2.4, 0.4 * Math.sqrt(i)];
+      return { x: x + distance * Math.cos(angle), z: z + distance * Math.sin(angle) };
+    }).find((point) => canStand(point.x, point.z) && !isFurnitureAt(point.x, point.z));
+    if (!spot) return arrive('house');
+    visitor.position.set(spot.x, EYE_HEIGHT, spot.z);
+    visitor.yaw = yaw;
+    visitor.pitch = 0;
+  }
+
   /** Right behind its door */
   function arriveInBedroom(number: number) {
     if (number >= upstairs.count) return arrive('bedrooms');
@@ -527,6 +557,7 @@ export function createLoreMuseum(
     if (!isFirst) return;
     if ('floor' in startAt) return arrive(startAt.floor);
     if ('bedroom' in startAt) return arriveInBedroom(startAt.bedroom);
+    if ('zone' in startAt) return arriveInZone(startAt.zone);
     const start = hall.doors.get(startAt.userId)?.group;
     if (!start) return arrive('museum');
     visitor.position.copy(start.localToWorld(new THREE.Vector3(0, EYE_HEIGHT, 3.4)));
@@ -1373,6 +1404,33 @@ export function createLoreMuseum(
     bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
 
+  const fireworks = createFireworks();
+  scene.add(fireworks.points);
+  // Hired for the evening
+  let butler: ReturnType<typeof createButler> | null = null;
+
+  function updateNewYear(seconds: number) {
+    const newYear = callbacks.newYear();
+    house.showOnTv(callbacks.tv(), isWatching, newYear);
+    const isOn = newYear !== null && isCelebrating(newYear) && !reducedMotion.matches;
+    fireworks.update(isOn ? newYear.latest!.seconds : null);
+    // Around whichever windows we look through
+    const isUpstairs = floorAt(visitor.position) === 'bedrooms';
+    fireworks.points.position.set(0, isUpstairs ? -4 : 0, isUpstairs ? visitor.position.z : 0);
+    if (!newYear) {
+      if (butler) removeCharacter(butler.group);
+      butler = null;
+      return;
+    }
+    if (!butler) {
+      butler = createButler();
+      scene.add(butler.group);
+    }
+    butler.update(seconds, positions(), butlerLine(newYear));
+    const { x, z } = butler.group.position;
+    butler.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
+  }
+
   const view = new THREE.Frustum();
   function seesScreens() {
     const { x, z } = camera.position;
@@ -1845,7 +1903,7 @@ export function createLoreMuseum(
     // Those who watch the TV with us are where we see them, on the couch in front of us
     const people = [...characters].map(([id, { group }]) => [id, group.position] as const);
     callbacks.onhear({ position: camera.position, yaw: camera.rotation.y }, new Map(people));
-    house.showOnTv(callbacks.tv());
+    updateNewYear(seconds);
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {
@@ -1919,6 +1977,7 @@ export function createLoreMuseum(
       getOff();
       if ('floor' in to) return arrive(to.floor);
       if ('bedroom' in to) return arriveInBedroom(to.bedroom);
+      if ('zone' in to) return arriveInZone(to.zone);
       const doorGroup = hall.doors.get(to.userId)?.group;
       if (!doorGroup) return arrive('museum');
       // Within reach of the door
@@ -1974,6 +2033,8 @@ export function createLoreMuseum(
       for (const { group } of seated.values()) removeCharacter(group);
       if (ownCharacter) removeCharacter(ownCharacter.group);
       if (bossman) removeCharacter(bossman.group);
+      if (butler) removeCharacter(butler.group);
+      fireworks.dispose();
       audience.dispose();
       cinema.dispose();
       disposeGroup(ownDoner, new Set());

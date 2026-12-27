@@ -186,9 +186,19 @@
           {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
         {/each}
         {@render rect(POOL, '#2bb8d6')}
-        {#each HOUSE_ZONES as { name, x, z } (name)}
-          <text {x} y={z} text-anchor="middle" font-size="1.5" font-weight="600" fill="#fde9c8">
-            {name}
+        {#each HOUSE_ZONES as zone (zone.name)}
+          <!-- The way there without a pointer is to walk -->
+          <text
+            onclick={() => ontravel({ zone })}
+            x={zone.x}
+            y={zone.z}
+            text-anchor="middle"
+            font-size="1.5"
+            font-weight="600"
+            aria-hidden="true"
+            class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
+          >
+            {zone.name}
           </text>
         {/each}
       {:else if floor === 'bedrooms'}

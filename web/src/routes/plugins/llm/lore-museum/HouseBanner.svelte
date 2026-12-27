@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
+  import { isNewYearSoon } from './newyear';
   import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
   type Props = {
@@ -37,6 +38,12 @@
           <span><span class="font-semibold text-white">{name}</span> · {text}</span>
         </span>
       {/each}
+    </span>
+  {/if}
+  {#if isNewYearSoon(Date.now())}
+    <span class="mb-2 text-sm font-semibold text-amber-200">
+      🎆 New Year's Eve here: a countdown and fireworks for every midnight, from Paris to Los
+      Angeles
     </span>
   {/if}
   <span
