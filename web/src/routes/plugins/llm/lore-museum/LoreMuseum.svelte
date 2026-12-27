@@ -18,7 +18,13 @@
   import { FLOOR_NAMES, FLOORS, type Floor } from './floors';
   import type { Exhibit } from './furniture';
   import { createPreview } from './preview';
-  import { createLoreMuseum, type Destination, type MuseumContent, type Reach } from './scene';
+  import {
+    createLoreMuseum,
+    type Destination,
+    type MuseumContent,
+    type Reach,
+    type Use
+  } from './scene';
   import { loadStarboard, type StarboardPost } from './starboard';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
@@ -96,9 +102,14 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Use the nearest door, sit down, play a game, draw on the whiteboard, claim or decorate a bedroom, lie down, tuck someone in, pet a pet, order at the bar, ask the butler'
+      'Do what the button showing E says: sit down, play a game, draw on the whiteboard, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
     ],
-    ['R', 'Take a sip, or a bite. A whole doner or slice of pizza makes you faster for a while'],
+    [
+      'R',
+      'Order at the bar, take a slice of pizza, then a sip or a bite. A whole doner or slice of pizza makes you faster for a while'
+    ],
+    ['P', 'Pet a pet'],
+    ['B', 'Ask the butler'],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
@@ -262,8 +273,11 @@
     chair: false,
     isSitting: false,
     pizza: false,
-    energy: 0
+    energy: 0,
+    use: null
   });
+  /** E when it does this, else the action's own key */
+  const keyFor = (use: Use, own: string | null = null) => (reach.use === use ? 'E' : own);
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
   let canJoinRace = $derived(
@@ -824,16 +838,27 @@
   }
 </script>
 
-{#snippet mainButton(icon: string, name: string, onclick: () => void, hasKey = true)}
+{#snippet hotkey(key: string | null)}
+  {#if key}
+    <kbd class="pointer-coarse:hidden">{key}</kbd>
+  {/if}
+{/snippet}
+
+{#snippet mainButton(icon: string, name: string, onclick: () => void, key: string | null)}
   <button
     {onclick}
     class="flex cursor-pointer items-center gap-1.5 rounded bg-amber-400 px-3 py-2 font-semibold text-amber-950 hover:bg-amber-300"
   >
     <span class="{icon} size-4" aria-hidden="true"></span>
     {name}
-    {#if hasKey}
-      <kbd class="pointer-coarse:hidden">E</kbd>
-    {/if}
+    {@render hotkey(key)}
+  </button>
+{/snippet}
+
+{#snippet sideButton(name: string, onclick: () => void, key: string | null)}
+  <button {onclick} class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80">
+    {name}
+    {@render hotkey(key)}
   </button>
 {/snippet}
 
@@ -990,34 +1015,45 @@
         {@render mainButton(
           'icon-[mdi--bed]',
           'Get up',
-          houseButton(() => museum?.getUp())
+          houseButton(() => museum?.getUp()),
+          'E'
         )}
       {:else if reach.tuck && visitors.knownTouches.includes('tuck_in')}
         {@render mainButton(
           'icon-[mdi--bed]',
           `Tuck ${reach.tuck} in`,
-          houseButton(() => museum?.touch('tuck_in'))
+          houseButton(() => museum?.touch('tuck_in')),
+          keyFor('tuck')
         )}
       {:else if reach.bed}
         {@render mainButton(
           'icon-[mdi--bed]',
           'Lie down',
-          houseButton(() => museum?.lieDown())
+          houseButton(() => museum?.lieDown()),
+          keyFor('bed')
+        )}
+      {/if}
+      {#if reach.use === 'couch'}
+        {@render mainButton(
+          'icon-[mdi--sofa]',
+          'Sit on the couch',
+          houseButton(() => museum?.sitDown()),
+          'E'
         )}
       {/if}
       {#if reach.pet}
-        <button
-          onclick={houseButton(() => museum?.pet())}
-          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
-        >
-          🐾 Pet the {reach.pet}
-        </button>
+        {@render sideButton(
+          `🐾 Pet the ${reach.pet}`,
+          houseButton(() => museum?.pet()),
+          keyFor('pet', 'P')
+        )}
       {/if}
       {#if reach.pump}
         {@render mainButton(
           'icon-[mdi--glass-mug-variant]',
           `Order a ${reach.pump.toLowerCase()}`,
-          houseButton(() => museum?.orderDrink())
+          houseButton(() => museum?.orderDrink()),
+          'R'
         )}
       {/if}
       {#if reach.isSitting}
@@ -1025,42 +1061,37 @@
           'icon-[mdi--seat]',
           'Get up',
           houseButton(() => museum?.leaveChair()),
-          !reach.pump
+          keyFor('leaveChair')
         )}
       {:else if reach.chair}
-        <button
-          onclick={houseButton(() => museum?.takeChair())}
-          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
-        >
-          🪑 Sit down
-        </button>
+        {@render sideButton(
+          '🪑 Sit down',
+          houseButton(() => museum?.takeChair()),
+          keyFor('takeChair')
+        )}
       {/if}
       {#if reach.pizza}
-        <button
-          onclick={houseButton(() => museum?.takeSlice())}
-          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
-        >
-          🍕 Take a slice
-        </button>
+        {@render sideButton(
+          '🍕 Take a slice',
+          houseButton(() => museum?.takeSlice()),
+          'R'
+        )}
       {/if}
       {#if reach.snack}
-        <button
-          onclick={houseButton(() => museum?.sip())}
-          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
-        >
-          {{ Doner: '🥙 Take a bite', 'Pizza slice': '🍕 Take a bite', Tea: '🍵 Take a sip' }[
+        {@render sideButton(
+          { Doner: '🥙 Take a bite', 'Pizza slice': '🍕 Take a bite', Tea: '🍵 Take a sip' }[
             reach.snack
-          ] ?? '🍺 Take a sip'}
-          <kbd class="pointer-coarse:hidden">R</kbd>
-        </button>
+          ] ?? '🍺 Take a sip',
+          houseButton(() => museum?.sip()),
+          'R'
+        )}
       {/if}
       {#if reach.butler}
-        <button
-          onclick={houseButton(() => museum?.askButler())}
-          class="cursor-pointer rounded bg-black/60 px-3 py-2 hover:bg-black/80"
-        >
-          🎩 Ask the butler
-        </button>
+        {@render sideButton(
+          '🎩 Ask the butler',
+          houseButton(() => museum?.askButler()),
+          keyFor('butler', 'B')
+        )}
       {/if}
       {#if reach.energy > 0}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-300">⚡ Faster: {reach.energy} s</span
@@ -1095,7 +1126,7 @@
               'icon-[mdi--brush]',
               'Decorate',
               () => (wantsToDecorate = true),
-              !reach.bed && !reach.tuck && !reach.isLying
+              keyFor('bedroom')
             )}
           {/if}
         {:else if bedroom}
@@ -1105,16 +1136,22 @@
             'icon-[mdi--key-variant]',
             ownBedroomNumber === null ? 'Claim this room' : 'Move here with everything you have',
             claimBedroom,
-            ownBedroomNumber === null
+            // Moving out of the one we have needs a click
+            ownBedroomNumber === null ? keyFor('bedroom') : null
           )}
         {/if}
       {/if}
       {#if nearCabinet !== null}
         {@const cabinet = nearCabinet}
-        {@render mainButton('icon-[mdi--gamepad-variant]', `Play ${GAMES[cabinet].name}`, () => {
-          museum?.playArcade(cabinet);
-          museumDialog.focus();
-        })}
+        {@render mainButton(
+          'icon-[mdi--gamepad-variant]',
+          `Play ${GAMES[cabinet].name}`,
+          () => {
+            museum?.playArcade(cabinet);
+            museumDialog.focus();
+          },
+          keyFor('arcade')
+        )}
       {/if}
       {#if nearTable && freePlaces[nearTable] > 0}
         {@const table = nearTable}
@@ -1128,14 +1165,20 @@
           () => {
             joinTable(table);
             museumDialog.focus();
-          }
+          },
+          keyFor('table')
         )}
       {/if}
       {#if isNearBoard && visitors.hasWhiteboard && !isDrawing}
-        {@render mainButton('icon-[mdi--brush]', 'Draw on the whiteboard', () => {
-          wantsToDraw = true;
-          museumDialog.focus();
-        })}
+        {@render mainButton(
+          'icon-[mdi--brush]',
+          'Draw on the whiteboard',
+          () => {
+            wantsToDraw = true;
+            museumDialog.focus();
+          },
+          keyFor('whiteboard')
+        )}
       {/if}
       {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
         {@render mainButton(
@@ -1144,21 +1187,33 @@
           () => {
             visitors.joinDarts();
             museumDialog.focus();
-          }
+          },
+          keyFor('darts')
         )}
       {/if}
       {#if isNearStart && canJoinRace && !isPickingSong}
-        {@render mainButton('icon-[mdi--flag-checkered]', 'Race', houseButton(joinRace))}
+        {@render mainButton(
+          'icon-[mdi--flag-checkered]',
+          'Race',
+          houseButton(joinRace),
+          keyFor('race')
+        )}
       {/if}
       {#if stagePlace?.isOnDanceFloor && canStartTrivia && !isPickingSong}
         {@render mainButton(
           'icon-[mdi--head-question]',
           'Lore trivia',
-          houseButton(visitors.startTrivia)
+          houseButton(visitors.startTrivia),
+          keyFor('trivia')
         )}
       {/if}
       {#if stagePlace?.isNear && visitors.karaoke && !visitors.trivia && !isSongQueued && !isPickingSong}
-        {@render mainButton('icon-[mdi--microphone-variant]', 'Sing karaoke', pickSong)}
+        {@render mainButton(
+          'icon-[mdi--microphone-variant]',
+          'Sing karaoke',
+          pickSong,
+          keyFor('stage')
+        )}
       {/if}
       {#if !isWriting}
         <button

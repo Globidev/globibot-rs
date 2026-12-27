@@ -302,7 +302,28 @@ export type Reach = {
   pizza: boolean;
   /** For how many more seconds we're faster, after a meal */
   energy: number;
+  /** What E does, so its button shows the key. Null while lying, playing or watching */
+  use: Use | null;
 };
+
+/** What E does where we stand, see `useAction` */
+export type Use =
+  | 'leaveChair'
+  | 'tuck'
+  | 'bed'
+  | 'bedroom'
+  | 'couch'
+  | 'arcade'
+  | 'table'
+  | 'whiteboard'
+  | 'darts'
+  | 'stage'
+  | 'race'
+  | 'trivia'
+  | 'takeChair'
+  | 'pet'
+  | 'butler'
+  | 'door';
 
 /** Where someone is in the house. Ours has no id */
 export type Position = {
@@ -1613,11 +1634,53 @@ export function createLoreMuseum(
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
-      energy: Math.ceil(energy)
+      energy: Math.ceil(energy),
+      use: isFree ? useAction() : null
     };
     const json = JSON.stringify(reach);
     if (json !== shownReach) callbacks.onreach(reach);
     shownReach = json;
+  }
+
+  /** What E does here, first come first served. Food and drinks are on R, so they're left out */
+  function useAction(): Use {
+    const { x, z } = visitor.position;
+    if (ownChair) return 'leaveChair';
+    if (inReach.tuck !== null) return 'tuck';
+    if (inReach.bed) return 'bed';
+    if (bedroomNumber !== null) return 'bedroom';
+    if (insideId === null && isInLounge(x, z)) return 'couch';
+    if (nearCabinet !== null) return 'arcade';
+    if (nearTable !== null) return 'table';
+    if (isAtBoard) return 'whiteboard';
+    if (wasNearDarts) return 'darts';
+    if (isNearStage) return 'stage';
+    if (wasNearStart) return 'race';
+    if (laneAt(x, z) !== null && insideId === null) return 'trivia';
+    if (freeChair()) return 'takeChair';
+    if (nearPet !== null) return 'pet';
+    if (isNearButler()) return 'butler';
+    return 'door';
+  }
+
+  function doUse(use: Use) {
+    if (use === 'leaveChair') leaveChair();
+    else if (use === 'tuck') touch('tuck_in');
+    else if (use === 'bed') lieDown();
+    else if (use === 'bedroom') callbacks.onselect({ type: 'bedroom' });
+    else if (use === 'couch') sitDown();
+    else if (use === 'arcade' && nearCabinet !== null) playArcade(nearCabinet);
+    else if (use === 'table' && nearTable !== null)
+      callbacks.onselect({ type: 'table', table: nearTable });
+    else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
+    else if (use === 'darts') callbacks.onselect({ type: 'darts' });
+    else if (use === 'stage') callbacks.onselect({ type: 'stage' });
+    else if (use === 'race') callbacks.onselect({ type: 'race' });
+    else if (use === 'trivia') callbacks.onselect({ type: 'trivia' });
+    else if (use === 'takeChair') takeChair();
+    else if (use === 'pet') petIt();
+    else if (use === 'butler') butler.ask();
+    else if (use === 'door') toggleClosestDoor();
   }
 
   /** On the pillow, and what a slap does to our head */
@@ -3141,6 +3204,7 @@ export function createLoreMuseum(
     takeSlice,
     takeChair,
     leaveChair,
+    sitDown,
     vanish,
     orderDrink: () => orderDrink(pumpAt(visitor.position)),
     standUp,
@@ -3172,31 +3236,22 @@ export function createLoreMuseum(
         if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
         getUp();
       } else if (code === 'KeyR') {
-        if (snackName() === null) return false;
-        if (!pressedKeys.has(code)) sip();
+        // Food and drinks: what we hold, else a slice, else what the bar pours
+        const atBar = isAtBar(visitor.position);
+        if (snackName() === null && !isNearPizza() && !atBar) return false;
+        if (pressedKeys.has(code)) return true;
+        if (snackName() !== null) sip();
+        else if (isNearPizza()) takeSlice();
+        else orderDrink(pumpAt(visitor.position));
+      } else if (code === 'KeyP') {
+        if (nearPet === null) return false;
+        if (!pressedKeys.has(code)) petIt();
+      } else if (code === 'KeyB') {
+        if (!isNearButler()) return false;
+        if (!pressedKeys.has(code)) butler.ask();
       } else if (code === 'KeyE') {
         // Not again while it's held
-        if (pressedKeys.has(code)) return true;
-        const { x, z } = visitor.position;
-        if (inReach.tuck !== null) touch('tuck_in');
-        else if (inReach.bed) lieDown();
-        else if (bedroomNumber !== null) callbacks.onselect({ type: 'bedroom' });
-        else if (insideId === null && isInLounge(x, z)) sitDown();
-        else if (nearCabinet !== null) playArcade(nearCabinet);
-        else if (nearTable !== null) callbacks.onselect({ type: 'table', table: nearTable });
-        else if (isAtBoard) callbacks.onselect({ type: 'whiteboard' });
-        else if (wasNearDarts) callbacks.onselect({ type: 'darts' });
-        else if (isNearStage) callbacks.onselect({ type: 'stage' });
-        else if (wasNearStart) callbacks.onselect({ type: 'race' });
-        else if (laneAt(x, z) !== null && insideId === null) callbacks.onselect({ type: 'trivia' });
-        else if (isAtBar(visitor.position) && heldSnack(settings.accessories) === null)
-          orderDrink(pumpAt(visitor.position));
-        else if (ownChair) leaveChair();
-        else if (freeChair()) takeChair();
-        else if (isAtBar(visitor.position)) orderDrink(pumpAt(visitor.position));
-        else if (nearPet !== null) petIt();
-        else if (isNearButler()) butler.ask();
-        else toggleClosestDoor();
+        if (!pressedKeys.has(code)) doUse(useAction());
       } else if (code === 'KeyV') {
         if (pressedKeys.has(code)) return true;
         if (ride) getOff();
