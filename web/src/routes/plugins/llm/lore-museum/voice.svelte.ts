@@ -48,6 +48,13 @@ export function playAt(previousEnd: number, now: number): number | null {
   return previousEnd - now > MAX_DELAY_SECONDS ? null : previousEnd;
 }
 
+/** From 0 to 1, for a meter: people hear loudness, not amplitude */
+export function levelOf(samples: Float32Array): number {
+  const power = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length;
+  // From -60 dB to -10 dB
+  return Math.min(Math.max((10 * Math.log10(power + 1e-9) + 60) / 50, 0), 1);
+}
+
 type Speaker = {
   decoder: AudioDecoder;
   panner: PannerNode;
@@ -68,7 +75,14 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   let volume = 1;
   const speakers = new Map<number, Speaker>();
 
-  let mic: { stop: () => void } | null = null;
+  // The id of the one to use, empty for the browser's default
+  let microphone = '';
+  // Browsers only tell once they may use one
+  let microphones = $state.raw<{ id: string; label: string }[]>([]);
+  // The microphone is on for its meter, nobody hears it
+  let isTesting = $state(false);
+  let level = $state(0);
+  let mic = $state.raw<{ label: string; stop: () => void } | null>(null);
   let isAsking = false;
   // The key or the button is down
   let isHeld = false;
@@ -134,9 +148,18 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   }
 
   async function openMic() {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
+    const ask = (deviceId?: ConstrainDOMString) =>
+      navigator.mediaDevices.getUserMedia({
+        audio: { deviceId, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+    const stream = microphone
+      ? await ask({ exact: microphone }).catch((why) => {
+          // Unplugged: rather another one than none
+          if (why instanceof DOMException && why.name === 'NotAllowedError') throw why;
+          return ask();
+        })
+      : await ask();
+    listMicrophones();
     // At the rate of the microphone, unlike the output: Firefox can't convert it
     const context = new AudioContext();
     const close = () => {
@@ -166,6 +189,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       });
       let sent = 0;
       collector.port.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>>) => {
+        if (isTesting) level = Math.max(levelOf(data), level * 0.9);
         if (!isTalking || encoder.state !== 'configured') return;
         const audio = new AudioData({
           format: 'f32-planar',
@@ -180,6 +204,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       };
       context.createMediaStreamSource(stream).connect(collector);
       return {
+        label: stream.getAudioTracks()[0].label,
         stop() {
           close();
           if (encoder.state !== 'closed') encoder.close();
@@ -194,8 +219,70 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   function closeMic() {
     clearTimeout(idleTimeout);
     isTalking = false;
+    level = 0;
     mic?.stop();
     mic = null;
+  }
+
+  async function listMicrophones() {
+    const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => [])) ?? [];
+    microphones = devices
+      .filter(
+        ({ kind, label, deviceId }) => kind === 'audioinput' && label && deviceId !== 'default'
+      )
+      .map(({ deviceId, label }) => ({ id: deviceId, label }));
+  }
+  if (isSupported) {
+    listMicrophones();
+    navigator.mediaDevices?.addEventListener('devicechange', listMicrophones);
+  }
+
+  /** Whether it's on now. Not when it's being asked for already */
+  async function ensureMic(): Promise<boolean> {
+    if (mic) return true;
+    if (isAsking) return false;
+    isAsking = true;
+    try {
+      let wanted: string;
+      let opened: Awaited<ReturnType<typeof openMic>>;
+      for (;;) {
+        wanted = microphone;
+        opened = await openMic();
+        if (isClosed || wanted === microphone) break;
+        // Another one was chosen in the meantime
+        opened.stop();
+      }
+      if (isClosed) {
+        opened.stop();
+        return false;
+      }
+      mic = opened;
+      return true;
+    } catch (why) {
+      console.warn('No microphone:', why);
+      isTesting = false;
+      show('No microphone: is it allowed for this site in your browser?');
+      return false;
+    } finally {
+      isAsking = false;
+    }
+  }
+
+  function closeMicLater() {
+    clearTimeout(idleTimeout);
+    idleTimeout = setTimeout(() => !isTesting && closeMic(), MIC_IDLE_MS);
+  }
+
+  async function startTest() {
+    isTesting = true;
+    // Stopped before the browser had an answer
+    if ((await ensureMic()) && !isTesting && !isHeld) closeMic();
+  }
+
+  function stopTest() {
+    if (!isTesting) return;
+    isTesting = false;
+    if (!isHeld) closeMic();
   }
 
   async function startTalking() {
@@ -204,23 +291,11 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     clearTimeout(tailTimeout);
     clearTimeout(idleTimeout);
     if (!mic) {
-      if (isAsking) return;
-      isAsking = true;
-      try {
-        const opened = await openMic();
-        if (isClosed) return opened.stop();
-        mic = opened;
-      } catch (why) {
-        console.warn('No microphone:', why);
-        show('No microphone: is it allowed for this site in your browser?');
-        return;
-      } finally {
-        isAsking = false;
-      }
+      if (!(await ensureMic())) return;
       // The browser's question took the key away
       if (!isHeld) {
         show('Ready! Hold F, or the microphone button, while you talk');
-        idleTimeout = setTimeout(closeMic, MIC_IDLE_MS);
+        closeMicLater();
         return;
       }
     }
@@ -232,7 +307,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     isHeld = false;
     if (!isTalking) return;
     tailTimeout = setTimeout(() => (isTalking = false), TAIL_MS);
-    idleTimeout = setTimeout(closeMic, MIC_IDLE_MS);
+    closeMicLater();
   }
 
   return {
@@ -243,6 +318,29 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     /** For a few seconds, empty the rest of the time */
     get notice() {
       return notice;
+    },
+    get microphones() {
+      return microphones;
+    },
+    get isTesting() {
+      return isTesting;
+    },
+    /** While testing, from 0 to 1 */
+    get level() {
+      return level;
+    },
+    /** The name of the one that's on */
+    get usedMicrophone() {
+      return mic?.label ?? null;
+    },
+    startTest,
+    stopTest,
+    setMicrophone(id: string) {
+      if (id === microphone) return;
+      microphone = id;
+      if (!mic) return;
+      closeMic();
+      if (isTesting) startTest();
     },
     wake,
     startTalking,
@@ -294,6 +392,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       isClosed = true;
       clearTimeout(tailTimeout);
       clearTimeout(noticeTimeout);
+      navigator.mediaDevices?.removeEventListener('devicechange', listMicrophones);
       closeMic();
       for (const id of [...speakers.keys()]) removeSpeaker(id);
       output?.context.close();

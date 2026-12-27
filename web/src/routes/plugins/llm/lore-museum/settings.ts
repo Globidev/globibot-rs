@@ -20,6 +20,8 @@ export type Settings = {
   isTheater: boolean;
   // Of the others, from 0 to 1
   voiceVolume: number;
+  // The id the browser gives to ours, empty for its default
+  microphone: string;
   // Says the scores of the darts out loud
   hasAnnouncer: boolean;
   hasArcadeSounds: boolean;
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hasCinemaLights: true,
   isTheater: false,
   voiceVolume: 1,
+  microphone: '',
   hasAnnouncer: true,
   hasArcadeSounds: true
 };

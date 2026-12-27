@@ -114,6 +114,13 @@
   let museumDialog: HTMLDialogElement;
   const voices = untrack(() => createVoices(visitors.talk));
   $effect(() => voices.setVolume(settings.voiceVolume));
+  $effect(() => {
+    const { microphone } = settings;
+    untrack(() => voices.setMicrophone(microphone));
+  });
+  $effect(() => {
+    if (!isMenuOpen) untrack(voices.stopTest);
+  });
   // Whose room we're in, null in the hall
   let insideId = $state<string | null>(null);
   // In the elevator, waiting for someone to press a button
@@ -1246,6 +1253,48 @@
                     class="accent-amber-400"
                   />
                 </label>
+                {@const { microphones } = voices}
+                <div class="flex flex-col gap-1">
+                  <label for="microphone">Your microphone</label>
+                  <div class="flex gap-2">
+                    <select
+                      id="microphone"
+                      bind:value={settings.microphone}
+                      class="min-w-0 flex-1 cursor-pointer rounded bg-gray-800 px-2 py-1"
+                    >
+                      <option value="">Your browser's default</option>
+                      {#each microphones as { id, label } (id)}
+                        <option value={id}>{label}</option>
+                      {/each}
+                      {#if settings.microphone && !microphones.some(({ id }) => id === settings.microphone)}
+                        <option value={settings.microphone}>The one you chose before</option>
+                      {/if}
+                    </select>
+                    <button
+                      onclick={() => (voices.isTesting ? voices.stopTest() : voices.startTest())}
+                      aria-pressed={voices.isTesting}
+                      class="cursor-pointer rounded bg-gray-800 px-3 py-1 hover:bg-gray-700"
+                    >
+                      {voices.isTesting ? 'Stop' : 'Test'}
+                    </button>
+                  </div>
+                  {#if voices.isTesting}
+                    <meter
+                      value={voices.level}
+                      aria-label="How loud your microphone hears you"
+                      class="h-3 w-full"
+                    ></meter>
+                    <p class="text-xs break-words text-gray-400">
+                      {voices.usedMicrophone
+                        ? `Say something! Only you see this. Using: ${voices.usedMicrophone}`
+                        : 'Waiting for your browser…'}
+                    </p>
+                  {:else if voices.notice}
+                    <p role="status" class="text-xs text-amber-200">{voices.notice}</p>
+                  {:else if microphones.length === 0}
+                    <p class="text-xs text-gray-400">Test it to see the others you have</p>
+                  {/if}
+                </div>
               {/if}
               <label class="flex cursor-pointer items-center justify-between gap-3">
                 Invert drag direction
