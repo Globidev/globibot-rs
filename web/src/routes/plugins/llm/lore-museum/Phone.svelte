@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type PhoneApp = 'map' | 'people' | 'wallet' | 'doner' | 'music';
+  export type PhoneApp = 'map' | 'people' | 'wallet' | 'doner' | 'music' | 'tv';
 </script>
 
 <script lang="ts">
@@ -21,6 +21,7 @@
   import { PHONE_CASES } from './phone-cases';
   import PhoneMap from './PhoneMap.svelte';
   import PhonePeople from './PhonePeople.svelte';
+  import PhoneTv from './PhoneTv.svelte';
   import PhoneWallet from './PhoneWallet.svelte';
   import type { createLoreMuseum, Destination } from './scene';
   import type { Settings } from './settings';
@@ -34,6 +35,8 @@
     settings: Settings;
     visitors: VisitorConnection;
     museum: ReturnType<typeof createLoreMuseum>;
+    /** Of what's on the TV, when its app plays it: the phone is on its side then */
+    tvPicture: { width: number; height: number } | null;
     doors: Door[];
     /** By index in `PHONE_CASES` */
     phoneCase: number;
@@ -51,6 +54,7 @@
     settings = $bindable(),
     visitors,
     museum,
+    tvPicture,
     doors,
     phoneCase,
     hasRadioProblem,
@@ -66,7 +70,8 @@
     { id: 'people', name: 'People', icon: 'icon-[mdi--account-group]', color: 'bg-sky-600' },
     { id: 'wallet', name: 'Wallet', icon: 'icon-[mdi--wallet]', color: 'bg-amber-600' },
     { id: 'doner', name: 'Doner', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
-    { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' }
+    { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' },
+    { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' }
   ];
   let opened = $derived(APPS.find(({ id }) => id === app));
 
@@ -124,40 +129,56 @@
   }
 </script>
 
-<!-- On small pages it covers the bottom, and leaves room above it for the player of YouTube -->
+<!-- On small pages it covers the bottom, and leaves room above it for the player of YouTube. On its
+side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or we'd hear it twice -->
 <section
   aria-label="Phone"
   {@attach watchKeyboard}
-  transition:fly={{ y: 600, duration: prefersReducedMotion.current ? 0 : 250 }}
+  transition:fly={{ y: 600, duration: prefersReducedMotion.current || app === 'tv' ? 0 : 250 }}
   style:background={casing}
-  class="absolute inset-x-3 bottom-0 mx-auto h-[min(50dvh,calc(100dvh-25rem))] min-h-60 max-w-90 rounded-t-[2.5rem] p-1.5 pb-0 text-xs text-white shadow-2xl ring-1 ring-white/25 sm:right-3 sm:bottom-[calc(var(--bottom)+0.5rem)] sm:left-auto sm:mx-0 sm:h-[min(540px,calc(100dvh-var(--bottom)-5.5rem))] sm:w-67.5 sm:rounded-[2.5rem] sm:pb-1.5 xl:bottom-3 xl:h-[min(540px,calc(100dvh-5.5rem))]"
+  class="absolute mx-auto p-1.5 pb-0 text-xs text-white shadow-2xl ring-1 ring-white/25 sm:right-3 sm:bottom-[calc(var(--bottom)+0.5rem)] sm:left-auto sm:mx-0 sm:pb-1.5 {tvPicture
+    ? 'sideways inset-x-0 bottom-0 w-fit rounded-t-2xl min-[1750px]:bottom-3 sm:rounded-2xl'
+    : 'inset-x-3 bottom-0 h-[min(50dvh,calc(100dvh-25rem))] min-h-60 max-w-90 rounded-t-[2.5rem] sm:h-[min(540px,calc(100dvh-var(--bottom)-5.5rem))] sm:w-67.5 sm:rounded-[2.5rem] xl:bottom-3 xl:h-[min(540px,calc(100dvh-5.5rem))]'}"
 >
   <!-- The buttons on its sides -->
-  {#each ['-left-0.75 top-20 h-7', '-left-0.75 top-30 h-7', '-right-0.75 top-24 h-12'] as place (place)}
+  {#each tvPicture ? ['-top-0.75 right-20 h-0.75 w-7', '-top-0.75 right-30 h-0.75 w-7'] : ['-left-0.75 top-20 h-7 w-0.75', '-left-0.75 top-30 h-7 w-0.75', '-right-0.75 top-24 h-12 w-0.75'] as place (place)}
     <span
-      class="absolute w-0.75 rounded brightness-75 {place}"
+      class="absolute rounded brightness-75 {place}"
       style:background={casing}
       aria-hidden="true"
     ></span>
   {/each}
 
   <div
-    class="flex size-full flex-col overflow-hidden rounded-t-[2.1rem] border-4 border-b-0 border-black bg-linear-to-b from-[#2a1a0c] to-[#0d0906] sm:rounded-[2.1rem] sm:border-b-4"
+    class="flex size-full flex-col overflow-hidden border-4 border-b-0 border-black bg-linear-to-b from-[#2a1a0c] to-[#0d0906] sm:border-b-4 {tvPicture
+      ? 'rounded-t-xl sm:rounded-xl' // Nearly nothing of the player is cut
+      : 'rounded-t-[2.1rem] sm:rounded-[2.1rem]'}"
   >
-    <div class="flex shrink-0 items-center justify-between px-5 pt-1.5 pb-1 font-semibold">
-      <time class="tabular-nums">{time}</time>
-      <span class="h-3.5 w-14 rounded-full bg-black" aria-hidden="true"></span>
-      <span title="People in the house" class="flex items-center gap-1 tabular-nums">
-        <span class="icon-[mdi--account] size-3.5" aria-hidden="true"></span>
-        {visitors.members.length}
-        <span class="sr-only">in the house</span>
-      </span>
-    </div>
+    {#if !tvPicture}
+      <div class="flex shrink-0 items-center justify-between px-5 pt-1.5 pb-1 font-semibold">
+        <time class="tabular-nums">{time}</time>
+        <span class="h-3.5 w-14 rounded-full bg-black" aria-hidden="true"></span>
+        <span title="People in the house" class="flex items-center gap-1 tabular-nums">
+          <span class="icon-[mdi--account] size-3.5" aria-hidden="true"></span>
+          {visitors.members.length}
+          <span class="sr-only">in the house</span>
+        </span>
+      </div>
 
-    {#if opened}
-      <h2 class="shrink-0 px-4 py-1.5 text-base font-semibold text-amber-200">{opened.name}</h2>
+      {#if opened}
+        <h2 class="shrink-0 px-4 py-1.5 text-base font-semibold text-amber-200">{opened.name}</h2>
+      {/if}
     {/if}
-    {#if app === 'map'}
+    {#if tvPicture}
+      <PhoneTv
+        {visitors}
+        {museum}
+        picture={tvPicture}
+        bind:volume={settings.streamVolume}
+        {ontravel}
+        {onaction}
+      />
+    {:else if app === 'map'}
       <PhoneMap people={seen.people} staff={seen.staff} own={museum.own} {rooms} {onmap} />
     {:else}
       <div class="flex min-h-0 grow flex-col gap-3 overflow-y-auto px-3 py-1 *:shrink-0">
@@ -222,6 +243,15 @@
           {:else}
             <p class="p-4 text-center text-gray-300">The jukebox doesn't answer.</p>
           {/if}
+        {:else if app === 'tv'}
+          <PhoneTv
+            {visitors}
+            {museum}
+            picture={null}
+            bind:volume={settings.streamVolume}
+            {ontravel}
+            {onaction}
+          />
         {:else}
           <p class="pt-3 text-center text-4xl font-light tabular-nums" aria-hidden="true">{time}</p>
           <p class="text-center text-gray-300">
@@ -263,3 +293,18 @@
     </button>
   </div>
 </section>
+
+<style>
+  @media (prefers-reduced-motion: no-preference) {
+    .sideways {
+      animation: turn 0.25s ease-out;
+    }
+  }
+
+  @keyframes turn {
+    from {
+      rotate: 90deg;
+      scale: 0.6;
+    }
+  }
+</style>

@@ -131,6 +131,36 @@ function playerRect(pageWidth: number, pageHeight: number, isOnYoutube: boolean)
   };
 }
 
+// Of our phone on its side: how wide it is, and what's around the picture. Under it are a row of
+// controls (h-9) and the bar (h-6), around it all its casing
+const PHONE_WIDTH = 500;
+const PHONE_BORDERS = 20;
+const PHONE_AROUND = 36 + 24 + PHONE_BORDERS;
+const PHONE_TOP = 80;
+/** From there on it's next to what's at the bottom of the page instead of above it */
+const PHONE_BESIDE = 1750;
+
+/**
+ * The picture of what's on the TV on our phone, null when there's no room for its player: the phone
+ * stays upright then. `bottomHeight` is of what's at the bottom of the page, which it covers on small ones
+ */
+export function phonePlayer(
+  pageWidth: number,
+  pageHeight: number,
+  bottomHeight: number,
+  site: OnTv['site']
+): { width: number; height: number } | null {
+  const isSmall = pageWidth < 640;
+  const bottom = isSmall ? 0 : pageWidth >= PHONE_BESIDE ? 12 : bottomHeight + 20;
+  const maxHeight = pageHeight - PHONE_TOP - bottom - PHONE_AROUND;
+  const maxWidth = Math.min(pageWidth - (isSmall ? 0 : 24), PHONE_WIDTH) - PHONE_BORDERS;
+  // Ours can be as small as we want, but not too small to see anything
+  const min = { twitch: MIN_PLAYER, youtube: MIN_YOUTUBE, house: { width: 160, height: 90 } }[site];
+  const width = Math.min(maxWidth, Math.max(maxHeight * ASPECT, min.width));
+  const height = Math.max(width / ASPECT, min.height);
+  return width >= min.width && height <= maxHeight ? { width, height } : null;
+}
+
 /** From a name or the link of a channel, null when it's neither. Same limits in the llm plugin */
 export function parseChannel(text: string): string | null {
   const match = /^(?:(?:https?:\/\/)?(?:www\.|m\.)?twitch\.tv\/)?(\w{1,25})\/?(?:[?#].*)?$/i.exec(

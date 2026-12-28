@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 import { rowsFor } from './rows';
-import { bottomMargin, CONTROLS_BOTTOM, parseChannel, PLAYER_MARGINS, watchLayout } from './tv';
+import {
+  bottomMargin,
+  CONTROLS_BOTTOM,
+  parseChannel,
+  phonePlayer,
+  PLAYER_MARGINS,
+  watchLayout
+} from './tv';
 
 it('reads the names and the links of channels', () => {
   for (const text of [
@@ -80,4 +87,23 @@ it('seats everyone in as many rows as it takes for them to be big', () => {
   expect(rowsFor(3, 336, 240).rows).toBe(1);
   expect(rowsFor(11, 336, 240).rows).toBe(2);
   expect(rowsFor(15, 336, 800).rows).toBeGreaterThan(2);
+});
+
+it('is as big on our phone as the players want, or not there', () => {
+  // As wide as a small page
+  expect(phonePlayer(390, 800, 90, 'house')).toEqual({ width: 370, height: 370 / (16 / 9) });
+  expect(phonePlayer(390, 800, 90, 'twitch')).toBeNull();
+  expect(phonePlayer(360, 640, 90, 'youtube')).toEqual({ width: 340, height: 200 });
+  for (const [width, height] of [
+    [900, 600],
+    [1280, 720],
+    [1920, 1080]
+  ]) {
+    expect(phonePlayer(width, height, 90, 'twitch')).toEqual({ width: 480, height: 300 });
+    expect(phonePlayer(width, height, 90, 'youtube')).toEqual({ width: 480, height: 270 });
+  }
+  // A phone held on its side
+  expect(phonePlayer(844, 390, 90, 'youtube')).toBeNull();
+  expect(phonePlayer(844, 390, 90, 'house')?.height).toBeCloseTo(120);
+  expect(phonePlayer(700, 250, 90, 'house')).toBeNull();
 });

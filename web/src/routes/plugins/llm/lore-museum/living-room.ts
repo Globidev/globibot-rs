@@ -750,8 +750,8 @@ type TvLine = [text: string, font: string, color: string, y: number];
 const shorten = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 
-/** What's wrong, then what to do */
-const PROBLEMS: Record<StreamProblem, [string, string, string]> = {
+/** What's wrong, then what to do. Also on our phone */
+export const PROBLEMS: Record<StreamProblem, [string, string, string]> = {
   format: ["This browser can't play this video (H.264)", 'Try Chrome, Edge or Safari', ''],
   blocked: [
     "The video can't get to your browser",

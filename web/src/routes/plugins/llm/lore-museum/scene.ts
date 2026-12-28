@@ -402,6 +402,8 @@ type Callbacks = {
   screens: () => ScreenNow[];
   /** The one we share on the first TV */
   ownScreen: () => MediaStream | null;
+  /** Our phone shows what's on the first TV, on any floor */
+  isTvOnPhone: () => boolean;
   /** What the jukebox plays */
   music: () => string | null;
   takenSeats: () => Set<number>;
@@ -529,7 +531,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.52.0';
+const MUSEUM_VERSION = '1.53.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -3429,15 +3431,17 @@ export function createLoreMuseum(
     const onMainTv = onTvAt(0);
     const { place: mainTv } = TVS[0];
     const isInHouse = floorAt(visitor.position) === 'house' && insideId === null;
+    const isOnPhone = callbacks.isTvOnPhone();
     stream.update(
-      isInHouse && onMainTv?.site === 'house'
+      (isInHouse || isOnPhone) && onMainTv?.site === 'house'
         ? (callbacks.ownScreen() ?? onMainTv.member.user_id)
         : null,
       isWatching && watchedTv === 0
         ? 0
         : Math.hypot(visitor.position.x - mainTv.x, visitor.position.z - mainTv.z),
       settings.streamVolume,
-      callbacks.trivia() !== null
+      !isInHouse || callbacks.trivia() !== null,
+      isOnPhone
     );
     // The butler isn't told about the ones of the bedrooms
     const screens = callbacks.screens().slice(0, FIRST_BEDROOM_TV);
@@ -4345,6 +4349,9 @@ export function createLoreMuseum(
         group ? [{ name, emoji, x: group.position.x, z: group.position.z }] : []
       ),
     errandDoing: () => errandDoing,
+    /** The live stream of the first TV, for our phone */
+    streamSource: stream.source,
+    streamProblem: stream.problem,
     sip,
     takeSlice,
     climb,

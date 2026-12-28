@@ -88,6 +88,7 @@ async function connect(
   userId: string,
   video: HTMLVideoElement,
   signal: AbortSignal,
+  isMuted: () => boolean,
   onproblem: (problem: StreamProblem | null) => void
 ) {
   // Some turn it off for privacy
@@ -118,7 +119,7 @@ async function connect(
     connection.addEventListener('connectionstatechange', say);
     say();
     video.srcObject = stream;
-    video.muted = false;
+    video.muted = isMuted();
     // Only with sound after a click somewhere in the page, which "Come in" is. Not awaited: it waits
     // for the first picture, which may never come
     video.play().catch(() => {
@@ -309,13 +310,15 @@ export function createStream(renderer: THREE.WebGLRenderer, isLive: (userId: str
   let loudness = 0;
   let leaving = new AbortController();
   let problem: StreamProblem | null = null;
+  let isOnPhone = false;
+  const isMuted = () => isOnPhone;
 
   async function watch(userId: string, signal: AbortSignal) {
     let blocked = 0;
     while (!signal.aborted) {
       // Hidden pages stay here between two streams, and hear the next one
       if (isLive(userId)) {
-        await connect(userId, video, signal, (newProblem) => {
+        await connect(userId, video, signal, isMuted, (newProblem) => {
           blocked = newProblem === 'blocked' ? blocked + 1 : 0;
           if (newProblem !== 'blocked' || blocked >= BLOCKED_AFTER) problem = newProblem;
         }).catch((err) => {
@@ -348,21 +351,30 @@ export function createStream(renderer: THREE.WebGLRenderer, isLive: (userId: str
     smallPicture: small.texture,
     /** Null when all is well, or when we don't know yet */
     problem: () => problem,
+    /** What's on, for our phone. Another one each time it connects again */
+    source: () => video.srcObject,
     /** Someone else's, close enough */
     isHeard: () => typeof watched === 'string' && loudness > 0,
     /** What the picture gives now, null without any */
     light: () => (group.visible ? light : null),
     /**
      * `source` is the user id of who streams, or our own screen. Null when nobody streams or when we're
-     * somewhere else. `distance` is from the TV, and `volume` from 0 to 1. `isHidden` when something else is on the TV
+     * somewhere else. `distance` is from the TV, and `volume` from 0 to 1. `isHidden` when something else is on the
+     * TV, or when it's too far to see. `isHeardOnPhone`: only our phone makes the sound then
      */
     update(
       source: string | MediaStream | null,
       distance: number,
       volume: number,
-      isHidden: boolean
+      isHidden: boolean,
+      isHeardOnPhone: boolean
     ) {
       tune(source);
+      if (isHeardOnPhone !== isOnPhone) {
+        isOnPhone = isHeardOnPhone;
+        // Not with the volume, which iPhones don't let pages change. Our own screen is always muted
+        if (typeof source === 'string') video.muted = isOnPhone;
+      }
       // Firefox has "data" without any picture too
       const hasPicture = video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0;
       group.visible = source !== null && hasPicture && !isHidden;

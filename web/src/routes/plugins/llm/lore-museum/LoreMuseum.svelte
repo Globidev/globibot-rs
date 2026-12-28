@@ -68,24 +68,14 @@
   import WhiteboardPanel from './WhiteboardPanel.svelte';
   import { WIDTHS, type Pen } from './whiteboard';
   import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
-  import { keepPlaying } from './twitch';
   import { createVoices } from './voice.svelte';
   import ClipQueue from './ClipQueue.svelte';
   import JukeboxPanel from './JukeboxPanel.svelte';
   import RemotePanel from './RemotePanel.svelte';
-  import {
-    clipOf,
-    clipSong,
-    clipUrl,
-    lookUpClip,
-    MAX_CLIPS,
-    MAX_CLIPS_EACH,
-    twitchClipPlayerUrl,
-    type ClipLink
-  } from './clips';
-  import { followSong, playerUrl } from './karaoke';
+  import { clipOf, clipUrl, lookUpClip, MAX_CLIPS, MAX_CLIPS_EACH, type ClipLink } from './clips';
   import { createRadio, DUCKED, loudnessAt } from './radio';
-  import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
+  import { CONTROLS_BOTTOM, parseChannel, phonePlayer, watchLayout, watchOptions } from './tv';
+  import TvPlayer from './TvPlayer.svelte';
   import { FIRST_BEDROOM_TV } from './house';
   import { STAND_COUNT } from './arena';
   import { BLACKJACK, CHIPS, isCasinoTable, ROULETTE } from './casino';
@@ -666,8 +656,6 @@
     museum?.leaveChair();
   }
 
-  // With the TV or the karaoke there's enough to listen to
-  let isMusicQuiet = $derived((isWatching && screen?.onTv != null) || hasKaraoke);
   let wantsMusic = $state(false);
   const isSomeoneTalking = () =>
     voices.isTalking || band.isHeard() || visitors.others().some(({ id }) => voices.isHeard(id));
@@ -892,7 +880,8 @@
       !(visitors.race && (isRacing || isNearStart)) &&
       // What's at the bottom of smaller pages
       !(isChatting && !isChatInCorner) &&
-      !(cabin && pageWidth < 640)
+      // On its side it's wider: over the buttons of the elevator
+      !(cabin && pageWidth < (phoneApp === 'tv' ? 1250 : 640))
   );
   let isPhoneShown = $derived(isPhoneOut && hasRoomForPhone && !isOrdering);
   const withoutPhone = () => (settings.accessories & ~(1 << PHONE)) | setAside;
@@ -1155,6 +1144,7 @@
           newYear: getNewYear,
           screens: () => visitors.screens,
           ownScreen: () => ownScreen?.stream ?? null,
+          isTvOnPhone: () => phonePicture !== null,
           music: () => visitors.music?.playing?.clip.title ?? radioStation?.name ?? null,
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
@@ -1282,31 +1272,21 @@
 
   /** Around the mouse, or in the middle of the page */
   function openWheel(at: { x: number; y: number } | null) {
+    // Not over the player on our phone, nor under it
+    const isBeside = phonePicture !== null && pageWidth >= 640;
+    const width = isBeside ? pageWidth - phonePicture!.width - 32 : pageWidth;
     const inside = (value: number, size: number) => {
       const margin = Math.min(WHEEL_RADIUS + 50, size / 2);
       return Math.min(Math.max(value, margin), size - margin);
     };
     wheel = {
-      x: inside(at?.x ?? pageWidth / 2, pageWidth),
+      x: inside(at?.x ?? width / 2, width),
       y: inside(at?.y ?? pageHeight / 2, pageHeight)
     };
     wheelPicked = null;
   }
 
-  // Every vote sends all of it again, which would start the player over otherwise
-  let videoClipId = $derived(
-    screen?.clips?.playing?.clip.site === 'youtube' ? screen?.clips.playing.clip.id : null
-  );
   let controlsHeight = $state(0);
-  const followClip = (tv: number, id: number) =>
-    followSong({
-      karaoke: () => {
-        const clips = visitors.screens[tv]?.clips;
-        return clips ? clipSong(clips, performance.now()) : null;
-      },
-      isOurs: () => false,
-      onlength: (seconds) => visitors.clipLength(tv, id, seconds)
-    });
 
   function closeWheel() {
     clearTimeout(wheelTimer);
@@ -1495,6 +1475,19 @@
     else if (playedTable) leaveTable(playedTable);
     else openMenu();
   }
+
+  // What's on the TV of the cinema, on our phone: its size, null when its app doesn't play anything.
+  // Nothing can be over the players, menus neither
+  let phonePicture = $derived.by(() => {
+    const onTv = visitors.screens[0]?.onTv;
+    if (!isPhoneShown || phoneApp !== 'tv' || !onTv) return null;
+    if (isMenuOpen || isMapOpen || starred || isReadingCookbook || isReadingGuestbook) return null;
+    return phonePlayer(pageWidth, pageHeight, bottomHeight, onTv.site);
+  });
+  // With a TV or the karaoke there's enough to listen to
+  let isMusicQuiet = $derived(
+    (isWatching && screen?.onTv != null) || hasKaraoke || phonePicture !== null
+  );
 
   const areKeysForMuseum = () =>
     !isMenuOpen &&
@@ -2614,42 +2607,8 @@
       top: audience.top + (fits ? 0 : controlsHeight + 12),
       height: audience.height - (fits ? Math.max(controlsHeight - 36, 0) : controlsHeight + 12)
     }}
-    {#if clip && fits}
-      <!-- Compared by id: every vote sends all of it again. Nothing can be over this one either -->
-      {#key clip.id}
-        <iframe
-          title="{clip.title}, on {clip.site === 'youtube' ? 'YouTube' : 'Twitch'}"
-          src={clip.site === 'youtube' ? playerUrl(clip.video) : twitchClipPlayerUrl(clip.video)}
-          allow="autoplay; fullscreen; encrypted-media"
-          allowfullscreen
-          referrerpolicy="strict-origin-when-cross-origin"
-          {@attach videoClipId !== null && followClip(watchedTv, videoClipId)}
-          style:left="{left}px"
-          style:top="{top}px"
-          style:width="{width}px"
-          style:height="{height}px"
-          class="absolute bg-black"
-        ></iframe>
-      {/key}
-    {:else if !clip && screen?.tv && fits}
-      {#key screen?.tv.channel}
-        <!-- Nothing can be over it, or Twitch stops playing -->
-        <iframe
-          title="{screen?.tv.channel} on Twitch"
-          src="https://player.twitch.tv/?{new URLSearchParams({
-            channel: screen?.tv.channel,
-            parent: location.hostname
-          })}"
-          allow="autoplay; fullscreen"
-          allowfullscreen
-          {@attach keepPlaying}
-          style:left="{left}px"
-          style:top="{top}px"
-          style:width="{width}px"
-          style:height="{height}px"
-          class="absolute bg-black"
-        ></iframe>
-      {/key}
+    {#if fits}
+      <TvPlayer {visitors} tv={watchedTv} rect={player} />
     {/if}
     {#if screen?.clips && settings.hasClipQueue}
       <ClipQueue
@@ -3209,6 +3168,16 @@
       </div>
     </div>
   {/if}
+  {#each ownEmotes as { id, emoji } (id)}
+    <span
+      style:--rise={isWatching ? '-2.5rem' : '-7rem'}
+      onanimationend={() => (ownEmotes = ownEmotes.filter((own) => own.id !== id))}
+      class="own-emote pointer-events-none absolute inset-x-0 bottom-[calc(var(--bottom)+0.5rem)] mx-auto w-fit text-5xl"
+      aria-hidden="true"
+    >
+      {emoji}
+    </span>
+  {/each}
   {#if isPhoneShown && museum}
     <Phone
       bind:app={phoneApp}
@@ -3216,6 +3185,7 @@
       bind:settings
       {visitors}
       {museum}
+      tvPicture={phonePicture}
       doors={content.doors}
       phoneCase={outfitChoice(ownOutfit, 'phoneCase')}
       {hasRadioProblem}
@@ -3236,16 +3206,6 @@
       onpick={pickTouch}
     />
   {/if}
-  {#each ownEmotes as { id, emoji } (id)}
-    <span
-      style:--rise={isWatching ? '-2.5rem' : '-7rem'}
-      onanimationend={() => (ownEmotes = ownEmotes.filter((own) => own.id !== id))}
-      class="own-emote pointer-events-none absolute inset-x-0 bottom-[calc(var(--bottom)+0.5rem)] mx-auto w-fit text-5xl"
-      aria-hidden="true"
-    >
-      {emoji}
-    </span>
-  {/each}
 
   {#key newYearText}
     {#if newYearText}
