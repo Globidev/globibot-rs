@@ -104,16 +104,7 @@
     loadData();
   }
 
-  // The admin only: to stream on the TV of the house. Null without a media server
-  let streamKey = $state<string | null>(null);
-  const streamServer = `${location.origin}/plugin-api/llm/stream/whip`;
-  async function loadStreamKey() {
-    const res = await fetch('/plugin-api/llm/stream/key');
-    if (res.ok) streamKey = (await res.json()).key;
-  }
-
   initPromise.then((data) => {
-    if (data.allowed_to_edit) loadStreamKey();
     if (data.allowed_to_edit) loadBasePrompt();
   });
 </script>
@@ -209,34 +200,6 @@
         {/if}
       </div>
     </div>
-
-    {#if streamKey}
-      <section class="mt-6 flex flex-col gap-2 text-left text-sm text-gray-300">
-        <h3 class="text-center font-medium text-gray-400">
-          Live on the TV of the house <span class="text-xs font-normal text-gray-500"
-            >(admin only)</span
-          >
-        </h3>
-        <p class="text-xs text-gray-500">
-          In OBS 30 or later: Settings, Stream, the service "WHIP". Whoever has the key can stream,
-          under your name.
-        </p>
-        <div class="flex items-center gap-2">
-          <span class="w-28 shrink-0 text-gray-400">Server</span>
-          <code class="min-w-0 truncate">{streamServer}</code>
-        </div>
-        <div class="flex items-center gap-2">
-          <span class="w-28 shrink-0 text-gray-400">Bearer token</span>
-          <code>••••••••••••</code>
-          <button
-            onclick={() => navigator.clipboard.writeText(streamKey!)}
-            class="cursor-pointer rounded bg-gray-700 px-3 py-1 hover:bg-gray-600"
-          >
-            Copy
-          </button>
-        </div>
-      </section>
-    {/if}
 
     {#if basePrompt}
       <section class="mt-6 flex flex-col gap-2 text-left">

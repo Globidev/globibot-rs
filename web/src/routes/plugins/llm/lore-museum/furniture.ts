@@ -78,6 +78,8 @@ export type Target =
   | { type: 'stage' }
   // To pick music
   | { type: 'jukebox' }
+  // Of the TV of the cinema
+  | { type: 'remote' }
   // To try things on in front of it
   | { type: 'mirror' }
   // To draw on

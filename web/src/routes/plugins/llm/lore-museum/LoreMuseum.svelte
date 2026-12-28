@@ -49,6 +49,7 @@
   import { createVoices } from './voice.svelte';
   import ClipQueue from './ClipQueue.svelte';
   import JukeboxPanel from './JukeboxPanel.svelte';
+  import RemotePanel from './RemotePanel.svelte';
   import {
     clipOf,
     clipSong,
@@ -387,6 +388,8 @@
     attraction: null,
     pizza: false,
     jukebox: false,
+    remote: false,
+    stream: false,
     ring: false,
     mirror: false,
     tripod: null,
@@ -455,6 +458,19 @@
   $effect(() => {
     if (!reach.jukebox) wantsMusic = false;
   });
+
+  let wantsRemote = $state(false);
+  let hasRemote = $derived(wantsRemote && reach.remote && !isWatching);
+  $effect(() => {
+    if (!reach.remote) wantsRemote = false;
+  });
+  function toggleRemote() {
+    if (!reach.remote || !visitors.screens[0]) return;
+    wantsRemote = !wantsRemote;
+    // The one its buttons are for
+    watchedTv = 0;
+    channelHint = '';
+  }
 
   // Group photos. Everyone sees the timer
   let photoTimer = $derived(visitors.photos?.timer ?? null);
@@ -589,6 +605,7 @@
               if (reach.jukebox && visitors.music) wantsMusic = !wantsMusic;
               return;
             }
+            if (target.type === 'remote') return toggleRemote();
             if (target.type === 'mirror') {
               if (reach.mirror) wantsOutfit = wantsOutfit ? null : 'mirror';
               return;
@@ -1141,6 +1158,87 @@
   </button>
 {/snippet}
 
+<!-- What the couches have under the TV, and the remote on the wall -->
+{#snippet tuner()}
+  {#if !isStream}
+    <form
+      onsubmit={(event) => {
+        event.preventDefault();
+        tune();
+      }}
+      class="flex min-w-0 gap-1"
+    >
+      <input
+        bind:value={channelText}
+        oninput={() => (channelHint = '')}
+        placeholder={host !== null
+          ? 'Link of a clip'
+          : screen?.clips
+            ? 'Channel, or clip link'
+            : 'Twitch channel'}
+        aria-label={screen?.clips
+          ? 'Twitch channel, or the link of a clip or a YouTube video, for everyone'
+          : 'Twitch channel, for everyone'}
+        aria-invalid={channelHint !== ''}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        class="{screen?.clips
+          ? 'w-44'
+          : 'w-36'} min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {channelHint
+          ? 'border-red-500'
+          : 'border-gray-600'}"
+      />
+      <button
+        type="submit"
+        class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
+      >
+        {host !== null || (screen?.clips && clipOf(channelText)) ? 'Add' : 'Play'}
+      </button>
+    </form>
+  {/if}
+  {#if channelHint}
+    <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">{channelHint}</p>
+  {/if}
+{/snippet}
+
+{#snippet streamButtons()}
+  {#if isStream && !ownScreen && (isAdmin || screen?.onTv?.member.user_id === ownUserId)}
+    <button
+      onclick={houseButton(stopStream)}
+      title="End the stream for everyone"
+      class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
+    >
+      Stop the stream
+    </button>
+  {/if}
+  {#if watchedTv === 0 && !isStream && !ownScreen && visitors.hasScreenSharing && canShareScreen()}
+    <button
+      onclick={houseButton(startSharing)}
+      disabled={screenStatus === 'starting'}
+      title="Live on this TV, for everyone in the house"
+      class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded bg-black/60 px-3 hover:bg-black/80 disabled:opacity-50"
+    >
+      <span class="icon-[mdi--monitor-share] size-4" aria-hidden="true"></span>
+      Share your screen
+    </button>
+    {#if screenStatus.startsWith('error')}
+      <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">
+        {screenStatus.slice(6)}
+      </p>
+    {/if}
+  {/if}
+  {#if screen?.onTv && !isStream && host === null}
+    <button
+      onclick={() => visitors.tune(watchedTv, '')}
+      title="Turn the TV off for everyone"
+      class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
+    >
+      Turn off
+    </button>
+  {/if}
+{/snippet}
+
 <svelte:window
   onkeydown={(event) => {
     // Browsers drop the focus of a button that's disabled or removed, like the ones of the elevator
@@ -1243,6 +1341,31 @@
             🎆 Happy {newYear.year}!
           {/if}
         </span>
+      {/if}
+      {#if reach.stream && !isWatching}
+        <label
+          title="Volume of the stream"
+          class="flex items-center gap-2 rounded bg-black/60 px-3 py-2"
+        >
+          <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
+          <span class="max-w-28 truncate">{visitors.screens[0]?.onTv?.name}</span>
+          <span
+            class="{settings.streamVolume > 0
+              ? 'icon-[mdi--volume-high]'
+              : 'icon-[mdi--volume-off]'} size-4 shrink-0"
+            aria-hidden="true"
+          ></span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            bind:value={settings.streamVolume}
+            onchange={() => museumDialog.focus()}
+            aria-label="Volume of the stream"
+            class="w-24 accent-amber-400"
+          />
+        </label>
       {/if}
       {#if ownScreen}
         <span class="flex items-center gap-2 rounded bg-black/60 py-1 pr-1 pl-3">
@@ -1634,9 +1757,24 @@
       bind:isSmall={settings.isMusicSmall}
       isSomeoneTalking={() =>
         voices.isTalking || visitors.others().some(({ id }) => voices.isHeard(id))}
-      hasSidePanel={isDecorating || isTryingOn}
+      hasSidePanel={isDecorating || isTryingOn || hasRemote}
       onaction={() => museumDialog.focus()}
     />
+  {/if}
+
+  {#if hasRemote}
+    <RemotePanel
+      {visitors}
+      {screen}
+      onaction={() => museumDialog.focus()}
+      onclose={houseButton(() => (wantsRemote = false))}
+    >
+      {#snippet controls()}
+        {@render tuner()}
+        {@render streamButtons()}
+        {@render toggle('Cinema lights', 'hasCinemaLights')}
+      {/snippet}
+    </RemotePanel>
   {/if}
 
   {#if isWatching}
@@ -1772,46 +1910,7 @@
           </span>
         </a>
       {/if}
-      {#if !isStream}
-        <form
-          onsubmit={(event) => {
-            event.preventDefault();
-            tune();
-          }}
-          class="flex min-w-0 gap-1"
-        >
-          <input
-            bind:value={channelText}
-            oninput={() => (channelHint = '')}
-            placeholder={host !== null
-              ? 'Link of a clip'
-              : screen?.clips
-                ? 'Channel, or clip link'
-                : 'Twitch channel'}
-            aria-label={screen?.clips
-              ? 'Twitch channel, or the link of a clip or a YouTube video, for everyone'
-              : 'Twitch channel, for everyone'}
-            aria-invalid={channelHint !== ''}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            class="{screen?.clips
-              ? 'w-44'
-              : 'w-36'} min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {channelHint
-              ? 'border-red-500'
-              : 'border-gray-600'}"
-          />
-          <button
-            type="submit"
-            class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
-          >
-            {host !== null || (screen?.clips && clipOf(channelText)) ? 'Add' : 'Play'}
-          </button>
-        </form>
-      {/if}
-      {#if channelHint}
-        <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">{channelHint}</p>
-      {/if}
+      {@render tuner()}
       {#if screen?.clips}
         <button
           onclick={houseButton(() => (settings.hasClipQueue = !settings.hasClipQueue))}
@@ -1823,40 +1922,7 @@
           Clips{screen?.clips.queue.length > 0 ? ` (${screen?.clips.queue.length})` : ''}
         </button>
       {/if}
-      {#if isStream && !ownScreen && (isAdmin || screen?.onTv?.member.user_id === ownUserId)}
-        <button
-          onclick={houseButton(stopStream)}
-          title="End the stream for everyone"
-          class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
-        >
-          Stop the stream
-        </button>
-      {/if}
-      {#if watchedTv === 0 && !isStream && !ownScreen && visitors.hasScreenSharing && canShareScreen()}
-        <button
-          onclick={houseButton(startSharing)}
-          disabled={screenStatus === 'starting'}
-          title="Live on this TV, for everyone in the house"
-          class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded bg-black/60 px-3 hover:bg-black/80 disabled:opacity-50"
-        >
-          <span class="icon-[mdi--monitor-share] size-4" aria-hidden="true"></span>
-          Share your screen
-        </button>
-        {#if screenStatus.startsWith('error')}
-          <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">
-            {screenStatus.slice(6)}
-          </p>
-        {/if}
-      {/if}
-      {#if screen?.onTv && !isStream && host === null}
-        <button
-          onclick={() => visitors.tune(watchedTv, '')}
-          title="Turn the TV off for everyone"
-          class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
-        >
-          Turn off
-        </button>
-      {/if}
+      {@render streamButtons()}
       {#if screen?.onTv && fits && !column}
         {@render toggle('Cinema', 'hasCinemaLights')}
       {/if}

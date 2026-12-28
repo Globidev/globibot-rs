@@ -200,6 +200,7 @@ import {
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
 import { createFireworks } from './fireworks';
+import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildArts, type Art } from './art';
@@ -391,6 +392,10 @@ export type Reach = {
   attraction: Attraction | null;
   pizza: boolean;
   jukebox: boolean;
+  /** The remote of the cinema can be used from the couches too */
+  remote: boolean;
+  /** The live stream on the TV of the cinema is heard here */
+  stream: boolean;
   /** Next to the boxing ring, not in it */
   ring: boolean;
   mirror: boolean;
@@ -442,7 +447,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.40.0';
+const MUSEUM_VERSION = '1.41.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -754,7 +759,7 @@ export function createLoreMuseum(
   const christmas = isChristmas(Date.now()) ? createChristmas() : null;
   if (christmas) house.group.add(christmas.group);
   const stream = createStream(renderer);
-  house.group.add(stream.group);
+  house.group.add(stream.group, createRemote());
   let gallery = new THREE.Group();
   // Of the walls of the museum, until someone goes there: they're large
   let artsToHang: Art[] = [];
@@ -1944,6 +1949,8 @@ export function createLoreMuseum(
       attraction: isFree ? closeAttraction() : null,
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
+      remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
+      stream: stream.isHeard(),
       ring: isFree && isNearRing(visitor.position),
       mirror: isFree && isAtMirror(),
       tripod: isFree ? nearTripod() : null,

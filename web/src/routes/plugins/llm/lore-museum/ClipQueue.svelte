@@ -13,7 +13,8 @@
     clips: ClipsNow;
     /** Who decides what's on, null when we can */
     host: string | null;
-    rect: PageRect;
+    /** Null inside of another panel */
+    rect: PageRect | null;
     /** The keyboard goes back to the house */
     onaction: () => void;
     onclose: () => void;
@@ -34,22 +35,26 @@
 
 <section
   aria-label="Clip queue"
-  style:left="{rect.left}px"
-  style:top="{rect.top}px"
-  style:width="{rect.width}px"
-  style:max-height="{rect.height}px"
-  class="absolute flex flex-col gap-2 overflow-y-auto rounded bg-[#18181b] p-2 text-xs"
+  style:left={rect && `${rect.left}px`}
+  style:top={rect && `${rect.top}px`}
+  style:width={rect && `${rect.width}px`}
+  style:max-height={rect && `${rect.height}px`}
+  class="flex flex-col gap-2 rounded text-xs {rect
+    ? 'absolute overflow-y-auto bg-[#18181b] p-2'
+    : ''}"
 >
-  <div class="flex items-center justify-between gap-2">
-    <h2 class="text-sm font-semibold text-amber-200">Clip queue</h2>
-    <button
-      onclick={onclose}
-      aria-label="Close the queue"
-      class="grid size-6 cursor-pointer place-items-center rounded hover:bg-white/20"
-    >
-      <span class="icon-[mdi--close] size-4" aria-hidden="true"></span>
-    </button>
-  </div>
+  {#if rect}
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold text-amber-200">Clip queue</h2>
+      <button
+        onclick={onclose}
+        aria-label="Close the queue"
+        class="grid size-6 cursor-pointer place-items-center rounded hover:bg-white/20"
+      >
+        <span class="icon-[mdi--close] size-4" aria-hidden="true"></span>
+      </button>
+    </div>
+  {/if}
 
   {#if clips.playing}
     {@const { clip, skips } = clips.playing}
@@ -80,7 +85,7 @@
   <QueueList queue={clips.queue} onvote={vote} onremove={remove}>
     {#snippet empty()}
       {clips.playing ? 'Nothing next.' : 'Nothing here yet.'} Paste the link of a YouTube video or a Twitch
-      clip in the box under the TV.
+      clip in the box {rect ? 'under the TV' : 'above'}.
     {/snippet}
   </QueueList>
 

@@ -275,6 +275,7 @@ export function createStream(renderer: THREE.WebGLRenderer) {
   }
 
   let watched: string | MediaStream | null = null;
+  let loudness = 0;
   let leaving = new AbortController();
 
   async function watch(userId: string, signal: AbortSignal) {
@@ -306,6 +307,8 @@ export function createStream(renderer: THREE.WebGLRenderer) {
     group,
     /** The picture, blurred by its few pixels */
     smallPicture: small.texture,
+    /** Someone else's, close enough */
+    isHeard: () => typeof watched === 'string' && loudness > 0,
     /** What the picture gives now, null without any */
     light: () => (group.visible ? light : null),
     /**
@@ -326,7 +329,8 @@ export function createStream(renderer: THREE.WebGLRenderer) {
         picture.scale.set(x, y, 1);
         if (group.visible) look();
       }
-      video.volume = isHidden ? 0 : volume * loudnessAt(distance);
+      loudness = isHidden ? 0 : loudnessAt(distance);
+      video.volume = volume * loudness;
     },
     dispose() {
       tune(null);
