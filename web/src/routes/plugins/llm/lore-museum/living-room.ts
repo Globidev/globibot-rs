@@ -39,6 +39,7 @@ import { clockText, isCelebrating, type NewYear } from './newyear';
 import { isSlopOffSoon, SLOP_OFF_DATE } from './slop-off';
 import slopOffPoster from '$lib/assets/slop-off.webp';
 import type { Clip } from './clips';
+import type { StreamProblem } from './stream';
 import type { OnTv } from './tv';
 import type { Spot } from './geometry';
 
@@ -711,7 +712,8 @@ export function createTvPicture(
       clips: Clip[],
       isWatching: boolean,
       newYear: NewYear | null,
-      trivia: TriviaNow | null
+      trivia: TriviaNow | null,
+      problem: StreamProblem | null
     ) {
       if (trivia) {
         showTrivia(trivia);
@@ -724,7 +726,7 @@ export function createTvPicture(
         ? newYearLines(party, isWatching)
         : ad
           ? posterLines(isWatching)
-          : tvLines(tv, clips, isWatching);
+          : tvLines(tv, clips, isWatching, problem);
       const text = JSON.stringify(lines);
       if (text === shown) return;
       shown = text;
@@ -748,8 +750,23 @@ type TvLine = [text: string, font: string, color: string, y: number];
 const shorten = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 
+/** What's wrong, then what to do */
+const PROBLEMS: Record<StreamProblem, [string, string, string]> = {
+  format: ["This browser can't play this video (H.264)", 'Try Chrome, Edge or Safari', ''],
+  blocked: [
+    "The video can't get to your browser",
+    'A VPN or a privacy extension can block it (WebRTC).',
+    'Turn it off for this site, or try another browser'
+  ]
+};
+
 /** `clips` are the ones in the queue */
-function tvLines(tv: OnTv | null, clips: Clip[], isWatching: boolean): TvLine[] {
+function tvLines(
+  tv: OnTv | null,
+  clips: Clip[],
+  isWatching: boolean,
+  problem: StreamProblem | null
+): TvLine[] {
   const hint =
     clips.length > 0
       ? isWatching
@@ -760,6 +777,14 @@ function tvLines(tv: OnTv | null, clips: Clip[], isWatching: boolean): TvLine[] 
         : 'Take a seat to pick a channel';
   const watchHint = isWatching ? '' : 'Take a seat to watch';
   // Until its picture is there
+  if (tv?.site === 'house' && problem) {
+    const [title, ...hints] = PROBLEMS[problem];
+    return [
+      [`${shorten(tv.name, 24)} is live, but…`, '600 40px', '#fca5a5', 130],
+      [title, '800 48px', '#ffffff', 245],
+      ...hints.map((hint, i): TvLine => [hint, '500 38px', '#fcd34d', 350 + i * 56])
+    ];
+  }
   if (tv?.site === 'house') {
     return [
       ['LIVE FROM THE HOUSE', '600 36px', '#fca5a5', 170],

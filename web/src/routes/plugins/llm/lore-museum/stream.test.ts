@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fitOnTv, inStereo, lightOf, loudnessAt } from './stream';
+import { fitOnTv, hasNoVideo, inStereo, lightOf, loudnessAt } from './stream';
 
 it('fits any picture on the TV, and is quieter from further away', () => {
   expect(fitOnTv(1920, 1080)).toEqual({ x: 1, y: 1 });
@@ -7,6 +7,12 @@ it('fits any picture on the TV, and is quieter from further away', () => {
   expect(fitOnTv(2560, 1080).y).toBeCloseTo(0.75);
   expect([0, 13, 26, 90].map(loudnessAt)).toEqual([1, 1, 0, 0]);
   expect(loudnessAt(16)).toBeGreaterThan(loudnessAt(20));
+});
+
+it('knows when the browser cannot play the video', () => {
+  const audio = 'm=audio 9 UDP/TLS/RTP/SAVPF 109';
+  expect(hasNoVideo(`v=0\r\nm=video 0 UDP/TLS/RTP/SAVPF 0\r\n${audio}\r\n`)).toBe(true);
+  expect(hasNoVideo(`v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 126\r\n${audio}\r\n`)).toBe(false);
 });
 
 it('asks for stereo, and leaves the rest as it is', () => {

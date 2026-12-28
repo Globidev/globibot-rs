@@ -518,7 +518,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.50.1';
+const MUSEUM_VERSION = '1.50.2';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -868,7 +868,10 @@ export function createLoreMuseum(
   scene.add(house.group);
   const christmas = isChristmas(Date.now()) ? createChristmas() : null;
   if (christmas) house.group.add(christmas.group);
-  const stream = createStream(renderer);
+  const stream = createStream(renderer, (userId) => {
+    const onTv = callbacks.screens()[0]?.onTv;
+    return onTv?.site === 'house' && onTv.member.user_id === userId;
+  });
   house.group.add(stream.group, createRemote());
   let gallery = new THREE.Group();
   let food = new THREE.Group();
@@ -3397,7 +3400,7 @@ export function createLoreMuseum(
     screen.position.set(x + 0.004 * Math.sin(rotationY), y, z + 0.004 * Math.cos(rotationY));
     screen.rotation.y = rotationY;
     const queue = callbacks.screens()[tv].clips?.queue ?? [];
-    show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null);
+    show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null, null);
   }
 
   function updateNewYear(seconds: number) {
@@ -3406,7 +3409,8 @@ export function createLoreMuseum(
       const queue = callbacks.screens()[i]?.clips?.queue ?? [];
       // The trivia is on the one in front of the dance floor
       const trivia = i === 0 ? callbacks.trivia() : null;
-      tv.show(onTvAt(i), queue, isWatching && watchedTv === i, newYear, trivia);
+      const problem = i === 0 ? stream.problem() : null;
+      tv.show(onTvAt(i), queue, isWatching && watchedTv === i, newYear, trivia, problem);
     });
     showBedroomTv(newYear);
     const onMainTv = onTvAt(0);

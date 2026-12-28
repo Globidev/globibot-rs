@@ -53,7 +53,16 @@ export const inStereo = (sdp: string) => {
   );
 };
 
-/** Throws what's wrong, for people to read. `signal` gives up */
+/** Why there's no picture: the browser can't play it, or the video doesn't get through */
+export type StreamProblem = 'format' | 'blocked';
+
+/** The answer leaves out the video of who can't play it, like H.264 in some browsers made from Firefox */
+export const hasNoVideo = (answer: string) => /^m=video 0 /m.test(answer);
+
+/** Of tries in a row that didn't get through, before we say so */
+const BLOCKED_AFTER = 2;
+
+/** Throws what's wrong, for people to read. `signal` gives up. Returns the answer */
 async function shakeHands(connection: RTCPeerConnection, url: string, signal?: AbortSignal) {
   const gathered = new Promise<void>((resolve) => {
     connection.addEventListener('icecandidate', ({ candidate }) => candidate ?? resolve());
@@ -71,10 +80,18 @@ async function shakeHands(connection: RTCPeerConnection, url: string, signal?: A
   if (!response.ok) throw new Error((await response.text()) || `Error ${response.status}`);
   const answer = inStereo(await response.text());
   await connection.setRemoteDescription({ type: 'answer', sdp: answer });
+  return answer;
 }
 
-/** Until it's over, or until we don't want it anymore */
-async function connect(userId: string, video: HTMLVideoElement, signal: AbortSignal) {
+/** Until it's over, or until we don't want it anymore. `onproblem` with null once it gets through */
+async function connect(
+  userId: string,
+  video: HTMLVideoElement,
+  signal: AbortSignal,
+  onproblem: (problem: StreamProblem | null) => void
+) {
+  // Some turn it off for privacy
+  if (!('RTCPeerConnection' in window)) return onproblem('blocked');
   const connection = new RTCPeerConnection();
   const over = new Promise<void>((resolve) => {
     signal.addEventListener('abort', () => resolve());
@@ -83,14 +100,23 @@ async function connect(userId: string, video: HTMLVideoElement, signal: AbortSig
     });
   });
   const stream = new MediaStream();
+  let isThrough = false;
   try {
     connection.addEventListener('track', ({ track }) => stream.addTrack(track));
     for (const kind of ['video', 'audio']) {
       const { receiver } = connection.addTransceiver(kind, { direction: 'recvonly' });
       receiver.jitterBufferTarget = BUFFER_MS;
     }
-    await shakeHands(connection, `/plugin-api/llm/stream/whep?user_id=${userId}`, signal);
+    const url = `/plugin-api/llm/stream/whep?user_id=${userId}`;
+    const answer = await shakeHands(connection, url, signal);
     signal.throwIfAborted();
+    const say = () => {
+      if (connection.connectionState !== 'connected' || signal.aborted) return;
+      isThrough = true;
+      onproblem(hasNoVideo(answer) ? 'format' : null);
+    };
+    connection.addEventListener('connectionstatechange', say);
+    say();
     video.srcObject = stream;
     video.muted = false;
     // Only with sound after a click somewhere in the page, which "Come in" is. Not awaited: it waits
@@ -101,6 +127,7 @@ async function connect(userId: string, video: HTMLVideoElement, signal: AbortSig
       video.play().catch(() => {});
     });
     await over;
+    if (!isThrough && !signal.aborted) onproblem(hasNoVideo(answer) ? 'format' : 'blocked');
   } finally {
     connection.close();
     if (video.srcObject === stream) video.srcObject = null;
@@ -223,7 +250,8 @@ const SHRINK_SHADER = {
     }`
 };
 
-export function createStream(renderer: THREE.WebGLRenderer) {
+/** `isLive` says if someone still streams, also while the page is hidden and nothing is drawn */
+export function createStream(renderer: THREE.WebGLRenderer, isLive: (userId: string) => boolean) {
   const video = document.createElement('video');
   video.playsInline = true;
   const texture = new THREE.VideoTexture(video);
@@ -280,13 +308,20 @@ export function createStream(renderer: THREE.WebGLRenderer) {
   let watched: string | MediaStream | null = null;
   let loudness = 0;
   let leaving = new AbortController();
+  let problem: StreamProblem | null = null;
 
   async function watch(userId: string, signal: AbortSignal) {
+    let blocked = 0;
     while (!signal.aborted) {
-      await connect(userId, video, signal).catch((err) => {
-        if (!signal.aborted) console.warn('No stream:', err);
-      });
-      // Until the plugin says that it's over
+      // Hidden pages stay here between two streams, and hear the next one
+      if (isLive(userId)) {
+        await connect(userId, video, signal, (newProblem) => {
+          blocked = newProblem === 'blocked' ? blocked + 1 : 0;
+          if (newProblem !== 'blocked' || blocked >= BLOCKED_AFTER) problem = newProblem;
+        }).catch((err) => {
+          if (!signal.aborted) console.warn('No stream:', err);
+        });
+      }
       if (!signal.aborted) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
     }
   }
@@ -296,6 +331,7 @@ export function createStream(renderer: THREE.WebGLRenderer) {
     watched = source;
     leaving.abort();
     leaving = new AbortController();
+    problem = null;
     video.srcObject = null;
     if (typeof source === 'string') watch(source, leaving.signal);
     if (source instanceof MediaStream) {
@@ -310,6 +346,8 @@ export function createStream(renderer: THREE.WebGLRenderer) {
     group,
     /** The picture, blurred by its few pixels */
     smallPicture: small.texture,
+    /** Null when all is well, or when we don't know yet */
+    problem: () => problem,
     /** Someone else's, close enough */
     isHeard: () => typeof watched === 'string' && loudness > 0,
     /** What the picture gives now, null without any */
@@ -325,10 +363,11 @@ export function createStream(renderer: THREE.WebGLRenderer) {
       isHidden: boolean
     ) {
       tune(source);
-      const hasPicture = video.readyState >= video.HAVE_CURRENT_DATA;
+      // Firefox has "data" without any picture too
+      const hasPicture = video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0;
       group.visible = source !== null && hasPicture && !isHidden;
       if (hasPicture) {
-        const { x, y } = fitOnTv(video.videoWidth || 16, video.videoHeight || 9);
+        const { x, y } = fitOnTv(video.videoWidth, video.videoHeight);
         picture.scale.set(x, y, 1);
         if (group.visible) look();
       }
