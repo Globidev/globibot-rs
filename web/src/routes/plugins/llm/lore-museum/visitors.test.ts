@@ -104,3 +104,17 @@ it('keeps what is in a capsule a secret until it opens', () => {
   expect(visitors.mall?.capsules).toEqual({ me: { 11: 1 }, other: { 11: 1 } });
   visitors.close();
 });
+
+it('tells what is said live from what comes with the log', () => {
+  const visitors = connectVisitors(() => {});
+  const { tell } = FakeSocket.last;
+  tell(everyone);
+  const line = { member: member('other'), text: 'hi @User me', emojis: {}, message_id: null };
+  tell({ type: 'chat_log', lines: [{ ...line, said_at: 5 }] });
+  expect(visitors.messages).toHaveLength(1);
+  tell({ type: 'said', id: 2, said_at: 5, text: line.text });
+  expect(visitors.newMessage).toBeNull();
+  tell({ type: 'said', id: 2, said_at: 6, text: 'again' });
+  expect(visitors.newMessage?.text).toBe('again');
+  visitors.close();
+});

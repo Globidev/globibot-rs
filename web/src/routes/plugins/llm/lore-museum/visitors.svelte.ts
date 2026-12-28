@@ -302,6 +302,8 @@ export function connectVisitors(onlorechange: () => void) {
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
+  // The last one we got as it was said, not from the log
+  let newMessage = $state.raw<ChatMessage | null>(null);
   let bedrooms = $state.raw<Bedrooms>({});
   // The last one: `at` is by the clock of the page
   let ring = $state.raw<{ number: number; id: number; name: string; at: number } | null>(null);
@@ -760,7 +762,11 @@ export function connectVisitors(onlorechange: () => void) {
     discordId: string | null
   ) {
     const message = { id: saidAt ?? null, member, text, at: Date.now(), discordId };
-    messages = addMessage(messages, message);
+    const added = addMessage(messages, message);
+    // We had it already
+    if (added === messages) return;
+    messages = added;
+    newMessage = added.at(-1)!;
   }
 
   function updateMembers() {
@@ -784,6 +790,9 @@ export function connectVisitors(onlorechange: () => void) {
     /** Ours too, oldest first */
     get messages() {
       return messages;
+    },
+    get newMessage() {
+      return newMessage;
     },
     /** Who sits on the couches: not the ones walking around the museum */
     loungers() {

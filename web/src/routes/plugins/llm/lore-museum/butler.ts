@@ -160,6 +160,7 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 const ADVICE = [
   'A train leaves from the terrace, across from the pub. It goes to a mall, where chips buy kimonos. The bank there is run by a pigeon. I keep mine under the mattress.',
   'The guard dog patrols the house, between naps by the elevator. Pet him, and he will guard you instead, for half a minute.',
+  'Write an @ in the chat, then a name, and that person hears a chime. Use it sparingly. Nobody else does.',
   'Mind what you write near the parrot. It has no discretion whatsoever.',
   'One orders at the counter of the bossman, and he brings it wherever one is. Do not run. He will find you.',
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',

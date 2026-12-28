@@ -40,6 +40,8 @@ export type Settings = {
   // Says the scores of the darts out loud
   hasAnnouncer: boolean;
   hasArcadeSounds: boolean;
+  // When someone mentions us in the chat
+  hasMentionSound: boolean;
   // What was said, at the bottom left. Without it, only what's new shows up for a moment
   hasChat: boolean;
 };
@@ -68,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
   microphone: '',
   hasAnnouncer: true,
   hasArcadeSounds: true,
+  hasMentionSound: true,
   hasChat: true
 };
 

@@ -18,6 +18,23 @@ export function playDoorbell(volume: number) {
   ]);
 }
 
+/** Someone wrote our name in the chat. Two quick notes that go up, unlike the doorbell */
+export function playMention() {
+  // They would all come at once later
+  if (audio?.state !== 'running') return;
+  playBells(0.6, [
+    [880, 0],
+    [1319, 0.13]
+  ]);
+}
+
+/** Browsers only play sound after a click or a key, and some only when it started during one: for
+ * what we hear while the page is hidden */
+export function wakeSounds() {
+  audio ??= new AudioContext();
+  if (audio.state !== 'running') audio.resume().catch(() => {});
+}
+
 /** Of the station, before the train leaves. Every line of Tokyo has its own */
 export function playDepartureMelody(volume: number) {
   playBells(

@@ -6,9 +6,11 @@
   type Props = {
     messages: ChatMessage[];
     line: Snippet<[ChatMessage]>;
+    /** Whether it mentions us */
+    isForUs: (message: ChatMessage) => boolean;
     class?: string;
   };
-  const { messages, line, class: size = '' }: Props = $props();
+  const { messages, line, isForUs, class: size = '' }: Props = $props();
 
   let list = $state<HTMLElement>();
   let height = $state(0);
@@ -52,7 +54,12 @@
   >
     {#each messages as message, i (message.id)}
       {@const { day, time } = whenOf(message.at, messages[i - 1]?.at ?? null)}
-      <li title={fullTime(message.at)} class="py-0.5 break-words [text-shadow:0_1px_2px_#000]">
+      <li
+        title={fullTime(message.at)}
+        class="py-0.5 break-words [text-shadow:0_1px_2px_#000] {isForUs(message)
+          ? '-mx-2.5 border-l-4 border-amber-400 bg-amber-400/20 pr-2.5 pl-1.5'
+          : ''}"
+      >
         {#if day}
           <span class="block py-1 text-center text-xs text-gray-300">{day}</span>
         {/if}

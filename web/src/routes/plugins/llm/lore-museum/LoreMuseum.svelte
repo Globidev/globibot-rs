@@ -43,7 +43,7 @@
   import Guestbook from './Guestbook.svelte';
   import { doorOf } from './bedrooms';
   import { guestbookNews, newNotes } from './guestbook';
-  import { playDoorbell } from './sounds';
+  import { playDoorbell, playMention, wakeSounds } from './sounds';
   import StarredView from './StarredView.svelte';
   import { lockOf, tryOn, type Counter, type Good } from './shop';
   import ShopPanel from './ShopPanel.svelte';
@@ -95,6 +95,13 @@
     splitEmojis,
     suggestEmojis
   } from './chat-emojis';
+  import {
+    completeMention,
+    hasMention,
+    isOneOf,
+    splitMentions,
+    suggestMentions
+  } from './chat-mentions';
   import { sideOf } from './boxing';
   import BoxingPanel from './BoxingPanel.svelte';
   import { KART, VEHICLES } from './vehicles';
@@ -182,7 +189,10 @@
     ],
     [`1 to ${EMOTES.length}`, 'React'],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
-    ['T, Enter', 'Chat with everyone here. :name: for the emojis of the server'],
+    [
+      'T, Enter',
+      'Chat with everyone here. :name: for the emojis of the server, @name to call someone'
+    ],
     ['Page Up, Page Down', 'Read what was said before'],
     ['Hold F', 'Talk to the people near you'],
     ['N', 'Open your microphone, for them to hear you whenever you speak, or close it'],
@@ -278,7 +288,45 @@
   let chatText = $state('');
   let chatInput = $state<HTMLInputElement>();
   let chatPanel = $state<ChatPanel>();
-  let suggested = $derived(suggestEmojis(chatText, visitors.emojis));
+  // Who can be called, the closest to us first
+  let chatPeople = $derived([
+    ...visitors.members,
+    // Not reactive, but who sits down has just said something
+    ...visitors.loungers().map(({ member }) => member),
+    BUTLER,
+    ...visitors.messages.map(({ member }) => member).toReversed()
+  ]);
+  let knownPeople = $derived([
+    ...chatPeople,
+    ...Object.entries(content.rooms).map(([user_id, { member }]) => ({
+      user_id,
+      username: member.username
+    })),
+    ...(authStore.user ? [authStore.user] : [])
+  ]);
+  let knownNames = $derived([...new Set(knownPeople.map(({ username }) => username))]);
+  // More than one when it changed lately
+  let ownNames = $derived(
+    knownPeople.filter(({ user_id }) => user_id === ownUserId).map(({ username }) => username)
+  );
+  const isForUs = ({ member, text }: ChatMessage) =>
+    member.user_id !== ownUserId && hasMention(text, ownNames, knownNames);
+  type Suggestion = { name: string; emoji: ShownEmoji | null; completed: string };
+  let suggested = $derived.by((): Suggestion[] => {
+    const emojis = suggestEmojis(chatText, visitors.emojis).map((emoji) => ({
+      name: emoji.name,
+      emoji,
+      completed: completeEmoji(chatText, emoji.name)
+    }));
+    const others = chatPeople.filter(({ user_id }) => user_id !== ownUserId);
+    const names = [...new Set(others.map(({ username }) => username))];
+    const mentions = suggestMentions(chatText, names).map((name) => ({
+      name: `@${name}`,
+      emoji: null,
+      completed: completeMention(chatText, name)
+    }));
+    return [...emojis, ...mentions].filter(({ completed }) => completed.length <= MAX_CHAT_CHARS);
+  });
   let settings = $state(loadSettings());
   let layout = $derived(watchLayout(pageWidth, pageHeight, watchOptions(settings, screen)));
   // The ones who watch with us, and us, between the player and the buttons
@@ -301,6 +349,46 @@
   const hasMouse = window.matchMedia('(pointer: fine)').matches;
   let hasChatCorner = $derived(hasMouse && !isWatching && pageWidth >= MIN_WIDTH_FOR_CHAT);
   let isChatInCorner = $derived(hasChatCorner && (settings.hasChat || isChatting));
+  let isChatShown = $derived(isChatInCorner || isChatting);
+  // Someone mentions us. The chat may not be there to show it
+  const MENTION_SOUND_EVERY_MS = 5000;
+  // The click that brought us here counts
+  wakeSounds();
+  let mentionSoundAt = -Infinity;
+  let mention = $state.raw<ChatMessage | null>(null);
+  let isMentionShown = $state(false);
+  // While the page is hidden
+  let missedMentions = $state(0);
+  $effect(() => {
+    const { newMessage } = visitors;
+    // From before we came
+    if (!newMessage || Date.now() - newMessage.at > 1000) return;
+    untrack(() => {
+      if (!isForUs(newMessage)) return;
+      if (document.hidden) missedMentions++;
+      if (!isChatShown) {
+        mention = newMessage;
+        isMentionShown = true;
+      }
+      const now = performance.now();
+      if (!settings.hasMentionSound || now - mentionSoundAt < MENTION_SOUND_EVERY_MS) return;
+      mentionSoundAt = now;
+      playMention();
+    });
+  });
+  $effect(() => {
+    if (isChatShown) isMentionShown = false;
+    // It waits for the page to be looked at
+    if (!mention || !isMentionShown || missedMentions > 0) return;
+    const timeout = setTimeout(() => (isMentionShown = false), CHAT_SECONDS * 1000);
+    return () => clearTimeout(timeout);
+  });
+  $effect(() => {
+    if (missedMentions === 0) return;
+    const { title } = document;
+    document.title = `(${missedMentions}) ${title}`;
+    return () => (document.title = title);
+  });
   // Back to the latest messages
   $effect(() => {
     if (!isChatting) chatPanel?.scrollToEnd();
@@ -1238,8 +1326,8 @@
     isButlerListening = visitors.hasButler && (museum?.isHeardByButler() ?? false);
   }
 
-  function addEmoji({ name }: ShownEmoji) {
-    chatText = completeEmoji(chatText, name);
+  function complete({ completed }: Suggestion) {
+    chatText = completed;
     chatInput?.focus();
   }
 
@@ -1752,6 +1840,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     voices.wake();
+    wakeSounds();
     // Nor do Macs, while this one is down
     if (event.key === 'Meta') museum?.stopWalking();
     // Not left to `cancel`: browsers close dialogs that prevent it twice in a row
@@ -1852,36 +1941,53 @@
   />
 {/snippet}
 
-{#snippet chatLine({ member, text, discordId }: ChatMessage)}
+{#snippet chatLine(message: ChatMessage)}
+  {@const { member, text, discordId } = message}
+  {@const isOurs = isForUs(message)}
+  {#if isOurs}<span class="sr-only">Mentions you:</span>{/if}
   {#if discordId}
     <span class="icon-[mdi--discord] size-4 align-text-bottom text-indigo-300"></span>
     <span class="sr-only">On Discord:</span>
   {/if}
   <span class="font-semibold text-amber-200">{member.username}</span>
-  {#each splitEmojis(text) as part, i (i)}
-    {#if typeof part === 'string'}{part}{:else}
-      {@render customEmoji(part, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
+  {#each splitMentions(text, knownNames) as part, i (i)}
+    {#if typeof part === 'string'}
+      {#each splitEmojis(part) as piece, j (j)}
+        {#if typeof piece === 'string'}{piece}{:else}
+          {@render customEmoji(piece, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
+        {/if}
+      {/each}
+    {:else}
+      <span
+        class="rounded box-decoration-clone px-1 {isOurs && isOneOf(part.name, ownNames)
+          ? 'bg-amber-400 font-semibold text-amber-950 [text-shadow:none]'
+          : 'bg-white/20 font-medium text-amber-100'}">@{part.name}</span
+      >
     {/if}
   {/each}
+{/snippet}
+
+{#snippet mentionLine()}
+  {#if mention}<span class="line-clamp-2 break-words">{@render chatLine(mention)}</span>{/if}
 {/snippet}
 
 {#snippet chatForm()}
   {#if suggested.length > 0}
     <ul
-      aria-label="Emojis"
+      aria-label="Suggestions"
       class="pointer-events-auto mx-auto flex max-w-lg flex-wrap justify-center gap-1 rounded-lg bg-black/80 p-1 text-xs"
     >
-      {#each suggested as emoji, i (emoji.name)}
+      {#each suggested as suggestion, i (suggestion.name)}
         <li>
           <button
-            onclick={() => addEmoji(emoji)}
+            onclick={() => complete(suggestion)}
             class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 {i ===
             0
               ? 'bg-white/10'
               : ''}"
           >
-            {@render customEmoji(emoji, 'size-5')}
-            {emoji.name}
+            {#if suggestion.emoji}{@render customEmoji(suggestion.emoji, 'size-5')}{/if}
+            {suggestion.name}
             {#if i === 0}<kbd class="text-gray-400 pointer-coarse:hidden">Tab</kbd>{/if}
           </button>
         </li>
@@ -1902,7 +2008,7 @@
       onkeydown={(event) => {
         if (event.key !== 'Tab' || event.shiftKey || suggested.length === 0) return;
         event.preventDefault();
-        addEmoji(suggested[0]);
+        complete(suggested[0]);
       }}
       maxlength={MAX_CHAT_CHARS}
       enterkeyhint="send"
@@ -1971,11 +2077,18 @@
   </div>
 {/snippet}
 
-{#snippet news(text: string, onanswer: (() => void) | null, answer: string, onhide: () => void)}
+{#snippet news(
+  text: string | Snippet,
+  onanswer: (() => void) | null,
+  answer: string,
+  onhide: () => void
+)}
   <div
     class="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-lg bg-black/80 p-2 pl-3"
   >
-    <span role="status">{text}</span>
+    <span role="status" class="min-w-0">
+      {#if typeof text === 'string'}{text}{:else}{@render text()}{/if}
+    </span>
     {#if onanswer}
       <button
         onclick={houseButton(onanswer)}
@@ -2089,6 +2202,11 @@
   {/if}
 {/snippet}
 
+<svelte:document
+  onvisibilitychange={() => {
+    if (!document.hidden) missedMentions = 0;
+  }}
+/>
 <svelte:window
   onkeydown={(event) => {
     // Browsers drop the focus of a button that's disabled or removed, like the ones of the elevator
@@ -2141,6 +2259,7 @@
     if (alt) alt.hasClicked = true;
     wakeControls();
     voices.wake();
+    wakeSounds();
     // Firefox opens its menu whatever we do when Shift is down, without a `contextmenu` event
     if (event.button === 2 && event.shiftKey && 'mozInputSource' in event) museum?.stopWalking();
   }}
@@ -2702,7 +2821,7 @@
       {#if error}<p class="text-xs text-red-400">⚠ {error}</p>{/if}
     </div>
   {:else if !sceneError}
-    {#if isChatInCorner || isChatting}
+    {#if isChatShown}
       {@const { audience } = layout}
       <section
         aria-label="Chat"
@@ -2721,7 +2840,7 @@
             ? `bottom-3 left-3 w-76 ${isChatting ? `bg-black/75 ${hasKaraoke || isTriviaShown ? 'max-h-52' : 'max-h-[60dvh]'}` : 'max-h-42 bg-black/60'}`
             : 'inset-x-3 bottom-[calc(var(--bottom)+0.5rem)] mx-auto max-h-[45dvh] max-w-lg bg-black/75'}"
       >
-        <ChatPanel bind:this={chatPanel} messages={visitors.messages} line={chatLine} />
+        <ChatPanel bind:this={chatPanel} messages={visitors.messages} line={chatLine} {isForUs} />
         {#if isChatInCorner}
           {#if isChatting}
             <div class="flex flex-col gap-2 p-2">{@render chatForm()}</div>
@@ -2755,7 +2874,7 @@
       <!-- What's new, for a moment. Only said by screen readers when the chat shows it too -->
       <ol
         aria-live="polite"
-        class="flex w-fit flex-col items-start justify-end gap-1 {isChatInCorner || isChatting
+        class="flex w-fit flex-col items-start justify-end gap-1 {isChatShown
           ? 'sr-only'
           : hasAudience
             ? // Next to the emotes. They're also above the heads of whoever said them
@@ -2766,12 +2885,15 @@
               ? 'max-h-16 max-w-sm overflow-hidden'
               : 'max-w-sm'}"
       >
-        {#each visitors.messages.slice(-4).filter(isRecent) as message (message.id)}
+        <!-- The one that mentions us has its own notice -->
+        {#each visitors.messages
+          .slice(-4)
+          .filter((message) => isRecent(message) && message.id !== mention?.id) as message (message.id)}
           <li
             style:animation-delay={fadeDelay(message.at)}
-            class="chat-message rounded bg-black/60 px-2 py-1 break-words {hasAudience
-              ? 'line-clamp-2 shrink-0'
-              : ''}"
+            class="chat-message rounded px-2 py-1 break-words {isForUs(message)
+              ? 'border-l-4 border-amber-400 bg-amber-950/80'
+              : 'bg-black/60'} {hasAudience ? 'line-clamp-2 shrink-0' : ''}"
           >
             {@render chatLine(message)}
           </li>
@@ -2783,6 +2905,14 @@
       >
         {#if voices.notice}
           <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
+        {/if}
+        {#if isMentionShown}
+          {@render news(
+            mentionLine,
+            startChatting,
+            'Open the chat',
+            () => (isMentionShown = false)
+          )}
         {/if}
         {#if doorNews}
           {@render news(
@@ -3235,6 +3365,14 @@
                   step="0.05"
                   bind:value={settings.instrumentVolume}
                   class="accent-amber-400"
+                />
+              </label>
+              <label class="flex cursor-pointer items-center justify-between gap-3">
+                Sound when someone mentions you
+                <input
+                  type="checkbox"
+                  bind:checked={settings.hasMentionSound}
+                  class="size-4 accent-amber-400"
                 />
               </label>
               {#if voices.isSupported}
