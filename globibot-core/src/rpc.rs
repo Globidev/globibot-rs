@@ -35,12 +35,12 @@ pub trait Protocol {
         content: String,
         reference: MessageId,
     ) -> DiscordApiResult<Message>;
-    /// The latest ones first, before `before` if given. 100 at most. Unlike the ones of a search,
-    /// they come with their reactions
-    async fn list_messages(
+    /// How many reactions each of the latest messages has, before `before` if given. The latest
+    /// first, 100 at most. Searches leave reactions out
+    async fn count_reactions(
         chan_id: ChannelId,
         before: Option<MessageId>,
-    ) -> DiscordApiResult<Vec<Message>>;
+    ) -> DiscordApiResult<Vec<(MessageId, u64)>>;
     async fn edit_message(message: Message, new_content: String) -> DiscordApiResult<Message>;
     async fn delete_message(chan_id: ChannelId, message_id: MessageId) -> DiscordApiResult<()>;
     async fn send_file(

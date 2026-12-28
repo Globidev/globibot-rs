@@ -208,17 +208,28 @@ impl Protocol for Server {
             .await?)
     }
 
-    async fn list_messages(
+    async fn count_reactions(
         self,
         _ctx: Context,
         chan_id: ChannelId,
         before: Option<MessageId>,
-    ) -> DiscordApiResult<Vec<Message>> {
+    ) -> DiscordApiResult<Vec<(MessageId, u64)>> {
         let mut page = GetMessages::new().limit(100);
         if let Some(before) = before {
             page = page.before(before);
         }
-        Ok(chan_id.messages(self.discord_http, page).await?)
+        let messages = chan_id.messages(self.discord_http, page).await?;
+        let count = |message: &Message| {
+            message
+                .reactions
+                .iter()
+                .map(|reaction| reaction.count)
+                .sum()
+        };
+        Ok(messages
+            .iter()
+            .map(|message| (message.id, count(message)))
+            .collect())
     }
 
     async fn edit_message(

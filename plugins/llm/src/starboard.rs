@@ -216,18 +216,15 @@ async fn count_reactions(
     let mut counts = HashMap::new();
     let mut before = None;
     for _ in 0..MAX_HISTORY_PAGES {
-        let messages = rpc
-            .list_messages(rpc::context::current(), channel_id, before)
+        let page = rpc
+            .count_reactions(rpc::context::current(), channel_id, before)
             .await??;
-        counts.extend(messages.iter().map(|message| {
-            let count: u64 = message
-                .reactions
-                .iter()
-                .map(|reaction| reaction.count)
-                .sum();
-            (message.id, u32::try_from(count).unwrap_or(u32::MAX))
-        }));
-        before = messages.last().map(|message| message.id);
+        before = page.last().map(|(id, _)| *id);
+        let count = |count| u32::try_from(count).unwrap_or(u32::MAX);
+        counts.extend(
+            page.into_iter()
+                .map(|(id, reactions)| (id, count(reactions))),
+        );
         if before.is_none_or(|before| before <= oldest) {
             break;
         }
