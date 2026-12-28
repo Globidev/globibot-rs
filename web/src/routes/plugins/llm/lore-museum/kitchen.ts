@@ -6,13 +6,15 @@ import {
   box,
   buildNamePlate,
   canvasTexture,
+  fitText,
   flatGeometry,
+  LINE_HEIGHT,
   mergeBoxes,
   newCanvas,
   repeated,
   setTarget
 } from './furniture';
-import { dishOfTheDay, fridgePosts, ON_FRIDGE, type FoodPost } from './food';
+import { dishOfTheDay, fridgePosts, NO_RECIPE, ON_FRIDGE, type FoodPost } from './food';
 import { fitIn, pictureUrl } from './starboard';
 import {
   AIR_FRYER_SPOT,
@@ -67,7 +69,6 @@ export function createKitchen(): THREE.Group {
   const group = new THREE.Group();
   group.add(
     buildTiles(),
-    buildCookbook(),
     mergeBoxes([
       place({ x: 0, y: 0, z: KITCHEN.north, rotationY: 0 }, buildNorth()),
       // Along it, x is the z of the house
@@ -166,26 +167,37 @@ export function buildFood(
   return group;
 }
 
-/** Open on the island */
-function buildCookbook(): THREE.Group {
-  const { canvas, context } = newCanvas(512, 640);
-  context.fillStyle = '#f3ead7';
-  context.fillRect(0, 0, 512, 640);
-  context.fillStyle = '#7f1d1d';
-  context.textAlign = 'center';
-  context.font = '700 64px Georgia, serif';
-  ['The', 'Movie Night', 'Cookbook'].forEach((line, i) =>
-    context.fillText(line, 256, 130 + i * 78)
+const PAGE = { width: 0.29, height: 0.36 };
+const BOOK_SCALE = 1.45;
+
+/** On the island, open at a page: its picture, and what was written with it. Else at its cover */
+export function buildCookbook(
+  post: FoodPost | null,
+  loadTexture: (url: string) => THREE.Texture
+): THREE.Group {
+  const text = new THREE.Mesh(
+    new THREE.PlaneGeometry(PAGE.width, PAGE.height),
+    new THREE.MeshStandardMaterial({
+      map: canvasTexture(post ? drawRecipe(post) : drawCover()),
+      roughness: 0.9
+    })
   );
-  context.font = '170px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-  context.fillText('🍲', 256, 530);
-  const cover = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.29, 0.36),
-    new THREE.MeshStandardMaterial({ map: canvasTexture(canvas), roughness: 0.9 })
-  );
-  cover.rotation.x = -Math.PI / 2;
-  cover.position.set(0.155, 0.046, 0);
-  const lines = Array.from({ length: 9 }, (_, i) =>
+  const pages: THREE.Mesh[] = [text];
+  text.position.x = 0.155;
+  if (post) {
+    const { width, height } = fitIn(post.image, PAGE.width - 0.02, PAGE.height - 0.02);
+    const picture = glow(new THREE.PlaneGeometry(width, height), {
+      map: loadTexture(pictureUrl(post, false, 'food')),
+      color: PRINTED
+    });
+    picture.position.x = -0.155;
+    pages.push(picture);
+  }
+  for (const page of pages) {
+    page.rotation.x = -Math.PI / 2;
+    page.position.y = 0.046;
+  }
+  const lines = Array.from({ length: post ? 0 : 9 }, (_, i) =>
     box([i % 4 === 3 ? 0.14 : 0.22, 0.002, 0.008], [-0.155, 0.046, -0.13 + i * 0.032], 0x8a7a63)
   );
   const book = place({ x: COOKBOOK.x, y: TOP, z: COOKBOOK.z, rotationY: Math.PI }, [
@@ -194,10 +206,50 @@ function buildCookbook(): THREE.Group {
       ...[-1, 1].map((side) => box([0.305, 0.03, 0.38], [side * 0.156, 0.03, 0], CREAM)),
       ...lines
     ]),
-    cover
+    ...pages
   ]);
+  // For its page to be read from above
+  book.scale.setScalar(BOOK_SCALE);
   setTarget(book, { type: 'cookbook', id: null });
   return book;
+}
+
+function newPage() {
+  const { canvas, context } = newCanvas(512, 640);
+  context.fillStyle = '#f3ead7';
+  context.fillRect(0, 0, 512, 640);
+  context.fillStyle = '#7f1d1d';
+  context.textAlign = 'center';
+  return { canvas, context };
+}
+
+function drawCover(): HTMLCanvasElement {
+  const { canvas, context } = newPage();
+  context.font = '700 64px Georgia, serif';
+  ['The', 'Movie Night', 'Cookbook'].forEach((line, i) =>
+    context.fillText(line, 256, 130 + i * 78)
+  );
+  context.font = '170px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  context.fillText('🍲', 256, 530);
+  return canvas;
+}
+
+function drawRecipe({ author, text }: FoodPost): HTMLCanvasElement {
+  const { canvas, context } = newPage();
+  context.textBaseline = 'top';
+  context.font = '700 54px Georgia, serif';
+  context.fillText(author, 256, 36, 452);
+  context.fillRect(30, 108, 452, 3);
+  context.fillStyle = '#2b2118';
+  context.textAlign = 'left';
+  const { lines, fontSize } = fitText(context, text || NO_RECIPE, {
+    font: 'Georgia, serif',
+    maxWidth: 452,
+    maxHeight: 480,
+    fontSizes: [48, 24]
+  });
+  lines.forEach((line, i) => context.fillText(line, 30, 134 + i * fontSize * LINE_HEIGHT));
+  return canvas;
 }
 
 function buildTiles(): THREE.Mesh {

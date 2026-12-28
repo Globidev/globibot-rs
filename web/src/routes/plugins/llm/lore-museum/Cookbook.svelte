@@ -1,31 +1,46 @@
 <script lang="ts">
-  import type { FoodPost } from './food';
+  import { NO_RECIPE, type FoodPost } from './food';
   import { pictureUrl } from './starboard';
 
-  // Opens at the page of the post `startAt`, or at the first one
-  type Props = { posts: FoodPost[]; startAt: string | null; onclose: () => void };
-  const { posts, startAt, onclose }: Props = $props();
+  type Props = {
+    posts: FoodPost[];
+    /** The post it opens at, else at the first one */
+    startAt: string | null;
+    /** The one it lies open at on the table, for everyone. Undefined when it can't be changed */
+    left: string | null | undefined;
+    onleave: (id: string) => void;
+    onclose: () => void;
+  };
+  const { posts, startAt, left, onleave, onclose }: Props = $props();
 
   const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
 
   // svelte-ignore state_referenced_locally
-  let page = $state(
+  let shownId = $state(startAt);
+  // Not kept as a number: newer posts can come before it
+  let page = $derived(
     Math.max(
       0,
-      posts.findIndex(({ id }) => id === startAt)
+      posts.findIndex(({ id }) => id === shownId)
     )
   );
   let post = $derived(posts.at(page));
 
   function turn(by: number) {
-    page = Math.min(Math.max(page + by, 0), Math.max(posts.length - 1, 0));
+    shownId = posts[page + by]?.id ?? shownId;
+  }
+
+  /** Any page but this one */
+  function turnToAny() {
+    const by = 1 + Math.floor(Math.random() * (posts.length - 1));
+    shownId = posts[(page + by) % posts.length].id;
   }
 </script>
 
-{#snippet turnButton(label: string, by: number, isLast: boolean)}
+{#snippet bookButton(label: string, onclick: () => void, isDisabled: boolean)}
   <button
-    onclick={() => turn(by)}
-    disabled={isLast}
+    {onclick}
+    disabled={isDisabled}
     class="cursor-pointer rounded border border-[#8a5f3c] px-3 py-1 font-semibold hover:bg-[#e6d5b4] disabled:cursor-not-allowed disabled:opacity-40"
   >
     {label}
@@ -79,7 +94,7 @@
             </p>
           </div>
           <p class="min-h-0 overflow-y-auto font-serif text-lg break-words whitespace-pre-line">
-            {post.text || 'No recipe. The chef remains silent.'}
+            {post.text || NO_RECIPE}
           </p>
           <a
             href={post.link}
@@ -92,9 +107,19 @@
         </div>
       </div>
       <div class="flex items-center justify-between gap-4">
-        {@render turnButton('← Newer', -1, page === 0)}
-        <span aria-live="polite">Page {page + 1} of {posts.length}</span>
-        {@render turnButton('Older →', 1, page === posts.length - 1)}
+        {@render bookButton('← Newer', () => turn(-1), page === 0)}
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <span aria-live="polite">Page {page + 1} of {posts.length}</span>
+          {@render bookButton('🎲 Random', turnToAny, posts.length < 2)}
+          {#if left !== undefined}
+            {@render bookButton(
+              left === post.id ? '📖 Open here for everyone' : '📖 Leave it open here',
+              () => onleave(post.id),
+              left === post.id
+            )}
+          {/if}
+        </div>
+        {@render bookButton('Older →', () => turn(1), page === posts.length - 1)}
       </div>
     {:else}
       <p class="py-16 text-center font-serif text-lg">

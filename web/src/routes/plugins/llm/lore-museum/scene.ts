@@ -160,7 +160,7 @@ import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
-import { buildFood, createKitchen } from './kitchen';
+import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
 import { lightKitchen } from './house-shell';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
@@ -454,7 +454,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.42.0';
+const MUSEUM_VERSION = '1.43.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -770,6 +770,8 @@ export function createLoreMuseum(
   house.group.add(stream.group, createRemote());
   let gallery = new THREE.Group();
   let food = new THREE.Group();
+  let cookbook = buildCookbook(null, loadTexture);
+  house.group.add(cookbook);
   // Of the walls of the museum, until someone goes there: they're large
   let artsToHang: Art[] = [];
   let memberNames = new Map<string, string>();
@@ -3777,6 +3779,13 @@ export function createLoreMuseum(
       gallery = buildGallery(posts, loadTexture);
       house.group.add(gallery);
       upstairs.setPosts(posts);
+    },
+    /** Open at a page, or at its cover */
+    showCookbook(post: FoodPost | null) {
+      house.group.remove(cookbook);
+      disposeGroup(cookbook, new Set(textures.values()));
+      cookbook = buildCookbook(post, loadTexture);
+      house.group.add(cookbook);
     },
     showFood(posts: FoodPost[]) {
       house.group.remove(food);

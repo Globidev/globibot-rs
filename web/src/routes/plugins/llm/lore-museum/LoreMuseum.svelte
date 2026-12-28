@@ -579,7 +579,20 @@
   // Same as the starboard
   let food = $state.raw<FoodPost[]>([]);
   loadPosts<FoodPost>('food').then((posts) => (food = posts));
-  // The post it opens at, null for the first one
+  // Someone left the cookbook open at a picture posted since then. Once each: it may be gone
+  let reloadedFor: string | null = null;
+  $effect(() => {
+    const id = visitors.cookbook;
+    if (!id || id === reloadedFor || food.length === 0 || food.some((post) => post.id === id)) {
+      return;
+    }
+    reloadedFor = id;
+    loadPosts<FoodPost>('food').then((posts) => {
+      if (posts.length > 0) food = posts;
+    });
+  });
+  let leftOpenAt = $derived(food.find(({ id }) => id === visitors.cookbook) ?? null);
+  // The post it opens at, null for where it was left
   let cookbook = $state.raw<{ startAt: string | null } | null>(null);
   // The one we look at up close
   let starredId = $state<string | null>(null);
@@ -813,6 +826,7 @@
 
   $effect(() => museum?.showStarboard(starboard));
   $effect(() => museum?.showFood(food));
+  $effect(() => museum?.showCookbook(leftOpenAt));
   let arts = $state.raw<Art[]>([]);
   loadArts().then((loaded) => (arts = loaded));
   $effect(() => museum?.showArts(arts));
@@ -2361,7 +2375,13 @@
   {/if}
 
   {#if cookbook}
-    <Cookbook posts={food} startAt={cookbook.startAt} onclose={() => (cookbook = null)} />
+    <Cookbook
+      posts={food}
+      startAt={cookbook.startAt ?? visitors.cookbook ?? null}
+      left={visitors.cookbook}
+      onleave={visitors.openCookbook}
+      onclose={() => (cookbook = null)}
+    />
   {/if}
 
   {#if isMapOpen}

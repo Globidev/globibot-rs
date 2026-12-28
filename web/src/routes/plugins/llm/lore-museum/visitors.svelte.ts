@@ -176,6 +176,8 @@ type ServerMessage =
       best_laps?: BestLaps;
       orders?: Orders;
       pets?: Follow[];
+      /** The post it's open at. Undefined from older versions */
+      cookbook?: string | null;
       has_butler?: boolean;
       has_whiteboard?: boolean;
     }
@@ -184,6 +186,7 @@ type ServerMessage =
   | { type: 'erased'; ids: number[] }
   | { type: 'whiteboard_changed' }
   | { type: 'butler_said'; text: string }
+  | { type: 'cookbook_opened'; post: string }
   | { type: 'petted'; pet: number; id: number }
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
@@ -328,6 +331,8 @@ export function connectVisitors(onlorechange: () => void) {
   let bestLaps = $state.raw<BestLaps | null>(null);
   // Who the pets follow. Null when the plugin doesn't know about them. Read with every frame
   let pets: Map<number, Following> | null = null;
+  // The post the cookbook lies open at, null at its cover. Undefined when the plugin doesn't know
+  let cookbook = $state.raw<string | null | undefined>(undefined);
   // Null when the plugin doesn't take orders
   let orders = $state.raw<OrdersNow | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
@@ -383,6 +388,7 @@ export function connectVisitors(onlorechange: () => void) {
       bestLaps = null;
       orders = null;
       pets = null;
+      cookbook = undefined;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -429,6 +435,7 @@ export function connectVisitors(onlorechange: () => void) {
             ])
           )
         : null;
+      cookbook = message.cookbook;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -496,6 +503,8 @@ export function connectVisitors(onlorechange: () => void) {
       askForWhiteboard();
     } else if (message.type === 'petted') {
       pets?.set(message.pet, { id: message.id, petted: performance.now() });
+    } else if (message.type === 'cookbook_opened') {
+      cookbook = message.post;
     } else if (message.type === 'orders_changed') {
       orders = ordersNow(message.orders);
     } else if (message.type === 'race_changed') {
@@ -826,6 +835,11 @@ export function connectVisitors(onlorechange: () => void) {
       // Older plugins close the connection for messages they don't know
       if (pets) send({ type: 'pet', pet });
     },
+    get cookbook() {
+      return cookbook;
+    },
+    /** Leaves it open there for everyone */
+    openCookbook: (post: string) => send({ type: 'open_cookbook', post }),
     get hasScreenSharing() {
       return hasScreenSharing;
     },

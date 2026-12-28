@@ -5,6 +5,8 @@ import { shuffled, type StarboardPost } from './starboard';
 /** `stars` is how many reactions it got. One per picture: there's always one */
 export type FoodPost = StarboardPost & { image: NonNullable<StarboardPost['image']> };
 
+export const NO_RECIPE = 'No recipe. The chef remains silent.';
+
 export const ON_FRIDGE = 6;
 
 // What nobody reacted to may be a menu or a meme: it's only in the cookbook
