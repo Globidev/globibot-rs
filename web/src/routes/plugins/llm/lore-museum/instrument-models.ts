@@ -223,6 +223,22 @@ const GUITAR_HOLD: Hold = {
   leftArm: { x: 1.32, z: -0.36 },
   rightArm: { x: 0.75, z: -0.45 }
 };
+type Point = [number, number, number];
+/** Where our own hands are on the ones we hold in front of our eyes: left, then right */
+export const GRIPS: Record<number, [left: Point, right: Point]> = {
+  [GUITAR]: [
+    [-0.42, -0.02, 0.02],
+    [0.03, -0.04, 0.03]
+  ],
+  [BASS]: [
+    [-0.5, -0.02, 0.02],
+    [0.03, -0.04, 0.03]
+  ],
+  [SAXOPHONE]: [
+    [0, 0.14, 0.03],
+    [0, -0.14, 0.03]
+  ]
+};
 /** In the hands of a character who looks towards -z, whose arms turn around their shoulders */
 export const HOLDS: Record<number, Hold> = {
   [GUITAR]: GUITAR_HOLD,

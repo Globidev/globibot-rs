@@ -280,6 +280,11 @@ export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second
 export const FIRST_SNACK = ACCESSORIES.findIndex(({ name }) => name === SNACKS[0].name);
 export const isSnack = (index: number) =>
   index >= FIRST_SNACK && index < FIRST_SNACK + SNACKS.length;
+/** Whatever people hold in their hands, as bits */
+export const IN_HANDS = [DONER, SECOND_DONER, ...SNACKS.map((_, i) => FIRST_SNACK + i)].reduce(
+  (bits, index) => bits | (1 << index),
+  0
+);
 /** By index in `SNACKS` */
 export function heldSnack(worn: number): number | null {
   const snack = SNACKS.findIndex((_, i) => isWorn(worn, FIRST_SNACK + i));

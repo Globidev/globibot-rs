@@ -3,6 +3,7 @@ import {
   DONER,
   heldSnack,
   HOLDING_ANGLE,
+  IN_HANDS,
   isWorn,
   putOn,
   SECOND_DONER,
@@ -42,6 +43,8 @@ const HEAD_HEIGHT = 1.58;
 const SHOULDER_HEIGHT = 1.28;
 const HIP_HEIGHT = 0.68;
 export const ARM_LENGTH = 0.58;
+const OWN_ARM_WIDTH = 0.65;
+const DOWN = new THREE.Vector3(0, -1, 0);
 const NAME_HEIGHT = 2.02;
 const EMOTE_SECONDS = 2.5;
 const GESTURE_SECONDS = 1.8;
@@ -211,6 +214,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let printed: Print | null = null;
   let clothes: THREE.Object3D[] = [];
   let accessories: THREE.Group[] = [];
+  // Among them, what's in their hands
+  let carried: THREE.Group[] = [];
   let worn = 0;
   let hatHeight = 0;
   let riding: { index: number; vehicle: BuiltVehicle } | null = null;
@@ -220,6 +225,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // Since their last note, which one arm after the other plays
   let noteAge = Infinity;
   let isLeftNote = false;
+  const reached = new THREE.Vector3();
   let stride = 0;
   // From 0 to 1, how far the arm is towards what they point at
   let raised = 0;
@@ -316,6 +322,30 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     /** To dress them up, or move them after `update` */
     parts: { head, body: upper, leftArm, rightArm },
     isTalking: () => bubble !== null,
+    /**
+     * Ours, from our own eyes: without our head and what floats above it, nor what's drawn right in
+     * front of us instead. After `update`, and back before anyone else sees us
+     */
+    seeAsOurs(isOurs: boolean) {
+      // Thinner: they're right in front of our eyes
+      const width = isOurs ? OWN_ARM_WIDTH : 1;
+      for (const arm of [leftArm, rightArm]) arm.scale.set(width, 1, width);
+      // Down to the floor, and not through the table
+      for (const leg of [leftLeg, rightLeg])
+        if (isOurs && leg.rotation.x > 1.5) leg.rotation.x = 1.15;
+      head.visible = above.visible = !isOurs;
+      for (const part of [...carried, instrument?.held, riding?.vehicle.group])
+        if (part) part.visible = !isOurs;
+      if (isOurs) pointer.group.visible = false;
+    },
+    /** Stretches as far as it has to, for its hand to be there */
+    reach(side: 'left' | 'right', at: THREE.Vector3) {
+      const arm = side === 'left' ? leftArm : rightArm;
+      reached.copy(at);
+      upper.worldToLocal(reached).sub(arm.position);
+      arm.scale.y = Math.max(reached.length() / ARM_LENGTH, 0.3);
+      arm.quaternion.setFromUnitVectors(DOWN, reached.normalize());
+    },
     /** Shows that their voice is on */
     speak(isSpeaking: boolean) {
       if (isSpeaking === (speaker !== null)) return;
@@ -380,7 +410,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         accessory.removeFromParent();
         disposeGroup(accessory, new Set());
       }
-      accessories = putOn(worn, { head, body: upper, leftArm, rightArm, leftLeg, rightLeg });
+      const on = { head, body: upper, leftArm, rightArm, leftLeg, rightLeg };
+      carried = putOn(worn & IN_HANDS, on);
+      accessories = [...carried, ...putOn(worn & ~IN_HANDS, on)];
       hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
       name.position.y = NAME_HEIGHT + hatHeight;
     },

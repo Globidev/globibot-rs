@@ -145,7 +145,7 @@ import {
 import { createRaceTrack } from './race-track';
 import { createPets, PETS, type Following } from './pets';
 import { bedroomChairs, chairAt, chairNear, CHAIRS, INSTRUMENT_CHAIRS, type Chair } from './chairs';
-import { buildHeld, createInstruments, HOLDS } from './instrument-models';
+import { buildHeld, createInstruments, GRIPS, HOLDS } from './instrument-models';
 import { SAXOPHONE, type Players } from './instruments';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
@@ -752,7 +752,14 @@ export function createLoreMuseum(
   scene.add(camera);
 
   function updateOwnDoner() {
-    const isShown = deskView === 0 && tvView === 0 && dartsView === 0 && arcadeView === 0;
+    const isShown =
+      deskView === 0 &&
+      tvView === 0 &&
+      dartsView === 0 &&
+      arcadeView === 0 &&
+      tableView === 0 &&
+      // It takes both hands
+      ownInstrument() === null;
     const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
     // Up to our mouth and back
     const raised = sippedAgo < SIP_SECONDS ? Math.sin((sippedAgo / SIP_SECONDS) * Math.PI) : 0;
@@ -1980,6 +1987,10 @@ export function createLoreMuseum(
     const [by, whom] = [characters.get(id), characters.get(target)];
     // Someone's newer version may have more of them
     if (!TOUCHES[touch]) return;
+    if (id === ownId) {
+      if (touch === 'slap') ownCharacter?.slap();
+      else ownCharacter?.touch(touch, true);
+    } else if (target === ownId && touch !== 'slap') ownCharacter?.touch(touch, false);
     const { emoji, reply } = TOUCHES[touch];
     if (touch === 'slap') {
       by?.slap();
@@ -3312,8 +3323,72 @@ export function createLoreMuseum(
     return character;
   }
 
+  const handAt = new THREE.Vector3();
+  let isBodyShown = false;
+  /**
+   * What we see of ourselves when we look down, and our hands. The same character, right before the
+   * page is drawn: moved back a bit for our eyes to be in front of it, and its arms to what we hold
+   */
+  function showOwnBody(seconds: number) {
+    const own = callbacks.ownMember();
+    // On the couch it's with the audience
+    if (!own || isWatching || tvView > 0) return;
+    const character = poseOwnCharacter(own, seconds, camera.position);
+    const isElsewhere = deskView > 0 || dartsView > 0 || arcadeView > 0 || tableView > 0;
+    // Not while we lie down or get up
+    const isInBetween = bedView > 0 && (!ownBed || bedView < 1);
+    if (isElsewhere || isInBetween || isInRing() || ownVanishing > 0) return;
+
+    isBodyShown = true;
+    const { group, parts } = character;
+    character.seeAsOurs(true);
+    group.visible = true;
+    if (ownBed) {
+      group.position.set(ownBed.x, ownBed.y, ownBed.z);
+      group.rotation.set(Math.PI / 2, ownBed.yaw, 0);
+    } else {
+      // Further back the more we look down. Crouched, our eyes are as low as our chest
+      const back = Math.max(0.14 * THREE.MathUtils.smoothstep(-visitor.pitch, 0, 1), 0.24 * crouch);
+      group.position.x += Math.sin(group.rotation.y) * back;
+      group.position.z += Math.cos(group.rotation.y) * back;
+    }
+    const { leftArm, rightArm } = parts;
+    if (ride && VEHICLES[ride.index].posture !== 'standing') {
+      // Closer to the wheel
+      leftArm.rotation.set(1.3, 0, 0.35);
+      rightArm.rotation.set(1.3, 0, -0.35);
+    } else if (ownInstrument() === null && !ride) {
+      // Arms go up for others to see: ours stay where we look
+      if (rightArm.rotation.x > 2 && leftArm.rotation.x < 2) rightArm.rotation.z -= 0.25;
+      for (const { rotation } of [leftArm, rightArm])
+        if (rotation.x > 1.2) rotation.x = Math.min(rotation.x + 0.3, 2.1);
+    }
+    group.updateMatrixWorld();
+    for (const { doner, side } of ownDoners)
+      if (doner.visible) character.reach(side === 1 ? 'right' : 'left', holdFrom(doner));
+    for (const { group: snack } of ownSnacks)
+      if (snack.visible) character.reach('right', holdFrom(snack));
+    for (const [index, held] of ownHeld) {
+      if (!held.visible) continue;
+      const [left, right] = GRIPS[index];
+      character.reach('left', held.localToWorld(handAt.set(...left)));
+      character.reach('right', held.localToWorld(handAt.set(...right)));
+    }
+    group.updateMatrixWorld();
+  }
+  /** Below its middle, on our side */
+  const holdFrom = (held: THREE.Object3D) => held.localToWorld(handAt.set(0, -0.09, 0.05));
+
+  /** Until the next frame, for nobody else to see us like that */
+  function hideOwnBody() {
+    if (!isBodyShown || !ownCharacter) return;
+    isBodyShown = false;
+    ownCharacter.seeAsOurs(false);
+    ownCharacter.group.visible = false;
+  }
+
   /** What the closest mirror shows, us included. After everything else has moved */
-  function updateWallMirror(seconds: number) {
+  function updateWallMirror() {
     // In bed we're somewhere else than our character
     const isFree = insideId === null && tvView === 0 && !ownBed;
     const closest = isFree && closestMirror(mirrors, camera.position, MIRROR_REACH);
@@ -3324,7 +3399,7 @@ export function createLoreMuseum(
     if (!wallMirror.isSeenBy(camera)) return;
     const own = callbacks.ownMember();
     // As if whoever is in the mirror looked at us
-    const ownCharacter = own && poseOwnCharacter(own, seconds, camera.position);
+    const ownCharacter = own && poseOwnCharacter(own, 0, camera.position);
     // Our character has its own vehicle, and what the floor mirrors is only right from our eyes
     const hidden = [ride?.vehicle.group, floorMirror.mirror].filter(
       (object) => object?.visible === true
@@ -3409,7 +3484,6 @@ export function createLoreMuseum(
   function updateScreens(now: number) {
     if (now - screenDrawnAt < SCREEN_MS || tvView > 0 || cinema.group.visible || !seesScreens())
       return;
-    const seconds = Math.min((now - screenDrawnAt) / 1000, 0.1);
     screenDrawnAt = now;
 
     const watched = [...characters.values()].slice(0, house.screens.length);
@@ -3428,7 +3502,7 @@ export function createLoreMuseum(
       return;
     }
 
-    const ownCharacter = poseOwnCharacter(own, seconds, group.position);
+    const ownCharacter = poseOwnCharacter(own, 0, group.position);
 
     const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
     const eyeHeight = vehicle?.eyeHeight ?? EYE_HEIGHT;
@@ -3649,7 +3723,7 @@ export function createLoreMuseum(
   function updateAudience(seconds: number) {
     const own = callbacks.own();
     if (own) {
-      // Nobody sees them above our head while we walk, us included
+      // While we walk only mirrors and cameras see them above our head
       const { emote, said } = own;
       own.emote = own.said = null;
       if (isWatching) {
@@ -3658,7 +3732,7 @@ export function createLoreMuseum(
         if (said !== null) character.say(shorten(said));
         if (emote) reactFromCouch(own.member.user_id, emote);
         if (said) lookAt(own.member.user_id);
-      }
+      } else if (emote && emote !== VANISH) ownCharacter?.showEmote(emote);
     }
 
     const { clientWidth: width, clientHeight: height } = canvas;
@@ -3920,9 +3994,11 @@ export function createLoreMuseum(
     // Once, instead of each time something is drawn
     scene.updateMatrixWorld();
     updateScreens(now);
-    updateWallMirror(seconds);
+    updateWallMirror();
     floorMirror.draw(renderer, scene, camera);
+    showOwnBody(seconds);
     renderer.render(scene, camera);
+    hideOwnBody();
   });
 
   return {
