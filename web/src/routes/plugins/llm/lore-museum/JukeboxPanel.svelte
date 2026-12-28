@@ -17,6 +17,7 @@
     /** From 0 to 1 */
     volume: number;
     isOn: boolean;
+    isRadioOn: boolean;
     /** Only the player, and one row of buttons */
     isSmall: boolean;
     /** Its station doesn't answer */
@@ -24,6 +25,8 @@
     isSomeoneTalking: () => boolean;
     /** There's something else on the right */
     hasSidePanel: boolean;
+    /** There's something at the bottom, as wide as a phone */
+    hasNews: boolean;
     /** The keyboard goes back to the house */
     onaction: () => void;
   };
@@ -34,10 +37,12 @@
     isPicking = $bindable(),
     volume = $bindable(),
     isOn = $bindable(),
+    isRadioOn = $bindable(),
     isSmall = $bindable(),
     hasRadioProblem,
     isSomeoneTalking,
     hasSidePanel,
+    hasNews,
     onaction
   }: Props = $props();
 
@@ -155,9 +160,9 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 
 <div
-  class="pointer-events-none absolute right-3 bottom-16 flex max-h-[calc(100dvh-9rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 text-xs *:pointer-events-auto lg:bottom-3 {hasSidePanel
-    ? 'max-sm:hidden sm:right-86'
-    : ''}"
+  class="pointer-events-none absolute right-3 flex max-h-[calc(100dvh-9rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 text-xs *:pointer-events-auto lg:bottom-3 {hasNews
+    ? 'bottom-40'
+    : 'bottom-16'} {hasSidePanel ? 'max-sm:hidden sm:right-86' : ''}"
 >
   {#if canPick}
     <section
@@ -356,16 +361,16 @@
       <div class="flex items-center gap-1.5">
         <span class="icon-[mdi--radio] size-4 shrink-0 text-amber-300" aria-hidden="true"></span>
         <span title="{station.name}, picked by {member.username}" class="min-w-0 grow truncate">
-          {station.name}{isOn && hasRadioProblem ? " doesn't answer" : ''}
+          {station.name}{isRadioOn && hasRadioProblem ? " doesn't answer" : ''}
         </span>
         <button
-          onclick={act(() => (isOn = !isOn))}
+          onclick={act(() => (isRadioOn = !isRadioOn))}
           class="shrink-0 cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
         >
-          {isOn ? 'Mute' : 'Listen'}
+          {isRadioOn ? 'Mute' : 'Listen'}
         </button>
       </div>
-      {#if isOn}
+      {#if isRadioOn}
         <div class="flex items-center gap-1.5">
           <span class="icon-[mdi--volume-high] size-4 shrink-0" aria-hidden="true"></span>
           {@render volumeSlider()}

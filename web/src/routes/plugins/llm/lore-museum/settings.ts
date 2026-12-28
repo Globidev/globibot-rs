@@ -29,6 +29,8 @@ export type Settings = {
   // Of what others and ourselves play in the music room, also from 0 to 1
   instrumentVolume: number;
   hasMusic: boolean;
+  // Of the jukebox too, which has no player to see
+  hasRadio: boolean;
   // Its player as small as YouTube allows
   isMusicSmall: boolean;
   // The id the browser gives to ours, empty for its default
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   instrumentVolume: 0.7,
   // Its player has to be visible: it would hide a third of a phone
   isMusicSmall: false,
+  hasRadio: true,
   hasMusic: !window.matchMedia('(pointer: coarse)').matches,
   microphone: '',
   hasAnnouncer: true,

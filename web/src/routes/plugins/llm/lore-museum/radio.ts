@@ -55,6 +55,14 @@ export function createRadio(onproblem: (hasProblem: boolean) => void) {
   audio.addEventListener('ended', fail);
   audio.addEventListener('playing', () => onproblem(false));
 
+  // Safari only lets a player start by itself once a click or a touch did something with it
+  const unlock = () => {
+    if (url === null) audio.load();
+    else if (audio.paused) audio.play().catch(() => {});
+  };
+  const gestures = ['click', 'touchend'] as const;
+  for (const gesture of gestures) window.addEventListener(gesture, unlock);
+
   return {
     /** Several times a second. `volume` is from 0 to 1, and stops it at 0 */
     update(wanted: string | null, volume: number) {
@@ -70,6 +78,9 @@ export function createRadio(onproblem: (hasProblem: boolean) => void) {
       // Browsers refuse until the first click on the page
       if (url !== null && audio.paused) audio.play().catch(() => {});
     },
-    close: stop
+    close() {
+      for (const gesture of gestures) window.removeEventListener(gesture, unlock);
+      stop();
+    }
   };
 }

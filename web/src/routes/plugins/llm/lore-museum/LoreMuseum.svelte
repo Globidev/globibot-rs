@@ -550,7 +550,7 @@
     visitors.music?.playing ? null : (visitors.radio?.playing?.station ?? null)
   );
   function hearRadio(ear: { x: number; z: number }) {
-    const isOn = settings.hasMusic && !isMusicQuiet;
+    const isOn = settings.hasRadio && !isMusicQuiet;
     const volume = settings.musicVolume * loudnessAt(ear) * (isSomeoneTalking() ? DUCKED : 1);
     radio.update(radioStation?.url ?? null, isOn ? volume : 0);
   }
@@ -2014,10 +2014,12 @@
       canPick={isPickingMusic}
       bind:volume={settings.musicVolume}
       bind:isOn={settings.hasMusic}
+      bind:isRadioOn={settings.hasRadio}
       bind:isSmall={settings.isMusicSmall}
       {hasRadioProblem}
       {isSomeoneTalking}
       hasSidePanel={isDecorating || isTryingOn || hasRemote}
+      hasNews={doorNews !== null || (isNewsShown && !isPickingMusic)}
       onaction={() => museumDialog.focus()}
     />
   {/if}
