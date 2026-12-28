@@ -56,7 +56,7 @@
   {/if}
   {#if isSlopOffSoon(Date.now())}
     <span class="mb-2 text-sm font-semibold text-fuchsia-200">
-      🏆 Slop-Off, our vibe coding competition: {SLOP_OFF_DATE}
+      🏆 Slop-Off, our vibe coding game jam: {SLOP_OFF_DATE}
     </span>
   {/if}
   <span

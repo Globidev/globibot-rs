@@ -36,7 +36,7 @@ import { buildPendant, createLamps, createShell } from './house-shell';
 import { buildStandingMirror } from './bedroom-furniture';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
-import { isSlopOffSoon, SLOP_OFF_DATE } from './slop-off';
+import { isSlopOffSoon } from './slop-off';
 import slopOffPoster from '$lib/assets/slop-off.webp';
 import type { Clip } from './clips';
 import type { StreamProblem } from './stream';
@@ -111,9 +111,9 @@ export function createLivingRoom() {
       z: (DIVIDER.north + DIVIDER.south) / 2,
       rotationY: Math.PI / 2
     };
-    const picture = glow(new THREE.PlaneGeometry(5, 2), { map: poster, color: 0xe0e0e0 });
+    const picture = glow(new THREE.PlaneGeometry(4, 2), { map: poster, color: 0xe0e0e0 });
     picture.position.z = 0.032;
-    group.add(place(spot, [box([5.1, 2.1, 0.06], [0, 0, 0], BLACK), picture]));
+    group.add(place(spot, [box([4.1, 2.1, 0.06], [0, 0, 0], BLACK), picture]));
   }
   const tvs = TVS.map((_, i) => createTv(i, poster));
   const lamps = createLamps();
@@ -814,14 +814,13 @@ function tvLines(
   ];
 }
 
-/** Under the poster */
+/** Under the poster, which has the date */
 const posterLines = (isWatching: boolean): TvLine[] => [
-  [SLOP_OFF_DATE.toUpperCase(), '800 72px', '#fcd34d', 470],
   [
     isWatching ? 'Pick a channel below, or add a clip' : 'Take a seat to pick a channel',
     '600 34px',
     '#a1a1aa',
-    538
+    544
   ]
 ];
 

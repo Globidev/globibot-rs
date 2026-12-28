@@ -709,21 +709,23 @@ const SIGNS: Sign[] = [
 
 /** On the towers, towards the house */
 function buildSigns() {
-  const [WIDTH, HEIGHT] = [20, 8];
   return SIGNS.map(({ x, z, rotationY, draw }, i) => {
     const { canvas, context } = newCanvas(1024, 410);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     draw(context);
+    const height = 8;
+    let width = 20;
     let map = canvasTexture(canvas);
     if (i === SIGNS.length - 1 && isSlopOffSoon(Date.now())) {
       map.dispose();
       map = new THREE.TextureLoader().load(slopOffPoster);
       map.colorSpace = THREE.SRGBColorSpace;
+      width = 16;
     }
-    const picture = glow(new THREE.PlaneGeometry(WIDTH, HEIGHT), { map });
+    const picture = glow(new THREE.PlaneGeometry(width, height), { map });
     picture.position.z = 0.7;
-    const frame = glow(new THREE.BoxGeometry(WIDTH + 0.6, HEIGHT + 0.6, 0.6), { color: 0x0b0b12 });
+    const frame = glow(new THREE.BoxGeometry(width + 0.6, height + 0.6, 0.6), { color: 0x0b0b12 });
     // In front of the wall of the tower, whose width is in `KNOWN_TOWERS`
     const away = 8.5 + 0.5;
     const group = place(
