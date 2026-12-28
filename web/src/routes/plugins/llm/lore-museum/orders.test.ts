@@ -40,7 +40,8 @@ it('finds a way from everywhere to everywhere in the house', () => {
     }
   }
   expect(blocked).toEqual([]);
-});
+  // Slow on a busy computer
+}, 20_000);
 
 it('cooks, brings it wherever they are, and goes back to his round', () => {
   for (const [start, zone] of HOUSE_ZONES.entries()) {

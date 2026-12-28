@@ -11,6 +11,7 @@
   } from './accessories';
   import { saveVisit, wasLongAway } from './last-visit';
   import type { LookMode } from './mouse-look';
+  import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
   import { authStore } from '../../../../lib/stores/auth.svelte';
@@ -160,6 +161,8 @@
       'R',
       'Order at the bar, take a slice of pizza, then a sip or a bite. A whole doner or slice of pizza makes you faster for a while'
     ],
+    ['X', 'Sit down, or get up'],
+    ['Other letters', 'What the buttons above the emotes say'],
     ['P', 'Pet a pet'],
     ['B', 'Ask the butler'],
     [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
@@ -184,7 +187,10 @@
     ],
     ['Mouse', 'Look around. Without free look: drag'],
     ['Click', "Use what's at the dot, or point there. Without free look: what you click"],
-    ['Tab', 'Free the mouse, for the buttons. Click the house to look around again']
+    [
+      'Hold Alt',
+      'Free the mouse, for the buttons. Tap it, or Tab, for longer: click the house to look around again'
+    ]
   ];
 
   let selectedKey = $state<string | null>(null);
@@ -466,10 +472,6 @@
     energy: 0,
     use: null
   });
-  /** E when it does this, else the action's own key */
-  const keyFor = (use: Use, own: string | null = null) =>
-    // These play notes
-    ownInstrument !== null ? null : reach.use === use ? 'E' : own;
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
   let canJoinRace = $derived(
@@ -1260,6 +1262,325 @@
     !selected &&
     !isWriting;
 
+  type Action = {
+    /** For E to do it, when it comes first there */
+    use?: Use;
+    isMain?: boolean;
+    icon?: string;
+    name: string;
+    run: () => void;
+    /** Its own key, or any spare one. Null when it has to be clicked */
+    own?: string | null;
+    /** Next to it */
+    more?: () => void;
+  };
+  /** What can be done where we stand, in this order */
+  function listActions(): Action[] {
+    const actions: Action[] = [];
+    const add = (action: Action) => actions.push(action);
+    if (photoTimer && photoSeconds !== null && photoSeconds > 1 && !isWatching) {
+      const { tripod } = photoTimer;
+      if (TRIPODS[tripod]) {
+        add({
+          name: 'Get in the photo',
+          run: houseButton(() => travel({ zone: freePlaceInPhoto(tripod, othersInHouse()) }))
+        });
+      }
+    }
+    if (insideId && !isWriting) {
+      add({
+        icon: 'icon-[mdi--feather]',
+        name: 'Suggest lore',
+        run: () => {
+          selectedKey = null;
+          museum?.stopWalking();
+          isWriting = true;
+        }
+      });
+      add({
+        name: 'To the hall',
+        run: () => {
+          closePanel();
+          museum?.leaveRoom();
+        }
+      });
+    }
+    if (reach.isLying) {
+      add({
+        icon: 'icon-[mdi--bed]',
+        name: 'Get up',
+        run: houseButton(() => museum?.getUp()),
+        isMain: true
+      });
+    } else if (reach.tuck && visitors.knownTouches.includes('tuck_in')) {
+      add({
+        use: 'tuck',
+        icon: 'icon-[mdi--bed]',
+        name: `Tuck ${reach.tuck} in`,
+        run: houseButton(() => museum?.touch('tuck_in'))
+      });
+    } else if (reach.bed) {
+      add({
+        use: 'bed',
+        icon: 'icon-[mdi--bed]',
+        name: 'Lie down',
+        run: houseButton(() => museum?.lieDown())
+      });
+    }
+    if (reach.tv) {
+      add({
+        use: 'couch',
+        icon: 'icon-[mdi--television]',
+        name: 'Watch TV',
+        run: houseButton(() => museum?.sitDown())
+      });
+    }
+    if (reach.pet) {
+      add({
+        use: 'pet',
+        name: `🐾 Pet the ${reach.pet}`,
+        run: houseButton(() => museum?.pet()),
+        own: 'P'
+      });
+    }
+    if (reach.pump) {
+      add({
+        icon: 'icon-[mdi--glass-mug-variant]',
+        name: `Order a ${reach.pump.toLowerCase()}`,
+        run: houseButton(() => museum?.orderDrink()),
+        // What we hold has it
+        own: reach.snack ? undefined : 'R'
+      });
+    }
+    if (reach.attraction) {
+      add({
+        use: 'attraction',
+        icon: 'icon-[mdi--pool]',
+        name: reach.attraction === 'slide' ? 'Go down the slide' : 'Dive off the board',
+        run: houseButton(() => museum?.climb())
+      });
+    }
+    if (reach.isSitting) {
+      add({
+        use: 'leaveChair',
+        icon: 'icon-[mdi--seat]',
+        name: 'Get up',
+        run: houseButton(() => museum?.leaveChair()),
+        own: 'X'
+      });
+    } else if (reach.chair) {
+      add({
+        use: 'takeChair',
+        name: '🪑 Sit down',
+        run: houseButton(() => museum?.takeChair()),
+        own: 'X'
+      });
+    }
+    if (reach.pizza) {
+      add({
+        name: '🍕 Take a slice',
+        run: houseButton(() => museum?.takeSlice()),
+        own: reach.snack ? undefined : 'R'
+      });
+    }
+    if (reach.snack) {
+      const names: Record<string, string> = {
+        Doner: '🥙 Take a bite',
+        'Pizza slice': '🍕 Take a bite',
+        Tea: '🍵 Take a sip'
+      };
+      add({
+        name: names[reach.snack] ?? '🍺 Take a sip',
+        run: houseButton(() => museum?.sip()),
+        own: 'R'
+      });
+    }
+    if (reach.butler) {
+      add({
+        use: 'butler',
+        name: '🎩 Ask the butler',
+        run: houseButton(() => museum?.askButler()),
+        own: 'B'
+      });
+    }
+    if (reach.slap && wheelTouches.length > 0) {
+      add({
+        name: `${TOUCHES[lastTouch].emoji} ${TOUCHES[lastTouch].label(reach.slap)}`,
+        run: houseButton(() => museum?.touch(lastTouch)),
+        // Holding it does more, see `pressTouchKey`
+        own: 'G',
+        more: wheelTouches.length > 1 ? houseButton(() => openWheel(null)) : undefined
+      });
+    }
+    if (isInOwnBedroom && !isWatching && !isDecorating) {
+      add({
+        use: 'bedroom',
+        icon: 'icon-[mdi--brush]',
+        name: 'Decorate',
+        run: () => (wantsToDecorate = true)
+      });
+    } else if (bedroomNumber !== null && !isWatching && !bedroom) {
+      const isMoving = ownBedroomNumber !== null;
+      add({
+        use: isMoving ? undefined : 'bedroom',
+        icon: 'icon-[mdi--key-variant]',
+        name: isMoving ? 'Move here with everything you have' : 'Claim this room',
+        run: claimBedroom,
+        // Moving out of the one we have needs a click
+        own: isMoving ? null : undefined
+      });
+    }
+    if (nearCabinet !== null) {
+      const cabinet = nearCabinet;
+      add({
+        use: 'arcade',
+        icon: 'icon-[mdi--gamepad-variant]',
+        name: `Play ${GAMES[cabinet].name}`,
+        run: houseButton(() => museum?.playArcade(cabinet))
+      });
+    }
+    if (nearTable && freePlaces[nearTable] > 0) {
+      const table = nearTable;
+      const names: Partial<Record<typeof table, string>> = {
+        claw: 'Play the claw machine',
+        bowling: 'Bowl on this lane',
+        shooting: 'Pick up a blaster',
+        slots: 'Play this machine'
+      };
+      add({
+        use: 'table',
+        icon: TABLE_ICONS[table],
+        name: names[table] ?? (freePlaces[table] === 2 ? `Play ${table}` : `Join the ${table}`),
+        run: houseButton(() => joinTable(table))
+      });
+    }
+    if (isNearBoard && visitors.hasWhiteboard && !isDrawing) {
+      add({
+        use: 'whiteboard',
+        icon: 'icon-[mdi--brush]',
+        name: 'Draw on the whiteboard',
+        run: houseButton(() => (wantsToDraw = true))
+      });
+    }
+    if (reach.tripod !== null && visitors.photos && photoSeconds === null) {
+      const { tripod } = reach;
+      add({
+        use: 'tripod',
+        icon: 'icon-[mdi--camera-timer]',
+        name: 'Take a group photo',
+        run: houseButton(() => startPhoto(tripod))
+      });
+    }
+    if (reach.instrument !== null) {
+      const { name, emoji, isHeld } = INSTRUMENTS[reach.instrument];
+      add({
+        use: 'instrument',
+        icon: 'icon-[mdi--music-clef-treble]',
+        name: `${isHeld ? 'Pick up' : 'Play'} the ${name} ${emoji}`,
+        run: houseButton(() => museum?.playInstrument())
+      });
+    }
+    if (reach.mirror && !isTryingOn) {
+      add({
+        use: 'mirror',
+        icon: 'icon-[mdi--hanger]',
+        name: 'Change clothes',
+        run: houseButton(() => (wantsOutfit = 'mirror'))
+      });
+    }
+    if (reach.jukebox && visitors.music && !isPickingMusic) {
+      add({
+        use: 'jukebox',
+        icon: 'icon-[mdi--music]',
+        name: 'Pick some music',
+        run: () => (wantsMusic = true)
+      });
+    }
+    if (reach.doorbell !== null) {
+      const number = reach.doorbell;
+      add({
+        use: 'doorbell',
+        icon: 'icon-[mdi--bell]',
+        name: `Ring at ${visitors.bedrooms[number]?.member.username}'s door`,
+        run: houseButton(() => visitors.ringDoorbell(number))
+      });
+    }
+    if (reach.guestbook) {
+      add({
+        use: 'guestbook',
+        icon: 'icon-[mdi--book-open-variant]',
+        name: isInOwnBedroom ? 'Read your guestbook' : 'Sign the guestbook',
+        run: openGuestbook
+      });
+    }
+    if (reach.cookbook) {
+      add({
+        use: 'cookbook',
+        icon: 'icon-[mdi--book-open-variant]',
+        name: 'Read the cookbook',
+        run: () => (isReadingCookbook = true)
+      });
+    }
+    if (isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS) {
+      add({
+        use: 'darts',
+        icon: 'icon-[mdi--bullseye-arrow]',
+        name: visitors.darts.players.length === 0 ? 'Play darts' : 'Join the darts',
+        run: houseButton(visitors.joinDarts)
+      });
+    }
+    if (reach.ring && canBox) {
+      add({
+        use: 'boxing',
+        icon: 'icon-[mdi--boxing-glove]',
+        name: visitors.boxing?.boxers.some(Boolean) ? 'Accept the fight' : 'Step into the ring',
+        run: houseButton(joinBoxing)
+      });
+    }
+    if (isNearStart && canJoinRace && !isPickingSong) {
+      add({
+        use: 'race',
+        icon: 'icon-[mdi--flag-checkered]',
+        name: 'Race go-karts',
+        run: houseButton(joinRace)
+      });
+    }
+    if (stagePlace?.isOnDanceFloor && canStartTrivia && !isPickingSong) {
+      add({
+        use: 'trivia',
+        icon: 'icon-[mdi--head-question]',
+        name: 'Lore trivia',
+        run: houseButton(visitors.startTrivia)
+      });
+    }
+    if (
+      stagePlace?.isNear &&
+      visitors.karaoke &&
+      !visitors.trivia &&
+      !isSongQueued &&
+      !isPickingSong
+    ) {
+      add({
+        use: 'stage',
+        icon: 'icon-[mdi--microphone-variant]',
+        name: 'Sing karaoke',
+        run: pickSong
+      });
+    }
+    return actions;
+  }
+  // Their keys are the ones that `onkeydown` looks for: there's nothing else to add for a new one
+  let hereActions = $derived(
+    giveKeys(
+      listActions().map((action) => {
+        // These play notes
+        if (ownInstrument !== null) return { ...action, isMain: false, own: null };
+        const isMain = action.isMain ?? (action.use !== undefined && action.use === reach.use);
+        return { ...action, isMain };
+      })
+    )
+  );
+
   // The mouse looks around, unless something here has to be clicked, or aimed at
   const hasMouse = window.matchMedia('(pointer: fine)').matches;
   // It does, as far as the browser lets it
@@ -1297,6 +1618,21 @@
     if (needsMouse) isMouseFree = false;
   });
 
+  // Alt frees the mouse while it's held, or until the next time after a tap
+  const TAP_MS = 250;
+  let alt: { since: number; wasFree: boolean; hasClicked: boolean } | null = null;
+  function pressAlt() {
+    alt = { since: performance.now(), wasFree: isMouseFree, hasClicked: false };
+    isMouseFree = true;
+  }
+  function releaseAlt() {
+    if (!alt) return;
+    const isTap = performance.now() - alt.since < TAP_MS && !alt.hasClicked;
+    // When a button opened something, that keeps it free: see `needsMouse`
+    isMouseFree = isTap && !alt.wasFree && !needsMouse;
+    alt = null;
+  }
+
   // The keyboard would be left with a closed form otherwise
   $effect(() => {
     if (areKeysForMuseum()) museumDialog.focus();
@@ -1329,6 +1665,12 @@
     }
     // Typing a channel
     if (event.target instanceof HTMLInputElement) return;
+    // Not AltGr, which some keyboards type with. Browsers would open their menu
+    if (event.key === 'Alt' && !event.ctrlKey && (alt || lookMode !== 'off')) {
+      event.preventDefault();
+      if (!event.repeat && !alt) pressAlt();
+      return;
+    }
     if (isDrawing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       visitors.undoDrawing();
@@ -1373,6 +1715,12 @@
       if (!event.repeat) emote(EMOTE_KEYS[Number(digit[1])]);
       return;
     }
+    const action = actionOf(hereActions, event.code);
+    if (action) {
+      event.preventDefault();
+      if (!event.repeat) action.run();
+      return;
+    }
     if (museum?.keyDown(event.code)) event.preventDefault();
   }
 </script>
@@ -1386,32 +1734,7 @@
   />
 {/snippet}
 
-{#snippet hotkey(key: string | null)}
-  {#if key}
-    <kbd
-      class="rounded px-1.5 text-xs font-bold pointer-coarse:hidden {key === 'E'
-        ? 'bg-amber-950 text-amber-100'
-        : 'bg-white/20'}">{key}</kbd
-    >
-  {/if}
-{/snippet}
-
-<!-- What E does stands out, before the others -->
-{#snippet action(icon: string | null, name: string, onclick: () => void, key: string | null)}
-  <button
-    {onclick}
-    class="flex cursor-pointer items-center gap-1.5 rounded-lg transition duration-300 motion-reduce:transition-none starting:translate-y-2 starting:opacity-0 pointer-coarse:min-h-10 {key ===
-    'E'
-      ? 'order-first bg-amber-400 px-4 py-2 text-sm font-semibold text-amber-950 shadow-lg hover:bg-amber-300'
-      : 'bg-black/70 px-3 py-2 hover:bg-black/90'}"
-  >
-    {#if icon}<span class="{icon} size-4 shrink-0" aria-hidden="true"></span>{/if}
-    {name}
-    {@render hotkey(key)}
-  </button>
-{/snippet}
-
-<!-- What can be done here, each with its key -->
+<!-- What can be done here, each with its key. What E does stands out, before the others -->
 {#snippet actions()}
   <div
     role="group"
@@ -1420,144 +1743,34 @@
       ? ''
       : '*:pointer-events-auto'}"
   >
-    {#if photoTimer && photoSeconds !== null && photoSeconds > 1 && TRIPODS[photoTimer.tripod] && !isWatching}
-      {@const { tripod } = photoTimer}
-      {@render action(
-        null,
-        'Get in the photo',
-        houseButton(() => travel({ zone: freePlaceInPhoto(tripod, othersInHouse()) })),
-        null
-      )}
-    {/if}
-    {#if insideId && !isWriting}
-      {@render action(
-        'icon-[mdi--feather]',
-        'Suggest lore',
-        () => {
-          selectedKey = null;
-          museum?.stopWalking();
-          isWriting = true;
-        },
-        null
-      )}
-      {@render action(
-        null,
-        'To the hall',
-        () => {
-          closePanel();
-          museum?.leaveRoom();
-        },
-        null
-      )}
-    {/if}
-    {#if reach.isLying}
-      {@render action(
-        'icon-[mdi--bed]',
-        'Get up',
-        houseButton(() => museum?.getUp()),
+    {#each hereActions as { use, icon, name, run, key, more } (use ?? name)}
+      <span
+        class="flex rounded-lg transition duration-300 motion-reduce:transition-none starting:translate-y-2 starting:opacity-0 {key ===
         'E'
-      )}
-    {:else if reach.tuck && visitors.knownTouches.includes('tuck_in')}
-      {@render action(
-        'icon-[mdi--bed]',
-        `Tuck ${reach.tuck} in`,
-        houseButton(() => museum?.touch('tuck_in')),
-        keyFor('tuck')
-      )}
-    {:else if reach.bed}
-      {@render action(
-        'icon-[mdi--bed]',
-        'Lie down',
-        houseButton(() => museum?.lieDown()),
-        keyFor('bed')
-      )}
-    {/if}
-    {#if reach.tv}
-      {@render action(
-        'icon-[mdi--television]',
-        'Watch TV',
-        houseButton(() => museum?.sitDown()),
-        keyFor('couch')
-      )}
-    {/if}
-    {#if reach.pet}
-      {@render action(
-        null,
-        `🐾 Pet the ${reach.pet}`,
-        houseButton(() => museum?.pet()),
-        keyFor('pet', 'P')
-      )}
-    {/if}
-    {#if reach.pump}
-      {@render action(
-        'icon-[mdi--glass-mug-variant]',
-        `Order a ${reach.pump.toLowerCase()}`,
-        houseButton(() => museum?.orderDrink()),
-        'R'
-      )}
-    {/if}
-    {#if reach.attraction}
-      {@render action(
-        'icon-[mdi--pool]',
-        reach.attraction === 'slide' ? 'Go down the slide' : 'Dive off the board',
-        houseButton(() => museum?.climb()),
-        keyFor('attraction')
-      )}
-    {/if}
-    {#if reach.isSitting}
-      {@render action(
-        'icon-[mdi--seat]',
-        'Get up',
-        houseButton(() => museum?.leaveChair()),
-        keyFor('leaveChair')
-      )}
-    {:else if reach.chair}
-      {@render action(
-        null,
-        '🪑 Sit down',
-        houseButton(() => museum?.takeChair()),
-        keyFor('takeChair')
-      )}
-    {/if}
-    {#if reach.pizza}
-      {@render action(
-        null,
-        '🍕 Take a slice',
-        houseButton(() => museum?.takeSlice()),
-        'R'
-      )}
-    {/if}
-    {#if reach.snack}
-      {@render action(
-        null,
-        { Doner: '🥙 Take a bite', 'Pizza slice': '🍕 Take a bite', Tea: '🍵 Take a sip' }[
-          reach.snack
-        ] ?? '🍺 Take a sip',
-        houseButton(() => museum?.sip()),
-        'R'
-      )}
-    {/if}
-    {#if reach.butler}
-      {@render action(
-        null,
-        '🎩 Ask the butler',
-        houseButton(() => museum?.askButler()),
-        keyFor('butler', 'B')
-      )}
-    {/if}
-    {#if reach.slap && wheelTouches.length > 0}
-      <span class="flex rounded-lg bg-black/70 pointer-coarse:min-h-10">
+          ? 'order-first bg-amber-400 text-sm font-semibold text-amber-950 shadow-lg'
+          : 'bg-black/70'}"
+      >
         <button
-          onclick={houseButton(() => museum?.touch(lastTouch))}
-          class="flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 hover:bg-black/80"
+          onclick={run}
+          class="flex cursor-pointer items-center gap-1.5 rounded-lg py-2 pointer-coarse:min-h-10 {key ===
+          'E'
+            ? 'px-4 hover:bg-amber-300'
+            : 'px-3 hover:bg-black/80'}"
         >
-          {TOUCHES[lastTouch].emoji}
-          {TOUCHES[lastTouch].label(reach.slap)}
-          {@render hotkey('G')}
+          {#if icon}<span class="{icon} size-4 shrink-0" aria-hidden="true"></span>{/if}
+          {name}
+          <!-- Not while they do something else, or nothing -->
+          {#if key && areKeysForMuseum()}
+            <kbd
+              class="rounded px-1.5 text-xs font-bold pointer-coarse:hidden {key === 'E'
+                ? 'bg-amber-950 text-amber-100'
+                : 'bg-white/20'}">{key}</kbd
+            >
+          {/if}
         </button>
-        {#if wheelTouches.length > 1}
+        {#if more}
           <button
-            onclick={houseButton(() => openWheel(null))}
+            onclick={more}
             aria-label="Something else"
             title="Something else (hold G)"
             class="grid cursor-pointer place-items-center rounded px-2 hover:bg-black/80"
@@ -1566,173 +1779,10 @@
           </button>
         {/if}
       </span>
-    {/if}
-    {#if bedroomNumber !== null && !isWatching}
-      {#if isInOwnBedroom}
-        {#if !isDecorating}
-          {@render action(
-            'icon-[mdi--brush]',
-            'Decorate',
-            () => (wantsToDecorate = true),
-            keyFor('bedroom')
-          )}
-        {/if}
-      {:else if !bedroom}
-        {@render action(
-          'icon-[mdi--key-variant]',
-          ownBedroomNumber === null ? 'Claim this room' : 'Move here with everything you have',
-          claimBedroom,
-          // Moving out of the one we have needs a click
-          ownBedroomNumber === null ? keyFor('bedroom') : null
-        )}
-      {/if}
-    {/if}
-    {#if nearCabinet !== null}
-      {@const cabinet = nearCabinet}
-      {@render action(
-        'icon-[mdi--gamepad-variant]',
-        `Play ${GAMES[cabinet].name}`,
-        () => {
-          museum?.playArcade(cabinet);
-          museumDialog.focus();
-        },
-        keyFor('arcade')
-      )}
-    {/if}
-    {#if nearTable && freePlaces[nearTable] > 0}
-      {@const table = nearTable}
-      {@render action(
-        TABLE_ICONS[table],
-        table === 'claw'
-          ? 'Play the claw machine'
-          : table === 'bowling'
-            ? 'Bowl on this lane'
-            : table === 'shooting'
-              ? 'Pick up a blaster'
-              : table === 'slots'
-                ? 'Play this machine'
-                : freePlaces[table] === 2
-                  ? `Play ${table}`
-                  : `Join the ${table}`,
-        () => {
-          joinTable(table);
-          museumDialog.focus();
-        },
-        keyFor('table')
-      )}
-    {/if}
-    {#if isNearBoard && visitors.hasWhiteboard && !isDrawing}
-      {@render action(
-        'icon-[mdi--brush]',
-        'Draw on the whiteboard',
-        () => {
-          wantsToDraw = true;
-          museumDialog.focus();
-        },
-        keyFor('whiteboard')
-      )}
-    {/if}
-    {#if reach.tripod !== null && visitors.photos && photoSeconds === null}
-      {@const tripod = reach.tripod}
-      {@render action(
-        'icon-[mdi--camera-timer]',
-        'Take a group photo',
-        houseButton(() => startPhoto(tripod)),
-        keyFor('tripod')
-      )}
-    {/if}
-    {#if reach.instrument !== null}
-      {@const { name, emoji, isHeld } = INSTRUMENTS[reach.instrument]}
-      {@render action(
-        'icon-[mdi--music-clef-treble]',
-        `${isHeld ? 'Pick up' : 'Play'} the ${name} ${emoji}`,
-        houseButton(() => museum?.playInstrument()),
-        keyFor('instrument')
-      )}
-    {/if}
-    {#if reach.mirror && !isTryingOn}
-      {@render action(
-        'icon-[mdi--hanger]',
-        'Change clothes',
-        houseButton(() => (wantsOutfit = 'mirror')),
-        keyFor('mirror')
-      )}
-    {/if}
-    {#if reach.jukebox && visitors.music && !isPickingMusic}
-      {@render action(
-        'icon-[mdi--music]',
-        'Pick some music',
-        () => (wantsMusic = true),
-        keyFor('jukebox')
-      )}
-    {/if}
-    {#if reach.doorbell !== null}
-      {@const number = reach.doorbell}
-      {@render action(
-        'icon-[mdi--bell]',
-        `Ring at ${visitors.bedrooms[number]?.member.username}'s door`,
-        houseButton(() => visitors.ringDoorbell(number)),
-        keyFor('doorbell')
-      )}
-    {/if}
-    {#if reach.guestbook}
-      {@render action(
-        'icon-[mdi--book-open-variant]',
-        isInOwnBedroom ? 'Read your guestbook' : 'Sign the guestbook',
-        openGuestbook,
-        keyFor('guestbook')
-      )}
-    {/if}
-    {#if reach.cookbook}
-      {@render action(
-        'icon-[mdi--book-open-variant]',
-        'Read the cookbook',
-        () => (isReadingCookbook = true),
-        keyFor('cookbook')
-      )}
-    {/if}
-    {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
-      {@render action(
-        'icon-[mdi--bullseye-arrow]',
-        visitors.darts.players.length === 0 ? 'Play darts' : 'Join the darts',
-        () => {
-          visitors.joinDarts();
-          museumDialog.focus();
-        },
-        keyFor('darts')
-      )}
-    {/if}
-    {#if reach.ring && canBox}
-      {@render action(
-        'icon-[mdi--boxing-glove]',
-        visitors.boxing?.boxers.some(Boolean) ? 'Accept the fight' : 'Step into the ring',
-        houseButton(joinBoxing),
-        keyFor('boxing')
-      )}
-    {/if}
-    {#if isNearStart && canJoinRace && !isPickingSong}
-      {@render action(
-        'icon-[mdi--flag-checkered]',
-        'Race go-karts',
-        houseButton(joinRace),
-        keyFor('race')
-      )}
-    {/if}
-    {#if stagePlace?.isOnDanceFloor && canStartTrivia && !isPickingSong}
-      {@render action(
-        'icon-[mdi--head-question]',
-        'Lore trivia',
-        houseButton(visitors.startTrivia),
-        keyFor('trivia')
-      )}
-    {/if}
-    {#if stagePlace?.isNear && visitors.karaoke && !visitors.trivia && !isSongQueued && !isPickingSong}
-      {@render action('icon-[mdi--microphone-variant]', 'Sing karaoke', pickSong, keyFor('stage'))}
-    {/if}
+    {/each}
   </div>
 {/snippet}
 
-<!-- For a moment, above the other buttons -->
 {#snippet news(text: string, onanswer: (() => void) | null, answer: string, onhide: () => void)}
   <div
     class="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-lg bg-black/80 p-2 pl-3"
@@ -1865,10 +1915,16 @@
     instrumentPanel?.keyUp(event.code);
     if (event.code === 'KeyF') voices.stopTalking();
     if (event.code === 'KeyG') releaseTouchKey();
+    if (event.key === 'Alt' && alt) {
+      event.preventDefault();
+      releaseAlt();
+    }
     // Jumping isn't pressing the button that was clicked last
     if (event.code === 'Space' && areKeysForMuseum()) event.preventDefault();
   }}
   onblur={() => {
+    // We won't know when it's released: the mouse stays free until the next click on the house
+    alt = null;
     closeWheel();
     museum?.stopWalking();
     voices.stopTalking();
@@ -1894,6 +1950,7 @@
     wakeControls();
   }}
   onpointerdown={(event) => {
+    if (alt) alt.hasClicked = true;
     wakeControls();
     voices.wake();
     // Firefox opens its menu whatever we do when Shift is down, without a `contextmenu` event
@@ -1944,9 +2001,9 @@
     >
       <span class="pointer-coarse:hidden">
         {#if isLooking}
-          WASD to walk · click to use what's at the dot · Tab to free the mouse
+          WASD to walk · click to use what's at the dot · hold Alt to free the mouse
         {:else if lookMode !== 'off'}
-          Click the house to look around with the mouse
+          Click the house, or tap Alt, to look around with the mouse
         {:else}
           WASD to walk · drag to look around · click to point, or to open doors
         {/if}
