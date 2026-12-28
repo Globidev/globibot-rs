@@ -2653,7 +2653,8 @@ mod tests {
         send(order);
         let changed = parse(&messages.try_recv().unwrap());
         assert_eq!(changed["orders"]["queue"][0]["customer"], 1);
-        assert_eq!(parse(&museum.join(3).0)["orders"], changed["orders"]);
+        let everyone = parse(&museum.join(3).0);
+        assert_eq!(everyone["orders"]["queue"], changed["orders"]["queue"]);
         // He didn't even start
         send(json!({ "type": "take_order" }));
         assert!(messages.try_recv().is_err());

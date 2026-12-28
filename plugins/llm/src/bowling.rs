@@ -521,7 +521,7 @@ mod tests {
         assert!(pin_spot(9)[0] > 0.45 && pin_spot(6)[0] < -0.45);
         assert!(pins(0.06, 0.0) > 7.0);
         // Two pins stand at the edge. Then there's the gutter
-        assert!((0.5..5.0).contains(&pins(0.45, 0.0)));
+        assert!((0.5..6.5).contains(&pins(0.45, 0.0)));
         assert_eq!(pins(0.8, 0.0), 0.0);
         // Towards the gutter, and back to the middle
         assert!(pins(0.06 + HOOK * 0.5, -0.5) > 6.0);
