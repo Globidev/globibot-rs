@@ -722,6 +722,14 @@ function tvLines(tv: OnTv | null, clips: Clip[], isWatching: boolean): TvLine[] 
         ? 'Pick a channel below, or add a clip'
         : 'Take a seat to pick a channel';
   const watchHint = isWatching ? '' : 'Take a seat to watch';
+  // Until its picture is there
+  if (tv?.site === 'house') {
+    return [
+      ['LIVE FROM THE HOUSE', '600 36px', '#fca5a5', 170],
+      [shorten(tv.name, 24), '800 104px', '#ffffff', 285],
+      ['Tuning in…', '400 38px', '#ddd6fe', 395]
+    ];
+  }
   const waiting = `${clips.length} clip${clips.length > 1 ? 's' : ''} waiting`;
   const [next] = clips;
   const nextLine = next

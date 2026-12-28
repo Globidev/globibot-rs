@@ -24,6 +24,8 @@ export type Settings = {
   voiceVolume: number;
   // Of the jukebox, also from 0 to 1
   musicVolume: number;
+  // Of the live streams of members, also from 0 to 1
+  streamVolume: number;
   hasMusic: boolean;
   // Its player as small as YouTube allows
   isMusicSmall: boolean;
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   isTheater: false,
   voiceVolume: 1,
   musicVolume: 0.3,
+  streamVolume: 0.8,
   // Its player has to be visible: it would hide a third of a phone
   isMusicSmall: false,
   hasMusic: !window.matchMedia('(pointer: coarse)').matches,

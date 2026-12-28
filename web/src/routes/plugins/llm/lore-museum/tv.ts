@@ -18,12 +18,12 @@ export const bottomMargin = (pageHeight: number) => Math.min(Math.max(pageHeight
 const CHAT_WIDTH = 340;
 const CHAT_BOTTOM = 64;
 
-/** What's on: a channel of Twitch, or a clip */
+/** What's on: a channel of Twitch, a clip, or the live stream of a member ('house') */
 export type OnTv = {
   name: string;
   /** Who picked it */
   member: DiscordMember;
-  site: 'youtube' | 'twitch';
+  site: 'youtube' | 'twitch' | 'house';
   isClip: boolean;
 };
 
@@ -35,7 +35,7 @@ export const watchOptions = (
   return {
     wantsChat:
       (settings.hasClipQueue && screen?.clips != null) ||
-      (settings.hasTwitchChat && onTv !== null && !onTv.isClip),
+      (settings.hasTwitchChat && onTv?.site === 'twitch' && !onTv.isClip),
     wantsTheater: settings.isTheater && onTv !== null,
     isOnYoutube: onTv?.site === 'youtube'
   };

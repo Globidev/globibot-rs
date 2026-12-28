@@ -200,6 +200,7 @@ import {
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
 import { createFireworks } from './fireworks';
+import { createStream } from './stream';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildArts, type Art } from './art';
 import { buildGallery } from './gallery';
@@ -439,7 +440,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.37.0';
+const MUSEUM_VERSION = '1.38.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -750,6 +751,8 @@ export function createLoreMuseum(
   scene.add(house.group);
   const christmas = isChristmas(Date.now()) ? createChristmas() : null;
   if (christmas) house.group.add(christmas.group);
+  const stream = createStream();
+  house.group.add(stream.group);
   let gallery = new THREE.Group();
   // Of the walls of the museum, until someone goes there: they're large
   let artsToHang: Art[] = [];
@@ -3032,6 +3035,17 @@ export function createLoreMuseum(
       tv.show(onTvAt(i), queue, isWatching && watchedTv === i, newYear, trivia);
     });
     showBedroomTv(newYear);
+    const onMainTv = onTvAt(0);
+    const { place: mainTv } = TVS[0];
+    const isInHouse = floorAt(visitor.position) === 'house' && insideId === null;
+    stream.update(
+      isInHouse && onMainTv?.site === 'house' ? onMainTv.member.user_id : null,
+      isWatching && watchedTv === 0
+        ? 0
+        : Math.hypot(visitor.position.x - mainTv.x, visitor.position.z - mainTv.z),
+      settings.streamVolume,
+      callbacks.trivia() !== null
+    );
     // The butler isn't told about the ones of the bedrooms
     const screens = callbacks.screens().slice(0, FIRST_BEDROOM_TV);
     const channel = screens.find(({ onTv }) => onTv && !onTv.isClip)?.onTv?.name;
@@ -3930,6 +3944,7 @@ export function createLoreMuseum(
       boxing.dispose();
       shooting.dispose();
       cinema.dispose();
+      stream.dispose();
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();

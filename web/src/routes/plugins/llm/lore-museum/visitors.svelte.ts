@@ -130,6 +130,13 @@ function screenNow(tv: Tv | null, clips: ClipsNow | null): ScreenNow {
   return { tv, clips, onTv };
 }
 
+/** While someone streams, clips wait and there's no channel */
+const streamedScreen = ({ clips }: ScreenNow, member: DiscordMember): ScreenNow => ({
+  tv: null,
+  clips: clips && { ...clips, playing: null },
+  onTv: { name: member.username, member, site: 'house', isClip: false }
+});
+
 type ServerMessage =
   | {
       type: 'everyone';
@@ -140,6 +147,7 @@ type ServerMessage =
       lounge: SentLounger[];
       /** By TV, see `TVS` */
       screens?: { tv: Tv | null; clips: Clips | null }[];
+      stream?: DiscordMember | null;
       /** Only the first TV. Same for `clips` */
       tv?: Tv | null;
       bedrooms?: Bedrooms;
@@ -189,6 +197,7 @@ type ServerMessage =
   | { type: 'foosball_changed'; foosball: FoosballGame }
   | { type: 'boxing_changed'; boxing: BoxingNow }
   | { type: 'shooting_changed'; shooting: Range }
+  | { type: 'stream_changed'; stream: DiscordMember | null }
   | { type: 'casino_changed'; casino: CasinoState; spin: Spin | null }
   | { type: 'range_shot'; shot: Shot }
   | { type: 'boxing_moves'; events: BoxingMove[] }
@@ -253,6 +262,11 @@ export function connectVisitors(onlorechange: () => void) {
   // Null when it's off
   // Same order as `TVS`. Older plugins only have the first one
   let screens = $state.raw<ScreenNow[]>([]);
+  // Who streams on the first one, instead of what's on there
+  let stream = $state.raw<DiscordMember | null>(null);
+  const shownScreens = $derived(
+    screens.map((screen, i) => (stream && i === 0 ? streamedScreen(screen, stream) : screen))
+  );
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
@@ -380,6 +394,7 @@ export function connectVisitors(onlorechange: () => void) {
       screens = (message.screens ?? [{ tv, clips }]).map((sent) =>
         screenNow(sent.tv, sent.clips && { ...sent.clips, receivedAt: performance.now() })
       );
+      stream = message.stream ?? null;
       bedrooms = message.bedrooms ?? {};
       outfits = message.outfits ?? null;
       photos = message.photos ? photosNow(message.photos) : null;
@@ -510,6 +525,8 @@ export function connectVisitors(onlorechange: () => void) {
       const clips = { ...message.clips, receivedAt: performance.now() };
       const changed = message.screen ?? 0;
       screens = screens.map((screen, i) => (i === changed ? screenNow(screen.tv, clips) : screen));
+    } else if (message.type === 'stream_changed') {
+      stream = message.stream;
     } else if (message.type === 'music_changed') {
       music = { ...message.music, receivedAt: performance.now() };
     } else if (message.type === 'tuned') {
@@ -641,7 +658,7 @@ export function connectVisitors(onlorechange: () => void) {
     bot: () => bot,
     /** By TV */
     get screens() {
-      return screens;
+      return shownScreens;
     },
     addClip: (screen: number, { site, video }: ClipLink, title: string) =>
       send({ type: 'add_clip', screen, site, video, title }),

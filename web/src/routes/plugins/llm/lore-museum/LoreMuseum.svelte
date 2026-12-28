@@ -170,6 +170,8 @@
   // By index in `TVS`, also right after
   let watchedTv = $state(0);
   let screen = $derived(visitors.screens[watchedTv]);
+  // A member streams on it
+  let isStream = $derived(screen?.onTv?.site === 'house');
   // Who decides what's on it, null when we can: only in the bedrooms of others we can't
   let host = $derived.by(() => {
     const member = visitors.bedrooms[watchedTv - FIRST_BEDROOM_TV]?.member;
@@ -1685,6 +1687,20 @@
           <span class="truncate">{clip.title}</span>
         </a>
         <!-- eslint-enable svelte/no-navigation-without-resolve -->
+      {:else if isStream}
+        <span class="flex min-w-0 items-center gap-2 rounded bg-black/60 px-3">
+          <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
+          <span class="truncate">{screen?.onTv?.name} is live</span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            bind:value={settings.streamVolume}
+            aria-label="Volume of the stream"
+            class="w-24 accent-amber-400"
+          />
+        </span>
       {:else if screen?.tv}
         <a
           href="https://www.twitch.tv/{screen?.tv.channel}"
@@ -1700,41 +1716,43 @@
           </span>
         </a>
       {/if}
-      <form
-        onsubmit={(event) => {
-          event.preventDefault();
-          tune();
-        }}
-        class="flex min-w-0 gap-1"
-      >
-        <input
-          bind:value={channelText}
-          oninput={() => (channelHint = '')}
-          placeholder={host !== null
-            ? 'Link of a clip'
-            : screen?.clips
-              ? 'Channel, or clip link'
-              : 'Twitch channel'}
-          aria-label={screen?.clips
-            ? 'Twitch channel, or the link of a clip or a YouTube video, for everyone'
-            : 'Twitch channel, for everyone'}
-          aria-invalid={channelHint !== ''}
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          class="{screen?.clips
-            ? 'w-44'
-            : 'w-36'} min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {channelHint
-            ? 'border-red-500'
-            : 'border-gray-600'}"
-        />
-        <button
-          type="submit"
-          class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
+      {#if !isStream}
+        <form
+          onsubmit={(event) => {
+            event.preventDefault();
+            tune();
+          }}
+          class="flex min-w-0 gap-1"
         >
-          {host !== null || (screen?.clips && clipOf(channelText)) ? 'Add' : 'Play'}
-        </button>
-      </form>
+          <input
+            bind:value={channelText}
+            oninput={() => (channelHint = '')}
+            placeholder={host !== null
+              ? 'Link of a clip'
+              : screen?.clips
+                ? 'Channel, or clip link'
+                : 'Twitch channel'}
+            aria-label={screen?.clips
+              ? 'Twitch channel, or the link of a clip or a YouTube video, for everyone'
+              : 'Twitch channel, for everyone'}
+            aria-invalid={channelHint !== ''}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            class="{screen?.clips
+              ? 'w-44'
+              : 'w-36'} min-w-0 rounded border bg-black/80 px-2 outline-none focus:border-amber-400 {channelHint
+              ? 'border-red-500'
+              : 'border-gray-600'}"
+          />
+          <button
+            type="submit"
+            class="cursor-pointer rounded bg-amber-400 px-3 font-semibold text-amber-950 hover:bg-amber-300"
+          >
+            {host !== null || (screen?.clips && clipOf(channelText)) ? 'Add' : 'Play'}
+          </button>
+        </form>
+      {/if}
       {#if channelHint}
         <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">{channelHint}</p>
       {/if}
@@ -1749,7 +1767,7 @@
           Clips{screen?.clips.queue.length > 0 ? ` (${screen?.clips.queue.length})` : ''}
         </button>
       {/if}
-      {#if screen?.onTv && host === null}
+      {#if screen?.onTv && !isStream && host === null}
         <button
           onclick={() => visitors.tune(watchedTv, '')}
           title="Turn the TV off for everyone"
@@ -2300,6 +2318,22 @@
                   max="3"
                   step="0.05"
                   bind:value={settings.lookSpeed}
+                  class="accent-amber-400"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="flex justify-between">
+                  Live streams on the TV
+                  <span class="text-gray-400 tabular-nums"
+                    >{Math.round(settings.streamVolume * 100)}%</span
+                  >
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  bind:value={settings.streamVolume}
                   class="accent-amber-400"
                 />
               </label>
