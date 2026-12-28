@@ -31,6 +31,7 @@ mod pets;
 mod photos;
 mod reminders;
 mod settings;
+mod shooting;
 mod starboard;
 mod tool;
 mod tool_traces;
@@ -72,6 +73,7 @@ use parking_lot::{Mutex, RwLock};
 use personalities::{PersonalityPrompt, personality_names};
 use reminders::{REMINDERS_KEY, Reminders};
 use settings::{LlmSettings, SETTINGS_KEY};
+use shooting::SHOOTING_KEY;
 use starboard::Starboard;
 use tokio::net::ToSocketAddrs;
 use tool::ToolCtx;
@@ -207,6 +209,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the whiteboard")?
             .unwrap_or_default();
+        let shooting_records = storage
+            .get_opt::<shooting::Records>(SHOOTING_KEY)
+            .await
+            .context("Failed to load the records of the shooting range")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -225,6 +232,7 @@ async fn main() -> anyhow::Result<()> {
             claw,
             best_laps,
             whiteboard,
+            shooting_records,
             storage.clone(),
         )
     })
@@ -351,6 +359,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_shooting_records = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let records = museum.changed_shooting_records().await;
+                if let Err(err) = storage.set(SHOOTING_KEY, &records).await {
+                    tracing::error!("Failed to save the records of the shooting range: {err:?}");
+                }
+            }
+        }
+    };
+
     let save_whiteboard = {
         let museum = Arc::clone(&plugin.inner.museum);
         let mut storage = storage.clone();
@@ -369,6 +390,7 @@ async fn main() -> anyhow::Result<()> {
     let clips = museum.run_clips();
     let foosball = museum.run_foosball();
     let boxing = museum.run_boxing();
+    let shooting = museum.run_shooting();
     let trivia = {
         let museum = &museum;
         let llm_plugin = Arc::clone(&plugin.inner);
@@ -462,6 +484,12 @@ async fn main() -> anyhow::Result<()> {
         _ = foosball => {
             tracing::info!("Foosball task has shut down");
         }
+        _ = shooting => {
+            tracing::info!("Shooting range task has shut down");
+        },
+        _ = save_shooting_records => {
+            tracing::info!("Shooting records saving task has shut down");
+        },
         _ = boxing => {
             tracing::info!("Boxing task has shut down");
         },
@@ -1660,6 +1688,7 @@ impl LlmPlugin {
         claw: claw::Players,
         best_laps: BestLaps,
         whiteboard: Whiteboard,
+        shooting_records: shooting::Records,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1758,6 +1787,7 @@ impl LlmPlugin {
                 claw,
                 best_laps,
                 whiteboard,
+                shooting_records,
             )),
             bot_id,
             bot_profile,

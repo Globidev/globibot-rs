@@ -55,6 +55,7 @@ use crate::{
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
     photos::{self, Photos},
+    shooting::{self, Shooting},
     whiteboard::{self, Whiteboard},
 };
 
@@ -107,6 +108,8 @@ pub struct Museum {
     claw_changed: Notify,
     foosball_started: Notify,
     boxing_started: Notify,
+    shooting_changed: Notify,
+    shooting_records_changed: Notify,
     trivia_started: Notify,
     butler_heard: Notify,
     /// It started, or something ended early
@@ -149,6 +152,7 @@ struct People {
     bowling: [bowling::Lane; bowling::LANES],
     foosball: Foosball,
     boxing: Boxing,
+    shooting: Shooting,
     claw: Claw,
     karaoke: Karaoke,
     trivia: Option<Trivia>,
@@ -522,6 +526,16 @@ enum FromVisitor {
     /// Once for each time they press
     GetUp,
     LeaveBoxing,
+    /// See [`shooting`]
+    JoinShooting,
+    StartShooting,
+    /// See [`Shooting::shoot`]
+    Shoot {
+        at_ms: u32,
+        target: Option<usize>,
+        at: [f32; 2],
+    },
+    LeaveShooting,
     /// In meters from the middle of the machine. See [`Claw::drop`] for the rest
     DropClaw {
         x: f32,
@@ -625,6 +639,7 @@ enum ToVisitor<'a> {
         touches: [Touch; 7],
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
+        shooting: shooting::View<'a>,
         orders: orders::View<'a>,
         /// This version has a butler who listens
         has_butler: bool,
@@ -707,6 +722,12 @@ enum ToVisitor<'a> {
     },
     BoxingMoves {
         events: Vec<boxing::Event>,
+    },
+    ShootingChanged {
+        shooting: shooting::View<'a>,
+    },
+    RangeShot {
+        shot: shooting::Shot,
     },
     FoosballMoved {
         moment: foosball::Moment,
@@ -793,6 +814,7 @@ impl Museum {
         claw: claw::Players,
         best_laps: BestLaps,
         whiteboard: Whiteboard,
+        shooting_records: shooting::Records,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -812,6 +834,7 @@ impl Museum {
                 bowling: Default::default(),
                 foosball: Foosball::default(),
                 boxing: Boxing::default(),
+                shooting: Shooting::new(shooting_records),
                 claw: Claw::new(claw),
                 karaoke: Karaoke::default(),
                 trivia: None,
@@ -833,6 +856,8 @@ impl Museum {
             claw_changed: Notify::new(),
             foosball_started: Notify::new(),
             boxing_started: Notify::new(),
+            shooting_changed: Notify::new(),
+            shooting_records_changed: Notify::new(),
             trivia_started: Notify::new(),
             butler_heard: Notify::new(),
             race_changed: Notify::new(),
@@ -902,6 +927,12 @@ impl Museum {
         self.people.lock().best_laps.clone()
     }
 
+    /// Same for the shooting range
+    pub async fn changed_shooting_records(&self) -> shooting::Records {
+        self.shooting_records_changed.notified().await;
+        self.people.lock().shooting.records.clone()
+    }
+
     /// Same for the drawing
     pub async fn changed_whiteboard(&self) -> Whiteboard {
         self.whiteboard_changed.notified().await;
@@ -928,6 +959,31 @@ impl Museum {
             people.race.take_if(|race| !race.next(now));
             self.send(ToVisitor::RaceChanged {
                 race: people.race.as_ref().map(|race| race.view(now)),
+            });
+        }
+    }
+
+    /// Same for the rounds at the shooting range
+    pub async fn run_shooting(&self) {
+        loop {
+            let until = self.people.lock().shooting.until();
+            let changed = self.shooting_changed.notified();
+            match until {
+                Some(until) => {
+                    _ = tokio::time::timeout_at(until.into(), changed).await;
+                }
+                None => changed.await,
+            }
+            let now = Instant::now();
+            let shooting = &mut self.people.lock().shooting;
+            if shooting.until().is_none_or(|until| now < until) {
+                continue;
+            }
+            if shooting.next(now) {
+                self.shooting_records_changed.notify_one();
+            }
+            self.send(ToVisitor::ShootingChanged {
+                shooting: shooting.view(now),
             });
         }
     }
@@ -1015,6 +1071,10 @@ impl Museum {
                 .boxing
                 .names()
                 .map(|[a, b]| format!("{a} and {b} are boxing, in the arena")),
+            people
+                .shooting
+                .is_shooting()
+                .then(|| "People are at the shooting range, in the arena".to_string()),
             people
                 .trivia
                 .is_some()
@@ -1258,6 +1318,30 @@ impl Museum {
             self.foosball_started.notify_one();
             self.send(ToVisitor::FoosballChanged {
                 foosball: foosball.view(),
+            });
+        }
+    }
+
+    fn shoot(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let is_visitor = people.visitors.contains_key(&id);
+        let shooting = &mut people.shooting;
+        let now = Instant::now();
+        let has_changed = match message {
+            FromVisitor::JoinShooting => is_visitor && shooting.join(id, member, now),
+            FromVisitor::StartShooting => shooting.start(id, now),
+            FromVisitor::Shoot { at_ms, target, at } => {
+                if let Some(shot) = shooting.shoot(id, (*at_ms, *target), *at, now) {
+                    self.send(ToVisitor::RangeShot { shot });
+                }
+                false
+            }
+            FromVisitor::LeaveShooting | FromVisitor::Leave => shooting.leave(id),
+            _ => false,
+        };
+        if has_changed {
+            self.shooting_changed.notify_one();
+            self.send(ToVisitor::ShootingChanged {
+                shooting: shooting.view(now),
             });
         }
     }
@@ -1624,6 +1708,7 @@ impl Museum {
             has_touches: true,
             touches: Touch::ALL,
             race: people.race.as_ref().map(|race| race.view(now)),
+            shooting: people.shooting.view(now),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
             has_butler: true,
@@ -1640,6 +1725,7 @@ impl Museum {
         self.show_clips(id, member, &message, &mut people);
         self.play_music(id, member, &message, &mut people);
         self.fight(id, member, &message, &mut people);
+        self.shoot(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
@@ -1851,6 +1937,10 @@ impl Museum {
             | FromVisitor::ThrowPunch { .. }
             | FromVisitor::GetUp
             | FromVisitor::LeaveBoxing
+            | FromVisitor::JoinShooting
+            | FromVisitor::StartShooting
+            | FromVisitor::Shoot { .. }
+            | FromVisitor::LeaveShooting
             | FromVisitor::QueueKaraoke { .. }
             | FromVisitor::PlayKaraoke { .. }
             | FromVisitor::SkipKaraoke
@@ -2127,6 +2217,7 @@ mod tests {
             claw::Players::default(),
             BestLaps::default(),
             Whiteboard::default(),
+            shooting::Records::default(),
         )
     }
 
@@ -2619,6 +2710,38 @@ mod tests {
                 assert!(parse(&changed.unwrap())["race"].is_null());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn people_shoot_at_the_range() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        send(json!({ "type": "join_shooting" }));
+        // Only once they're in the house
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(0.0) }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "join_shooting" }));
+        let range = parse(&messages.try_recv().unwrap())["shooting"].clone();
+        assert_eq!(
+            (&range["phase"], range["left_ms"].as_u64().unwrap() > 9_000),
+            (&json!("ready"), true)
+        );
+        museum.people.lock().shooting.next(Instant::now());
+        send(json!({ "type": "shoot", "at_ms": 0, "target": null, "at": [0.5, 2] }));
+        let shot = parse(&messages.try_recv().unwrap());
+        assert_eq!(
+            (&shot["type"], &shot["shot"]["shooter"]["shots"]),
+            (&json!("range_shot"), &json!(1))
+        );
+        send(json!({ "type": "leave" }));
+        let left = std::iter::from_fn(|| messages.try_recv().ok()).map(|sent| parse(&sent));
+        let changed = left
+            .filter(|sent| sent["type"] == "shooting_changed")
+            .last()
+            .unwrap();
+        assert_eq!(changed["shooting"]["phase"], "waiting");
     }
 
     #[tokio::test]
