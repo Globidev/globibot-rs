@@ -639,6 +639,8 @@ enum ToVisitor<'a> {
         lounge: Vec<&'a Lounger>,
         screens: Vec<ScreenView<'a>>,
         stream: Option<&'a DiscordProfile>,
+        /// This version has `/stream/share`
+        can_share_screen: bool,
         /// The first screen, for the pages that only know this one. Same for `clips`
         tv: Option<&'a Tv>,
         /// The claimed ones, by number
@@ -1097,6 +1099,10 @@ impl Museum {
                 });
             }
         }
+    }
+
+    pub fn streamer(&self) -> Option<DiscordProfile> {
+        self.people.lock().stream.clone()
     }
 
     pub fn set_stream(&self, stream: Option<DiscordProfile>) {
@@ -1821,6 +1827,7 @@ impl Museum {
                 })
                 .collect(),
             stream: people.stream.as_ref(),
+            can_share_screen: true,
             tv: people.screens[0].tv.as_ref(),
             bedrooms: people.bedrooms.all(),
             outfits: &people.outfits,
@@ -2982,6 +2989,7 @@ mod tests {
         let changed = parse(&messages.try_recv().unwrap());
         assert_eq!(changed["type"], "stream_changed");
         assert_eq!(changed["stream"]["user_id"], "7");
+        assert_eq!(museum.streamer().unwrap().user_id, UserId::new(7));
         assert_eq!(parse(&museum.join(2).0)["stream"]["user_id"], "7");
         museum.set_stream(None);
         assert_eq!(parse(&museum.join(3).0)["stream"], Value::Null);

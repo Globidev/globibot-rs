@@ -666,6 +666,8 @@ impl WebServer {
             .route("/art/image", axum::routing::get(art::web_image))
             .route("/stream/key", axum::routing::get(stream::web_key))
             .route("/stream/whep", axum::routing::post(stream::web_watch))
+            .route("/stream/share", axum::routing::post(stream::web_share))
+            .route("/stream/stop", axum::routing::post(stream::web_stop))
             .route("/museum", axum::routing::any(museum::web_connect))
             .route(
                 "/museum/photo",

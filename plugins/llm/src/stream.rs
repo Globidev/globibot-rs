@@ -68,6 +68,19 @@ struct Paths {
 struct StreamPath {
     name: String,
     ready: bool,
+    source: Option<Source>,
+}
+
+/// The connection of who streams
+#[derive(Debug, serde::Deserialize)]
+struct Source {
+    id: String,
+}
+
+async fn list_paths(host: &str, http: &reqwest::Client) -> reqwest::Result<Paths> {
+    let url = format!("http://{host}:{API_PORT}/v3/paths/list");
+    let response = http.get(&url).timeout(TIMEOUT).send().await?;
+    response.error_for_status()?.json().await
 }
 
 /// The one who's on, as long as they are. Someone else who streams has to wait
@@ -86,15 +99,10 @@ fn choose(paths: &Paths, current: Option<UserId>) -> Option<UserId> {
 
 /// Tells the house who streams. `host` is where MediaMTX runs
 pub async fn watch(host: &str, http: &reqwest::Client, plugin: &LlmPlugin, museum: &Museum) {
-    let url = format!("http://{host}:{API_PORT}/v3/paths/list");
     let mut current = None;
     let mut is_working = true;
     loop {
-        let paths = async {
-            let response = http.get(&url).timeout(TIMEOUT).send().await?;
-            response.error_for_status()?.json::<Paths>().await
-        };
-        let live = match paths.await {
+        let live = match list_paths(host, http).await {
             Ok(paths) => {
                 is_working = true;
                 choose(&paths, current)
@@ -181,6 +189,57 @@ pub async fn unpublish(
         Err(err) => {
             tracing::warn!("Failed to end a stream: {err}");
             StatusCode::BAD_GATEWAY
+        }
+    }
+}
+
+/// Someone shares their screen from the website
+pub async fn web_share(
+    State(plugin): State<Arc<LlmPlugin>>,
+    State(museum): State<Arc<Museum>>,
+    Extension(profile): Extension<DiscordProfile>,
+    offer: String,
+) -> Response {
+    if let Some(streamer) = museum.streamer()
+        && streamer.user_id != profile.user_id
+    {
+        let problem = format!("{} is already live", streamer.username);
+        return (StatusCode::CONFLICT, problem).into_response();
+    }
+    tracing::info!("{} shares their screen", profile.username);
+    answer(&plugin, &format!("{}/whip", profile.user_id), offer).await
+}
+
+/// Ends the stream that's on. Only for who streams, and the admin
+// ponytail: OBS connects again by itself after a while, who should stop for good needs their key gone
+pub async fn web_stop(
+    State(plugin): State<Arc<LlmPlugin>>,
+    State(museum): State<Arc<Museum>>,
+    Extension(profile): Extension<DiscordProfile>,
+) -> Response {
+    let (Some(streamer), Some(host)) = (museum.streamer(), &plugin.media_host) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if ![streamer.user_id, plugin.admin_id].contains(&profile.user_id) {
+        return (StatusCode::FORBIDDEN, "Only who streams can stop it").into_response();
+    }
+    let http = plugin.llm_client.http();
+    let result = async {
+        let paths = list_paths(host, http).await?;
+        let name = streamer.user_id.to_string();
+        let path = paths.items.into_iter().find(|path| path.name == name);
+        if let Some(Source { id }) = path.and_then(|path| path.source) {
+            let url = format!("http://{host}:{API_PORT}/v3/webrtc/sessions/kick/{id}");
+            let request = http.post(url).timeout(TIMEOUT);
+            request.send().await?.error_for_status()?;
+        }
+        reqwest::Result::Ok(())
+    };
+    match result.await {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err(err) => {
+            tracing::warn!("Failed to end a stream: {err}");
+            StatusCode::BAD_GATEWAY.into_response()
         }
     }
 }
@@ -309,6 +368,7 @@ mod tests {
             let items = items.iter().map(|&(name, ready)| StreamPath {
                 name: name.to_string(),
                 ready,
+                source: None,
             });
             Paths {
                 items: items.collect(),
