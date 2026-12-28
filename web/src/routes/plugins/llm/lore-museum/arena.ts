@@ -114,26 +114,21 @@ export const PADDOCK_BENCHES: Spot[] = [-30, -24, 10, 15, 20, 25].map((x) => spo
 export const POPCORN_STANDS: Spot[] = [spot(8, 17, -Math.PI / 2), spot(-7.6, 4.5, Math.PI / 2)];
 export const PARKED_KARTS: Spot[] = [14, 16.4, 18.8, 21.2, 23.6].map((x) => spot(x, 22.4, Math.PI));
 
-/** What isn't open yet: its front towards the elevator, with a hall behind it */
-export type Unit = { name: string; emoji: string; color: string; at: Spot };
+/** The size of the shooting range, with its front towards the elevator */
 export const UNIT = { width: 14, depth: 8, height: 5.6 };
-const unit = (index: number, emoji: string): Unit => {
+const towardsExit = (index: number): Spot => {
   const direction = directionOf(index);
-  return {
-    ...ACTIVITIES[index],
-    emoji,
-    at: { ...fromExit(direction, 36), y: 0, rotationY: direction + Math.PI }
-  };
+  return { ...fromExit(direction, 36), y: 0, rotationY: direction + Math.PI };
 };
-export const UNITS: Unit[] = [unit(3, '🎰')];
+const seenBy = (at: Spot) => (x: number, z: number) => {
+  const [cos, sin] = [Math.cos(at.rotationY), Math.sin(at.rotationY)];
+  return { x: at.x + x * cos + z * sin, z: at.z - x * sin + z * cos };
+};
 
 /** The shooting range: the middle of its counter, which people shoot over. Nobody walks behind it */
-export const RANGE: Spot = unit(1, '🎯').at;
+export const RANGE = towardsExit(1);
 /** From the middle of the counter, with the targets towards -z */
-export const fromRange = (x: number, z: number) => {
-  const [cos, sin] = [Math.cos(RANGE.rotationY), Math.sin(RANGE.rotationY)];
-  return { x: RANGE.x + x * cos + z * sin, z: RANGE.z - x * sin + z * cos };
-};
+export const fromRange = seenBy(RANGE);
 /** Of who shoots, from there. There are as many in the plugin */
 export const STAND_COUNT = 6;
 export const standAt = (stand: number) => ({ x: (stand - (STAND_COUNT - 1) / 2) * 2.1, z: 2 });
@@ -147,21 +142,86 @@ function seenFrom(at: Spot, x: number, z: number) {
   const [cos, sin] = [Math.cos(at.rotationY), Math.sin(at.rotationY)];
   return { across: dx * cos - dz * sin, along: dx * sin + dz * cos };
 }
-/** They're turned, unlike the rest of the furniture */
-export const isInUnit = (x: number, z: number, margin = 0) =>
-  [RANGE, ...UNITS.map(({ at }) => at)].some((at) => {
+
+/** The casino: the middle of its entrance. People walk in */
+export const CASINO = towardsExit(3);
+export const CASINO_HALL = { width: 14, depth: 12, height: 4.6, opening: 8.4 };
+/** From the middle of its entrance, with the hall towards -z. Same for everything below */
+export const fromCasino = seenBy(CASINO);
+export const toCasino = (x: number, z: number) => {
+  const { across, along } = seenFrom(CASINO, x, z);
+  return { x: across, z: along };
+};
+/** Slot machines, along a wall. There are as many in the plugin */
+export const MACHINE_COUNT = 5;
+export const machineAt = (index: number) => ({ x: -6.55, z: -2 - index * 1.95 });
+export type CasinoTableSize = { across: number; along: number };
+export const ROULETTE_AT = { x: 2.3, z: -4 };
+export const ROULETTE_SIZE: CasinoTableSize = { across: 4.3, along: 1.7 };
+/** Three on each side of the table. They look at it */
+export const rouletteStandAt = (stand: number) => ({
+  x: ROULETTE_AT.x + ((stand % 3) - 1) * 1.3,
+  z: ROULETTE_AT.z + (stand < 3 ? 1.35 : -1.35),
+  yaw: stand < 3 ? 0 : Math.PI
+});
+export const BLACKJACK_AT = { x: 2.3, z: -9.1 };
+export const BLACKJACK_SIZE: CasinoTableSize = { across: 3.6, along: 1.6 };
+export const blackjackSeatAt = (seat: number) => ({
+  x: BLACKJACK_AT.x + (seat - 1.5) * 0.85,
+  z: BLACKJACK_AT.z + 1.25,
+  yaw: 0
+});
+
+type LocalRect = [left: number, right: number, back: number, front: number];
+const inCasino: LocalRect[] = [
+  ...[-1, 1].flatMap((side): LocalRect[] => {
+    const { width, depth, opening } = CASINO_HALL;
+    const wall = side * (width / 2 + 0.15);
+    const front = (side * (opening + width)) / 4;
+    const half = (width - opening) / 4;
+    return [
+      [wall - 0.15, wall + 0.15, -depth, 0],
+      [front - half, front + half, -0.3, 0.25]
+    ];
+  }),
+  [-7.3, 7.3, -CASINO_HALL.depth - 0.3, -CASINO_HALL.depth],
+  ...Array.from({ length: MACHINE_COUNT }, (_, i): LocalRect => {
+    const { x, z } = machineAt(i);
+    return [x - 0.45, x + 0.45, z - 0.6, z + 0.6];
+  }),
+  ...(
+    [
+      [ROULETTE_AT, ROULETTE_SIZE],
+      [BLACKJACK_AT, BLACKJACK_SIZE]
+    ] as const
+  ).map(([{ x, z }, { across, along }]): LocalRect => {
+    return [x - across / 2, x + across / 2, z - along / 2, z + along / 2];
+  }),
+  // The dealer
+  [BLACKJACK_AT.x - 0.5, BLACKJACK_AT.x + 0.5, BLACKJACK_AT.z - 1.9, BLACKJACK_AT.z - 0.8]
+];
+
+/** Of the shooting range and the casino. They're turned, unlike the rest of the furniture */
+export const isInUnit = (x: number, z: number, margin = 0) => {
+  const isIn = (at: Spot, rects: LocalRect[]) => {
     const { across, along } = seenFrom(at, x, z);
-    return (
-      Math.abs(across) < UNIT.width / 2 + 0.3 + margin &&
-      along < 0.3 + margin &&
-      along > -UNIT.depth - margin
+    return rects.some(
+      ([left, right, back, front]) =>
+        across > left - margin &&
+        across < right + margin &&
+        along > back - margin &&
+        along < front + margin
     );
-  });
+  };
+  const half = UNIT.width / 2 + 0.3;
+  return isIn(RANGE, [[-half, half, -UNIT.depth, 0.3]]) || isIn(CASINO, inCasino);
+};
 
 /** For the map, like the ones of the house */
 export const ARENA_ZONES: HouseZone[] = [
   { name: 'Bowling', x: ALLEY.left + 5.2, z: ALLEY_MIDDLE, yaw: Math.PI / 2 },
   { name: 'Shooting range', ...fromRange(0, 2.4), yaw: RANGE.rotationY },
+  { name: 'Casino', ...fromCasino(0, 2), yaw: CASINO.rotationY },
   { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
   { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI }
 ];

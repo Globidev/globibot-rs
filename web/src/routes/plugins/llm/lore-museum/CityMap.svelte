@@ -18,10 +18,11 @@
     GROUNDS,
     LANE_SPOTS,
     LANES,
+    CASINO,
+    CASINO_HALL,
     RANGE,
     RINGSIDE_MAT,
-    UNIT,
-    UNITS
+    UNIT
   } from './arena';
   import { layoutCity, type Rect } from './city';
   import { HALF_WIDTH, TRACK } from './circuit';
@@ -246,27 +247,14 @@
           fill="#0e5a6b"
           transform="translate({RANGE.x} {RANGE.z}) rotate({(-RANGE.rotationY * 180) / Math.PI})"
         />
-        {#each UNITS as { name, at } (name)}
-          <rect
-            x={-UNIT.width / 2}
-            y={-UNIT.depth}
-            width={UNIT.width}
-            height={UNIT.depth}
-            fill="#161b2e"
-            transform="translate({at.x} {at.z}) rotate({(-at.rotationY * 180) / Math.PI})"
-          />
-          <text
-            x={at.x}
-            y={at.z + 4}
-            text-anchor="middle"
-            font-size="2.4"
-            fill="#8b93ab"
-            aria-hidden="true"
-          >
-            {name}
-            <tspan x={at.x} dy="2.6" font-size="1.8">Opening soon</tspan>
-          </text>
-        {/each}
+        <rect
+          x={-CASINO_HALL.width / 2}
+          y={-CASINO_HALL.depth}
+          width={CASINO_HALL.width}
+          height={CASINO_HALL.depth}
+          fill="#6b4a12"
+          transform="translate({CASINO.x} {CASINO.z}) rotate({(-CASINO.rotationY * 180) / Math.PI})"
+        />
         {#each ARENA_ZONES as zone (zone.name)}
           <!-- The way there without a pointer is to walk -->
           <text

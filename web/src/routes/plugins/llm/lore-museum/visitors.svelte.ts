@@ -20,12 +20,18 @@ import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
 import { addTo, type Drawn, type Line, type Stroke, type Whiteboard } from './whiteboard';
+import {
+  type CasinoAction,
+  type CasinoNow,
+  casinoNow,
+  type CasinoState,
+  type Spin
+} from './casino';
 import { type Emojis, withEmojis } from './chat-emojis';
 import { afterShot, type Range, type RangeNow, type SentShot, type Shot } from './shooting';
-import type { TableName } from './table-game';
 
 /** The plugin knows who plays at these */
-type SharedTable = Exclude<TableName, 'claw' | 'bowling' | 'shooting'>;
+type SharedTable = 'billiards' | 'foosball';
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
 export type Pose = {
@@ -145,6 +151,7 @@ type ServerMessage =
       bowling?: BowlingGame[];
       boxing?: BoxingNow;
       shooting?: Range;
+      casino?: CasinoState;
       emojis?: Emojis;
       foosball?: FoosballGame;
       claw?: ClawPlayers;
@@ -182,6 +189,7 @@ type ServerMessage =
   | { type: 'foosball_changed'; foosball: FoosballGame }
   | { type: 'boxing_changed'; boxing: BoxingNow }
   | { type: 'shooting_changed'; shooting: Range }
+  | { type: 'casino_changed'; casino: CasinoState; spin: Spin | null }
   | { type: 'range_shot'; shot: Shot }
   | { type: 'boxing_moves'; events: BoxingMove[] }
   | { type: 'foosball_moved'; moment: FoosballMoment }
@@ -268,6 +276,8 @@ export function connectVisitors(onlorechange: () => void) {
   // Null when the plugin doesn't know about it
   let shooting = $state.raw<RangeNow | null>(null);
   let shots: Shot[] = [];
+  // Same
+  let casino = $state.raw<CasinoNow | null>(null);
   // By lane. Null when the plugin doesn't know about it
   let bowling = $state.raw<BowlingGame[] | null>(null);
   // The latest one of each
@@ -344,6 +354,7 @@ export function connectVisitors(onlorechange: () => void) {
       bowling = null;
       boxing = null;
       shooting = null;
+      casino = null;
       foosball = null;
       claw = null;
       karaoke = null;
@@ -378,6 +389,7 @@ export function connectVisitors(onlorechange: () => void) {
       bowling = message.bowling ?? null;
       boxing = message.boxing ?? null;
       shooting = message.shooting ? rangeNow(message.shooting) : null;
+      casino = message.casino ? casinoNow(message.casino, null, null, performance.now()) : null;
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
@@ -479,6 +491,8 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'claw_dropped') {
       claw = message.claw;
       clawDrop = message;
+    } else if (message.type === 'casino_changed') {
+      casino = casinoNow(message.casino, message.spin, casino, performance.now());
     } else if (message.type === 'shooting_changed') {
       shooting = rangeNow(message.shooting);
     } else if (message.type === 'range_shot') {
@@ -743,6 +757,9 @@ export function connectVisitors(onlorechange: () => void) {
     get bowling() {
       return bowling;
     },
+    get casino() {
+      return casino;
+    },
     get shooting() {
       return shooting;
     },
@@ -850,6 +867,7 @@ export function connectVisitors(onlorechange: () => void) {
     /** With a power from 0 to 1 */
     shootBilliards: (direction: [number, number], power: number) =>
       send({ type: 'shoot_billiards', direction, power }),
+    gamble: (action: CasinoAction) => send({ type: 'casino', action }),
     joinShooting: () => send({ type: 'join_shooting' }),
     startShooting: () => send({ type: 'start_shooting' }),
     shoot: (shot: SentShot) => send({ type: 'shoot', ...shot }),

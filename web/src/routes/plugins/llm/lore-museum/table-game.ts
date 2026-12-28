@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import type { CasinoTable } from './casino';
 import type { Spot } from './geometry';
 
-export type TableName = 'billiards' | 'foosball' | 'claw' | 'bowling' | 'shooting';
+export type TableName = 'billiards' | 'foosball' | 'claw' | 'bowling' | 'shooting' | CasinoTable;
 
 /** A table in the house that people play at, seen from above by who does */
 export type TableGame = {

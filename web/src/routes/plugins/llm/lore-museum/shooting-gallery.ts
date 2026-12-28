@@ -134,7 +134,11 @@ function list(context: Context, x: number, room: number, lines: string[][], top 
   });
 }
 
-function painted(size: [number, number], pixels: [number, number], draw: (c: Context) => void) {
+export function painted(
+  size: [number, number],
+  pixels: [number, number],
+  draw: (c: Context) => void
+) {
   const { canvas, context } = newCanvas(...pixels);
   draw(context);
   return glow(new THREE.PlaneGeometry(...size), {

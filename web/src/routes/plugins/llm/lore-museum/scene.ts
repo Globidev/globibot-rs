@@ -29,7 +29,7 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
-import { ARENA_Z, CIRCUIT, GROUNDS, LANES, RANGE, RING } from './arena';
+import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
 import {
@@ -184,6 +184,7 @@ import {
 } from './boxing';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
+import { createCasino, type CasinoAction, type CasinoNow } from './casino';
 import { createShooting, type RangeNow, type SentShot, type Shot } from './shooting';
 import type { TableName } from './table-game';
 import {
@@ -287,6 +288,10 @@ type Callbacks = {
   /** Everyone's, since the last time */
   takeShots: () => Shot[];
   onblast: (shot: SentShot) => void;
+  casino: () => CasinoNow | null;
+  /** What we bet with, each time */
+  chip: () => number;
+  oncasino: (action: CasinoAction) => void;
   boxing: () => BoxingNow | null;
   /** Since the last time */
   takeBoxingMoves: () => BoxingMove[];
@@ -431,7 +436,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.34.0';
+const MUSEUM_VERSION = '1.35.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1644,7 +1649,19 @@ export function createLoreMuseum(
   setLayer(shooting.ownGun, OWN_LAYER);
   camera.add(shooting.ownGun);
 
-  const tables = { billiards, foosball, claw, bowling, shooting };
+  const casino = createCasino({
+    ownId: callbacks.ownId,
+    chip: callbacks.chip,
+    onact: callbacks.oncasino,
+    hasSound: () => settings.hasArcadeSounds,
+    loudness: () => {
+      const { x, z } = visitor.position;
+      return Math.max(0, 1 - Math.hypot(x - CASINO.x, z - CASINO.z) / 20);
+    }
+  });
+  arena.add(casino.group);
+
+  const tables = { billiards, foosball, claw, bowling, shooting, ...casino.games };
   const tableNames = Object.keys(tables) as TableName[];
   house.group.add(billiards.group, foosball.group, claw.group);
   const stage = createStage();
@@ -2115,6 +2132,8 @@ export function createLoreMuseum(
     const { games, throws } = callbacks.bowling();
     bowling.show(games, throws);
     shooting.show(callbacks.shooting(), callbacks.takeShots());
+    casino.show(callbacks.casino());
+    casino.update(seconds);
 
     const { position } = visitor;
     const played = playedTable();
@@ -2203,7 +2222,8 @@ export function createLoreMuseum(
     if (table) {
       aimAtTable(table, event);
       // Fingers only aim the cue and the claw: there's a button for the rest
-      const isPress = table === 'foosball' || table === 'shooting' || event.pointerType === 'mouse';
+      const isAim = table === 'billiards' || table === 'claw' || table === 'bowling';
+      const isPress = !isAim || event.pointerType === 'mouse';
       if (event.button === 0 && isPress) tables[table].press();
       return;
     }
@@ -3714,6 +3734,8 @@ export function createLoreMuseum(
     /** In the ring: a punch, or a try to get up */
     box,
     /** Of the bowling, in front of us */
+    /** Same for the slot machines, only the free ones */
+    closestMachine: () => casino.closestMachine(visitor.position.x, visitor.position.z),
     closestLane: () => bowling.laneAt(visitor.position.x, visitor.position.z),
     /** In the elevator */
     goTo: (floor: Floor) => elevatorRide.press(visitor.position, floor),

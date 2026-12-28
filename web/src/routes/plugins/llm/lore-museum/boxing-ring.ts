@@ -197,11 +197,10 @@ function headline(boxing: BoxingNow | null): string {
   return name ? `${ending === 'knockout' ? 'K.O.! ' : ''}${name} WINS` : 'A DRAW';
 }
 
-/** Pigeons, on the steps of the stands. They hop when something happens */
-function createCrowd() {
-  const group = new THREE.Group();
+/** Looks towards -z */
+export function buildPigeon() {
   const [GREY, DARK, NECK] = [0x8b93a1, 0x4b5260, 0x2f8f7a];
-  const pigeon = mergeBoxes([
+  return mergeBoxes([
     box([0.34, 0.28, 0.42], [0, 0.24, 0], GREY),
     box([0.36, 0.05, 0.4], [0, 0.27, 0.1], DARK),
     box([0.16, 0.14, 0.15], [0, 0.42, -0.14], NECK),
@@ -210,6 +209,12 @@ function createCrowd() {
     ...[-1, 1].map((side) => box([0.02, 0.03, 0.03], [side * 0.066, 0.54, -0.17], 0xea580c)),
     ...[-1, 1].map((side) => box([0.05, 0.1, 0.07], [side * 0.08, 0.05, 0], 0xf08a8a))
   ]);
+}
+
+/** Pigeons, on the steps of the stands. They hop when something happens */
+function createCrowd() {
+  const group = new THREE.Group();
+  const pigeon = buildPigeon();
   const STEPS = 3;
   const steps: THREE.Object3D[] = [];
   const spots: { x: number; y: number; z: number; yaw: number; phase: number }[] = [];

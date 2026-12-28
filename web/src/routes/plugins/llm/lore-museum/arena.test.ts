@@ -14,7 +14,11 @@ import {
   UNIT,
   STAND_COUNT,
   standAt,
-  UNITS
+  blackjackSeatAt,
+  fromCasino,
+  MACHINE_COUNT,
+  machineAt,
+  rouletteStandAt
 } from './arena';
 import { canStandInHall } from './city';
 import { inFrontOfCabin, isFurnitureAt } from './floors';
@@ -24,9 +28,8 @@ const isFree = ({ x, z }: { x: number; z: number }) =>
   canStandInHall(ARENA_AREAS, x, z) && !isFurnitureAt(x, z);
 
 it('has each activity in its share of what is seen from the elevator', () => {
-  const places = [...ARENA_ZONES, ...UNITS.map(({ name, at }) => ({ name, ...at }))];
   ACTIVITIES.forEach(({ name }, i) => {
-    const place = places.find((other) => other.name === name)!;
+    const place = ARENA_ZONES.find((other) => other.name === name)!;
     expect(Math.abs(seenAt(place) - directionOf(i))).toBeLessThan(SHARE / 2);
   });
   expect(Math.abs(seenAt(RING) - directionOf(4))).toBeLessThan(SHARE / 2);
@@ -46,11 +49,22 @@ it('can be walked to, straight from the elevator', () => {
   });
 });
 
-it('has something solid where nothing is open yet', () => {
-  for (const i of [1, 3]) {
-    expect(isInUnit(...pair(fromExit(directionOf(i), 36 + UNIT.depth / 2)))).toBe(true);
-    expect(isInUnit(...pair(fromExit(directionOf(i), 35)))).toBe(false);
-    expect(isInUnit(...pair(fromExit(directionOf(i), 37 + UNIT.depth)))).toBe(false);
-  }
+it('has a solid shooting range, and a casino to walk into', () => {
+  expect(isInUnit(...pair(fromRange(0, -UNIT.depth / 2)))).toBe(true);
+  expect(isInUnit(...pair(fromRange(0, 1)))).toBe(false);
+  expect(isInUnit(...pair(fromRange(0, -UNIT.depth - 1)))).toBe(false);
+  // Along the machines, to the back
+  for (let z = 1; z > -11; z -= 0.5) expect(isFree(fromCasino(-3.5, z))).toBe(true);
+  expect(isFree(fromCasino(-7.1, -5))).toBe(false);
+  expect(isFree(fromCasino(0, -12.2))).toBe(false);
+  const spots = [
+    ...Array.from({ length: MACHINE_COUNT }, (_, i) => machineAt(i)).map(({ x, z }) => ({
+      x: x + 1.35,
+      z
+    })),
+    ...[0, 1, 2, 3, 4, 5].map(rouletteStandAt),
+    ...[0, 1, 2, 3].map(blackjackSeatAt)
+  ];
+  for (const { x, z } of spots) expect(isFree(fromCasino(x, z))).toBe(true);
 });
 const pair = ({ x, z }: { x: number; z: number }) => [x, z] as const;

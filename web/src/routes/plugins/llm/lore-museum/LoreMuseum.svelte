@@ -61,6 +61,8 @@
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { FIRST_BEDROOM_TV } from './house';
   import { STAND_COUNT } from './arena';
+  import { BLACKJACK, CHIPS, isCasinoTable, ROULETTE } from './casino';
+  import CasinoPanel from './CasinoPanel.svelte';
   import {
     completeEmoji,
     emojiUrl,
@@ -108,7 +110,10 @@
     foosball: 'icon-[mdi--soccer]',
     claw: 'icon-[mdi--teddy-bear]',
     bowling: 'icon-[mdi--bowling]',
-    shooting: 'icon-[mdi--target]'
+    shooting: 'icon-[mdi--target]',
+    slots: 'icon-[mdi--slot-machine]',
+    roulette: 'icon-[mdi--poker-chip]',
+    blackjack: 'icon-[mdi--cards-playing]'
   };
 
   const CONTROLS = [
@@ -137,6 +142,7 @@
       'Hold, then release',
       'At the darts, billiards and bowling: throw, or shoot. Bowling: A and D step aside, moving the mouse while holding gives the ball spin'
     ],
+    ['At the casino', 'Click, or Space: spin, or bet on what you point at'],
     ['At the shooting range', 'Click or Space: shoot. R: reload. Leave the pigeons alone'],
     [
       'In the boxing ring',
@@ -263,9 +269,15 @@
       visitors.shooting.phase !== 'shooting' &&
       visitors.shooting.shooters.length < STAND_COUNT
         ? 1
-        : 0
+        : 0,
+    // Only the free ones are near
+    slots: 1,
+    roulette: visitors.casino && visitors.casino.roulette.players.length < 6 ? 1 : 0,
+    blackjack: visitors.casino?.blackjack.seats.includes(null) ? 1 : 0
   });
   let isAtClaw = $state(false);
+  // What each bet at the casino is
+  let chip = $state(CHIPS[0]);
   let clawTries = $derived(
     visitors.claw ? triesLeft(visitors.claw, authStore.user?.user_id ?? '') : 0
   );
@@ -282,12 +294,17 @@
       const lane = museum?.closestLane() ?? null;
       if (lane !== null) visitors.joinBowling(lane);
     } else if (table === 'shooting') visitors.joinShooting();
-    else visitors.joinTable(table);
+    else if (isCasinoTable(table)) {
+      const machine = museum?.closestMachine() ?? null;
+      const place = { slots: machine, roulette: ROULETTE, blackjack: BLACKJACK }[table];
+      if (place !== null) visitors.gamble({ do: 'sit', table: place });
+    } else visitors.joinTable(table);
   }
   function leaveTable(table: TableName) {
     if (table === 'claw') isAtClaw = false;
     else if (table === 'bowling') visitors.leaveBowling();
     else if (table === 'shooting') visitors.leaveShooting();
+    else if (isCasinoTable(table)) visitors.gamble({ do: 'leave' });
     else visitors.leaveTable(table);
   }
   let playedTable = $derived.by((): TableName | null => {
@@ -296,6 +313,9 @@
     if (visitors.foosball?.players.some(isUs)) return 'foosball';
     if (visitors.bowling?.some(({ players }) => players.some(isUs))) return 'bowling';
     if (visitors.shooting?.shooters.some(isUs)) return 'shooting';
+    if (visitors.casino?.machines.some(isUs)) return 'slots';
+    if (visitors.casino?.roulette.players.some(isUs)) return 'roulette';
+    if (visitors.casino?.blackjack.seats.some(isUs)) return 'blackjack';
     return isAtClaw && visitors.claw ? 'claw' : null;
   });
   // Null when we don't hear it
@@ -641,6 +661,9 @@
           shooting: () => visitors.shooting,
           takeShots: visitors.takeShots,
           onblast: visitors.shoot,
+          casino: () => visitors.casino,
+          chip: () => chip,
+          oncasino: visitors.gamble,
           boxing: () => visitors.boxing,
           takeBoxingMoves: visitors.takeBoxingMoves,
           onpunch: visitors.throwPunch,
@@ -1380,9 +1403,11 @@
               ? 'Bowl on this lane'
               : table === 'shooting'
                 ? 'Pick up a blaster'
-                : freePlaces[table] === 2
-                  ? `Play ${table}`
-                  : `Join the ${table}`,
+                : table === 'slots'
+                  ? 'Play this machine'
+                  : freePlaces[table] === 2
+                    ? `Play ${table}`
+                    : `Join the ${table}`,
           () => {
             joinTable(table);
             museumDialog.focus();
@@ -1907,7 +1932,16 @@
           </button>
         </div>
       {/if}
-      {#if playedTable}
+      {#if playedTable && isCasinoTable(playedTable)}
+        <CasinoPanel
+          table={playedTable}
+          {visitors}
+          bind:chip
+          bind:hasSounds={settings.hasArcadeSounds}
+          onleave={() => visitors.gamble({ do: 'leave' })}
+          onaction={() => museumDialog.focus()}
+        />
+      {:else if playedTable}
         <TablePanel
           table={playedTable}
           {visitors}

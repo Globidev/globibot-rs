@@ -21,7 +21,7 @@
     [
       'icon-[mdi--bowling]',
       'The Arena',
-      'Bowling, boxing, go-karts and a shooting range, under the night sky'
+      'Bowling, boxing, go-karts, a shooting range and a casino, under the night sky'
     ]
   ];
 </script>

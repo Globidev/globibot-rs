@@ -30,9 +30,7 @@ import {
   RINGSIDE_MAT,
   SHARE,
   SHOE_COUNTER,
-  UNIT,
-  UNITS,
-  type Unit
+  UNIT
 } from './arena';
 import { buildPin } from './bowling';
 import type { Rect } from './city';
@@ -146,7 +144,6 @@ export function createArenaShell(skyline: THREE.Object3D) {
     buildWindows(),
     ...buildSigns(),
     ...buildDirections(),
-    ...UNITS.map((unit) => buildUnit(unit)),
     // What's under it is in `shooting-gallery.ts`
     place(local(RANGE), buildSign(ACTIVITIES[1].name, ACTIVITIES[1].color))
   );
@@ -760,41 +757,6 @@ function buildSigns(): THREE.Object3D[] {
       buildNeon('THE ARENA', 8, '#fbbf24', '#fffbeb')
     ])
   ];
-}
-
-/** Something that opens later, behind its shutter */
-function buildUnit({ name, emoji, color, at }: Unit): THREE.Group {
-  const shutter = picture([UNIT.width, 4], [1536, 384], (context) => {
-    context.fillStyle = '#3f434d';
-    context.fillRect(0, 0, 1536, 384);
-    for (let y = 0; y < 384; y += 16) {
-      context.fillStyle = '#565b67';
-      context.fillRect(0, y, 1536, 9);
-      context.fillStyle = '#2f323a';
-      context.fillRect(0, y + 14, 1536, 2);
-    }
-    context.fillStyle = '#000000aa';
-    context.fillRect(388, 70, 760, 244);
-    context.strokeStyle = color;
-    context.lineWidth = 8;
-    context.strokeRect(388, 70, 760, 244);
-    context.font = '130px system-ui, sans-serif';
-    context.fillText(emoji, 510, 196);
-    context.fillStyle = '#ffffff';
-    context.font = '800 74px system-ui, sans-serif';
-    context.fillText(name, 850, 160, 480);
-    context.fillStyle = color;
-    context.font = '700 52px system-ui, sans-serif';
-    context.fillText('Opening soon', 850, 240, 480);
-  });
-  shutter.position.set(0, 2, 0.02);
-  const { width, depth, height } = UNIT;
-  const building = mergeBoxes([
-    box([width + 0.6, height, depth], [0, height / 2, -depth / 2], DARK),
-    box([width + 1, 0.25, depth + 0.6], [0, height, -depth / 2], 0x17181c),
-    ...[-1, 1].map((side) => box([0.3, 4.2, 0.3], [side * (width / 2 + 0.1), 2.1, 0.05], 0x17181c))
-  ]);
-  return place(local(at), [building, shutter, ...buildSign(name, color)]);
 }
 
 /** Over the front of what's turned towards the elevator */

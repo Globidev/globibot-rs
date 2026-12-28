@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { ballsLeft, shotMs, SKIP_AFTER_MS } from './billiards';
   import { FRAME_COUNT, marksOf, praise, SKIP_TURN_AFTER_MS, throwMs } from './bowling';
+  import type { CasinoTable } from './casino';
   import { DROP_MS, type ClawDrop } from './claw';
   import { EMOTES, type VisitorConnection } from './visitors.svelte';
   import type { TableName } from './table-game';
@@ -17,7 +18,7 @@
     onaction
   }: {
     // The one we play at
-    table: TableName;
+    table: Exclude<TableName, CasinoTable>;
     visitors: VisitorConnection;
     hasSounds: boolean;
     /** Of today, that we have left */
