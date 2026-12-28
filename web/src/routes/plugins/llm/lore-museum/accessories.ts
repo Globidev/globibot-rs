@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { box, canvasTexture, newCanvas } from './furniture';
+import { buildPhone } from './phone-cases';
 
 const GOLD = 0xe0b03c;
 const BLACK = 0x16161a;
@@ -34,7 +35,8 @@ type Accessory = {
     | 'top'
     | 'feet';
   on: keyof Parts | (keyof Parts)[];
-  build: (on: keyof Parts) => THREE.Object3D[];
+  /** `phoneCase` is the one of their outfit, by index in `PHONE_CASES` */
+  build: (on: keyof Parts, phoneCase: number) => THREE.Object3D[];
 };
 
 /** What the pub has on tap. Held like accessories */
@@ -286,7 +288,20 @@ export const ACCESSORIES: Accessory[] = [
   },
   { name: 'Fox mask', place: 'eyes', on: 'head', build: () => buildFoxMask() },
   { name: 'Lucky cat backpack', place: 'back', on: 'body', build: () => buildCatBackpack() },
-  { name: 'Halo', place: 'hat', on: 'head', build: () => buildHalo() }
+  { name: 'Halo', place: 'hat', on: 'head', build: () => buildHalo() },
+  {
+    name: 'Phone',
+    place: 'hand',
+    on: 'rightArm',
+    build: (_, phoneCase) => {
+      const phone = new THREE.Group();
+      phone.add(buildPhone(phoneCase));
+      // Out of the top of the hand, its screen towards their face
+      phone.position.set(0, -0.54, -0.11);
+      phone.rotation.x = -HOLDING_ANGLE - 0.35;
+      return [phone];
+    }
+  }
 ];
 
 /** From the bossman's shop, or the menu */
@@ -295,13 +310,18 @@ export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
 export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second doner');
 /** Only from the pub and the dining table, not in the menu */
 export const FIRST_SNACK = ACCESSORIES.findIndex(({ name }) => name === SNACKS[0].name);
+/** The phone isn't in the menu either: it has its key */
 export const isSnack = (index: number) =>
-  index >= FIRST_SNACK && index < FIRST_SNACK + SNACKS.length;
+  (index >= FIRST_SNACK && index < FIRST_SNACK + SNACKS.length) || index === PHONE;
+/** While the one of the page is out, see `Phone.svelte`. Never saved */
+export const PHONE = ACCESSORIES.findIndex(({ name }) => name === 'Phone');
 /** Whatever people hold in their hands, as bits */
-export const IN_HANDS = [DONER, SECOND_DONER, ...SNACKS.map((_, i) => FIRST_SNACK + i)].reduce(
-  (bits, index) => bits | (1 << index),
-  0
-);
+export const IN_HANDS = [
+  DONER,
+  SECOND_DONER,
+  PHONE,
+  ...SNACKS.map((_, i) => FIRST_SNACK + i)
+].reduce((bits, index) => bits | (1 << index), 0);
 const bitsOf = (isWanted: (accessory: Accessory) => boolean) =>
   ACCESSORIES.reduce((bits, accessory, i) => (isWanted(accessory) ? bits | (1 << i) : bits), 0);
 /** Whatever keeps that arm up, as bits */
@@ -631,12 +651,12 @@ export const hatHeightOf = (worn: number): number =>
       : 0;
 
 /** Attaches them, and returns them by what they hang on */
-export function putOn(worn: number, parts: Parts): THREE.Group[] {
+export function putOn(worn: number, parts: Parts, phoneCase = 0): THREE.Group[] {
   return ACCESSORIES.flatMap(({ on, build }, i) => {
     if (!isWorn(worn, i)) return [];
     return [on].flat().map((part) => {
       const accessory = new THREE.Group();
-      accessory.add(...build(part));
+      accessory.add(...build(part, phoneCase));
       parts[part].add(accessory);
       return accessory;
     });

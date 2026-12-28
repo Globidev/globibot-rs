@@ -5,7 +5,9 @@
     DONER,
     FIRST_SNACK,
     heldSnack,
+    IN_RIGHT_HAND,
     isWorn,
+    PHONE,
     SECOND_DONER,
     toggleAccessory
   } from './accessories';
@@ -22,7 +24,8 @@
   import CityMap from './CityMap.svelte';
   import { ELEVATOR_FLOORS, floorAt, FLOOR_NAMES, type Floor } from './floors';
   import type { Exhibit } from './furniture';
-  import { PLAIN_OUTFIT } from './outfits';
+  import { outfitChoice, PLAIN_OUTFIT } from './outfits';
+  import Phone, { type PhoneApp } from './Phone.svelte';
   import { freePlaceInPhoto, sendPhoto } from './photos';
   import { createPreview } from './preview';
   import WardrobePanel from './WardrobePanel.svelte';
@@ -171,7 +174,7 @@
     ['V', 'Get on or off your vehicle'],
     [
       'E',
-      'Do what the button showing E says: sit down, play a game, draw on the whiteboard, change clothes at a mirror, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
+      'Do what the button showing E says: sit down, play a game, pet a pet, draw on the whiteboard, change clothes at a mirror, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
     ],
     [
       'R',
@@ -179,13 +182,13 @@
     ],
     ['X', 'Sit down, or get up'],
     ['Other letters', 'What the buttons above the emotes say'],
-    ['P', 'Pet a pet'],
+    ['P', 'Take out your phone, or put it away: a map, who is here, your chips, doner and music'],
     ['B', 'Ask the butler'],
     [`1 to ${ELEVATOR_FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
     [
       'At the mall',
-      'The train leaves from the terrace, or use the map. E at a counter: spend the chips of the casino on clothes, accessories, furniture and capsules, or go to the bank. There are 100 free ones every day'
+      'The train leaves from the terrace, or use the map. E at a counter: spend the chips of the casino on clothes, accessories, phone cases, furniture and capsules, or go to the bank. There are 100 free ones every day'
     ],
     [`1 to ${EMOTES.length}`, 'React'],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
@@ -707,7 +710,7 @@
   // Only on our page, until its panel closes
   let tried = $state.raw<Good | null>(null);
   $effect(() => {
-    if (counter !== 'clothes' && counter !== 'accessories') tried = null;
+    if (counter !== 'clothes' && counter !== 'accessories' && counter !== 'phones') tried = null;
   });
   const lockHere = (good: Good | undefined) => lockOf(good, visitors.mall, visitors.wallet);
   let ownOutfit = $derived(visitors.outfits?.[ownUserId ?? ''] ?? PLAIN_OUTFIT);
@@ -732,6 +735,7 @@
     accessories: '🎭 Look at the accessories',
     furniture: '🛋️ Look at the furniture',
     capsules: '🔮 Try the capsule machine',
+    phones: '📱 Look at the phone cases',
     bank: '🏦 Go to the bank'
   };
   // Everyone at the mall hears about the best ones
@@ -862,6 +866,58 @@
     const timeout = setTimeout(() => (canSkipTurn = true), SKIP_AFTER_MS + 500);
     return () => clearTimeout(timeout);
   });
+
+  // Our phone, an accessory like what we eat: only one of them is in our hand
+  let isPhoneOut = $derived(isWorn(settings.accessories, PHONE));
+  // What we held before, for when it's put away
+  let setAside = $state(0);
+  let phoneApp = $state<PhoneApp | null>(null);
+  let isTypingOnPhone = $state(false);
+  // It leaves its place to everything else on the right, and to what takes both hands
+  let hasRoomForPhone = $derived(
+    !isWatching &&
+      !selected &&
+      !isWriting &&
+      !isDecorating &&
+      !isTryingOn &&
+      !isDrawing &&
+      !isPlayingDarts &&
+      !isTriviaShown &&
+      !hasKaraoke &&
+      !hasRemote &&
+      counter === null &&
+      boxingSide === null &&
+      playedCabinet === null &&
+      playedTable === null &&
+      !(visitors.race && (isRacing || isNearStart)) &&
+      // What's at the bottom of smaller pages
+      !(isChatting && !isChatInCorner) &&
+      !(cabin && pageWidth < 640)
+  );
+  let isPhoneShown = $derived(isPhoneOut && hasRoomForPhone && !isOrdering);
+  const withoutPhone = () => (settings.accessories & ~(1 << PHONE)) | setAside;
+  function togglePhone() {
+    if (isPhoneShown) {
+      settings.accessories = withoutPhone();
+      return;
+    }
+    // Our order is on it too
+    isOrdering = false;
+    if (isPhoneOut) return;
+    setAside = settings.accessories & IN_RIGHT_HAND;
+    settings.accessories = toggleAccessory(settings.accessories, PHONE);
+  }
+  $effect(() => {
+    if (!isTypingOnPhone) return;
+    // Else the browser takes the mouse again as soon as we leave the field
+    return () => (isMouseFree = true);
+  });
+  function mentionInChat(username: string) {
+    startChatting();
+    chatText = `${chatText}@${username} `;
+    // When we were writing already
+    chatInput?.focus();
+  }
 
   // ponytail: loaded once, what's starred while we're here shows up on the next visit
   let starboard = $state.raw<StarboardPost[]>([]);
@@ -1165,7 +1221,7 @@
   $effect(() => museum?.showCapsules(visitors.mall?.capsules ?? {}));
   $effect(() => museum?.showWanted?.(visitors.mall?.wanted ?? null));
   $effect(() => museum?.setSettings({ ...settings }));
-  $effect(() => saveSettings(settings));
+  $effect(() => saveSettings(isPhoneOut ? { ...settings, accessories: withoutPhone() } : settings));
   $effect(() => museum?.setDrafts({ ...drafts }));
   $effect(() => museum?.setWriting(isWriting));
   // Compared as text: every vote reloads the whole lore book, mostly unchanged
@@ -1429,7 +1485,11 @@
     else if (counter) wantsCounter = false;
     else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
-    else if (ownInstrument !== null) putDownInstrument();
+    else if (isPhoneShown) {
+      if (phoneApp) phoneApp = null;
+      else togglePhone();
+      museumDialog.focus();
+    } else if (ownInstrument !== null) putDownInstrument();
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
     else if (playedTable) leaveTable(playedTable);
@@ -1524,8 +1584,7 @@
       add({
         use: 'pet',
         name: `🐾 Pet the ${reach.pet}`,
-        run: houseButton(() => museum?.pet()),
-        own: 'P'
+        run: houseButton(() => museum?.pet())
       });
     }
     if (reach.pump) {
@@ -1788,6 +1847,7 @@
       isTryingOn ||
       counter !== null ||
       isPickingMusic ||
+      (isPhoneShown && isTypingOnPhone) ||
       hasRemote ||
       isDrawing ||
       isPlayingDarts ||
@@ -1894,6 +1954,10 @@
     if (event.key.toLowerCase() === 'm') {
       event.preventDefault();
       openMap();
+      return;
+    }
+    if (event.code === 'KeyP' && hasRoomForPhone) {
+      if (!event.repeat) togglePhone();
       return;
     }
     if (event.code === 'KeyF') {
@@ -2414,7 +2478,8 @@
           class="flex items-center gap-1.5 rounded bg-black/60 px-3 py-2"
         >
           <span class="size-2 rounded-full bg-green-400"></span>
-          {visitors.members.length} people here
+          <!-- Else the menu is alone on a second line -->
+          {visitors.members.length}<span class="max-sm:sr-only">people here</span>
         </span>
       {/if}
       {#if reach.energy > 0}
@@ -2426,6 +2491,18 @@
       {/if}
       {#if areActionsOnTop}
         {@render actions()}
+      {/if}
+      {#if hasRoomForPhone}
+        <button
+          onclick={houseButton(togglePhone)}
+          aria-pressed={isPhoneShown}
+          class="flex cursor-pointer items-center gap-1.5 rounded px-3 py-2 {isPhoneShown
+            ? 'bg-amber-800/90 hover:bg-amber-800'
+            : 'bg-black/60 hover:bg-black/80'}"
+        >
+          <span class="icon-[mdi--cellphone] size-4" aria-hidden="true"></span>
+          Phone <kbd class="text-gray-300 pointer-coarse:hidden">P</kbd>
+        </button>
       {/if}
       {#if !isWriting}
         <button
@@ -2472,10 +2549,9 @@
     <OrderPanel
       queue={visitors.orders.queue}
       ownId={visitors.ownId}
-      hasDoner={heldDoners > 0}
       onorder={visitors.orderFood}
       oncancel={visitors.cancelOrder}
-      ongiveback={() => holdDoners(0)}
+      ongiveback={heldDoners > 0 ? () => holdDoners(0) : null}
       onclose={houseButton(() => (isOrdering = false))}
     />
   {/if}
@@ -2507,6 +2583,7 @@
       {hasRadioProblem}
       {isSomeoneTalking}
       hasSidePanel={isDecorating || isTryingOn || hasRemote || counter !== null}
+      hasPhone={isPhoneShown}
       onaction={() => museumDialog.focus()}
     />
   {/if}
@@ -2760,6 +2837,7 @@
         bind:tried
         mountPreview={counter === 'furniture' ? null : mountPreview}
         hasBedroom={ownBedroomNumber !== null}
+        phoneCase={outfitChoice(ownOutfit, 'phoneCase')}
         onbuy={(good) => visitors.shop({ do: 'buy', item: good.key })}
         onwear={wearGood}
         onclose={houseButton(() => (wantsCounter = false))}
@@ -3130,6 +3208,23 @@
         {/if}
       </div>
     </div>
+  {/if}
+  {#if isPhoneShown && museum}
+    <Phone
+      bind:app={phoneApp}
+      bind:isTyping={isTypingOnPhone}
+      bind:settings
+      {visitors}
+      {museum}
+      doors={content.doors}
+      phoneCase={outfitChoice(ownOutfit, 'phoneCase')}
+      {hasRadioProblem}
+      ontravel={travel}
+      onmap={openMap}
+      onmention={mentionInChat}
+      onputaway={togglePhone}
+      onaction={() => museumDialog.focus()}
+    />
   {/if}
   {#if wheel && reach.slap}
     <TouchWheel

@@ -79,14 +79,24 @@ import {
   DONER,
   DRINKS,
   heldSnack,
+  HOLDING_ANGLE,
   PIZZA,
   SNACKS,
   isWorn,
+  PHONE,
   SECOND_DONER
 } from './accessories';
 import { createAudience } from './audience';
 import { bossmanAt, createBossman, createShop, deliveryAt } from './bossman';
-import { BIN_MS, createErrand, DISHES, errandLine, type Order, type OrdersNow } from './orders';
+import {
+  BIN_MS,
+  createErrand,
+  DISHES,
+  errandLine,
+  type Doing,
+  type Order,
+  type OrdersNow
+} from './orders';
 import { closenessTo, createCinemaLights } from './cinema';
 import { createCrowd } from './crowd';
 import { createDesk } from './desk';
@@ -183,7 +193,8 @@ import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
 import { moveLamp } from './house-shell';
 import { counterAt, MALL_AREAS, MALL_ARRIVAL, MALL_MIRROR, MALL_Z } from './mall';
-import { createMall, MALL_LAMP_REACH, MALL_LAMPS } from './mall-shell';
+import { createMall, MALL_LAMP_REACH, mallLamps } from './mall-shell';
+import { disposePhones } from './phone-cases';
 import {
   canStandInTrain,
   carried,
@@ -518,7 +529,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.51.0';
+const MUSEUM_VERSION = '1.52.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -698,8 +709,9 @@ export function createLoreMuseum(
       return;
     }
     if (floor === 'mall') {
+      const lamps = mallLamps(eye.z - MALL_Z);
       house.lamps.forEach((lamp, i) => {
-        const [color, intensity, x, y, z] = MALL_LAMPS[i];
+        const [color, intensity, x, y, z] = lamps[i];
         lamp.position.set(x, y, MALL_Z + z);
         lamp.color.set(color);
         lamp.intensity = intensity;
@@ -3300,7 +3312,8 @@ export function createLoreMuseum(
   let bossman: (ReturnType<typeof createBossman> & { avatarUrl: string }) | null = null;
 
   const errand = createErrand();
-  let isOnErrand = false;
+  // Null while there are no orders
+  let errandDoing: Doing | null = null;
   // To say or send it only once
   let errandStep = '';
   let takenOrder: number | null = null;
@@ -3323,7 +3336,7 @@ export function createLoreMuseum(
       },
       bossmanAt(Date.now() / 1000)
     );
-    isOnErrand = state !== null;
+    errandDoing = state?.doing ?? null;
     const step = state ? `${order?.number} ${state.doing}` : '';
     if (state && step !== errandStep) {
       const line = errandLine(state.doing, order);
@@ -3543,6 +3556,9 @@ export function createLoreMuseum(
       leftArm.rotation.set(1.3, 0, 0.35);
       rightArm.rotation.set(1.3, 0, -0.35);
     } else if (ownInstrument() === null && !ride) {
+      // Our phone is on the page: we'd hold up an empty hand. Not while it does something else
+      const isUpForPhone = Math.abs(rightArm.rotation.x - HOLDING_ANGLE) < 0.1;
+      if (isWorn(settings.accessories, PHONE) && isUpForPhone) rightArm.rotation.x = 0;
       // Arms go up for others to see: ours stay where we look
       if (rightArm.rotation.x > 2 && leftArm.rotation.x < 2) rightArm.rotation.z -= 0.25;
       for (const { rotation } of [leftArm, rightArm])
@@ -4018,7 +4034,7 @@ export function createLoreMuseum(
 
   /** The bossman comes by with a doner for someone, while the TV is on */
   function deliver(people: ReturnType<typeof watchers>) {
-    if (!bossman || isOnErrand || people.length === 0 || onTvAt(watchedTv) === null) {
+    if (!bossman || errandDoing || people.length === 0 || onTvAt(watchedTv) === null) {
       served = null;
       bossman?.watch(null);
       return;
@@ -4318,6 +4334,17 @@ export function createLoreMuseum(
       visitor.pitch = 0;
     },
     positions,
+    /** For the phone. Us, right now */
+    own: () => ({ x: visitor.position.x, z: visitor.position.z, yaw: visitor.yaw }),
+    /** Who works here, for its map */
+    staff: () =>
+      [
+        { name: 'Sir Globington', emoji: '🎩', group: butler.group },
+        { name: 'The bossman', emoji: '🥙', group: bossman?.group }
+      ].flatMap(({ name, emoji, group }) =>
+        group ? [{ name, emoji, x: group.position.x, z: group.position.z }] : []
+      ),
+    errandDoing: () => errandDoing,
     sip,
     takeSlice,
     climb,
@@ -4429,6 +4456,7 @@ export function createLoreMuseum(
       for (const { group } of [house, museumHub, elevator, speakers, mall, train, { group: arena }])
         disposeGroup(group, new Set());
       disposeGroup(level, new Set());
+      disposePhones();
       for (const texture of textures.values()) texture.dispose();
       renderer.dispose();
     }

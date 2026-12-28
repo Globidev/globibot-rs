@@ -45,6 +45,21 @@ export function orderShout({ number, dish, sauce, member }: Order): string {
   return `NUMBER ${number}! ${name}, ${SAUCE_SHOUTS[sauce] ?? SAUCE_SHOUTS[0]}, FOR ${member.username.toUpperCase()}!`;
 }
 
+/** On the phones. `first` is the order he's on, null without any */
+export function statusLine(doing: Doing | null, first: Order | null, ownId: number | null): string {
+  if (!first) return "Nothing on the grill. He's walking around the house.";
+  const isOurs = first.customer === ownId;
+  const name = isOurs ? 'you' : first.member.username;
+  if (doing === 'bringing' || doing === 'serving')
+    return `Number ${first.number} is on its way to ${name}.`;
+  if (doing === 'waiting') {
+    return isOurs
+      ? 'Yours is ready, but he only walks around the ground floor and the terrace. Go back there.'
+      : `Number ${first.number} is ready. He's waiting for ${name} to come back.`;
+  }
+  return `He's making number ${first.number}, for ${name}.`;
+}
+
 export type Doing = 'cooking' | 'bringing' | 'waiting' | 'serving' | 'returning';
 type Point = { x: number; z: number };
 

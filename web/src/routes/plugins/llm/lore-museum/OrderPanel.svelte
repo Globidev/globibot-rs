@@ -4,13 +4,24 @@
   type Props = {
     queue: Order[];
     ownId: number | null;
-    hasDoner: boolean;
+    /** He doesn't bring it to where we are */
+    isTooFar?: boolean;
     onorder: (dish: number, sauce: number) => void;
     oncancel: () => void;
-    ongiveback: () => void;
-    onclose: () => void;
+    /** Null without one */
+    ongiveback: (() => void) | null;
+    /** Null on the phone, which it fills */
+    onclose: (() => void) | null;
   };
-  const { queue, ownId, hasDoner, onorder, oncancel, ongiveback, onclose }: Props = $props();
+  const {
+    queue,
+    ownId,
+    isTooFar = false,
+    onorder,
+    oncancel,
+    ongiveback,
+    onclose
+  }: Props = $props();
 
   let dish = $state(0);
   let sauce = $state(0);
@@ -33,7 +44,9 @@
 
 <section
   aria-label="The bossman's menu"
-  class="absolute top-26 right-3 flex w-64 flex-col gap-2 rounded-lg bg-black/80 p-3 text-xs md:top-16"
+  class="flex flex-col gap-2 text-xs {onclose
+    ? 'absolute top-26 right-3 w-64 rounded-lg bg-black/80 p-3 md:top-16'
+    : ''}"
 >
   {#if before !== -1}
     <p class="text-sm font-semibold text-amber-200" role="status">
@@ -70,11 +83,12 @@
       <button
         type="button"
         onclick={() => onorder(dish, sauce)}
-        class="flex-1 cursor-pointer rounded bg-red-600 px-2 py-2 font-semibold hover:bg-red-500"
+        disabled={isTooFar}
+        class="flex-1 cursor-pointer rounded bg-red-600 px-2 py-2 font-semibold enabled:hover:bg-red-500 disabled:cursor-default disabled:opacity-40"
       >
         Order
       </button>
-      {#if hasDoner}
+      {#if ongiveback}
         <button
           type="button"
           onclick={ongiveback}
@@ -84,12 +98,14 @@
         </button>
       {/if}
     {/if}
-    <button
-      type="button"
-      onclick={onclose}
-      class="cursor-pointer rounded bg-white/10 px-3 py-2 hover:bg-white/20"
-    >
-      Close
-    </button>
+    {#if onclose}
+      <button
+        type="button"
+        onclick={onclose}
+        class="cursor-pointer rounded bg-white/10 px-3 py-2 hover:bg-white/20"
+      >
+        Close
+      </button>
+    {/if}
   </div>
 </section>

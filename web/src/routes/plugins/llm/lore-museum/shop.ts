@@ -3,10 +3,18 @@
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { isWorn, toggleAccessory } from './accessories';
 import { THING_SPOTS, type ChoiceKey } from './bedrooms';
+import { PHONE_CASES } from './phone-cases';
 import { outfitName, withChoice, type Outfit, type OutfitKey } from './outfits';
 
 /** Where things are sold in the mall, by index in its shops */
-export const COUNTERS = ['clothes', 'accessories', 'furniture', 'capsules', 'bank'] as const;
+export const COUNTERS = [
+  'clothes',
+  'accessories',
+  'furniture',
+  'capsules',
+  'phones',
+  'bank'
+] as const;
 export type Counter = (typeof COUNTERS)[number];
 
 /** What someone gets to pick once they own it: `option` is its index there. The same in the plugin,
@@ -43,7 +51,15 @@ export const GOODS: Good[] = [
   good('furniture', 'kotatsu', 'Kotatsu', { bedroom: 'window', option: 15 }),
   good('furniture', 'zen_garden', 'Zen garden', { bedroom: 'window', option: 16 }),
   good('furniture', 'vending_machine', 'Vending machine', { bedroom: 'window', option: 17 }),
-  good('furniture', 'samurai_armor', 'Samurai armor', { bedroom: 'window', option: 18 })
+  good('furniture', 'samurai_armor', 'Samurai armor', { bedroom: 'window', option: 18 }),
+  good('phones', 'case_sakura', 'Sakura', { outfit: 'phoneCase', option: 5 }),
+  good('phones', 'case_wave', 'Great wave', { outfit: 'phoneCase', option: 6 }),
+  good('phones', 'case_doner', 'Doner', { outfit: 'phoneCase', option: 7 }),
+  good('phones', 'case_pigeon', 'Pigeon', { outfit: 'phoneCase', option: 8 }),
+  good('phones', 'case_arcade', 'Arcade', { outfit: 'phoneCase', option: 9 }),
+  good('phones', 'case_transparent', 'Transparent', { outfit: 'phoneCase', option: 10 }),
+  good('phones', 'case_neon', 'Neon', { outfit: 'phoneCase', option: 11 }),
+  good('phones', 'case_gold', 'Solid gold', { outfit: 'phoneCase', option: 12 })
 ];
 
 function good(counter: Counter, key: string, name: string, unlocks: Unlocks): Good {
@@ -112,6 +128,12 @@ export const outfitGood = (key: OutfitKey, option: number) =>
   GOODS.find(
     ({ unlocks }) => 'outfit' in unlocks && unlocks.outfit === key && unlocks.option === option
   );
+/** On display with the others, without a price: the plugin doesn't know them */
+export const FREE_CASES: Good[] = PHONE_CASES.flatMap(({ name }, option) =>
+  outfitGood('phoneCase', option)
+    ? []
+    : [good('phones', `free_case_${option}`, name, { outfit: 'phoneCase', option })]
+);
 export const accessoryGood = (accessory: number) =>
   GOODS.find(({ unlocks }) => 'accessory' in unlocks && unlocks.accessory === accessory);
 export const bedroomGood = (key: ChoiceKey, option: number) =>

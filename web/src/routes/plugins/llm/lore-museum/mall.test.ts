@@ -75,9 +75,10 @@ it('keeps the floors and the rides of older pages', () => {
 
 it('has a light for each lamp of the house', async () => {
   // three.js compiles every material again when their number changes
-  const [{ MALL_LAMPS }, { createLamps }] = [
+  const [{ MALL_LAMPS, mallLamps }, { createLamps }] = [
     await import('./mall-shell'),
     await import('./house-shell')
   ];
   expect(MALL_LAMPS).toHaveLength(createLamps().length);
+  expect(mallLamps(-50)).toHaveLength(MALL_LAMPS.length);
 });

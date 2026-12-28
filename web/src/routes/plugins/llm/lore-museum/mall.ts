@@ -32,7 +32,7 @@ type Shop = {
 };
 type Point = { x: number; z: number };
 
-const [ROW_1, ROW_2] = [MALL_Z - 17, MALL_Z - 32];
+const [ROW_1, ROW_2, ROW_3] = [MALL_Z - 17, MALL_Z - 32, MALL_Z - 47.5];
 const SIZE = { width: 9, depth: 6.5, opening: 9 };
 const west = (z: number): Spot => ({
   x: STREET.left - SIZE.depth,
@@ -78,6 +78,15 @@ export const SHOPS: Record<Counter, Shop> = {
     color: '#22d3ee',
     back: east(ROW_2),
     counter: { x: 0, width: 7, front: 0.75 }
+  },
+  // Across from the ramen
+  phones: {
+    ...SIZE,
+    name: 'MOSHI MOSHI',
+    japanese: 'もしもし',
+    color: '#b794ff',
+    back: west(ROW_3),
+    counter: { x: -2.9, width: 2.4, front: 1.7 }
   },
   bank: {
     name: 'BANK OF PIGEON',
@@ -153,6 +162,9 @@ export const DISPLAY_TABLES = [-2.7, 2.7].map((x) => spotIn('accessories', x, 3.
 /** Of tatami, with what's sold on it */
 export const SHOWROOM = { ...spotIn('furniture', 1.9, 0.1), width: 4.8, depth: 3.4 };
 export const GIANT_CAPSULES = spotIn('capsules', -3.6, 5.2);
+/** Taller than people, towards who comes from the station */
+export const GIANT_PHONE = spotIn('phones', 3.4, 5.2, -Math.PI / 4);
+export const PHONE_TABLE = { ...spotIn('phones', 0.6, 3.75), width: 2.2, depth: 0.9 };
 export const BANK_PIGEON = spotIn('bank', 4.4, 6.6);
 
 /** They face +z, two sit on each */
@@ -160,7 +172,7 @@ export const MALL_BENCHES: Spot[] = [
   ...[-7.3, 7.3].map((x) => ({ x, y: 0, z: MALL_PLATFORM.north + 0.5, rotationY: 0 })),
   { x: STREET.left + 0.5, y: 0, z: MALL_Z - 24.5, rotationY: Math.PI / 2 },
   { x: STREET.right - 0.5, y: 0, z: MALL_Z - 24.5, rotationY: -Math.PI / 2 },
-  { x: STREET.left + 0.5, y: 0, z: MALL_Z - 46, rotationY: Math.PI / 2 }
+  { x: STREET.left + 0.5, y: 0, z: MALL_Z - 54.4, rotationY: Math.PI / 2 }
 ];
 /** Against the wall of the street, it sells to people on the stools */
 export const RAMEN_STAND = {
@@ -176,7 +188,7 @@ export const RAMEN_STOOLS: Point[] = [-1, 0, 1].map((x) => inFrontOf(RAMEN_STAND
 export const MALL_VENDING: Spot[] = [
   { x: STREET.right, y: 0, z: MALL_Z - 38.4, rotationY: -Math.PI / 2 },
   { x: STREET.right, y: 0, z: MALL_Z - 39.7, rotationY: -Math.PI / 2 },
-  { x: STREET.left, y: 0, z: MALL_Z - 53, rotationY: Math.PI / 2 }
+  { x: STREET.right, y: 0, z: MALL_Z - 41, rotationY: -Math.PI / 2 }
 ];
 /** Along the wall */
 export const BICYCLES: Spot[] = [
@@ -195,6 +207,8 @@ export const MALL_FURNITURE: Rect[] = [
   ...DISPLAY_TABLES.map((spot) => around(spot, 1, 1.7)),
   footprint(SHOWROOM, SHOWROOM.width, SHOWROOM.depth),
   around(GIANT_CAPSULES, 1.2, 1.2),
+  around(GIANT_PHONE, 1.1, 1.1),
+  footprint(PHONE_TABLE, PHONE_TABLE.width, PHONE_TABLE.depth),
   around(BANK_PIGEON, 1, 1),
   ...MALL_BENCHES.map((spot) => around(spot, ...sizeOnFloor(spot, 1.7, 0.6))),
   footprint(RAMEN_STAND, RAMEN_STAND.width, RAMEN_STAND.depth),
@@ -215,6 +229,7 @@ export const MALL_ZONES: { name: string; x: number; z: number; yaw: number }[] =
       ['Accessories', 'accessories'],
       ['Furniture', 'furniture'],
       ['Capsules', 'capsules'],
+      ['Phones', 'phones'],
       ['Bank', 'bank']
     ] as [string, Counter][]
   ).map(([name, shop]) => {

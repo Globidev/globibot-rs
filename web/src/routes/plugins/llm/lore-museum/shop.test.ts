@@ -7,6 +7,7 @@ import {
   accessoryGood,
   bedroomGood,
   COUNTERS,
+  FREE_CASES,
   GOODS,
   lockOf,
   outfitGood,
@@ -32,6 +33,8 @@ it('sells what it says, as the plugin knows it by index', () => {
     }
   }
   expect(MATTRESS_HEIGHTS).toHaveLength(CHOICES.find(({ key }) => key === 'bed')!.options.length);
+  // The plugin knows it by that index
+  expect(OUTFIT_CHOICES[11].key).toBe('phoneCase');
   // The plugin has as many
   expect(CAPSULES).toHaveLength(12);
 });
@@ -54,6 +57,12 @@ it('locks what is sold until we own it, and hides what the plugin does not sell'
     expect(bedroomGood(key, 5)).toBeUndefined();
   }
   expect(bedroomGood('bed', 5)).toBe(good('futon'));
+  // Everyone has a black phone, and a few other cases for free
+  expect(outfitName(PLAIN_OUTFIT, 'phoneCase')).toBe('Black');
+  expect(FREE_CASES.map(({ name }) => name)).toEqual(['Black', 'White', 'Blue', 'Red', 'Pink']);
+  const [, white] = FREE_CASES;
+  const { outfit } = tryOn(white, { outfit: PLAIN_OUTFIT, accessories: 0 });
+  expect(outfitName(outfit, 'phoneCase')).toBe('White');
 });
 
 it('tries things on without changing what we wear', () => {

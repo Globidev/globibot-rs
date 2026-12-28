@@ -22,7 +22,7 @@ test('keeps their own key when E does it too', () => {
 });
 
 test('leaves the keys of the house alone', () => {
-  // Walk, crouch, use, chat, map, touch, food, pet, butler and chair. F and N are the
+  // Walk, crouch, use, chat, map, touch, food, phone, butler and chair. F and N are the
   // microphone's, V the vehicle's
   for (const key of 'WASDCVETMFNGRPBX') expect(SPARE_KEYS).not.toContain(key);
 });

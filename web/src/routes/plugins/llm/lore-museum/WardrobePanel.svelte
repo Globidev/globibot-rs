@@ -71,6 +71,7 @@
     { title: 'Jacket', keys: ['jacket', 'jacketColor'] },
     { title: 'Trousers', keys: ['trousers', 'trousersColor'] },
     { title: 'Shoes', keys: ['shoes', 'shoesColor'] },
+    { title: 'Phone case', keys: ['phoneCase'] },
     { title: 'Skin', keys: ['skin'] },
     { title: 'Hair', keys: ['hair'] }
   ];

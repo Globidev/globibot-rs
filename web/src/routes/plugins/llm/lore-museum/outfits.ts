@@ -1,6 +1,7 @@
 // What people wear: chosen in the wardrobe, kept by the plugin (`outfits.rs`), and sent as indexes in
 // `OUTFIT_CHOICES`. So only ever add choices and options at the end. What each looks like is in
 // `clothes.ts`. Accessories are something else
+import { PHONE_CASES } from './phone-cases';
 
 /** Same as `Outfit` in the llm plugin. `picture` is a post of the starboard */
 export type Outfit = { choices: number[]; emojis: string[]; picture: string | null };
@@ -124,7 +125,9 @@ export const OUTFIT_CHOICES = [
     key: 'print',
     name: 'Where it goes',
     options: named('On the chest', 'All over the front', 'On the back')
-  }
+  },
+  // Of the phone in their hand
+  { key: 'phoneCase', name: 'Phone case', options: named(...PHONE_CASES.map(({ name }) => name)) }
 ] as const;
 export type OutfitKey = (typeof OUTFIT_CHOICES)[number]['key'];
 

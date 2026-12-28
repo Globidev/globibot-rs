@@ -86,6 +86,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     - East of the terrace, a small Japanese station: a train leaves every minute or so for the mall, a \
     covered Japanese shopping street. It sells premium clothes, accessories and furniture for bedrooms, \
     and capsules with a surprise inside, all for chips of the house.
+    - Everyone has a phone (the P key): a map, who is around, their chips, doners delivered on the \
+    ground floor, and the music. The mall sells cases for it.
     - The mall also has a bank, with a pigeon as its teller: small loans (500 chips at most, paid \
     back out of the free ones of each day) and savings.
     - The elevator goes up to the bedrooms, which people claim and \

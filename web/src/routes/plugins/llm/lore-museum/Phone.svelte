@@ -1,0 +1,265 @@
+<script lang="ts" module>
+  export type PhoneApp = 'map' | 'people' | 'wallet' | 'doner' | 'music';
+</script>
+
+<script lang="ts">
+  // Our phone, on the page. Others see one in our hand: it's an accessory (`PHONE`). It never takes
+  // the keyboard: we go on walking with it. A new app goes in `APPS`, and in what's shown below
+  import { untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fly } from 'svelte/transition';
+  import { authStore } from '../../../../lib/stores/auth.svelte';
+  import { layoutCity } from './city';
+  import { floorAt } from './floors';
+  import type { Door } from './furniture';
+  import { MALL_ZONES } from './mall';
+  import type { Rooms } from './minimap';
+  import MusicNow from './MusicNow.svelte';
+  import MusicPicker from './MusicPicker.svelte';
+  import OrderPanel from './OrderPanel.svelte';
+  import { statusLine } from './orders';
+  import { PHONE_CASES } from './phone-cases';
+  import PhoneMap from './PhoneMap.svelte';
+  import PhonePeople from './PhonePeople.svelte';
+  import PhoneWallet from './PhoneWallet.svelte';
+  import type { createLoreMuseum, Destination } from './scene';
+  import type { Settings } from './settings';
+  import type { VisitorConnection } from './visitors.svelte';
+
+  type Props = {
+    /** Null for the home screen */
+    app: PhoneApp | null;
+    /** In one of its fields */
+    isTyping: boolean;
+    settings: Settings;
+    visitors: VisitorConnection;
+    museum: ReturnType<typeof createLoreMuseum>;
+    doors: Door[];
+    /** By index in `PHONE_CASES` */
+    phoneCase: number;
+    hasRadioProblem: boolean;
+    ontravel: (to: Destination) => void;
+    onmap: () => void;
+    onmention: (username: string) => void;
+    onputaway: () => void;
+    /** The keyboard goes back to the house */
+    onaction: () => void;
+  };
+  let {
+    app = $bindable(),
+    isTyping = $bindable(),
+    settings = $bindable(),
+    visitors,
+    museum,
+    doors,
+    phoneCase,
+    hasRadioProblem,
+    ontravel,
+    onmap,
+    onmention,
+    onputaway,
+    onaction
+  }: Props = $props();
+
+  const APPS: { id: PhoneApp; name: string; icon: string; color: string }[] = [
+    { id: 'map', name: 'Map', icon: 'icon-[mdi--map-marker]', color: 'bg-emerald-600' },
+    { id: 'people', name: 'People', icon: 'icon-[mdi--account-group]', color: 'bg-sky-600' },
+    { id: 'wallet', name: 'Wallet', icon: 'icon-[mdi--wallet]', color: 'bg-amber-600' },
+    { id: 'doner', name: 'Doner', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
+    { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' }
+  ];
+  let opened = $derived(APPS.find(({ id }) => id === app));
+
+  // Where everyone is, for the apps that say so
+  const POSITIONS_MS = 250;
+  let needsPositions = $derived(app === 'map' || app === 'people' || app === 'doner');
+  const look = () => ({
+    people: museum.positions(),
+    staff: museum.staff(),
+    errand: museum.errandDoing(),
+    loungers: visitors.loungers().map(({ member }) => member)
+  });
+  let seen = $state.raw(untrack(look));
+  $effect(() => {
+    if (!needsPositions) return;
+    const update = () => (seen = look());
+    untrack(update);
+    const interval = setInterval(update, POSITIONS_MS);
+    return () => clearInterval(interval);
+  });
+  let city = $derived(layoutCity(doors));
+  let rooms = $derived<Rooms>({ doors, city, bedrooms: visitors.bedrooms });
+
+  let now = $state.raw(new Date());
+  $effect(() => {
+    const interval = setInterval(() => (now = new Date()), 5000);
+    return () => clearInterval(interval);
+  });
+  let time = $derived(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+
+  let casing = $derived.by(() => {
+    const { background, color } = PHONE_CASES[phoneCase] ?? PHONE_CASES[0];
+    return background ?? color;
+  });
+  const bank = MALL_ZONES.find(({ name }) => name === 'Bank');
+  let ownCapsules = $derived(visitors.mall?.capsules[authStore.user?.user_id ?? ''] ?? {});
+
+  /** What's clicked gives the keyboard back, except its fields. And we hear about these */
+  function watchKeyboard(phone: HTMLElement) {
+    const onclick = ({ target }: Event) => {
+      if (!(target as Element).closest('input, label')) onaction();
+    };
+    const onfocusin = ({ target }: Event) =>
+      (isTyping = target instanceof HTMLInputElement && target.type !== 'range');
+    const onfocusout = () => (isTyping = false);
+    phone.addEventListener('click', onclick);
+    phone.addEventListener('focusin', onfocusin);
+    phone.addEventListener('focusout', onfocusout);
+    return () => {
+      phone.removeEventListener('click', onclick);
+      phone.removeEventListener('focusin', onfocusin);
+      phone.removeEventListener('focusout', onfocusout);
+      isTyping = false;
+    };
+  }
+</script>
+
+<!-- On small pages it covers the bottom, and leaves room above it for the player of YouTube -->
+<section
+  aria-label="Phone"
+  {@attach watchKeyboard}
+  transition:fly={{ y: 600, duration: prefersReducedMotion.current ? 0 : 250 }}
+  style:background={casing}
+  class="absolute inset-x-3 bottom-0 mx-auto h-[min(50dvh,calc(100dvh-25rem))] min-h-60 max-w-90 rounded-t-[2.5rem] p-1.5 pb-0 text-xs text-white shadow-2xl ring-1 ring-white/25 sm:right-3 sm:bottom-[calc(var(--bottom)+0.5rem)] sm:left-auto sm:mx-0 sm:h-[min(540px,calc(100dvh-var(--bottom)-5.5rem))] sm:w-67.5 sm:rounded-[2.5rem] sm:pb-1.5 xl:bottom-3 xl:h-[min(540px,calc(100dvh-5.5rem))]"
+>
+  <!-- The buttons on its sides -->
+  {#each ['-left-0.75 top-20 h-7', '-left-0.75 top-30 h-7', '-right-0.75 top-24 h-12'] as place (place)}
+    <span
+      class="absolute w-0.75 rounded brightness-75 {place}"
+      style:background={casing}
+      aria-hidden="true"
+    ></span>
+  {/each}
+
+  <div
+    class="flex size-full flex-col overflow-hidden rounded-t-[2.1rem] border-4 border-b-0 border-black bg-linear-to-b from-[#2a1a0c] to-[#0d0906] sm:rounded-[2.1rem] sm:border-b-4"
+  >
+    <div class="flex shrink-0 items-center justify-between px-5 pt-1.5 pb-1 font-semibold">
+      <time class="tabular-nums">{time}</time>
+      <span class="h-3.5 w-14 rounded-full bg-black" aria-hidden="true"></span>
+      <span title="People in the house" class="flex items-center gap-1 tabular-nums">
+        <span class="icon-[mdi--account] size-3.5" aria-hidden="true"></span>
+        {visitors.members.length}
+        <span class="sr-only">in the house</span>
+      </span>
+    </div>
+
+    {#if opened}
+      <h2 class="shrink-0 px-4 py-1.5 text-base font-semibold text-amber-200">{opened.name}</h2>
+    {/if}
+    {#if app === 'map'}
+      <PhoneMap people={seen.people} staff={seen.staff} own={museum.own} {rooms} {onmap} />
+    {:else}
+      <div class="flex min-h-0 grow flex-col gap-3 overflow-y-auto px-3 py-1 *:shrink-0">
+        {#if app === 'people'}
+          <PhonePeople
+            people={seen.people}
+            loungers={seen.loungers}
+            {rooms}
+            {ontravel}
+            {onmention}
+          />
+        {:else if app === 'wallet'}
+          <PhoneWallet
+            wallet={visitors.wallet}
+            hasMall={visitors.mall !== null}
+            capsuleCount={Object.keys(ownCapsules).length}
+            onbank={() => bank && ontravel({ zone: bank })}
+          />
+        {:else if app === 'doner'}
+          {#if visitors.orders}
+            {@const { queue } = visitors.orders}
+            {@const isTooFar = floorAt(seen.people[0]) !== 'house'}
+            <p role="status" class="rounded-lg bg-white/5 p-2">
+              {statusLine(seen.errand, queue[0] ?? null, visitors.ownId)}
+              {#if queue.length > 1}{queue.length} orders in the queue.{/if}
+            </p>
+            {#if isTooFar}
+              <p class="text-amber-200">
+                He only delivers on the ground floor and the terrace. Order from there.
+              </p>
+            {/if}
+            <OrderPanel
+              {queue}
+              ownId={visitors.ownId}
+              {isTooFar}
+              onorder={visitors.orderFood}
+              oncancel={visitors.cancelOrder}
+              ongiveback={null}
+              onclose={null}
+            />
+          {:else}
+            <p class="p-4 text-center text-gray-300">Nobody picks up. Try again later.</p>
+          {/if}
+        {:else if app === 'music'}
+          {#if visitors.music}
+            <div class="flex flex-col gap-1.5 rounded-lg bg-white/5 p-2">
+              {#if visitors.music.playing || visitors.radio?.playing}
+                <MusicNow
+                  {visitors}
+                  music={visitors.music}
+                  bind:volume={settings.musicVolume}
+                  bind:isOn={settings.hasMusic}
+                  bind:isRadioOn={settings.hasRadio}
+                  {hasRadioProblem}
+                  {onaction}
+                />
+              {:else}
+                <p class="text-gray-300">Nothing is on. Pick something for the whole house.</p>
+              {/if}
+            </div>
+            <MusicPicker {visitors} music={visitors.music} takesFocus={false} {onaction} />
+          {:else}
+            <p class="p-4 text-center text-gray-300">The jukebox doesn't answer.</p>
+          {/if}
+        {:else}
+          <p class="pt-3 text-center text-4xl font-light tabular-nums" aria-hidden="true">{time}</p>
+          <p class="text-center text-gray-300">
+            {now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}
+          </p>
+          <ul class="grid grid-cols-3 gap-x-2 gap-y-4 pt-3">
+            {#each APPS as { id, name, icon, color } (id)}
+              <li>
+                <button
+                  onclick={() => (app = id)}
+                  class="group flex w-full cursor-pointer flex-col items-center gap-1"
+                >
+                  <span
+                    class="grid size-13 place-items-center rounded-2xl shadow-lg group-hover:brightness-125 {color}"
+                  >
+                    <span class="{icon} size-7" aria-hidden="true"></span>
+                  </span>
+                  {name}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+
+    <!-- The bar at the bottom, easier to click than it looks -->
+    <button
+      onclick={() => {
+        if (app) app = null;
+        else onputaway();
+      }}
+      aria-label={app ? 'Home screen' : 'Put the phone away'}
+      title={app ? 'Home screen (Esc)' : 'Put it away (P)'}
+      class="group grid h-6 w-full shrink-0 cursor-pointer place-items-center"
+    >
+      <span class="h-1 w-24 rounded-full bg-white/60 group-hover:bg-amber-300" aria-hidden="true"
+      ></span>
+    </button>
+  </div>
+</section>

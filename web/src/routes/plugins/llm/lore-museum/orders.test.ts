@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { bossmanAt, ROUND_SECONDS } from './bossman';
 import { canStandOnFloors, isFurnitureAt } from './floors';
 import { HOUSE_ZONES } from './house';
-import { createErrand, orderShout, type Order } from './orders';
+import { createErrand, orderShout, statusLine, type Order } from './orders';
 import { findWay } from './way';
 
 const order: Order = {
@@ -78,4 +78,11 @@ it('waits at the shop for someone who left the house', () => {
   }
   expect(state).toMatchObject({ doing: 'waiting', yaw: null });
   expect(orderShout(order)).toBe("NUMBER 47! TWO LARGE. DON'T ASK, EXTRA CHILLI, FOR ZELDA!");
+});
+
+it('tells on the phone what he is doing, and for whom', () => {
+  expect(statusLine(null, null, 1)).toContain('Nothing');
+  expect(statusLine('cooking', order, 2)).toBe("He's making number 47, for Zelda.");
+  expect(statusLine('bringing', order, 1)).toBe('Number 47 is on its way to you.');
+  expect(statusLine('waiting', order, 1)).toContain('Go back');
 });

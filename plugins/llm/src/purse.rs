@@ -49,7 +49,7 @@ use Unlocks::{Accessory, Bedroom, Outfit as Wear};
 /// The choices of a bedroom that are places against a wall
 const WALLS: &[usize] = &[6, 7, 8, 9];
 
-const ITEMS: [(&str, u32, Unlocks); 25] = [
+const ITEMS: [(&str, u32, Unlocks); 33] = [
     ("kimono", 500, Wear(2, 6)),
     ("golden_kimono", 3000, Wear(2, 7)),
     ("judo_gi", 350, Wear(2, 8)),
@@ -75,6 +75,14 @@ const ITEMS: [(&str, u32, Unlocks); 25] = [
     ("zen_garden", 350, Bedroom(WALLS, 16)),
     ("vending_machine", 600, Bedroom(WALLS, 17)),
     ("samurai_armor", 1500, Bedroom(WALLS, 18)),
+    ("case_sakura", 200, Wear(11, 5)),
+    ("case_wave", 250, Wear(11, 6)),
+    ("case_doner", 250, Wear(11, 7)),
+    ("case_pigeon", 300, Wear(11, 8)),
+    ("case_arcade", 350, Wear(11, 9)),
+    ("case_transparent", 400, Wear(11, 10)),
+    ("case_neon", 700, Wear(11, 11)),
+    ("case_gold", 2500, Wear(11, 12)),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -503,6 +511,9 @@ mod tests {
         assert!(purses.can_wear(USER, &outfit(&[6, 6, 5, 6, 200])));
         assert!(!purses.can_wear(USER, &kimono));
         assert!(!purses.can_wear(UserId::new(2), &kimono));
+        let phone_case = |option| outfit(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, option]);
+        assert!(purses.can_wear(USER, &phone_case(4)));
+        assert!(!purses.can_wear(USER, &phone_case(5)));
         let buy = |item: &str| Action::Buy {
             item: item.to_string(),
         };

@@ -6,6 +6,8 @@ import {
   IN_HANDS,
   IN_LEFT_HAND,
   IN_RIGHT_HAND,
+  isWorn,
+  PHONE,
   putOn,
   UMBRELLA_TILT
 } from './accessories';
@@ -33,7 +35,7 @@ import {
   pinsAt,
   type Print
 } from './clothes';
-import { emojisIn, type Outfit } from './outfits';
+import { emojisIn, outfitChoice, type Outfit } from './outfits';
 import { buildVehicle, KART, VEHICLES, type BuiltVehicle } from './vehicles';
 import type { TouchName } from './touches';
 import type { Rest } from './visitors.svelte';
@@ -219,6 +221,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // Its stick, which stays straight
   let umbrella: THREE.Object3D | null = null;
   let worn = 0;
+  let phoneCase = 0;
   // Names and what's above them make room for it
   let hatHeight = 0;
   let riding: { index: number; vehicle: BuiltVehicle } | null = null;
@@ -385,6 +388,16 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         });
       }
       [dressed, printed] = [outfit, print];
+      const wantedCase = outfitChoice(outfit, 'phoneCase');
+      if (wantedCase !== phoneCase) {
+        phoneCase = wantedCase;
+        const held = worn;
+        if (isWorn(held, PHONE)) {
+          // Only what changes is built again
+          this.wear(held & ~(1 << PHONE));
+          this.wear(held);
+        }
+      }
       const colors = colorsIn(outfit, own);
       const paint = (part: THREE.Object3D, color: number) =>
         ((part as THREE.Mesh).material as THREE.MeshBasicMaterial).color.set(color);
@@ -418,7 +431,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         disposeGroup(accessory, new Set());
       }
       const on = { head, body: upper, leftArm, rightArm, leftLeg, rightLeg };
-      carried = putOn(worn & IN_HANDS, on);
+      carried = putOn(worn & IN_HANDS, on, phoneCase);
       heldThings = putOn(worn & HELD_THINGS, on);
       umbrella = heldThings.find(({ parent }) => parent === leftArm)?.children[0] ?? null;
       accessories = [...carried, ...heldThings, ...putOn(worn & ~IN_HANDS & ~HELD_THINGS, on)];
@@ -521,7 +534,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       rightArm.rotation.set(holdsSomething ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
       rightLeg.rotation.x = -angle;
       leftArm.rotation.x = holdsLeft ? HOLDING_ANGLE - angle * 0.1 : -angle;
-      head.rotation.x = state.pitch * 0.6;
+      // Down at their phone
+      head.rotation.x = state.pitch * 0.6 - (isWorn(worn, PHONE) ? 0.3 : 0);
       crouch += (Number(state.isCrouching) - crouch) * (1 - Math.exp(-seconds * 15));
       const hipHeight = HIP_HEIGHT - crouch * CROUCH_DEPTH;
       upper.position.y = hipHeight - HIP_HEIGHT;

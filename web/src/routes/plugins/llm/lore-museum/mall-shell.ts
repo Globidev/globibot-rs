@@ -1,4 +1,4 @@
-// What the mall is made of: its station, the covered street, its five shops, and everything around
+// What the mall is made of: its station, the covered street, its six shops, and everything around
 // that isn't open. Where things are is in `mall.ts`. Everything is placed from the edge of the
 // platform, no pictures to load
 import * as THREE from 'three';
@@ -16,12 +16,14 @@ import {
   CLOTHES_RACK,
   DISPLAY_TABLES,
   GIANT_CAPSULES,
+  GIANT_PHONE,
   MALL_BENCHES,
   MALL_MIRROR,
   MALL_PLATFORM,
   MALL_VENDING,
   MALL_Z,
   MANNEQUINS,
+  PHONE_TABLE,
   RAMEN_STAND,
   RAMEN_STOOLS,
   shopRect,
@@ -31,8 +33,9 @@ import {
   WANTED_SPOT
 } from './mall';
 import { buildBench } from './museum-hub';
+import { buildPhone, PHONE_CASES } from './phone-cases';
 import { DEFAULT_AVATAR } from './preview';
-import { COUNTERS, type Counter, type Wanted } from './shop';
+import { COUNTERS, outfitGood, type Counter, type Wanted } from './shop';
 import { buildTiles, buildVending, createStation, JAPANESE } from './train-models';
 
 type Lamp = [color: number, intensity: number, x: number, y: number, z: number];
@@ -50,6 +53,11 @@ export const MALL_LAMPS: Lamp[] = [
   [0xc8f4ff, 23, 8.6, 1.9, -32],
   [0xffd58a, 30, 0, 2.3, -58]
 ];
+const PHONES_LAMP: Lamp = [0xe6deff, 23, -8.6, 1.9, -47.5];
+/** `z` is where who looks is, from the edge of the platform. Further than the first shops, the one of
+ * the station goes to the phones */
+export const mallLamps = (z: number) =>
+  z < -30 ? [PHONES_LAMP, ...MALL_LAMPS.slice(1)] : MALL_LAMPS;
 export const MALL_LAMP_REACH = 26;
 
 const ORIGIN: Spot = { x: 0, y: 0, z: 0, rotationY: 0 };
@@ -151,6 +159,7 @@ const WALLS: Record<Counter, number> = {
   accessories: 0x7a5a1e,
   furniture: 0x35503a,
   capsules: 0x1f4a5c,
+  phones: 0x3d2f6b,
   bank: 0xc9bea8
 };
 const FLOORS: Record<Counter, [string, string]> = {
@@ -158,6 +167,7 @@ const FLOORS: Record<Counter, [string, string]> = {
   accessories: ['#b99a62', '#8d7341'],
   furniture: ['#a58a5c', '#7d673f'],
   capsules: ['#dfe7ea', '#9fb4bb'],
+  phones: ['#d9d4ea', '#a79fc6'],
   bank: ['#e6dfd0', '#b5a888']
 };
 
@@ -431,6 +441,74 @@ function buildGiantMachine(): { solid: THREE.Object3D[]; apart: THREE.Object3D[]
   };
 }
 
+/** Five times as large as they are. Free ones above, those that are sold below */
+const PHONE_WALL = { x: 1.55, y: 1.6, width: 5.5, height: 2.2, every: 0.68, scale: 5 };
+function buildPhoneWall(): THREE.Object3D[] {
+  const { x, y, width, height, every, scale } = PHONE_WALL;
+  const PIXELS = 256;
+  const { canvas, context } = newCanvas(width * PIXELS, Math.round(height * PIXELS));
+  const light = context.createLinearGradient(0, 0, 0, canvas.height);
+  light.addColorStop(0, '#d9ccff');
+  light.addColorStop(1, '#a58ce8');
+  context.fillStyle = light;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#2a1c55';
+  context.textAlign = 'center';
+  context.font = '700 24px system-ui, sans-serif';
+  const isSold = (index: number) => outfitGood('phoneCase', index) !== undefined;
+  const indexes = PHONE_CASES.map((_, index) => index);
+  const phones = [false, true].flatMap((sold, row) =>
+    indexes
+      .filter((index) => isSold(index) === sold)
+      .map((index, i, { length }) => {
+        const [across, up] = [(i - (length - 1) / 2) * every, row === 0 ? 0.6 : -0.46];
+        context.fillText(
+          PHONE_CASES[index].name,
+          (width / 2 + across) * PIXELS,
+          (height / 2 - up + 0.51) * PIXELS,
+          (every - 0.05) * PIXELS
+        );
+        const phone = buildPhone(index);
+        phone.scale.setScalar(scale);
+        // We see their backs
+        return place({ x: x + across, y: y + up, z: 0.09, rotationY: Math.PI }, [phone]);
+      })
+  );
+  const panel = glow(new THREE.PlaneGeometry(width, height), { map: canvasTexture(canvas) });
+  panel.position.set(x, y, 0.03);
+  return [panel, ...phones];
+}
+
+const colorOf = (i: number) => new THREE.Color(PHONE_CASES[i % PHONE_CASES.length].color).getHex();
+/** To try them, each on its stand */
+function buildPhoneTable(): THREE.Object3D[] {
+  const { width, depth } = PHONE_TABLE;
+  return [
+    box([width - 0.2, 0.84, depth - 0.2], [0, 0.42, depth / 2], 0xf4f1fb),
+    box([width, 0.05, depth], [0, 0.865, depth / 2], WOOD),
+    ...range(10, (i) => {
+      const [x, z] = [((i % 5) - 2) * 0.4, i < 5 ? 0.24 : 0.64];
+      const phone = place({ x, y: 0.98, z, rotationY: 0 }, [
+        box([0.1, 0.19, 0.016], [0, 0, 0], colorOf(i * 3 + 1)),
+        box([0.086, 0.17, 0.004], [0, 0, 0.009], i % 3 === 0 ? 0x9fe8c5 : 0x8fb8ff)
+      ]);
+      phone.rotation.x = -0.45;
+      return [phone, box([0.07, 0.09, 0.06], [x, 0.93, z - 0.05], BLACK)];
+    }).flat()
+  ];
+}
+
+/** On its stand, it has been ringing for a while */
+function buildGiantPhone(): THREE.Object3D[] {
+  const SCALE = 14;
+  const phone = buildPhone(PHONE_CASES.findIndex(({ name }) => name === 'Sakura'));
+  phone.scale.setScalar(SCALE);
+  const [screen] = buildBanner('もしもし', 'WHO IS THIS?', '#7c3aed');
+  screen.scale.set(0.93, 0.98, 1);
+  screen.position.z = 0.11;
+  return [place({ x: 0, y: 1.33, z: 0, rotationY: 0 }, [phone, screen])];
+}
+
 /** From the wall in the back: the vault, what's in it, then who counts it */
 function buildBank(): THREE.Object3D[] {
   const { width, front } = SHOPS.bank.counter;
@@ -565,7 +643,7 @@ const CLOSED: { side: number; z: number; width: number; title: [string, string];
   { side: -1, z: -24.5, width: 4.6, title: ['古本', 'BOOKS · back in 5 minutes'], ink: '#7a2f22' },
   { side: 1, z: -24.5, width: 4.6, title: ['電気屋', 'AIR FRYERS · sold out'], ink: '#1f3f8f' },
   { side: -1, z: -40, width: 5, title: ['銭湯', 'BATHS · being cleaned'], ink: '#0e5a6b' },
-  { side: -1, z: -46.5, width: 5, title: ['芋', 'POTATOES · one, reserved'], ink: '#6b4a12' },
+  { side: -1, z: -54.4, width: 4.2, title: ['芋', 'POTATOES · one, reserved'], ink: '#6b4a12' },
   { side: 1, z: -50.6, width: 5, title: ['鳩カフェ', 'PIGEON CAFE · members only'], ink: '#14532d' }
 ];
 
@@ -576,7 +654,8 @@ const TALL_SIGNS: { side: number; z: number; text: string; color: string }[] = [
   { side: 1, z: -26.8, text: 'ガチャ', color: '#22d3ee' },
   { side: -1, z: -37, text: '喫茶', color: '#a78bfa' },
   { side: 1, z: -41, text: 'ラーメン', color: '#ef4444' },
-  { side: -1, z: -50, text: 'カラオケ', color: '#4ade80' },
+  { side: -1, z: -42.6, text: 'ケータイ', color: '#b794ff' },
+  { side: -1, z: -52.4, text: 'カラオケ', color: '#4ade80' },
   { side: 1, z: -54, text: '質屋', color: '#ffd58a' }
 ];
 
@@ -828,6 +907,17 @@ export function createMall(loadTexture: (url: string) => THREE.Texture) {
           : buildHat(CLOTHS[(i * 5) % CLOTHS.length], x, y, 0.18)
       )
     ),
+    inShop('phones', [
+      place(
+        { x: SHOPS.phones.counter.x, y: 0, z: 0, rotationY: 0 },
+        buildShelves(2.6, [1.4, 2, 2.6], 0.3, (i, x, y) => [
+          box([0.2, 0.26, 0.14], [x, y + 0.13, 0.19], colorOf(i * 5)),
+          box([0.1, 0.18, 0.01], [x, y + 0.13, 0.265], BLACK)
+        ])
+      )
+    ]),
+    place(local(PHONE_TABLE), buildPhoneTable()),
+    place(local(GIANT_PHONE), [cylinder(0.5, 0.55, 0.16, [0, 0.08, 0], BLACK)]),
     ...MANNEQUINS.map((spot, i) => place(local(spot), buildMannequin(i))),
     place(local(CLOTHES_RACK), buildRack()),
     ...DISPLAY_TABLES.map((spot, i) => place(local({ ...spot, rotationY: 0 }), buildDisplay(i))),
@@ -857,13 +947,14 @@ export function createMall(loadTexture: (url: string) => THREE.Texture) {
       accessories: () => buildCounter('accessories'),
       furniture: () => buildCounter('furniture'),
       capsules: () => machines.solid,
+      phones: () => buildCounter('phones'),
       bank: buildBank
     }[counter]();
     const group = inShop(counter, [mergeBoxes(parts)]);
     setTarget(group, { type: 'counter', counter });
     return group;
   });
-  const cats = (['clothes', 'accessories', 'furniture'] as const).map((shop, i) => {
+  const cats = (['clothes', 'accessories', 'furniture', 'phones'] as const).map((shop, i) => {
     const { x, width, front } = SHOPS[shop].counter;
     const cat = buildCat();
     const group = inShop(shop, [
@@ -917,6 +1008,12 @@ export function createMall(loadTexture: (url: string) => THREE.Texture) {
       place({ x: side * 5.35, y: 4.35, z, rotationY: 0 }, buildTallSign(text, color))
     )
   ];
+  const noSignal = buildLitSign(
+    [2.6, 1],
+    ['圏外なし', 'NO SIGNAL, NO PROBLEM'],
+    '#17121f',
+    '#b794ff'
+  );
   const bankSign = buildLitSign([7, 1.2], ['鳩銀行', 'BANK OF PIGEON'], '#1c1408', '#ffd58a');
   bankSign.position.set(0, 4.3, NORTH + 0.06);
   // Read on both sides of the gate
@@ -956,6 +1053,12 @@ export function createMall(loadTexture: (url: string) => THREE.Texture) {
     ...counters,
     inShop('capsules', machines.apart),
     place(local(GIANT_CAPSULES), giant.apart),
+    inShop('phones', [
+      ...buildPhoneWall(),
+      // Seen from the station
+      place({ x: 4.46, y: 2, z: 2.4, rotationY: -Math.PI / 2 }, [noSignal])
+    ]),
+    place(local(GIANT_PHONE), buildGiantPhone()),
     place(mirrorSpot, mirror.apart),
     ...cats.map((cat) => cat.group),
     ...people,

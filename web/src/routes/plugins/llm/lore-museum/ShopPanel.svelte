@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { GOODS, type Counter, type Good, type Wallet } from './shop';
+  import { pictureOfCase } from './phone-cases';
+  import { FREE_CASES, GOODS, type Counter, type Good, type Wallet } from './shop';
 
   type Props = {
     counter: Counter;
-    // By key. What has none isn't sold yet
+    // By key. What has none isn't sold yet, or is free
     prices: Record<string, number>;
     wallet: Wallet | null;
     // What we see ourselves with, null for what we really wear
@@ -11,6 +12,8 @@
     // Shows us with it. Null for furniture
     mountPreview: ((canvas: HTMLCanvasElement) => void) | null;
     hasBedroom: boolean;
+    // The one we have, by index in `PHONE_CASES`
+    phoneCase: number;
     onbuy: (good: Good) => void;
     onwear: (good: Good) => void;
     onclose: () => void;
@@ -22,6 +25,7 @@
     tried = $bindable(),
     mountPreview,
     hasBedroom,
+    phoneCase,
     onbuy,
     onwear,
     onclose
@@ -30,13 +34,16 @@
   const TITLES: Partial<Record<Counter, string>> = {
     clothes: 'Clothes',
     accessories: 'Accessories',
-    furniture: 'Furniture'
+    furniture: 'Furniture',
+    phones: 'Phone cases'
   };
-  let goods = $derived(
-    GOODS.filter((good) => good.counter === counter && prices[good.key] !== undefined).toSorted(
+  let goods = $derived([
+    ...(counter === 'phones' ? FREE_CASES : []),
+    ...GOODS.filter((good) => good.counter === counter && prices[good.key] !== undefined).toSorted(
       (a, b) => prices[a.key] - prices[b.key]
     )
-  );
+  ]);
+  const caseOf = ({ unlocks }: Good) => ('outfit' in unlocks ? unlocks.option : 0);
   let chips = $derived(wallet?.chips ?? 0);
   let picked = $state.raw<Good | null>(null);
   // A second click buys it
@@ -60,7 +67,15 @@
       Done
     </button>
   </header>
-  {#if mountPreview}
+  {#if counter === 'phones'}
+    {@const shown = picked ?? goods.find((good) => caseOf(good) === phoneCase) ?? goods[0]}
+    <!-- In someone's hand it would be too small to see -->
+    <img
+      src={pictureOfCase(caseOf(shown))}
+      alt="The back of a phone, in the case {shown.name}"
+      class="mx-auto mt-4 h-48 shrink-0 rounded-xl shadow-lg ring-1 ring-white/20 max-sm:h-28"
+    />
+  {:else if mountPreview}
     <canvas
       {@attach mountPreview}
       aria-label="Your character, with what you try on"
@@ -70,7 +85,8 @@
   <ul class="flex min-h-0 flex-col gap-1.5 overflow-y-auto p-4">
     {#each goods as good (good.key)}
       {@const price = prices[good.key]}
-      {@const isOwned = wallet?.owned.includes(good.key) ?? false}
+      {@const isFree = FREE_CASES.includes(good)}
+      {@const isOwned = isFree || (wallet?.owned.includes(good.key) ?? false)}
       {@const isPicked = picked?.key === good.key}
       <li class="rounded {isPicked ? 'bg-white/10 ring-1 ring-amber-400' : 'bg-white/5'}">
         <button
@@ -78,9 +94,12 @@
           aria-expanded={isPicked}
           class="flex w-full cursor-pointer items-center justify-between gap-2 rounded px-3 py-2 text-left hover:bg-white/10"
         >
-          <span class="font-semibold">{good.name}</span>
+          {#if counter === 'phones'}
+            <img src={pictureOfCase(caseOf(good))} alt="" class="h-10 rounded" />
+          {/if}
+          <span class="mr-auto font-semibold">{good.name}</span>
           {#if isOwned}
-            <span class="text-xs text-green-400">Yours</span>
+            <span class="text-xs text-green-400">{isFree ? 'Free' : 'Yours'}</span>
           {:else}
             <span class="tabular-nums {chips < price ? 'text-gray-400' : 'text-amber-200'}">
               {price} chips
@@ -103,9 +122,13 @@
                 }}
                 class="cursor-pointer rounded bg-amber-400 px-3 py-2 font-semibold text-amber-950 hover:bg-amber-300"
               >
-                Wear it now
+                {counter === 'phones' ? 'Put it on your phone' : 'Wear it now'}
               </button>
-              <span class="text-gray-400">Its colors are in your wardrobe, at any mirror.</span>
+              <span class="text-gray-400">
+                {counter === 'phones'
+                  ? 'All of yours are in your wardrobe, at any mirror.'
+                  : 'Its colors are in your wardrobe, at any mirror.'}
+              </span>
             {:else if chips < price}
               <p class="text-gray-300">
                 {price - chips} chips short. There are free ones every day, the casino, and the bank.
