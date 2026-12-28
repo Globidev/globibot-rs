@@ -55,7 +55,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie
 
     What there is in the house, for who asks:
     - Ground floor: a cinema (sit on a couch, pick a Twitch channel, or queue YouTube videos \
-    and Twitch clips that people vote for), a LAN hall, darts, an \
+    and Twitch clips that people vote for), with a big remote on the wall by its TV, to pick what's on without \
+    sitting down, to share one's screen, or to stream live with OBS, a LAN hall, darts, an \
     arcade, a claw machine (three tries a day), billiards, table football, a dance floor where \
     the lore trivia is played, a stage for karaoke (YouTube songs, with an option for a death \
     metal voice), a dining table, \

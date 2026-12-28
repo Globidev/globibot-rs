@@ -15,6 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use globibot_core::{
+    rpc,
     serenity::all::UserId,
     storage::{DiscordProfile, JsonFormat, RedisStorage, StorageValue},
 };
@@ -51,6 +52,10 @@ impl StreamKeys {
         let key = format!("{:032x}", rand::random::<u128>());
         self.0.insert(key.clone(), user_id);
         key
+    }
+
+    fn forget(&mut self, user_id: UserId) {
+        self.0.retain(|_, owner| *owner != user_id);
     }
 
     fn owner(&self, headers: &HeaderMap) -> Option<UserId> {
@@ -129,21 +134,37 @@ struct WebKey {
 }
 
 // ponytail: only for the admin, while we try it out. Whoever has the key streams under their name
+/// The key of who asks, for OBS
 pub async fn web_key(
-    State(mut storage): State<RedisStorage>,
+    State(storage): State<RedisStorage>,
     State(plugin): State<Arc<LlmPlugin>>,
     Extension(profile): Extension<DiscordProfile>,
 ) -> Response {
-    if profile.user_id != plugin.admin_id || plugin.media_host.is_none() {
-        return (StatusCode::FORBIDDEN, "Not for everyone yet").into_response();
+    answer_key(storage, &plugin, |keys| keys.key_of(profile.user_id)).await
+}
+
+/// Another one: the one they had doesn't work anymore
+pub async fn web_new_key(
+    State(storage): State<RedisStorage>,
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+) -> Response {
+    answer_key(storage, &plugin, |keys| {
+        keys.forget(profile.user_id);
+        keys.key_of(profile.user_id)
+    })
+    .await
+}
+
+async fn answer_key(
+    storage: RedisStorage,
+    plugin: &LlmPlugin,
+    change: impl FnOnce(&mut StreamKeys) -> String,
+) -> Response {
+    if plugin.media_host.is_none() {
+        return (StatusCode::NOT_FOUND, "No live streams here").into_response();
     }
-    let result = async {
-        let mut keys: StreamKeys = storage.get_opt(KEYS_KEY).await?.unwrap_or_default();
-        let key = keys.key_of(profile.user_id);
-        storage.set(KEYS_KEY, &keys).await?;
-        anyhow::Ok(key)
-    };
-    match result.await {
+    match change_keys(storage, change).await {
         Ok(key) => ([(header::CACHE_CONTROL, "no-store")], Json(WebKey { key })).into_response(),
         Err(err) => {
             tracing::error!("Failed to get a stream key: {err:?}");
@@ -152,8 +173,22 @@ pub async fn web_key(
     }
 }
 
+/// One at a time, or the key of someone else could get lost
+async fn change_keys<T>(
+    mut storage: RedisStorage,
+    change: impl FnOnce(&mut StreamKeys) -> T,
+) -> anyhow::Result<T> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = LOCK.lock().await;
+    let mut keys: StreamKeys = storage.get_opt(KEYS_KEY).await?.unwrap_or_default();
+    let result = change(&mut keys);
+    storage.set(KEYS_KEY, &keys).await?;
+    Ok(result)
+}
+
 /// From OBS, which has no session: only a key
 pub async fn publish(
+    State(rpc): State<rpc::ProtocolClient>,
     State(storage): State<RedisStorage>,
     State(plugin): State<Arc<LlmPlugin>>,
     headers: HeaderMap,
@@ -162,6 +197,10 @@ pub async fn publish(
     let Some(user_id) = owner(storage, &headers).await else {
         return (StatusCode::UNAUTHORIZED, "Unknown stream key").into_response();
     };
+    // Keys last longer than sessions
+    if !plugin.is_member(&rpc, user_id).await {
+        return (StatusCode::FORBIDDEN, "Only for members of the server").into_response();
+    }
     tracing::info!("{user_id} starts streaming");
     answer(&plugin, &format!("{user_id}/whip"), offer).await
 }
@@ -210,9 +249,10 @@ pub async fn web_share(
     answer(&plugin, &format!("{}/whip", profile.user_id), offer).await
 }
 
-/// Ends the stream that's on. Only for who streams, and the admin
-// ponytail: OBS connects again by itself after a while, who should stop for good needs their key gone
+/// Ends the stream that's on. Only for who streams, and the admin: OBS connects again by itself, so
+/// the key of who the admin stops doesn't work anymore. They can get another one
 pub async fn web_stop(
+    State(storage): State<RedisStorage>,
     State(plugin): State<Arc<LlmPlugin>>,
     State(museum): State<Arc<Museum>>,
     Extension(profile): Extension<DiscordProfile>,
@@ -222,6 +262,11 @@ pub async fn web_stop(
     };
     if ![streamer.user_id, plugin.admin_id].contains(&profile.user_id) {
         return (StatusCode::FORBIDDEN, "Only who streams can stop it").into_response();
+    }
+    if streamer.user_id != profile.user_id
+        && let Err(err) = change_keys(storage, |keys| keys.forget(streamer.user_id)).await
+    {
+        tracing::error!("Failed to forget a stream key: {err:?}");
     }
     let http = plugin.llm_client.http();
     let result = async {
@@ -334,6 +379,9 @@ mod tests {
             assert_eq!(owner(wrong), None);
         }
         assert_eq!(keys.owner(&HeaderMap::new()), None);
+        keys.forget(UserId::new(2));
+        assert_ne!(keys.key_of(UserId::new(2)), other);
+        assert_eq!(keys.key_of(UserId::new(1)), own);
     }
 
     #[tokio::test]

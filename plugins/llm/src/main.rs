@@ -664,7 +664,10 @@ impl WebServer {
             .route("/starboard/image", axum::routing::get(starboard::web_image))
             .route("/art", axum::routing::get(art::web_list))
             .route("/art/image", axum::routing::get(art::web_image))
-            .route("/stream/key", axum::routing::get(stream::web_key))
+            .route(
+                "/stream/key",
+                axum::routing::get(stream::web_key).post(stream::web_new_key),
+            )
             .route("/stream/whep", axum::routing::post(stream::web_watch))
             .route("/stream/share", axum::routing::post(stream::web_share))
             .route("/stream/stop", axum::routing::post(stream::web_stop))
@@ -2358,6 +2361,14 @@ impl LlmPlugin {
         };
         let emojis = museum::discord_emojis(&message.content);
         self.museum.discord_said(message.id, member, &text, &emojis);
+    }
+
+    /// False too when Discord doesn't say
+    async fn is_member(&self, rpc: &rpc::ProtocolClient, user_id: UserId) -> bool {
+        let member = rpc
+            .get_member(rpc::context::current(), self.guild_id, user_id)
+            .await;
+        matches!(member, Ok(Ok(Some(_))))
     }
 
     /// To say who streams
