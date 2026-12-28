@@ -183,6 +183,7 @@ const ADVICE = [
   'There is a second television in the studio, for those who cannot agree on the first one.',
   'Do sit down in the cinema. Whoever holds the remote holds the power.',
   'There is a kitchen now, next to the bossman. He calls it unfair competition. Ask before touching the air fryer.',
+  'There is a cookbook on the island of the kitchen. It is mostly photographs. I have yet to find a vegetable.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   "One may put one's own screen on the television of the cinema. Do close the embarrassing windows first.",
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',

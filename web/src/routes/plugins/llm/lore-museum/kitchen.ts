@@ -2,9 +2,21 @@
 // `house-shell.ts`
 import * as THREE from 'three';
 import { mesh } from './accessories';
-import { box, canvasTexture, flatGeometry, mergeBoxes, newCanvas, repeated } from './furniture';
+import {
+  box,
+  buildNamePlate,
+  canvasTexture,
+  flatGeometry,
+  mergeBoxes,
+  newCanvas,
+  repeated,
+  setTarget
+} from './furniture';
+import { dishOfTheDay, fridgePosts, ON_FRIDGE, type FoodPost } from './food';
+import { fitIn, pictureUrl } from './starboard';
 import {
   AIR_FRYER_SPOT,
+  COOKBOOK,
   ISLAND,
   ISLAND_STOOLS,
   KITCHEN,
@@ -35,17 +47,31 @@ const BLACK = 0x18181b;
 const CREAM = 0xf3ead6;
 /** Of what stands on the worktops */
 const TOP = 0.95;
+const EAST_WALL = { x: KITCHEN.right, y: 0, z: 0, rotationY: -Math.PI / 2 };
+/** The middle of its door, from the wall */
+const FRIDGE = { x: WORKTOPS.south - 0.5, y: 1.47, z: 0.725 };
+/** Of the magnets, from there */
+const MAGNETS = Array.from({ length: ON_FRIDGE }, (_, i) => ({
+  x: [-0.13, 0.25][i % 2],
+  y: 0.52 - Math.floor(i / 2) * 0.4 - (i % 2) * 0.05
+}));
+const PHOTO = { width: 0.32, height: 0.3 };
+/** The dish of the day, between the posters */
+const DISH = { x: 29.3, y: 2.15, width: 2.8, height: 1.9 };
+// It isn't a screen
+const PRINTED = 0xd0d0d0;
+const DAY_MS = 24 * 3600 * 1000;
 const PENDANTS = [-1.1, 1.1].map((x) => ISLAND.x + x);
 
 export function createKitchen(): THREE.Group {
   const group = new THREE.Group();
-  const eastWall = { x: KITCHEN.right, y: 0, z: 0, rotationY: -Math.PI / 2 };
   group.add(
     buildTiles(),
+    buildCookbook(),
     mergeBoxes([
       place({ x: 0, y: 0, z: KITCHEN.north, rotationY: 0 }, buildNorth()),
       // Along it, x is the z of the house
-      place(eastWall, buildEast()),
+      place(EAST_WALL, buildEast()),
       place({ x: PANTRY.left, y: 0, z: 0, rotationY: Math.PI / 2 }, buildPantry()),
       place({ x: ISLAND.x, y: 0, z: ISLAND.z, rotationY: 0 }, buildIsland()),
       ...ISLAND_STOOLS.flatMap(({ x, z }) => stool(x, z, 0.62)),
@@ -76,15 +102,102 @@ export function createKitchen(): THREE.Group {
       { emoji: '🍟', title: 'FRY ANOTHER DAY', tagline: '200 degrees. 12 minutes. No oil.' },
       { emoji: '🍝', title: 'THE GOOD, THE BAD AND THE PASTA', tagline: 'Al dente or alive' }
     ].map((poster, i) =>
-      place({ x: 27.6 + i * 3.4, y: 1.9, z: KITCHEN.south - 0.03, rotationY: Math.PI }, [
-        ...buildPoster({
-          ...poster,
-          colors: i === 0 ? ['#7c2d12', '#fbbf24'] : ['#14321f', '#dc2626']
-        })
-      ])
+      place(
+        { x: DISH.x + (i === 0 ? -2.8 : 2.8), y: 1.9, z: KITCHEN.south - 0.03, rotationY: Math.PI },
+        [
+          ...buildPoster({
+            ...poster,
+            colors: i === 0 ? ['#7c2d12', '#fbbf24'] : ['#14321f', '#dc2626']
+          })
+        ]
+      )
     )
   );
   return group;
+}
+
+/** What changes with what people post. On the fridge, and on the south wall */
+export function buildFood(
+  posts: FoodPost[],
+  loadTexture: (url: string) => THREE.Texture
+): THREE.Group {
+  const group = new THREE.Group();
+  const photo = (post: FoodPost, width: number, height: number, isSmall: boolean) => {
+    const size = fitIn(post.image, width, height);
+    const picture = glow(new THREE.PlaneGeometry(size.width, size.height), {
+      map: loadTexture(pictureUrl(post, isSmall, 'food')),
+      color: PRINTED
+    });
+    return { picture, ...size };
+  };
+  const onFridge = fridgePosts(posts).map((post, i) => {
+    const { picture, width, height } = photo(post, PHOTO.width, PHOTO.height, true);
+    picture.position.z = 0.005;
+    const paper = box([width + 0.03, height + 0.03, 0.004], [0, 0, 0.002], CREAM);
+    const { x, y } = MAGNETS[i];
+    // Hangs from its magnet
+    const spot = {
+      x: FRIDGE.x + x,
+      y: FRIDGE.y + y - height / 2 + 0.02,
+      z: FRIDGE.z,
+      rotationY: 0
+    };
+    const result = place(spot, [paper, picture]);
+    result.rotation.z = 0.07 * Math.sin(i * 2.6 + 1);
+    setTarget(result, { type: 'cookbook', id: post.id });
+    return result;
+  });
+  group.add(place(EAST_WALL, onFridge));
+
+  const dish = dishOfTheDay(posts, Math.floor(Date.now() / DAY_MS));
+  if (dish) {
+    const { picture, width, height } = photo(dish, DISH.width, DISH.height, false);
+    picture.position.z = 0.062;
+    const plate = buildNamePlate(1.5, 'Dish of the day', `By ${dish.author}`);
+    plate.position.set(0, -height / 2 - 0.4, 0.02);
+    const framed = place({ x: DISH.x, y: DISH.y, z: KITCHEN.south, rotationY: Math.PI }, [
+      box([width + 0.14, height + 0.14, 0.06], [0, 0, 0.03], BRASS),
+      picture,
+      plate
+    ]);
+    setTarget(framed, { type: 'cookbook', id: dish.id });
+    group.add(framed);
+  }
+  return group;
+}
+
+/** Open on the island */
+function buildCookbook(): THREE.Group {
+  const { canvas, context } = newCanvas(512, 640);
+  context.fillStyle = '#f3ead7';
+  context.fillRect(0, 0, 512, 640);
+  context.fillStyle = '#7f1d1d';
+  context.textAlign = 'center';
+  context.font = '700 64px Georgia, serif';
+  ['The', 'Movie Night', 'Cookbook'].forEach((line, i) =>
+    context.fillText(line, 256, 130 + i * 78)
+  );
+  context.font = '170px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  context.fillText('🍲', 256, 530);
+  const cover = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.29, 0.36),
+    new THREE.MeshStandardMaterial({ map: canvasTexture(canvas), roughness: 0.9 })
+  );
+  cover.rotation.x = -Math.PI / 2;
+  cover.position.set(0.155, 0.046, 0);
+  const lines = Array.from({ length: 9 }, (_, i) =>
+    box([i % 4 === 3 ? 0.14 : 0.22, 0.002, 0.008], [-0.155, 0.046, -0.13 + i * 0.032], 0x8a7a63)
+  );
+  const book = place({ x: COOKBOOK.x, y: TOP, z: COOKBOOK.z, rotationY: Math.PI }, [
+    mergeBoxes([
+      box([0.66, 0.014, 0.42], [0, 0.007, 0], 0x7f1d1d),
+      ...[-1, 1].map((side) => box([0.305, 0.03, 0.38], [side * 0.156, 0.03, 0], CREAM)),
+      ...lines
+    ]),
+    cover
+  ]);
+  setTarget(book, { type: 'cookbook', id: null });
+  return book;
 }
 
 function buildTiles(): THREE.Mesh {
@@ -193,13 +306,13 @@ function buildNorth(): THREE.Object3D[] {
 function buildEast(): THREE.Object3D[] {
   const { south } = WORKTOPS;
   const from = KITCHEN.north + WORKTOPS.depth;
-  const fridge = { x: south - 0.5, left: south - 1 };
+  const fridge = { x: FRIDGE.x, left: south - 1 };
   const stove = -10.2;
-  const magnets = [0xdc2626, 0xfacc15, 0x2563eb, 0x16a34a, 0xf472b6].map((color, i) =>
+  const magnets = MAGNETS.map(({ x, y }, i) =>
     box(
-      [0.06, 0.06, 0.012],
-      [fridge.x - 0.28 + ((i * 0.23) % 0.55), 1.35 + ((i * 0.17) % 0.4), 0.735],
-      color
+      [0.05, 0.05, 0.014],
+      [fridge.x + x, FRIDGE.y + y, FRIDGE.z + 0.012],
+      [0xdc2626, 0xfacc15, 0x2563eb, 0x16a34a, 0xf472b6, 0xea580c][i]
     )
   );
   return [
@@ -244,7 +357,6 @@ function buildEast(): THREE.Object3D[] {
     ].map(([y, height]) => box([0.92, height, 0.05], [fridge.x, y, 0.7], 0xd7dbe0)),
     box([0.03, 0.4, 0.04], [fridge.x - 0.38, 1.2, 0.75], BLACK),
     box([0.03, 0.3, 0.04], [fridge.x - 0.38, 0.55, 0.75], BLACK),
-    box([0.2, 0.26, 0.006], [fridge.x + 0.2, 1.7, 0.73], 0xfef3c7),
     ...magnets
   ];
 }

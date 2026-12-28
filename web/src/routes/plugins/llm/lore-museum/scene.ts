@@ -45,6 +45,7 @@ import {
 } from './floors';
 import {
   ARRIVAL,
+  COOKBOOK,
   DANCE_FLOOR,
   DARTS_SPOT,
   HOUSE,
@@ -159,7 +160,8 @@ import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
-import { createKitchen } from './kitchen';
+import { buildFood, createKitchen } from './kitchen';
+import type { FoodPost } from './food';
 import { lightKitchen } from './house-shell';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
@@ -395,6 +397,7 @@ export type Reach = {
   attraction: Attraction | null;
   pizza: boolean;
   jukebox: boolean;
+  cookbook: boolean;
   /** The remote of the cinema can be used from the couches too */
   remote: boolean;
   /** The live stream on the TV of the cinema is heard here */
@@ -425,6 +428,7 @@ export type Use =
   | 'boxing'
   | 'whiteboard'
   | 'jukebox'
+  | 'cookbook'
   | 'darts'
   | 'stage'
   | 'race'
@@ -765,6 +769,7 @@ export function createLoreMuseum(
   const stream = createStream(renderer);
   house.group.add(stream.group, createRemote());
   let gallery = new THREE.Group();
+  let food = new THREE.Group();
   // Of the walls of the museum, until someone goes there: they're large
   let artsToHang: Art[] = [];
   let memberNames = new Map<string, string>();
@@ -1954,6 +1959,7 @@ export function createLoreMuseum(
       attraction: isFree ? closeAttraction() : null,
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
+      cookbook: isFree && isAtCookbook(),
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
       stream: stream.isHeard(),
       ring: isFree && isNearRing(visitor.position),
@@ -1973,6 +1979,8 @@ export function createLoreMuseum(
   const closeAttraction = () =>
     insideId === null && !isSwimming ? attractionNear(visitor.position) : null;
   const nearTripod = () => (insideId === null ? closestTripod(visitor.position) : null);
+  const isAtCookbook = () =>
+    Math.hypot(visitor.position.x - COOKBOOK.x, visitor.position.z - COOKBOOK.z) < 1.25;
   const isAtJukebox = () =>
     insideId === null && isNearJukebox(visitor.position.x, visitor.position.z);
 
@@ -1992,6 +2000,7 @@ export function createLoreMuseum(
     if (nearTable !== null) return 'table';
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
+    if (isAtCookbook()) return 'cookbook';
     if (isAtMirror()) return 'mirror';
     if (nearTripod() !== null) return 'tripod';
     if (isNearRing(visitor.position) && callbacks.boxing()) return 'boxing';
@@ -2020,6 +2029,7 @@ export function createLoreMuseum(
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
     else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
     else if (use === 'boxing') callbacks.onselect({ type: 'boxing' });
+    else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook', id: null });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -3767,6 +3777,12 @@ export function createLoreMuseum(
       gallery = buildGallery(posts, loadTexture);
       house.group.add(gallery);
       upstairs.setPosts(posts);
+    },
+    showFood(posts: FoodPost[]) {
+      house.group.remove(food);
+      disposeGroup(food, new Set(textures.values()));
+      food = buildFood(posts, loadTexture);
+      house.group.add(food);
     },
     showBedrooms(newBedrooms: Bedrooms) {
       bedrooms = newBedrooms;

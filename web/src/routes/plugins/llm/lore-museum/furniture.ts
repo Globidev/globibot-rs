@@ -91,7 +91,9 @@ export type Target =
   // To claim the one we're in, or decorate ours
   | { type: 'bedroom' }
   // To see it bigger
-  | { type: 'starred'; id: string };
+  | { type: 'starred'; id: string }
+  // Opens at the page of a post, or at the first one
+  | { type: 'cookbook'; id: string | null };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

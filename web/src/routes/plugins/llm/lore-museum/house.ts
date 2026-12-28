@@ -185,6 +185,8 @@ export const ISLAND_STOOLS = [-1.5, -0.5, 0.5, 1.5].map((x) => ({
   x: ISLAND.x + x,
   z: ISLAND.z + ISLAND.depth / 2 + 0.35
 }));
+/** On the island, to read from the north: the stools are on the other side */
+export const COOKBOOK = { x: ISLAND.x + 1, z: ISLAND.z - 0.38 };
 /** Along the north and the east walls of the kitchen, and the shelves behind the bossman's shop */
 export const WORKTOPS = { depth: 0.66, west: 26.2, south: -6 };
 export const PANTRY = { left: KITCHEN.left + 0.2, depth: 0.5, north: -13.6, south: -6.6 };

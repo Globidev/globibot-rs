@@ -28,7 +28,9 @@
     type Use
   } from './scene';
   import { loadArts, type Art } from './art';
-  import { loadStarboard, type StarboardPost } from './starboard';
+  import { loadPosts, type StarboardPost } from './starboard';
+  import type { FoodPost } from './food';
+  import Cookbook from './Cookbook.svelte';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { canShareScreen, shareScreen, type SharedScreen } from './stream';
@@ -388,6 +390,7 @@
     attraction: null,
     pizza: false,
     jukebox: false,
+    cookbook: false,
     remote: false,
     stream: false,
     ring: false,
@@ -572,7 +575,12 @@
 
   // ponytail: loaded once, what's starred while we're here shows up on the next visit
   let starboard = $state.raw<StarboardPost[]>([]);
-  loadStarboard().then((posts) => (starboard = posts));
+  loadPosts('starboard').then((posts) => (starboard = posts));
+  // Same as the starboard
+  let food = $state.raw<FoodPost[]>([]);
+  loadPosts<FoodPost>('food').then((posts) => (food = posts));
+  // The post it opens at, null for the first one
+  let cookbook = $state.raw<{ startAt: string | null } | null>(null);
   // The one we look at up close
   let starredId = $state<string | null>(null);
   let starred = $derived(starboard.find(({ id }) => id === starredId));
@@ -643,6 +651,7 @@
             isWriting = target.type === 'desk';
             selectedKey = target.type === 'exhibit' ? target.key : null;
             starredId = target.type === 'starred' ? target.id : null;
+            cookbook = target.type === 'cookbook' ? { startAt: target.id } : null;
           },
           onenter: (userId) => {
             insideId = userId;
@@ -803,6 +812,7 @@
   }
 
   $effect(() => museum?.showStarboard(starboard));
+  $effect(() => museum?.showFood(food));
   let arts = $state.raw<Art[]>([]);
   loadArts().then((loaded) => (arts = loaded));
   $effect(() => museum?.showArts(arts));
@@ -1019,6 +1029,7 @@
     else if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
     else if (starred) starredId = null;
+    else if (cookbook) cookbook = null;
     else if (isChatting) isChatting = false;
     else if (isPickingSong) isPickingSong = false;
     else if (isWatching) museum?.standUp();
@@ -1037,6 +1048,7 @@
     !isMenuOpen &&
     !isMapOpen &&
     !starred &&
+    !cookbook &&
     !isChatting &&
     !isPickingSong &&
     !selected &&
@@ -1634,6 +1646,14 @@
           'Pick some music',
           () => (wantsMusic = true),
           keyFor('jukebox')
+        )}
+      {/if}
+      {#if reach.cookbook}
+        {@render mainButton(
+          'icon-[mdi--book-open-variant]',
+          'Read the cookbook',
+          () => (cookbook = { startAt: null }),
+          keyFor('cookbook')
         )}
       {/if}
       {#if isNearDarts && visitors.darts && visitors.darts.players.length < MAX_PLAYERS}
@@ -2338,6 +2358,10 @@
 
   {#if starred}
     <StarredView post={starred} onclose={() => (starredId = null)} />
+  {/if}
+
+  {#if cookbook}
+    <Cookbook posts={food} startAt={cookbook.startAt} onclose={() => (cookbook = null)} />
   {/if}
 
   {#if isMapOpen}
