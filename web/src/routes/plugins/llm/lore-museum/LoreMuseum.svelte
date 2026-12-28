@@ -96,6 +96,7 @@
     hasMention,
     isOneOf,
     splitMentions,
+    endsWithMention,
     suggestMentions
   } from './chat-mentions';
   import { sideOf } from './boxing';
@@ -322,6 +323,11 @@
       completed: completeMention(chatText, name)
     }));
     return [...emojis, ...mentions].filter(({ completed }) => completed.length <= MAX_CHAT_CHARS);
+  });
+  // By index in `suggested`: the first one again after each letter
+  let picked = $derived.by(() => {
+    void chatText;
+    return 0;
   });
   let settings = $state(loadSettings());
   let layout = $derived(watchLayout(pageWidth, pageHeight, watchOptions(settings, screen)));
@@ -1385,6 +1391,26 @@
     chatInput?.focus();
   }
 
+  const PICK_KEYS: Record<string, number> = {
+    ArrowLeft: -1,
+    ArrowUp: -1,
+    ArrowRight: 1,
+    ArrowDown: 1
+  };
+  function pickSuggestion(event: KeyboardEvent) {
+    const count = suggested.length;
+    const hasModifier = event.shiftKey || event.ctrlKey || event.altKey || event.metaKey;
+    if (count === 0 || hasModifier || event.isComposing) return;
+    const step = PICK_KEYS[event.key];
+    if (step) picked = (picked + step + count) % count;
+    else if (event.key === 'Tab') complete(suggested[picked] ?? suggested[0]);
+    // Sends it when there's nothing to complete
+    else if (event.key === 'Enter' && (picked > 0 || !endsWithMention(chatText, knownNames))) {
+      complete(suggested[picked] ?? suggested[0]);
+    } else return;
+    event.preventDefault();
+  }
+
   function sendChat() {
     if (chatText.trim()) {
       visitors.say(chatText, isButlerListening);
@@ -2061,21 +2087,23 @@
 {#snippet chatForm()}
   {#if suggested.length > 0}
     <ul
+      id="chat-suggestions"
+      role="listbox"
       aria-label="Suggestions"
       class="pointer-events-auto mx-auto flex max-w-lg flex-wrap justify-center gap-1 rounded-lg bg-black/80 p-1 text-xs"
     >
       {#each suggested as suggestion, i (suggestion.name)}
-        <li>
+        <li role="none">
           <button
             onclick={() => complete(suggestion)}
-            class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 {i ===
-            0
-              ? 'bg-white/10'
-              : ''}"
+            id="chat-suggestion-{i}"
+            role="option"
+            aria-selected={i === picked}
+            class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 aria-selected:bg-white/20 aria-selected:ring-1 aria-selected:ring-amber-400"
           >
             {#if suggestion.emoji}{@render customEmoji(suggestion.emoji, 'size-5')}{/if}
             {suggestion.name}
-            {#if i === 0}<kbd class="text-gray-400 pointer-coarse:hidden">Tab</kbd>{/if}
+            {#if i === picked}<kbd class="text-gray-400 pointer-coarse:hidden">Enter</kbd>{/if}
           </button>
         </li>
       {/each}
@@ -2092,11 +2120,12 @@
       {@attach (input) => input.focus()}
       bind:this={chatInput}
       bind:value={chatText}
-      onkeydown={(event) => {
-        if (event.key !== 'Tab' || event.shiftKey || suggested.length === 0) return;
-        event.preventDefault();
-        complete(suggested[0]);
-      }}
+      onkeydown={pickSuggestion}
+      role="combobox"
+      aria-autocomplete="list"
+      aria-expanded={suggested.length > 0}
+      aria-controls="chat-suggestions"
+      aria-activedescendant={suggested.length > 0 ? `chat-suggestion-${picked}` : undefined}
       maxlength={MAX_CHAT_CHARS}
       enterkeyhint="send"
       autocomplete="off"

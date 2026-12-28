@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { completeMention, hasMention, splitMentions, suggestMentions } from './chat-mentions';
+import {
+  completeMention,
+  endsWithMention,
+  hasMention,
+  splitMentions,
+  suggestMentions
+} from './chat-mentions';
 
 const names = ['bob', 'Bobby', 'Sir Globington', 'j.r_x', 'a+(b', 'Zoé 🎀'];
 const found = (text: string) =>
@@ -24,6 +30,16 @@ it('knows who is mentioned', () => {
   expect(hasMention('hey @Bob', ['bob'], names)).toBe(true);
   expect(hasMention('hey @bobby', ['bob'], names)).toBe(false);
   expect(hasMention('hey bob', ['bob'], names)).toBe(false);
+});
+
+it('knows when a name is already whole', () => {
+  const known = ['Bob', 'Bob Smith'];
+  for (const text of ['hi @bob', 'hi @Bob ', '@Bob Smith']) {
+    expect(endsWithMention(text, known)).toBe(true);
+  }
+  for (const text of ['', '@', 'hi @bo', '@Bob S', '@Bob hi']) {
+    expect(endsWithMention(text, known)).toBe(false);
+  }
 });
 
 it('suggests the one being written', () => {

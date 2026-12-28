@@ -32,6 +32,11 @@ export const isOneOf = (name: string, names: string[]) => names.some((some) => i
 export const hasMention = (text: string, wanted: string[], names: string[]) =>
   splitMentions(text, names).some((part) => typeof part !== 'string' && isOneOf(part.name, wanted));
 
+/** Whether `text` ends with a whole name: there's nothing left to complete, even if longer names start
+ * the same way */
+export const endsWithMention = (text: string, names: string[]) =>
+  typeof (splitMentions(text.trimEnd(), names).at(-1) ?? '') !== 'string';
+
 const MAX_SUGGESTIONS = 8;
 /** For the `@na` being written at the end of `text`: the names that start with it come first */
 export function suggestMentions(text: string, names: string[]): string[] {
