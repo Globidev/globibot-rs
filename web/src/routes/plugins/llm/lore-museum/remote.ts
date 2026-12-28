@@ -6,8 +6,11 @@ import { TVS } from './house';
 import { cylinder, glow } from './living-room';
 
 const { place: tv } = TVS[0];
-/** Between the TV and the elevator */
-const REMOTE = { x: 3.75, y: 2.65, width: 0.62, height: 1.75, depth: 0.12 };
+/**
+ * Between the TV and the elevator. Deeper than where the cinema puts its shade and its halo
+ * (`cinema.ts`), or they'd flicker on it
+ */
+const REMOTE = { x: 3.75, y: 2.65, width: 0.62, height: 1.75, depth: 0.18 };
 /** From the second row of couches too */
 const REACH = 14;
 
