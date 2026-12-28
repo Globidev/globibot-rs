@@ -26,6 +26,19 @@ const TALKING_MS = 300;
 const MIC_IDLE_MS = 60_000;
 const NOTICE_MS = 5000;
 
+// When an open microphone hears speech, on the scale of `levelOf`, where 0.02 is a decibel: that
+// loud, and that much louder than what's around. Less is enough to go on
+const SPEECH = { start: 0.3, stop: 0.2 };
+const ABOVE_NOISE = { start: 0.2, stop: 0.12 };
+// What's around gets louder that slowly for us, with every 20 ms: a fan, not a sentence
+const NOISE_RISE = 0.0015;
+// In packets of 20 ms. Speech is longer than a click of the keyboard
+const MIN_SPEECH = 3;
+// Pauses between words
+const MAX_PAUSE = 25;
+// Its first syllable starts before we know
+const PRE_ROLL = 6;
+
 // Collects 20 ms of the microphone at a time
 const COLLECTOR = `const createGrowl = ${createGrowl};
 registerProcessor('collector', class extends AudioWorkletProcessor {
@@ -66,6 +79,37 @@ export function levelOf(samples: Float32Array): number {
   return Math.min(Math.max((10 * Math.log10(power + 1e-9) + 60) / 50, 0), 1);
 }
 
+/**
+ * For a microphone that stays open: gives what to send with each 20 ms it hears, nothing while
+ * nobody speaks. `isForced` sends whatever it is
+ */
+export function createSpeechGate<T extends Float32Array>() {
+  // The last ones, not sent
+  let recent: T[] = [];
+  let noise = Infinity;
+  let speech = 0;
+  // Since they spoke
+  let pause = Infinity;
+  return (samples: T, isForced: boolean): T[] => {
+    const level = levelOf(samples);
+    noise = Math.min(noise + NOISE_RISE, level);
+    const isSpeaking = pause <= MAX_PAUSE;
+    const edge = isSpeaking ? 'stop' : 'start';
+    const isLoud = level > Math.max(SPEECH[edge], noise + ABOVE_NOISE[edge]);
+    speech = isLoud ? speech + 1 : 0;
+    if (isLoud && (isSpeaking || speech >= MIN_SPEECH)) pause = 0;
+    else pause++;
+    recent.push(samples);
+    if (isForced || pause <= MAX_PAUSE) {
+      const wanted = isForced ? [samples] : recent;
+      recent = [];
+      return wanted;
+    }
+    if (recent.length > PRE_ROLL) recent.shift();
+    return [];
+  };
+}
+
 type Speaker = {
   decoder: AudioDecoder;
   panner: PannerNode;
@@ -78,7 +122,11 @@ export type Voices = ReturnType<typeof createVoices>;
 export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
   const isSupported =
     'AudioEncoder' in window && 'AudioDecoder' in window && 'AudioWorkletNode' in window;
-  let isTalking = $state(false);
+  // The key or the button is down, or was a moment ago
+  let isPushing = $state(false);
+  // The microphone stays open, and sends when we speak. Never saved: it's closed when we come in
+  let isOpen = $state(false);
+  let isSpeaking = $state(false);
   let notice = $state('');
   let noticeTimeout: ReturnType<typeof setTimeout>;
 
@@ -99,9 +147,10 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     stop: () => void;
   } | null>(null);
   // On stage: it stays on, for more than words
-  let isSinging = false;
+  let isSinging = $state(false);
   let isGrowling = false;
-  let isAsking = false;
+  // The browser's question
+  let asking: Promise<boolean> | null = null;
   // The key or the button is down
   let isHeld = false;
   let tailTimeout: ReturnType<typeof setTimeout>;
@@ -202,6 +251,8 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
         error(why) {
           console.error('Failed to encode the microphone:', why);
           closeMic();
+          isOpen = false;
+          show('Your microphone stopped working, and is closed now');
         }
       });
       const { sampleRate } = context;
@@ -214,20 +265,31 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       });
       collector.port.postMessage(isGrowling);
       let sent = 0;
+      const gate = createSpeechGate<Float32Array<ArrayBuffer>>();
       collector.port.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>>) => {
         if (isTesting) level = Math.max(levelOf(data), level * 0.9);
-        if (!isTalking || encoder.state !== 'configured') return;
-        const audio = new AudioData({
-          format: 'f32-planar',
-          sampleRate,
-          numberOfFrames: data.length,
-          numberOfChannels: 1,
-          timestamp: (sent++ * data.length * 1e6) / sampleRate,
-          data
-        });
-        encoder.encode(audio);
-        audio.close();
+        // Singers mute themselves
+        const isListening = isOpen && !isSinging;
+        if ((!isPushing && !isListening) || encoder.state !== 'configured') return;
+        const wanted = gate(data, isPushing);
+        isSpeaking = isListening && wanted.length > 0;
+        for (const data of wanted) {
+          const audio = new AudioData({
+            format: 'f32-planar',
+            sampleRate,
+            numberOfFrames: data.length,
+            numberOfChannels: 1,
+            timestamp: (sent++ * data.length * 1e6) / sampleRate,
+            data
+          });
+          encoder.encode(audio);
+          audio.close();
+        }
       };
+      // Unplugged, or not allowed anymore
+      stream.getAudioTracks()[0].addEventListener('ended', () => {
+        reopenMic();
+      });
       context.createMediaStreamSource(stream).connect(collector);
       return {
         label: stream.getAudioTracks()[0].label,
@@ -245,7 +307,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
 
   function closeMic() {
     clearTimeout(idleTimeout);
-    isTalking = false;
+    isPushing = isSpeaking = false;
     level = 0;
     mic?.stop();
     mic = null;
@@ -264,11 +326,14 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     navigator.mediaDevices?.addEventListener('devicechange', listMicrophones);
   }
 
-  /** Whether it's on now. Not when it's being asked for already */
+  /** Whether it's on now */
   async function ensureMic(): Promise<boolean> {
     if (mic) return true;
-    if (isAsking) return false;
-    isAsking = true;
+    asking ??= askForMic().finally(() => (asking = null));
+    return asking;
+  }
+
+  async function askForMic(): Promise<boolean> {
     try {
       let wanted: string;
       let opened: Awaited<ReturnType<typeof openMic>>;
@@ -287,29 +352,34 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       return true;
     } catch (why) {
       console.warn('No microphone:', why);
-      isTesting = false;
+      isTesting = isOpen = false;
       show('No microphone: is it allowed for this site in your browser?');
       return false;
-    } finally {
-      isAsking = false;
     }
+  }
+
+  /** With another one, if it's still of use */
+  function reopenMic() {
+    closeMic();
+    if (isTesting) startTest();
+    else if (isOpen) ensureMic();
   }
 
   function closeMicLater() {
     clearTimeout(idleTimeout);
-    idleTimeout = setTimeout(() => !isTesting && closeMic(), MIC_IDLE_MS);
+    idleTimeout = setTimeout(() => !isTesting && !isOpen && closeMic(), MIC_IDLE_MS);
   }
 
   async function startTest() {
     isTesting = true;
     // Stopped before the browser had an answer
-    if ((await ensureMic()) && !isTesting && !isHeld) closeMic();
+    if ((await ensureMic()) && !isTesting && !isHeld && !isOpen) closeMic();
   }
 
   function stopTest() {
     if (!isTesting) return;
     isTesting = false;
-    if (!isHeld) closeMic();
+    if (!isHeld && !isOpen) closeMic();
   }
 
   async function startTalking() {
@@ -321,26 +391,44 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       if (!(await ensureMic())) return;
       // The browser's question took the key away
       if (!isHeld) {
-        show('Ready! Hold F, or the microphone button, while you talk');
+        show(
+          'Ready! Hold F, or the microphone button, while you talk. N, or a click, keeps it open'
+        );
         closeMicLater();
         return;
       }
     }
-    isTalking = true;
+    isPushing = true;
   }
 
   function stopTalking() {
     if (!isHeld || isSinging) return;
     isHeld = false;
-    if (!isTalking) return;
-    tailTimeout = setTimeout(() => (isTalking = false), TAIL_MS);
+    if (!isPushing) return;
+    tailTimeout = setTimeout(() => (isPushing = false), TAIL_MS);
     closeMicLater();
+  }
+
+  async function toggleOpen() {
+    if (!isSupported) return;
+    if (isSinging) {
+      show('While you sing, your microphone has its button in the karaoke');
+    } else if (isOpen) {
+      isOpen = isSpeaking = false;
+      if (!isHeld && !isTesting) closeMic();
+      show('Your microphone is closed');
+    } else if (await ensureMic()) {
+      isOpen = true;
+      show(
+        'Your microphone is open: people near you hear you when you speak. N, or its button, closes it'
+      );
+    }
   }
 
   function toggleSinging() {
     if (!isSinging) return;
-    const wasTalking = isTalking;
-    isTalking = false;
+    const wasTalking = isPushing;
+    isPushing = false;
     isHeld = false;
     if (!wasTalking) startTalking();
   }
@@ -356,6 +444,8 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       // It's opened differently
       closeMic();
       if (sings) startTalking();
+      // Like before the song
+      else if (isOpen) ensureMic();
     },
     /** Mutes it, or tries again */
     toggleSinging,
@@ -363,9 +453,15 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       isGrowling = growls;
       mic?.growl(growls);
     },
+    /** Others hear us */
     get isTalking() {
-      return isTalking;
+      return isPushing || isSpeaking;
     },
+    /** It stays on, and others hear us whenever we speak. Not on stage: singers mute themselves */
+    get isOpen() {
+      return isOpen && !isSinging;
+    },
+    toggleOpen,
     /** For a few seconds, empty the rest of the time */
     get notice() {
       return notice;
@@ -390,8 +486,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
       if (id === microphone) return;
       microphone = id;
       if (!mic) return;
-      closeMic();
-      if (isTesting) startTest();
+      reopenMic();
     },
     wake,
     startTalking,
@@ -448,6 +543,7 @@ export function createVoices(send: (packet: Uint8Array<ArrayBuffer>) => void) {
     },
     close() {
       isClosed = true;
+      isOpen = false;
       clearTimeout(tailTimeout);
       clearTimeout(noticeTimeout);
       navigator.mediaDevices?.removeEventListener('devicechange', listMicrophones);

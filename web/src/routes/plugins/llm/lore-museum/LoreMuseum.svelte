@@ -168,6 +168,7 @@
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
     ['T, Enter', 'Chat with everyone here. :name: for the emojis of the server'],
     ['Hold F', 'Talk to the people near you'],
+    ['N', 'Open your microphone, for them to hear you whenever you speak, or close it'],
     [
       'Hold, then release',
       'At the darts, billiards and bowling: throw, or shoot. Bowling: A and D step aside, moving the mouse while holding gives the ball spin'
@@ -278,6 +279,9 @@
   let bottomHeight = $state(0);
   let museumDialog: HTMLDialogElement;
   const voices = untrack(() => createVoices(visitors.talk));
+  // Its button is clicked when it's down for less than that, held otherwise
+  const CLICK_MS = 300;
+  let micPressedAt = 0;
   $effect(() => voices.setVolume(settings.voiceVolume));
   $effect(() => {
     const { microphone } = settings;
@@ -1355,6 +1359,10 @@
       if (!event.repeat) voices.startTalking();
       return;
     }
+    if (event.code === 'KeyN') {
+      if (!event.repeat) voices.toggleOpen();
+      return;
+    }
     if (event.code === 'KeyG') {
       if (!event.repeat) pressTouchKey();
       return;
@@ -1957,7 +1965,9 @@
     </p>
     <div
       class="flex shrink-0 flex-wrap justify-end gap-2 text-xs text-white transition-opacity duration-500 {column &&
-      areControlsIdle
+      areControlsIdle &&
+      // The only place that says so then
+      !(voices.isOpen && isChatting)
         ? 'pointer-events-none opacity-0 focus-within:opacity-100'
         : 'pointer-events-auto'}"
     >
@@ -1996,6 +2006,26 @@
             class="w-24 accent-amber-400"
           />
         </label>
+      {/if}
+      {#if voices.isOpen}
+        <span class="flex items-center gap-2 rounded bg-black/60 py-1 pr-1 pl-3">
+          <span
+            class="icon-[mdi--microphone] size-4 {voices.isTalking
+              ? 'text-green-400'
+              : 'text-red-400'}"
+            aria-hidden="true"
+          ></span>
+          Open microphone
+          <button
+            onclick={() => {
+              voices.toggleOpen();
+              if (!isChatting) museumDialog.focus();
+            }}
+            class="cursor-pointer rounded bg-red-700 px-2 py-1 hover:bg-red-600"
+          >
+            Close
+          </button>
+        </span>
       {/if}
       {#if ownScreen}
         <span class="flex items-center gap-2 rounded bg-black/60 py-1 pr-1 pl-3">
@@ -2661,9 +2691,10 @@
               </button>
             {/if}
             {#if voices.isSupported}
-              <!-- Keyboards have F: a button can't be held with every one of them -->
+              <!-- Held, or clicked. Keyboards have F: a button can't be held with every one of them -->
               <button
                 onpointerdown={(event) => {
+                  micPressedAt = event.timeStamp;
                   event.currentTarget.setPointerCapture(event.pointerId);
                   voices.startTalking();
                 }}
@@ -2671,15 +2702,29 @@
                   voices.stopTalking();
                   museumDialog.focus();
                 }}
+                onclick={(event) => {
+                  // Without a pointer it's from the keyboard
+                  if (event.detail > 0 && event.timeStamp - micPressedAt > CLICK_MS) return;
+                  voices.toggleOpen();
+                }}
                 oncontextmenu={(event) => event.preventDefault()}
-                aria-label="Hold to talk to the people near you"
-                aria-pressed={voices.isTalking}
-                title="Hold to talk to the people near you (F)"
+                aria-label="Open microphone"
+                aria-pressed={voices.isOpen}
+                title="Hold to talk to the people near you (F). Click to {voices.isOpen
+                  ? 'close your microphone'
+                  : 'keep your microphone open'} (N)"
                 class="ml-1 grid size-9 cursor-pointer touch-none place-items-center rounded-full select-none {voices.isTalking
                   ? 'bg-green-600'
-                  : 'hover:bg-white/20'}"
+                  : voices.isOpen
+                    ? 'bg-red-700 hover:bg-red-600'
+                    : 'hover:bg-white/20'}"
               >
-                <span class="icon-[mdi--microphone] size-5" aria-hidden="true"></span>
+                <span
+                  class="{voices.isOpen || voices.isTalking
+                    ? 'icon-[mdi--microphone]'
+                    : 'icon-[mdi--microphone-off]'} size-5"
+                  aria-hidden="true"
+                ></span>
               </button>
             {/if}
             <button
