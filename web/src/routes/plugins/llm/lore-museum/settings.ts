@@ -25,6 +25,8 @@ export type Settings = {
   // Of the jukebox, also from 0 to 1
   musicVolume: number;
   hasMusic: boolean;
+  // Its player as small as YouTube allows
+  isMusicSmall: boolean;
   // The id the browser gives to ours, empty for its default
   microphone: string;
   // Says the scores of the darts out loud
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceVolume: 1,
   musicVolume: 0.3,
   // Its player has to be visible: it would hide a third of a phone
+  isMusicSmall: false,
   hasMusic: !window.matchMedia('(pointer: coarse)').matches,
   microphone: '',
   hasAnnouncer: true,

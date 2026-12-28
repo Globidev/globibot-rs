@@ -16,6 +16,8 @@
     /** From 0 to 1 */
     volume: number;
     isOn: boolean;
+    /** Only the player, and one row of buttons */
+    isSmall: boolean;
     isSomeoneTalking: () => boolean;
     /** There's something else on the right */
     hasSidePanel: boolean;
@@ -29,6 +31,7 @@
     isPicking = $bindable(),
     volume = $bindable(),
     isOn = $bindable(),
+    isSmall = $bindable(),
     isSomeoneTalking,
     hasSidePanel,
     onaction
@@ -87,6 +90,17 @@
     onaction();
   };
 </script>
+
+{#snippet iconButton(icon: string, name: string, action: () => void)}
+  <button
+    onclick={act(action)}
+    title={name}
+    aria-label={name}
+    class="grid size-6 shrink-0 cursor-pointer place-items-center rounded bg-white/10 hover:bg-white/20"
+  >
+    <span class="{icon} size-4" aria-hidden="true"></span>
+  </button>
+{/snippet}
 
 <!-- To other websites -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
@@ -158,7 +172,9 @@
     {@const { clip, skips } = music.playing}
     <section
       aria-label="Music"
-      class="flex w-full shrink-0 flex-col gap-1.5 rounded-lg bg-black/70 p-1.5"
+      class="flex {isSmall
+        ? 'w-53'
+        : 'w-full'} shrink-0 flex-col gap-1.5 rounded-lg bg-black/70 p-1.5"
     >
       {#if isOn}
         {#key playedId}
@@ -173,25 +189,32 @@
           ></iframe>
         {/key}
       {/if}
-      <div class="flex items-center gap-1.5">
-        <span class="icon-[mdi--music] size-4 shrink-0 text-amber-300" aria-hidden="true"></span>
-        <a
-          href={clipUrl(clip)}
-          target="_blank"
-          rel="noopener noreferrer"
-          title="{clip.title}, picked by {clip.member.username}"
-          class="min-w-0 grow truncate hover:underline">{clip.title}</a
-        >
-        <button
-          onclick={act(() => (isOn = !isOn))}
-          class="shrink-0 cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
-        >
-          {isOn ? 'Mute' : 'Listen'}
-        </button>
-      </div>
+      {#if !isSmall || !isOn}
+        <div class="flex items-center gap-1.5">
+          <span class="icon-[mdi--music] size-4 shrink-0 text-amber-300" aria-hidden="true"></span>
+          <a
+            href={clipUrl(clip)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="{clip.title}, picked by {clip.member.username}"
+            class="min-w-0 grow truncate hover:underline">{clip.title}</a
+          >
+          <button
+            onclick={act(() => (isOn = !isOn))}
+            class="shrink-0 cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
+          >
+            {isOn ? 'Mute' : 'Listen'}
+          </button>
+        </div>
+      {/if}
       {#if isOn}
-        <div class="flex items-center gap-2">
-          <span class="icon-[mdi--volume-high] size-4 shrink-0" aria-hidden="true"></span>
+        {@const wantsNext = skips.includes(ownId)}
+        <div class="flex items-center gap-1.5">
+          {#if isSmall}
+            {@render iconButton('icon-[mdi--volume-off]', 'Mute', () => (isOn = false))}
+          {:else}
+            <span class="icon-[mdi--volume-high] size-4 shrink-0" aria-hidden="true"></span>
+          {/if}
           <input
             type="range"
             min="0"
@@ -204,14 +227,19 @@
           />
           <button
             onclick={act(() => visitors.skipMusic(clip.id))}
-            aria-pressed={skips.includes(ownId)}
+            aria-pressed={wantsNext}
             title="Goes on when half of the house wants it, or whoever picked it"
-            class="shrink-0 cursor-pointer rounded px-2 py-1 {skips.includes(ownId)
+            class="shrink-0 cursor-pointer rounded px-2 py-1 {wantsNext
               ? 'bg-amber-400 text-amber-950'
               : 'bg-white/10 hover:bg-white/20'}"
           >
             Next{skips.length > 0 ? ` (${skips.length})` : ''}
           </button>
+          {#if isSmall}
+            {@render iconButton('icon-[mdi--arrow-expand]', 'Bigger', () => (isSmall = false))}
+          {:else}
+            {@render iconButton('icon-[mdi--arrow-collapse]', 'Smaller', () => (isSmall = true))}
+          {/if}
         </div>
       {/if}
     </section>

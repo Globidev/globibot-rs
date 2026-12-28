@@ -1446,6 +1446,7 @@
       canPick={isPickingMusic}
       bind:volume={settings.musicVolume}
       bind:isOn={settings.hasMusic}
+      bind:isSmall={settings.isMusicSmall}
       isSomeoneTalking={() =>
         voices.isTalking || visitors.others().some(({ id }) => voices.isHeard(id))}
       hasSidePanel={isDecorating || isTryingOn}
