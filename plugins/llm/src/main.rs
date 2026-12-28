@@ -13,6 +13,7 @@ mod commands;
 mod context;
 mod cooldown;
 mod darts;
+mod food;
 mod foosball;
 mod fun;
 mod grand_prix;
@@ -251,7 +252,13 @@ async fn main() -> anyhow::Result<()> {
     let llm_plugin = Arc::clone(&plugin.inner);
     let send_reminders = reminders::send_when_due(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let lore_emojis = lore_emojis::pick_when_missing(Arc::clone(&plugin.inner));
-    let starboard = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone());
+    let starboard =
+        starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone(), |plugin| {
+            &plugin.starboard
+        });
+    let food = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone(), |plugin| {
+        &plugin.food
+    });
     let new_year = new_year::call_everyone(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let nightly_lore = nightly_lore::run_every_night(Arc::clone(&plugin.inner), plugin.rpc.clone());
 
@@ -518,6 +525,9 @@ async fn main() -> anyhow::Result<()> {
         _ = save_regularly => {
             tracing::info!("Lore saving task has shut down");
         },
+        _ = food => {
+            tracing::info!("Food task has shut down");
+        },
         _ = starboard => {
             tracing::info!("Starboard task has shut down");
         },
@@ -662,6 +672,8 @@ impl WebServer {
             .route("/lore/outdated", axum::routing::post(llm_lore_outdated))
             .route("/starboard", axum::routing::get(starboard::web_list))
             .route("/starboard/image", axum::routing::get(starboard::web_image))
+            .route("/food", axum::routing::get(food::web_list))
+            .route("/food/image", axum::routing::get(food::web_image))
             .route("/art", axum::routing::get(art::web_list))
             .route("/art/image", axum::routing::get(art::web_image))
             .route(
@@ -1090,9 +1102,10 @@ struct LlmPlugin {
     images_role_id: Option<RoleId>,
     /// The bot's own role: pinging it counts as pinging the bot
     bot_role_id: Option<RoleId>,
-    starboard_channel_id: Option<ChannelId>,
     /// What's posted there, for the website
     starboard: Starboard,
+    /// The pictures of the food channel, for the kitchen of the house
+    food: Starboard,
     /// For the walls of the museum. Empty without `ART_IMG_PATH`
     arts: Vec<art::Art>,
     /// Where MediaMTX runs, for live streams. There are none without it
@@ -1798,7 +1811,6 @@ impl LlmPlugin {
         let admin_id = std::env::var("LLM_ADMIN_USER_ID")?.parse()?;
         let default_model = std::env::var("LLM_DEFAULT_MODEL_ID")?;
         let llm_client = openrouter::Client::from_env(usage)?;
-        let starboard_channel_id = optional_env("LLM_STARBOARD_CHANNEL_ID")?;
         let starboard_comment_channel_id = optional_env("LLM_STARBOARD_COMMENT_CHANNEL_ID")?;
         let nightly_lore_channel_id = optional_env("LLM_NIGHTLY_LORE_CHANNEL_ID")?;
         let personality_announce_channel_id = optional_env("LLM_PERSONALITY_ANNOUNCE_CHANNEL_ID")?;
@@ -1899,8 +1911,16 @@ impl LlmPlugin {
             guild_id,
             images_role_id,
             bot_role_id,
-            starboard_channel_id,
-            starboard: Starboard::default(),
+            starboard: Starboard::new(
+                optional_env("LLM_STARBOARD_CHANNEL_ID")?,
+                None,
+                starboard::read_post,
+            ),
+            food: Starboard::new(
+                optional_env("LLM_FOOD_CHANNEL_ID")?,
+                Some("image"),
+                food::read_photos,
+            ),
             arts,
             media_host: optional_env("LLM_MEDIA_HOST")?,
             starboard_comment_channel_id,
@@ -2737,6 +2757,14 @@ impl HandleEvents for LlmPlugin {
     type Err = anyhow::Error;
 
     async fn on_event(&self, rpc: rpc::ProtocolClient, event: Event) -> Result<(), Self::Err> {
+        // Whatever else is done with the message
+        if let Event::MessageCreate { message } = &event
+            && self.food.channel_id == Some(message.channel_id)
+            && message.attachments.iter().any(images::is_image)
+        {
+            self.food.changed();
+        }
+
         match event {
             Event::InteractionCreate { interaction } => {
                 let command = match LlmCommands::parse(&interaction) {
@@ -2782,7 +2810,7 @@ impl HandleEvents for LlmPlugin {
 
             // Starboard posts come from another bot, so this is checked before bots are ignored
             Event::MessageCreate { message }
-                if self.starboard_channel_id == Some(message.channel_id)
+                if self.starboard.channel_id == Some(message.channel_id)
                     && message.author.id != self.bot_id =>
             {
                 self.starboard.changed();
@@ -2906,8 +2934,10 @@ impl HandleEvents for LlmPlugin {
                 if let Some(context) = self.contexts_by_channel.lock().get_mut(&channel_id) {
                     context.delete(message_id);
                 }
-                if self.starboard_channel_id == Some(channel_id) {
-                    self.starboard.changed();
+                for board in [&self.starboard, &self.food] {
+                    if board.channel_id == Some(channel_id) {
+                        board.changed();
+                    }
                 }
                 if self.lounge_channel_id == Some(channel_id) {
                     self.museum.discord_deleted(message_id);

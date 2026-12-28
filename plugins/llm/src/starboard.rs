@@ -3,10 +3,15 @@
 //!
 //! Only for who is logged in, so members of the server. Pictures go through here instead of being
 //! linked: Discord's links expire, and WebGL can't use them.
+//!
+//! The food channel is read the same way, see [`food`](crate::food).
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Duration,
+};
 
-use anyhow::Context;
 use axum::{
     Json,
     extract::{Query, State},
@@ -15,7 +20,7 @@ use axum::{
 };
 use globibot_core::{
     rpc::{self, MessageSearch},
-    serenity::all::{Embed, GuildId, Message, MessageId},
+    serenity::all::{ChannelId, Embed, GuildId, Message, MessageId},
 };
 use itertools::Itertools;
 use parking_lot::RwLock;
@@ -32,33 +37,44 @@ const SETTLE: Duration = Duration::from_secs(30);
 const POSTS_PER_PAGE: u8 = 25;
 // ponytail: the latest 500, older ones leave the walls when there are more
 const MAX_PAGES: u32 = 20;
+/// Of 100 messages, to count reactions.
+// ponytail: the latest 2000 messages, older pictures count as having none
+const MAX_HISTORY_PAGES: usize = 20;
 /// On the walls. The full ones are for when they're looked at up close
 const SMALL_SIDE: u32 = 512;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Starboard {
-    /// By their id on the Starboard
+    pub channel_id: Option<ChannelId>,
+    /// Only messages with this are read, see [`MessageSearch::has`]. Then their stars are the
+    /// reactions they got
+    has: Option<&'static str>,
+    read: fn(&Message, GuildId) -> Vec<Post>,
+    /// By their id
     posts: RwLock<BTreeMap<MessageId, Post>>,
     changed: Notify,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-struct Post {
-    id: MessageId,
-    author: String,
+pub struct Post {
+    pub id: MessageId,
+    /// The message it's from
+    #[serde(skip)]
+    pub message_id: MessageId,
+    pub author: String,
     /// Empty for only a picture
-    text: String,
-    stars: u32,
+    pub text: String,
+    pub stars: u32,
     /// To the starred message on Discord
-    link: String,
+    pub link: String,
     /// In seconds
-    posted_at: i64,
-    image: Option<Picture>,
-    reply_to: Option<ReplyTo>,
+    pub posted_at: i64,
+    pub image: Option<Picture>,
+    pub reply_to: Option<ReplyTo>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-struct Picture {
+pub struct Picture {
     #[serde(skip)]
     proxy_url: String,
     width: u32,
@@ -67,12 +83,26 @@ struct Picture {
 
 /// The message that the starred one answers
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-struct ReplyTo {
+pub struct ReplyTo {
     author: String,
     text: String,
 }
 
 impl Starboard {
+    pub fn new(
+        channel_id: Option<ChannelId>,
+        has: Option<&'static str>,
+        read: fn(&Message, GuildId) -> Vec<Post>,
+    ) -> Self {
+        Self {
+            channel_id,
+            has,
+            read,
+            posts: RwLock::default(),
+            changed: Notify::new(),
+        }
+    }
+
     /// Something was posted or deleted there
     pub fn changed(&self) {
         self.changed.notify_one();
@@ -80,20 +110,24 @@ impl Starboard {
 }
 
 /// Keeps the posts up to date, forever. Never returns, even with no channel set.
-pub async fn keep_fresh(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient) {
-    if plugin.starboard_channel_id.is_none() {
+pub async fn keep_fresh(
+    plugin: Arc<LlmPlugin>,
+    rpc: rpc::ProtocolClient,
+    board: fn(&LlmPlugin) -> &Starboard,
+) {
+    let starboard = board(&plugin);
+    let Some(channel_id) = starboard.channel_id else {
         return std::future::pending().await;
-    }
-    let starboard = &plugin.starboard;
+    };
     loop {
-        let wait = match plugin.load_starboard(&rpc).await {
+        let wait = match plugin.load_posts(&rpc, starboard, channel_id).await {
             Ok(posts) => {
-                tracing::info!("{} posts from the Starboard", posts.len());
+                tracing::info!("{} posts from channel {channel_id}", posts.len());
                 *starboard.posts.write() = posts;
                 REFRESH_EVERY
             }
             Err(err) => {
-                tracing::warn!("Failed to load the Starboard: {err:?}");
+                tracing::warn!("Failed to load the posts of channel {channel_id}: {err:?}");
                 RETRY_AFTER
             }
         };
@@ -107,15 +141,17 @@ pub async fn keep_fresh(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient) {
 }
 
 impl LlmPlugin {
-    async fn load_starboard(
+    async fn load_posts(
         &self,
         rpc: &rpc::ProtocolClient,
+        board: &Starboard,
+        channel_id: ChannelId,
     ) -> anyhow::Result<BTreeMap<MessageId, Post>> {
-        let channel_id = self.starboard_channel_id.context("No Starboard channel")?;
         let mut posts = BTreeMap::new();
         for page in 0..MAX_PAGES {
             let search = MessageSearch {
                 channel_ids: vec![channel_id],
+                has: board.has.iter().map(ToString::to_string).collect(),
                 limit: POSTS_PER_PAGE,
                 offset: page * u32::from(POSTS_PER_PAGE),
                 ..Default::default()
@@ -131,10 +167,8 @@ impl LlmPlugin {
                 )
                 .await??;
             let is_last = found.messages.len() < usize::from(POSTS_PER_PAGE);
-            for message in found.messages {
-                let Some(mut post) = read_post(&message, self.guild_id) else {
-                    continue;
-                };
+            let read = |message: &Message| (board.read)(message, self.guild_id);
+            for mut post in found.messages.iter().flat_map(read) {
                 let reply_text = post.reply_to.as_mut().map(|reply_to| &mut reply_to.text);
                 for text in [&mut post.text].into_iter().chain(reply_text) {
                     // Mentions, by name instead of id
@@ -156,12 +190,57 @@ impl LlmPlugin {
             // Not in a hurry, and Discord limits searches
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
+        if board.has.is_some()
+            && let Some(oldest) = posts.values().map(|post: &Post| post.message_id).min()
+        {
+            // Better without stars than not at all
+            let reactions = count_reactions(rpc, channel_id, oldest).await;
+            let reactions = reactions.unwrap_or_else(|err| {
+                tracing::warn!("Failed to count the reactions of channel {channel_id}: {err:?}");
+                HashMap::new()
+            });
+            for post in posts.values_mut() {
+                post.stars = reactions.get(&post.message_id).copied().unwrap_or(0);
+            }
+        }
         Ok(posts)
     }
 }
 
+/// Of the messages of a channel, up to `oldest`. Searches don't give them
+async fn count_reactions(
+    rpc: &rpc::ProtocolClient,
+    channel_id: ChannelId,
+    oldest: MessageId,
+) -> anyhow::Result<HashMap<MessageId, u32>> {
+    let mut counts = HashMap::new();
+    let mut before = None;
+    for _ in 0..MAX_HISTORY_PAGES {
+        let messages = rpc
+            .list_messages(rpc::context::current(), channel_id, before)
+            .await??;
+        counts.extend(messages.iter().map(|message| {
+            let count: u64 = message
+                .reactions
+                .iter()
+                .map(|reaction| reaction.count)
+                .sum();
+            (message.id, u32::try_from(count).unwrap_or(u32::MAX))
+        }));
+        before = messages.last().map(|message| message.id);
+        if before.is_none_or(|before| before <= oldest) {
+            break;
+        }
+    }
+    Ok(counts)
+}
+
+pub fn read_post(message: &Message, guild_id: GuildId) -> Vec<Post> {
+    starred_post(message, guild_id).into_iter().collect()
+}
+
 /// `None` when there's nothing to hang: only a video, a spoiler or a link
-fn read_post(message: &Message, guild_id: GuildId) -> Option<Post> {
+fn starred_post(message: &Message, guild_id: GuildId) -> Option<Post> {
     let is_video = |content_type: &String| content_type.starts_with("video/");
     if message
         .attachments
@@ -218,6 +297,7 @@ fn read_post(message: &Message, guild_id: GuildId) -> Option<Post> {
         );
     Some(Post {
         id: message.id,
+        message_id: message.id,
         author: author.name.clone(),
         text,
         stars: stars(&message.content),
@@ -238,14 +318,14 @@ fn replied_author(embed: &Embed) -> Option<&str> {
 
 /// Without its links: they can't be clicked on a wall
 fn text_of(embed: &Embed) -> String {
-    let text = embed
-        .description
-        .as_deref()
-        .unwrap_or_default()
-        .split_whitespace()
-        .filter(|word| !word.starts_with("https://") && !word.starts_with("http://"))
-        .join(" ");
+    let text = without_links(embed.description.as_deref().unwrap_or_default());
     discord_text(&text).unwrap_or_default()
+}
+
+pub fn without_links(text: &str) -> String {
+    text.split_whitespace()
+        .filter(|word| !word.starts_with("https://") && !word.starts_with("http://"))
+        .join(" ")
 }
 
 /// Posts start with "⭐ **3** | "
@@ -258,7 +338,7 @@ fn stars(content: &str) -> u32 {
 }
 
 /// `name` is a file name or a link to the file
-fn picture(name: &str, proxy_url: &str, width: u32, height: u32) -> Option<Picture> {
+pub fn picture(name: &str, proxy_url: &str, width: u32, height: u32) -> Option<Picture> {
     let is_usable = !images::is_spoiler(name) && width > 0 && height > 0;
     is_usable.then(|| Picture {
         proxy_url: proxy_url.to_string(),
@@ -267,10 +347,8 @@ fn picture(name: &str, proxy_url: &str, width: u32, height: u32) -> Option<Pictu
     })
 }
 
-/// The latest first
 pub async fn web_list(State(plugin): State<Arc<LlmPlugin>>) -> impl IntoResponse {
-    let posts = plugin.starboard.posts.read();
-    Json(posts.values().rev().cloned().collect_vec())
+    plugin.starboard.list()
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -282,33 +360,51 @@ pub struct WebImageQuery {
 
 pub async fn web_image(
     State(plugin): State<Arc<LlmPlugin>>,
-    Query(WebImageQuery { id, small }): Query<WebImageQuery>,
+    Query(query): Query<WebImageQuery>,
 ) -> Response {
-    let max_side = if small {
-        SMALL_SIDE
-    } else {
-        images::MAX_IMAGE_SIDE
-    };
-    let url = plugin.starboard.posts.read().get(&id).and_then(|post| {
-        let image = post.image.as_ref()?;
-        images::proxied_url(&image.proxy_url, image.width, image.height, max_side)
-    });
-    let Some(url) = url else {
-        return (StatusCode::NOT_FOUND, "Not on the Starboard").into_response();
-    };
-    match images::download(plugin.llm_client.http(), &url).await {
-        Ok((mime, bytes)) => (
-            [
-                (header::CONTENT_TYPE, mime.as_str()),
-                (header::CACHE_CONTROL, "private, max-age=86400"),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(err) => {
-            tracing::warn!("Failed to download a picture of the Starboard: {err:#}");
-            (StatusCode::BAD_GATEWAY, "Couldn't get it from Discord").into_response()
+    plugin
+        .starboard
+        .image(plugin.llm_client.http(), query)
+        .await
+}
+
+impl Starboard {
+    /// The latest first
+    pub fn list(&self) -> Json<Vec<Post>> {
+        Json(self.posts.read().values().rev().cloned().collect_vec())
+    }
+
+    pub async fn image(
+        &self,
+        http: &reqwest::Client,
+        WebImageQuery { id, small }: WebImageQuery,
+    ) -> Response {
+        let max_side = if small {
+            SMALL_SIDE
+        } else {
+            images::MAX_IMAGE_SIDE
+        };
+        let url = self.posts.read().get(&id).and_then(|post| {
+            let image = post.image.as_ref()?;
+            images::proxied_url(&image.proxy_url, image.width, image.height, max_side)
+        });
+        let Some(url) = url else {
+            return (StatusCode::NOT_FOUND, "No such picture").into_response();
+        };
+        match images::download(http, &url).await {
+            Ok((mime, bytes)) => (
+                [
+                    (header::CONTENT_TYPE, mime.as_str()),
+                    (header::CACHE_CONTROL, "private, max-age=86400"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                bytes,
+            )
+                .into_response(),
+            Err(err) => {
+                tracing::warn!("Failed to download a picture of a post: {err:#}");
+                (StatusCode::BAD_GATEWAY, "Couldn't get it from Discord").into_response()
+            }
         }
     }
 }
@@ -329,7 +425,7 @@ mod tests {
             "type": 0
         }))
         .unwrap();
-        read_post(&message, GuildId::new(1))
+        starred_post(&message, GuildId::new(1))
     }
 
     fn embed(author: &str, text: Option<&str>, image: Option<&str>) -> Value {

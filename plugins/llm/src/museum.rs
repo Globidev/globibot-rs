@@ -2262,6 +2262,16 @@ async fn send(socket: &mut WebSocket, message: Message) -> anyhow::Result<()> {
 /// A Discord message as shown in the museum: on one line, without its spoilers, and not too long.
 /// `None` when nothing is left of it.
 pub fn discord_text(content: &str) -> Option<String> {
+    let text = without_spoilers(content).split_whitespace().join(" ");
+    if text.chars().count() <= MAX_CHAT_CHARS {
+        return (!text.is_empty()).then_some(text);
+    }
+    let start: String = text.chars().take(MAX_CHAT_CHARS - 1).collect();
+    Some(format!("{start}…"))
+}
+
+/// All of a Discord message but its spoilers, with its custom emojis by name
+pub fn without_spoilers(content: &str) -> String {
     let parts = content.split("||").collect_vec();
     // The last `||` closes nothing otherwise
     let is_paired = parts.len() % 2 == 1;
@@ -2279,15 +2289,7 @@ pub fn discord_text(content: &str) -> Option<String> {
         })
         .join("");
 
-    let text = name_custom_emojis(&without_spoilers)
-        .0
-        .split_whitespace()
-        .join(" ");
-    if text.chars().count() <= MAX_CHAT_CHARS {
-        return (!text.is_empty()).then_some(text);
-    }
-    let start: String = text.chars().take(MAX_CHAT_CHARS - 1).collect();
-    Some(format!("{start}…"))
+    name_custom_emojis(&without_spoilers).0
 }
 
 /// The custom emojis of a Discord message
