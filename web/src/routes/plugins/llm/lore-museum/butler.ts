@@ -197,6 +197,7 @@ const ADVICE = [
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   "One may put one's own screen on the television of the cinema. Do close the embarrassing windows first.",
   'The go-karts now come with a banana and a shell, one of each per lap. Keep the banana for when you hear beeping behind you. I have said too much.',
+  'There is a board for ideas by the entrance. Pin yours. I have asked for silence every week since it went up.',
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',
   'One may swim in the pool now. There is a slide, a diving board, and a bridge to dive under. I shall hold the towels.',
   'A proper cannonball starts from the diving board. Curl up in the air with the C key, then apologise to everyone.',
@@ -292,7 +293,7 @@ export function createButler() {
     /**
      * `people` are the ones in the house, us included. `newYearLine` is what he has to say on New
      * Year's Eve, null on other days. `guestbook` is what we haven't seen in our room, null for
-     * nothing: only we see him say it. `honoured` are the names of who knows everything
+     * nothing: only we see him say it. So is what `takeIdeaNews` has, once. `honoured` are the names of who knows everything
      */
     update(
       seconds: number,
@@ -300,6 +301,7 @@ export function createButler() {
       news: News,
       newYearLine: string | null,
       guestbook: string | null,
+      takeIdeaNews: () => string | null,
       honoured: string[]
     ) {
       const { group } = character;
@@ -328,12 +330,16 @@ export function createButler() {
       } else if (!character.isTalking()) {
         const newcomer = near.find(({ id }) => !greeted.has(id));
         const lines = stop === null ? undefined : ROUTE[stop].lines;
+        const isNearUs = near.some(({ id }) => id === null);
+        const ideaNews = !newcomer && isNearUs ? takeIdeaNews() : null;
         if (newcomer) {
           greeted.add(newcomer.id);
           const hello = greeting(newcomer.username, now.getHours(), round + greeted.size);
           const knows = `Ah, ${newcomer.username}. You know everything now. I know nothing. Let us keep it that way.`;
           character.say(honoured.includes(newcomer.username) ? knows : hello);
-        } else if (guestbook && guestbook !== toldNews && near.some(({ id }) => id === null)) {
+        } else if (ideaNews) {
+          character.say(ideaNews);
+        } else if (guestbook && guestbook !== toldNews && isNearUs) {
           toldNews = guestbook;
           character.say(`${guestbook} I have not looked. I merely held it up to the light.`);
         } else if (lines && stop !== spokeAt) {

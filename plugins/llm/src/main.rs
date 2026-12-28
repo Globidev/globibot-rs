@@ -20,6 +20,7 @@ mod foosball;
 mod fun;
 mod grand_prix;
 mod house_trivia;
+mod ideas;
 mod image_generation;
 mod images;
 mod instruments;
@@ -74,6 +75,7 @@ use darts::DARTS_KEY;
 use emojis::{EMOJIS_KEY, PostedEmojis};
 use fun::{Vibe, sanitize_llm_output};
 use grand_prix::{BEST_LAPS_KEY, BestLaps};
+use ideas::{IDEAS_KEY, Ideas};
 use image_generation::{DailyCounts, ImageSettings};
 use images::{Consent, MessageImages};
 use museum::Museum;
@@ -223,6 +225,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the whiteboard")?
             .unwrap_or_default();
+        let ideas = storage
+            .get_opt::<Ideas>(IDEAS_KEY)
+            .await
+            .context("Failed to load the ideas for the house")?
+            .unwrap_or_default();
         let shooting_records = storage
             .get_opt::<shooting::Records>(SHOOTING_KEY)
             .await
@@ -269,6 +276,7 @@ async fn main() -> anyhow::Result<()> {
             purses,
             chat_log,
             secrets,
+            ideas,
             storage.clone(),
         )
     })
@@ -435,6 +443,19 @@ async fn main() -> anyhow::Result<()> {
                 let secrets = museum.changed_secrets().await;
                 if let Err(err) = storage.set(SECRETS_KEY, &secrets).await {
                     tracing::error!("Failed to save who found the secrets: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_ideas = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let ideas = museum.changed_ideas().await;
+                if let Err(err) = storage.set(IDEAS_KEY, &ideas).await {
+                    tracing::error!("Failed to save the ideas for the house: {err:?}");
                 }
             }
         }
@@ -626,6 +647,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_best_laps => {
             tracing::info!("Best laps saving task has shut down");
+        },
+        _ = save_ideas => {
+            tracing::info!("Idea saving task has shut down");
         },
         _ = save_whiteboard => {
             tracing::info!("Whiteboard saving task has shut down");
@@ -1893,6 +1917,7 @@ impl LlmPlugin {
         purses: Purses,
         chat_log: ChatLog,
         secrets: Secrets,
+        ideas: Ideas,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1997,6 +2022,8 @@ impl LlmPlugin {
                 purses,
                 chat_log,
                 secrets,
+                ideas,
+                admin_id,
             )),
             bot_id,
             bot_profile,

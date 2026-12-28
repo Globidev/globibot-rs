@@ -13,6 +13,8 @@
   } from './accessories';
   import { saveVisit, wasLongAway } from './last-visit';
   import type { LookMode } from './mouse-look';
+  import Ideas from './Ideas.svelte';
+  import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
@@ -577,6 +579,7 @@
     pizza: false,
     jukebox: false,
     cookbook: false,
+    ideas: false,
     guestbook: false,
     doorbell: null,
     remote: false,
@@ -950,6 +953,29 @@
   });
   let leftOpenAt = $derived(food.find(({ id }) => id === visitors.cookbook) ?? null);
   let isReadingCookbook = $state(false);
+  let isReadingIdeas = $state(false);
+  let ideas = $derived(sortIdeas(visitors.ideas ?? []));
+  $effect(() => {
+    if (!visitors.canAnswerIdeas) return;
+    for (const { id } of newlyBuilt(visitors.ideas ?? [])) {
+      visitors.answerIdea(id, 'done', BUILT[id]);
+    }
+  });
+  // The ones of ours the butler already told us about, by id
+  const TOLD_IDEAS_KEY = 'house_told_ideas';
+  let ownBuilt = $derived(
+    ideas.filter(
+      ({ status, member }) => status === 'done' && member.user_id === authStore.user?.user_id
+    )
+  );
+  function takeIdeaNews(): string | null {
+    if (ownBuilt.length === 0) return null;
+    const told: number[] = JSON.parse(localStorage.getItem(TOLD_IDEAS_KEY) ?? '[]');
+    const idea = ownBuilt.find(({ id }) => !told.includes(id));
+    if (!idea) return null;
+    localStorage.setItem(TOLD_IDEAS_KEY, JSON.stringify([...told, idea.id]));
+    return builtLine(idea);
+  }
   // The one we look at up close
   let starredAt = $state.raw<{ board: Board; id: string } | null>(null);
   let starred = $derived(
@@ -1047,6 +1073,7 @@
             selectedKey = target.type === 'exhibit' ? target.key : null;
             starredAt = target.type === 'starred' ? target : null;
             isReadingCookbook = target.type === 'cookbook';
+            isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
           },
           onenter: (userId) => {
             insideId = userId;
@@ -1098,6 +1125,8 @@
           },
           takeButlerAnswer: visitors.takeButlerAnswer,
           takeSecretHint: visitors.takeSecretHint,
+          ideas: () => ideas,
+          takeIdeaNews,
           hasSecrets: () => visitors.hasSecrets,
           onsecret: visitors.findSecret,
           onsecretpanel: (panel) => (secretPanel = panel),
@@ -1511,6 +1540,7 @@
     else if (isMapOpen) isMapOpen = false;
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
+    else if (isReadingIdeas) isReadingIdeas = false;
     else if (secretPanel) secretPanel = null;
     else if (isReadingGuestbook) isReadingGuestbook = false;
     else if (isChatting) isChatting = false;
@@ -1538,7 +1568,15 @@
   let phonePicture = $derived.by(() => {
     const onTv = visitors.screens[0]?.onTv;
     if (!isPhoneShown || phoneApp !== 'tv' || !onTv) return null;
-    if (isMenuOpen || isMapOpen || starred || isReadingCookbook || isReadingGuestbook) return null;
+    if (
+      isMenuOpen ||
+      isMapOpen ||
+      starred ||
+      isReadingCookbook ||
+      isReadingIdeas ||
+      isReadingGuestbook
+    )
+      return null;
     return phonePlayer(pageWidth, pageHeight, bottomHeight, onTv.site);
   });
   // With a TV or the karaoke there's enough to listen to
@@ -1551,6 +1589,7 @@
     !isMapOpen &&
     !starred &&
     !isReadingCookbook &&
+    !isReadingIdeas &&
     !isReadingGuestbook &&
     !isChatting &&
     !isPickingSong &&
@@ -1833,6 +1872,14 @@
         icon: 'icon-[mdi--book-open-variant]',
         name: isInOwnBedroom ? 'Read your guestbook' : 'Sign the guestbook',
         run: openGuestbook
+      });
+    }
+    if (reach.ideas && visitors.ideas) {
+      add({
+        use: 'ideas',
+        icon: 'icon-[mdi--lightbulb-on-outline]',
+        name: 'Pin an idea',
+        run: () => (isReadingIdeas = true)
       });
     }
     if (reach.cookbook) {
@@ -3332,6 +3379,19 @@
     <Telescope
       onfound={() => museum?.foundStar()}
       onclose={houseButton(() => (secretPanel = null))}
+    />
+  {/if}
+
+  {#if isReadingIdeas}
+    <Ideas
+      {ideas}
+      ownUserId={authStore.user?.user_id}
+      canAnswer={visitors.canAnswerIdeas}
+      onsuggest={visitors.suggestIdea}
+      onvote={visitors.voteIdea}
+      onanswer={visitors.answerIdea}
+      onremove={visitors.removeIdea}
+      onclose={() => (isReadingIdeas = false)}
     />
   {/if}
 

@@ -80,6 +80,7 @@ export const HOUSE_ZONES = [
   { name: 'Karaoke', x: -29, z: 11.5, yaw: Math.PI / 2 },
   { name: 'Instruments', x: -30.4, z: 8.4, yaw: 0 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
+  { name: 'Ideas', x: 4.5, z: 4.1, yaw: -0.6 },
   { name: 'Jukebox', x: -8.5, z: 2.8, yaw: 0 },
   { name: 'Doner', x: 18, z: -8.6, yaw: -Math.PI / 2 },
   { name: 'Kitchen', x: 29, z: -5, yaw: -0.6 },
@@ -255,6 +256,8 @@ export const HOUSE_MIRROR: Mirror = {
   width: 0.95,
   height: 2
 };
+/** For the ideas of everyone, see `ideas.ts`. On its stand, turned to who arrives */
+export const IDEA_BOARD: Spot = { x: 5.5, y: 0, z: 2.6, rotationY: -0.6 };
 /** `yaw` is where its camera looks */
 export type Tripod = { name: string; x: number; z: number; yaw: number };
 /** For group photos. By index in the plugin: only ever add some at the end */
@@ -364,6 +367,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
   around(HOUSE_MIRROR, HOUSE_MIRROR.width + 0.1, 0.42),
   around(POPCORN_SPOT, 0.8, 0.7),
+  around(IDEA_BOARD, 1.9, 1.7),
   ...TRIPODS.map((spot) => around(spot, 0.4, 0.4)),
   around(PERCH_SPOT, 0.46, 0.46),
   ...SPEAKER_POLES.map((spot) => around(spot, 0.3, 0.3)),

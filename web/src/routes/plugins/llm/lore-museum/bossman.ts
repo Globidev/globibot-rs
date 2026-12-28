@@ -55,9 +55,9 @@ const ROUTE: RoutePoint[] = [
   { x: -4, z: 21, seconds: 8 },
   { x: 0, z: 17.6 },
   { x: 0, z: 13 },
-  // Between the dance floor and the stage
-  { x: 6.2, z: 9.6 },
-  { x: 6.2, z: -1 },
+  // Behind the board of ideas
+  { x: 7.3, z: 9.6 },
+  { x: 7.3, z: -1 },
   { x: 13, z: -0.6 },
   { x: 20.2, z: -5.9 },
   { x: 22.9, z: -6.2 }

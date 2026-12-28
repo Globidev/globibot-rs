@@ -53,6 +53,7 @@ use crate::{
     foosball::{self, Foosball},
     grand_prix::{self, BestLaps, ItemKind, Race},
     house_trivia::{self, Trivia},
+    ideas::{self, Idea, Ideas},
     instruments::{Instruments, Note},
     karaoke::{self, Karaoke},
     orders::{self, Orders},
@@ -132,6 +133,9 @@ pub struct Museum {
     clips_changed: Notify,
     best_laps_changed: Notify,
     whiteboard_changed: Notify,
+    ideas_changed: Notify,
+    /// Who answers the ideas
+    admin_id: UserId,
     chat_log_changed: Notify,
     secrets_changed: Notify,
 }
@@ -203,6 +207,7 @@ struct People {
     instruments: Instruments,
     butler: Butler,
     whiteboard: Whiteboard,
+    ideas: Ideas,
     chat_log: ChatLog,
     secrets: Secrets,
 }
@@ -681,6 +686,23 @@ enum FromVisitor {
     },
     /// They want to see it from now on. Only they get it
     ShowWhiteboard,
+    SuggestIdea {
+        text: String,
+    },
+    /// Their own
+    RemoveIdea {
+        idea: u32,
+    },
+    VoteIdea {
+        idea: u32,
+        is_wanted: bool,
+    },
+    /// By the admin
+    AnswerIdea {
+        idea: u32,
+        status: ideas::Status,
+        note: String,
+    },
     /// They want what was said before they came. Only they get it
     ShowChatLog,
     /// Their own purse. Only they get it
@@ -765,6 +787,7 @@ enum ToVisitor<'a> {
         has_butler: bool,
         /// Same for the whiteboard. It's only sent to who asks for it: it's big
         has_whiteboard: bool,
+        ideas: Vec<&'a Idea>,
         /// Same for what was said before
         has_chat_log: bool,
         /// Same for the secrets, which come from `/secrets`
@@ -809,6 +832,13 @@ enum ToVisitor<'a> {
     },
     /// A lot changed: who wants to see it has to ask again
     WhiteboardChanged,
+    IdeaChanged {
+        id: u32,
+        /// `None` when it's gone
+        idea: Option<&'a Idea>,
+    },
+    /// Only to the admin, once connected
+    CanAnswerIdeas,
     Petted {
         pet: u8,
         id: u64,
@@ -1020,6 +1050,8 @@ impl Museum {
         purses: Purses,
         chat_log: ChatLog,
         secrets: Secrets,
+        ideas: Ideas,
+        admin_id: UserId,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -1058,6 +1090,7 @@ impl Museum {
                 whiteboard,
                 chat_log,
                 secrets,
+                ideas,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -1079,6 +1112,8 @@ impl Museum {
             clips_changed: Notify::new(),
             best_laps_changed: Notify::new(),
             whiteboard_changed: Notify::new(),
+            ideas_changed: Notify::new(),
+            admin_id,
             chat_log_changed: Notify::new(),
             secrets_changed: Notify::new(),
         }
@@ -1154,6 +1189,12 @@ impl Museum {
     pub async fn changed_purses(&self) -> Purses {
         self.purses_changed.notified().await;
         self.people.lock().casino.purses.clone()
+    }
+
+    /// Same for the board of ideas
+    pub async fn changed_ideas(&self) -> Ideas {
+        self.ideas_changed.notified().await;
+        self.people.lock().ideas.clone()
     }
 
     /// Same for the drawing
@@ -2050,6 +2091,47 @@ impl Museum {
         self.whiteboard_changed.notify_one();
     }
 
+    fn hear_idea(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let People {
+            visitors, ideas, ..
+        } = people;
+        let (user_id, now) = (member.user_id, ideas::now());
+        let is_admin = user_id == self.admin_id;
+        let changed = match message {
+            FromVisitor::SuggestIdea { text } if visitors.contains_key(&id) => {
+                ideas.suggest(member, text, now)
+            }
+            FromVisitor::VoteIdea { idea, is_wanted } => ideas.vote(user_id, *idea, *is_wanted),
+            FromVisitor::AnswerIdea { idea, status, note } if is_admin => {
+                ideas.answer(*idea, *status, note, now)
+            }
+            FromVisitor::RemoveIdea { idea } => {
+                if ideas.remove(user_id, is_admin, *idea) {
+                    self.ideas_changed.notify_one();
+                    self.send(ToVisitor::IdeaChanged {
+                        id: *idea,
+                        idea: None,
+                    });
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(idea) = changed {
+            self.ideas_changed.notify_one();
+            self.send(ToVisitor::IdeaChanged {
+                id: idea.id,
+                idea: Some(idea),
+            });
+        }
+    }
+
     fn whiteboard(&self) -> Utf8Bytes {
         let people = self.people.lock();
         let whiteboard = people.whiteboard.view();
@@ -2185,6 +2267,7 @@ impl Museum {
             orders: people.orders.view(now),
             has_butler: true,
             has_whiteboard: true,
+            ideas: people.ideas.all(ideas::now()),
             has_chat_log: true,
             has_secrets: true,
             pets: people.pets.view(now),
@@ -2211,6 +2294,7 @@ impl Museum {
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
+        self.hear_idea(id, member, &message, &mut people);
         let People {
             visitors,
             screens,
@@ -2512,6 +2596,10 @@ impl Museum {
             | FromVisitor::CancelOrder
             | FromVisitor::BinOrder { .. }
             | FromVisitor::ShowWhiteboard
+            | FromVisitor::SuggestIdea { .. }
+            | FromVisitor::RemoveIdea { .. }
+            | FromVisitor::VoteIdea { .. }
+            | FromVisitor::AnswerIdea { .. }
             | FromVisitor::ShowChatLog
             | FromVisitor::ShowWallet
             | FromVisitor::FindSecret { .. }
@@ -2604,6 +2692,9 @@ impl Museum {
         let (everyone, mut messages) = self.join(id);
         let mut voices = self.voices.subscribe();
         send(socket, Message::Text(everyone)).await?;
+        if member.user_id == self.admin_id {
+            send(socket, Message::Text(ToVisitor::CanAnswerIdeas.to_json())).await?;
+        }
 
         let mut ping = tokio::time::interval(PING_EVERY);
         let mut last_seen = Instant::now();
@@ -2831,6 +2922,8 @@ mod tests {
             Purses::default(),
             ChatLog::default(),
             Secrets::default(),
+            Ideas::default(),
+            UserId::new(1),
         )
     }
 
@@ -3345,6 +3438,49 @@ mod tests {
         // Ready, four rounds, the scores, then nothing
         assert_eq!(phases.len(), 1 + 4 * 2 + 1 + 1);
         assert_eq!(phases.last(), Some(&Value::Null));
+    }
+
+    #[tokio::test]
+    async fn ideas_are_heard_from_visitors_and_answered_by_the_admin() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let (author, mut admin) = (member(), member());
+        admin.user_id = UserId::new(1);
+        assert_ne!(author.user_id, admin.user_id);
+        let idea = json!({ "type": "suggest_idea", "text": "A goose" });
+        // Only once they're in the house
+        museum.receive(1, &author, message(idea.clone()));
+        assert!(messages.try_recv().is_err());
+        museum.receive(
+            1,
+            &author,
+            message(json!({ "type": "move", "pose": pose(0.0) })),
+        );
+        messages.try_recv().unwrap();
+        museum.receive(1, &author, message(idea));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["idea"]["text"], "A goose");
+        assert_eq!(changed["idea"]["status"], "new");
+        let answer = json!({ "type": "answer_idea", "idea": 1, "status": "planned", "note": "" });
+        museum.receive(1, &author, message(answer.clone()));
+        assert!(messages.try_recv().is_err());
+        museum.receive(2, &admin, message(answer));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap())["idea"]["status"],
+            "planned"
+        );
+        let vote = json!({ "type": "vote_idea", "idea": 1, "is_wanted": true });
+        museum.receive(2, &admin, message(vote));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap())["idea"]["votes"],
+            json!(["1"])
+        );
+        museum.receive(
+            1,
+            &author,
+            message(json!({ "type": "remove_idea", "idea": 1 })),
+        );
+        assert!(parse(&messages.try_recv().unwrap())["idea"].is_null());
     }
 
     #[tokio::test]

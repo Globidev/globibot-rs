@@ -101,7 +101,9 @@ export type Target =
   | { type: 'doorbell'; number: number }
   // To see it bigger
   | { type: 'starred'; board: Board; id: string }
-  | { type: 'cookbook' };
+  | { type: 'cookbook' }
+  // To pin ours on the board, or say which ones we want too
+  | { type: 'ideas' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

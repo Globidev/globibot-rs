@@ -234,6 +234,7 @@ import { watchLayout, watchOptions } from './tv';
 import { createUpstairs } from './upstairs';
 import { GAMES } from './arcade-games';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
+import { createIdeaBoard, isAtIdeas, type Idea } from './ideas';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
 import { createBowling, type BowlingAim, type BowlingGame, type BowlingThrow } from './bowling';
@@ -337,6 +338,10 @@ type Callbacks = {
   takeButlerAnswer: () => string | null;
   /** What he lets slip, null for nothing */
   takeSecretHint: () => string | null;
+  /** Sorted */
+  ideas: () => Idea[];
+  /** What the butler tells us about one of ours that's built, once */
+  takeIdeaNews: () => string | null;
   /** Whether the plugin knows about them */
   hasSecrets: () => boolean;
   /** By number, see `secrets.ts` */
@@ -494,6 +499,7 @@ export type Reach = {
   pizza: boolean;
   jukebox: boolean;
   cookbook: boolean;
+  ideas: boolean;
   guestbook: boolean;
   /** The bedroom whose doorbell is in front of us */
   doorbell: number | null;
@@ -533,6 +539,7 @@ export type Use =
   | 'whiteboard'
   | 'jukebox'
   | 'cookbook'
+  | 'ideas'
   | 'guestbook'
   | 'doorbell'
   | 'darts'
@@ -563,7 +570,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.56.0';
+const MUSEUM_VERSION = '1.57.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1012,6 +1019,8 @@ export function createLoreMuseum(
   scene.add(speakers.group);
   const tripods = createTripods();
   house.group.add(tripods.group);
+  const ideaBoard = createIdeaBoard();
+  house.group.add(ideaBoard.group);
   const whiteboard = createWhiteboard();
   house.group.add(whiteboard.group);
   let isAtBoard = false;
@@ -2262,6 +2271,7 @@ export function createLoreMuseum(
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       cookbook: isFree && isAtCookbook(),
+      ideas: isFree && insideId === null && isAtIdeas(visitor.position),
       guestbook: isFree && isAtOwnedGuestbook(),
       doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
@@ -2324,6 +2334,7 @@ export function createLoreMuseum(
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
     if (isAtCookbook()) return 'cookbook';
+    if (insideId === null && isAtIdeas(visitor.position)) return 'ideas';
     if (closeCounter() !== null) return 'counter';
     if (isAtMirror()) return 'mirror';
     if (nearTripod() !== null) return 'tripod';
@@ -2364,6 +2375,7 @@ export function createLoreMuseum(
     else if (use === 'doorbell')
       callbacks.onselect({ type: 'doorbell', number: doorToRing() ?? 0 });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
+    else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -3608,6 +3620,7 @@ export function createLoreMuseum(
       },
       newYear && butlerLine(newYear),
       callbacks.guestbookNews(),
+      callbacks.takeIdeaNews,
       callbacks.honoured()
     );
     const answer = callbacks.takeButlerAnswer();
@@ -4282,6 +4295,7 @@ export function createLoreMuseum(
     updateStage(seconds, now);
     updateInstruments(seconds);
     updateWhiteboard(now);
+    ideaBoard.show(callbacks.ideas());
     updateChair();
     updateRace(now);
     updateTouches(seconds);

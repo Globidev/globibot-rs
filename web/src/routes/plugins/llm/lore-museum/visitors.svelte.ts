@@ -14,6 +14,7 @@ import type { PhotoTimer } from './photos';
 import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { Radio } from './radio';
+import type { Idea, IdeaStatus } from './ideas';
 import type { ItemKind } from './kart-items';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Orders, OrdersNow } from './orders';
@@ -188,6 +189,7 @@ type ServerMessage =
       instruments?: Players;
       has_butler?: boolean;
       has_whiteboard?: boolean;
+      ideas?: Idea[];
       has_chat_log?: boolean;
       mall?: Mall;
       has_secrets?: boolean;
@@ -202,6 +204,8 @@ type ServerMessage =
   | ({ type: 'drawn' } & Drawn)
   | { type: 'erased'; ids: number[] }
   | { type: 'whiteboard_changed' }
+  | { type: 'idea_changed'; id: number; idea: Idea | null }
+  | { type: 'can_answer_ideas' }
   | { type: 'butler_said'; said_at?: number; text: string }
   | { type: 'cookbook_opened'; post: string }
   | { type: 'petted'; pet: number; id: number }
@@ -354,6 +358,9 @@ export function connectVisitors(onlorechange: () => void) {
   let hasButler = $state(false);
   // Whether the plugin knows about it
   let hasWhiteboard = $state(false);
+  // Undefined when the plugin doesn't know about them
+  let ideas = $state.raw<Idea[] | undefined>(undefined);
+  let canAnswerIdeas = $state(false);
   let hasScreenSharing = $state(false);
   // It's big: only once we're in the house
   let wantsWhiteboard = false;
@@ -465,6 +472,8 @@ export function connectVisitors(onlorechange: () => void) {
       knownTouches = [];
       hasButler = false;
       hasWhiteboard = false;
+      ideas = undefined;
+      canAnswerIdeas = false;
       hasChatLog = false;
       race = null;
       bestLaps = null;
@@ -507,6 +516,7 @@ export function connectVisitors(onlorechange: () => void) {
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
       hasButler = message.has_butler ?? false;
       hasWhiteboard = message.has_whiteboard ?? false;
+      ideas = message.ideas;
       askForWhiteboard();
       hasChatLog = message.has_chat_log ?? false;
       askForChatLog();
@@ -608,6 +618,12 @@ export function connectVisitors(onlorechange: () => void) {
       strokes = strokes.filter(({ id }) => !erased.has(id));
       drawn = null;
       updateArtists(artists);
+    } else if (message.type === 'idea_changed') {
+      const { id, idea } = message;
+      const others = (ideas ?? []).filter((other) => other.id !== id);
+      ideas = idea ? [...others, idea] : others;
+    } else if (message.type === 'can_answer_ideas') {
+      canAnswerIdeas = true;
     } else if (message.type === 'whiteboard_changed') {
       askForWhiteboard();
     } else if (message.type === 'petted') {
@@ -1056,6 +1072,17 @@ export function connectVisitors(onlorechange: () => void) {
     get hasScreenSharing() {
       return hasScreenSharing;
     },
+    get ideas() {
+      return ideas;
+    },
+    get canAnswerIdeas() {
+      return canAnswerIdeas;
+    },
+    suggestIdea: (text: string) => send({ type: 'suggest_idea', text }),
+    removeIdea: (idea: number) => send({ type: 'remove_idea', idea }),
+    voteIdea: (idea: number, is_wanted: boolean) => send({ type: 'vote_idea', idea, is_wanted }),
+    answerIdea: (idea: number, status: IdeaStatus, note: string) =>
+      send({ type: 'answer_idea', idea, status, note }),
     get hasWhiteboard() {
       return hasWhiteboard;
     },
