@@ -22,7 +22,7 @@ pub const OUTFITS_KEY: &str = "latest";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Outfit {
     /// By index in the website's list of things to choose, the index of what's chosen
-    choices: Vec<u8>,
+    pub choices: Vec<u8>,
     /// Pinned on their chest
     emojis: Vec<String>,
     /// A post of the Starboard, printed on their clothes

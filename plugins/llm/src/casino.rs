@@ -1,22 +1,18 @@
 //! The casino of the arena: slot machines, a roulette and a blackjack table. Only with chips of the
-//! house, free ones every day: they can't be bought, sold or given. Everything is drawn here, the
-//! website shows it.
+//! house, see [`purse`](crate::purse). Everything is drawn here, the website shows it.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
-use globibot_core::{
-    serenity::all::UserId,
-    storage::{self, DiscordProfile, StorageValue},
-};
+use globibot_core::{serenity::all::UserId, storage::DiscordProfile};
 use itertools::Itertools;
 use rand::seq::{IndexedRandom, SliceRandom};
 use serde::{Deserialize, Serialize};
 
-/// For whoever comes to play, once a day
-const CHIPS_PER_DAY: u32 = 100;
+use crate::purse::Purses;
+
 /// What can be put down at once. Same on the website
 const CHIPS: [u32; 4] = [5, 10, 25, 100];
 /// On the board
@@ -52,54 +48,6 @@ const RED: [u8; 18] = [
 ];
 /// The numbers from 0, then the ones of `pays`. Same on the website
 const SPOTS: u8 = 49;
-
-pub const CASINO_KEY: &str = "latest";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Purse {
-    member: DiscordProfile,
-    chips: u32,
-    /// They got the ones of that day, since 1970 in UTC
-    day: u64,
-}
-
-/// What's saved
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Purses(BTreeMap<UserId, Purse>);
-
-impl StorageValue for Purses {
-    type Format = storage::JsonFormat;
-
-    const REDIS_NS: &'static str = "llm_casino";
-}
-
-impl Purses {
-    fn open(&mut self, member: &DiscordProfile, day: u64) {
-        let purse = self.0.entry(member.user_id).or_insert_with(|| Purse {
-            member: member.clone(),
-            chips: 0,
-            day: 0,
-        });
-        purse.member = member.clone();
-        if purse.day != day {
-            purse.day = day;
-            purse.chips = purse.chips.saturating_add(CHIPS_PER_DAY);
-        }
-    }
-
-    /// Whether they had enough
-    fn take(&mut self, user_id: UserId, chips: u32) -> bool {
-        let purse = self.0.get_mut(&user_id);
-        let left = purse.and_then(|p| Some((p.chips.checked_sub(chips)?, p)));
-        left.map(|(left, purse)| purse.chips = left).is_some()
-    }
-
-    fn give(&mut self, user_id: UserId, chips: u32) {
-        if let Some(purse) = self.0.get_mut(&user_id) {
-            purse.chips = purse.chips.saturating_add(chips);
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -499,7 +447,7 @@ pub struct View<'a> {
     blackjack: BlackjackView<'a>,
     /// Of who plays
     purses: BTreeMap<UserId, u32>,
-    /// The best first
+    /// The best first, also with what they have at the bank
     richest: Vec<(&'a DiscordProfile, u32)>,
 }
 
@@ -512,7 +460,6 @@ impl Casino {
     }
 
     pub fn view(&self, now: Instant) -> View<'_> {
-        let purses = &self.purses.0;
         let Blackjack {
             clock,
             seats,
@@ -529,15 +476,10 @@ impl Casino {
                 .players()
                 .filter_map(|player| {
                     let user_id = player.member.user_id;
-                    Some((user_id, purses.get(&user_id)?.chips))
+                    Some((user_id, self.purses.chips(user_id)?))
                 })
                 .collect(),
-            richest: purses
-                .values()
-                .map(|purse| (&purse.member, purse.chips))
-                .sorted_by_key(|(_, chips)| std::cmp::Reverse(*chips))
-                .take(RICHEST)
-                .collect(),
+            richest: self.purses.richest(RICHEST),
             roulette: RouletteView {
                 phase: self.roulette.clock.phase,
                 left_ms: self.roulette.clock.left_ms(now),
@@ -818,7 +760,7 @@ mod tests {
     }
 
     fn chips_of(casino: &Casino, id: u64) -> u32 {
-        casino.purses.0[&UserId::new(id)].chips
+        casino.purses.chips(UserId::new(id)).unwrap()
     }
 
     /// By 1, who has the connection 1, and so on

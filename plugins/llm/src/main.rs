@@ -34,6 +34,7 @@ mod outfits;
 mod personalities;
 mod pets;
 mod photos;
+mod purse;
 mod radio;
 mod reminders;
 mod settings;
@@ -58,7 +59,6 @@ use axum::{
 };
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 use bedrooms::{BEDROOMS_KEY, Bedrooms};
-use casino::CASINO_KEY;
 use chat_log::{CHAT_LOG_KEY, ChatLog};
 use chime_in::{Candidate, ChimeIn};
 use claw::CLAW_KEY;
@@ -80,6 +80,7 @@ use openrouter::{
 use outfits::{OUTFITS_KEY, Outfits};
 use parking_lot::{Mutex, RwLock};
 use personalities::{PersonalityPrompt, personality_names};
+use purse::{PURSES_KEY, Purses};
 use reminders::{REMINDERS_KEY, Reminders};
 use settings::{LlmSettings, SETTINGS_KEY};
 use shooting::SHOOTING_KEY;
@@ -224,9 +225,9 @@ async fn main() -> anyhow::Result<()> {
             .context("Failed to load the records of the shooting range")?
             .unwrap_or_default();
         let purses = storage
-            .get_opt::<casino::Purses>(CASINO_KEY)
+            .get_opt::<Purses>(PURSES_KEY)
             .await
-            .context("Failed to load the chips of the casino")?
+            .context("Failed to load the chips of the house")?
             .unwrap_or_default();
         // Not worth staying down for
         let chat_log = storage
@@ -409,8 +410,8 @@ async fn main() -> anyhow::Result<()> {
         async move {
             loop {
                 let purses = museum.changed_purses().await;
-                if let Err(err) = storage.set(CASINO_KEY, &purses).await {
-                    tracing::error!("Failed to save the chips of the casino: {err:?}");
+                if let Err(err) = storage.set(PURSES_KEY, &purses).await {
+                    tracing::error!("Failed to save the chips of the house: {err:?}");
                 }
             }
         }
@@ -1832,7 +1833,7 @@ impl LlmPlugin {
         best_laps: BestLaps,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
-        purses: casino::Purses,
+        purses: Purses,
         chat_log: ChatLog,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {

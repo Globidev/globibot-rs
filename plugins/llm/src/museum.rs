@@ -59,6 +59,7 @@ use crate::{
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
     photos::{self, Photos},
+    purse::{self, Done, Purses},
     radio::{self, Radio, Station},
     shooting::{self, Shooting},
     whiteboard::{self, Whiteboard},
@@ -651,6 +652,12 @@ enum FromVisitor {
     ShowWhiteboard,
     /// They want what was said before they came. Only they get it
     ShowChatLog,
+    /// Their own purse. Only they get it
+    ShowWallet,
+    /// See [`purse`]
+    Mall {
+        action: purse::Action,
+    },
     Draw {
         line: whiteboard::Line,
     },
@@ -717,6 +724,7 @@ enum ToVisitor<'a> {
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
         shooting: shooting::View<'a>,
         casino: casino::View<'a>,
+        mall: purse::View<'a>,
         orders: orders::View<'a>,
         /// This version has a butler who listens
         has_butler: bool,
@@ -833,6 +841,30 @@ enum ToVisitor<'a> {
         /// What made it change, when that's a slot machine
         spin: Option<casino::Spin>,
     },
+    /// Only to who asked for it
+    Wallet {
+        wallet: purse::Wallet<'a>,
+    },
+    /// For their pages to ask for it again: what's in there is nobody else's business
+    WalletChanged {
+        user_id: UserId,
+    },
+    /// By a visitor
+    Bought {
+        id: u64,
+        item: &'a str,
+    },
+    CapsuleDrawn {
+        id: u64,
+        user_id: UserId,
+        capsule: u8,
+        is_new: bool,
+        /// How many they have of each now
+        capsules: Option<&'a BTreeMap<u8, u32>>,
+    },
+    WantedChanged {
+        wanted: Option<purse::Wanted<'a>>,
+    },
     RangeShot {
         shot: shooting::Shot,
     },
@@ -935,7 +967,7 @@ impl Museum {
         best_laps: BestLaps,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
-        purses: casino::Purses,
+        purses: Purses,
         chat_log: ChatLog,
     ) -> Self {
         Self {
@@ -1065,8 +1097,8 @@ impl Museum {
         self.people.lock().shooting.records.clone()
     }
 
-    /// Same for the chips of the casino
-    pub async fn changed_purses(&self) -> casino::Purses {
+    /// Same for the chips, and what people do with them
+    pub async fn changed_purses(&self) -> Purses {
         self.purses_changed.notified().await;
         self.people.lock().casino.purses.clone()
     }
@@ -1151,6 +1183,7 @@ impl Museum {
             }
             casino.next(now);
             self.purses_changed.notify_one();
+            self.tell_purses(&mut casino.purses);
             self.send(ToVisitor::CasinoChanged {
                 casino: casino.view(now),
                 spin: None,
@@ -1563,6 +1596,45 @@ impl Museum {
                 casino: casino.view(now),
                 spin,
             });
+            self.tell_purses(&mut casino.purses);
+        }
+    }
+
+    fn shop(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let FromVisitor::Mall { action } = message else {
+            return;
+        };
+        let purses = &mut people.casino.purses;
+        if !people.visitors.contains_key(&id) {
+            return;
+        }
+        let Some(done) = purses.act(member, action.clone(), claw::today()) else {
+            return;
+        };
+        self.purses_changed.notify_one();
+        match done {
+            Done::Bought(item) => self.send(ToVisitor::Bought { id, item }),
+            Done::Drawn { capsule, is_new } => self.send(ToVisitor::CapsuleDrawn {
+                id,
+                user_id: member.user_id,
+                capsule,
+                is_new,
+                capsules: purses.capsules(member.user_id),
+            }),
+            Done::Quietly => {}
+        }
+        self.tell_purses(purses);
+    }
+
+    fn tell_purses(&self, purses: &mut Purses) {
+        let (user_ids, has_poster_changed) = purses.changes();
+        for user_id in user_ids {
+            self.send(ToVisitor::WalletChanged { user_id });
+        }
+        if has_poster_changed {
+            self.send(ToVisitor::WantedChanged {
+                wanted: purses.wanted(),
+            });
         }
     }
 
@@ -1932,6 +2004,12 @@ impl Museum {
         self.send(ToVisitor::DiscordDeleted { message_id });
     }
 
+    fn wallet(&self, user_id: UserId) -> Utf8Bytes {
+        let people = self.people.lock();
+        let wallet = people.casino.purses.wallet(user_id);
+        ToVisitor::Wallet { wallet }.to_json()
+    }
+
     fn chat_log(&self) -> Utf8Bytes {
         let mut people = self.people.lock();
         let lines = people.chat_log.lines();
@@ -1984,6 +2062,7 @@ impl Museum {
             race: people.race.as_ref().map(|race| race.view(now)),
             shooting: people.shooting.view(now),
             casino: people.casino.view(now),
+            mall: people.casino.purses.view(),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
             has_butler: true,
@@ -1996,8 +2075,12 @@ impl Museum {
         (everyone.to_json(), self.messages.subscribe())
     }
 
-    fn receive(&self, id: u64, member: &DiscordProfile, message: FromVisitor) {
+    fn receive(&self, id: u64, member: &DiscordProfile, mut message: FromVisitor) {
         let mut people = self.people.lock();
+        if let FromVisitor::Move { pose } = &mut message {
+            let purses = &people.casino.purses;
+            pose.accessories = purses.allowed_accessories(member.user_id, pose.accessories);
+        }
         self.play_at_tables(id, member, &message, &mut people);
         self.sing(id, member, &message, &mut people);
         self.show_clips(id, member, &message, &mut people);
@@ -2005,6 +2088,7 @@ impl Museum {
         self.fight(id, member, &message, &mut people);
         self.shoot(id, member, &message, &mut people);
         self.gamble(id, member, &message, &mut people);
+        self.shop(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
@@ -2022,6 +2106,7 @@ impl Museum {
             instruments,
             butler,
             chat_log,
+            casino,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -2033,7 +2118,9 @@ impl Museum {
                 ref name,
                 ref choices,
                 ref pictures,
-            } => bedrooms.decorate(member.user_id, name, choices.clone(), pictures.clone()),
+            } if casino.purses.can_decorate(member.user_id, choices) => {
+                bedrooms.decorate(member.user_id, name, choices.clone(), pictures.clone())
+            }
             FromVisitor::WriteNote {
                 number,
                 ref text,
@@ -2075,6 +2162,7 @@ impl Museum {
 
         if let FromVisitor::Dress { outfit } = &message
             && visitors.contains_key(&id)
+            && casino.purses.can_wear(member.user_id, outfit)
             && outfits.wear(member.user_id, outfit)
         {
             self.send(ToVisitor::OutfitChanged {
@@ -2290,6 +2378,8 @@ impl Museum {
             | FromVisitor::BinOrder { .. }
             | FromVisitor::ShowWhiteboard
             | FromVisitor::ShowChatLog
+            | FromVisitor::ShowWallet
+            | FromVisitor::Mall { .. }
             | FromVisitor::Draw { .. }
             | FromVisitor::UndoDrawing
             | FromVisitor::WipeWhiteboard { .. }
@@ -2426,6 +2516,9 @@ impl Museum {
                             // Same
                             if matches!(message, FromVisitor::ShowChatLog) {
                                 send(socket, Message::Text(self.chat_log())).await?;
+                            }
+                            if matches!(message, FromVisitor::ShowWallet) {
+                                send(socket, Message::Text(self.wallet(member.user_id))).await?;
                             }
                             self.receive(id, member, message);
                         }
@@ -2578,7 +2671,7 @@ mod tests {
             BestLaps::default(),
             Whiteboard::default(),
             shooting::Records::default(),
-            casino::Purses::default(),
+            Purses::default(),
             ChatLog::default(),
         )
     }
@@ -3313,6 +3406,60 @@ mod tests {
             parse(&museum.join(2).0)["casino"]["machines"][0],
             Value::Null
         );
+    }
+
+    #[tokio::test]
+    async fn people_shop_at_the_mall() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        assert_eq!(parse(&everyone)["mall"]["prices"]["kimono"], 500);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        let ask = |action: Value| send(json!({ "type": "mall", "action": action }));
+        let wallet = || parse(&museum.wallet(member().user_id))["wallet"].take();
+        ask(json!({ "do": "enter" }));
+        assert!(messages.try_recv().is_err(), "only visitors shop");
+        assert_eq!(wallet()["chips"], 0);
+
+        let mut in_a_hat = pose(1.0);
+        in_a_hat["accessories"] = json!(5 + (1 << 22));
+        let moves = json!({ "type": "move", "pose": in_a_hat });
+        send(moves.clone());
+        let entered = parse(&messages.try_recv().unwrap());
+        assert_eq!(entered["visitor"]["pose"]["accessories"], 5);
+        let dress = json!({ "type": "dress", "outfit": { "choices": [0, 0, 6], "emojis": [], "picture": null } });
+        send(dress);
+        assert!(messages.try_recv().is_err());
+
+        let mut next = || parse(&messages.try_recv().unwrap());
+        let changed = json!({ "type": "wallet_changed", "user_id": "7" });
+        ask(json!({ "do": "enter" }));
+        assert_eq!(next(), changed);
+        ask(json!({ "do": "borrow", "chips": 100 }));
+        assert_eq!(next(), changed);
+        ask(json!({ "do": "buy", "item": "straw_hat" }));
+        assert_eq!(
+            next(),
+            json!({ "type": "bought", "id": 1, "item": "straw_hat" })
+        );
+        assert_eq!(next(), changed);
+        send(moves);
+        assert_eq!(next()["pose"]["accessories"], 5 + (1 << 22));
+        ask(json!({ "do": "draw_capsule" }));
+        let drawn = next();
+        assert_eq!(
+            (&drawn["type"], &drawn["is_new"]),
+            (&json!("capsule_drawn"), &json!(true))
+        );
+        assert_eq!(drawn["capsules"][drawn["capsule"].to_string()], 1);
+        assert_eq!(next(), changed);
+        ask(json!({ "do": "show_wanted", "is_shown": true }));
+        assert_eq!(next(), changed);
+        assert_eq!(next()["wanted"]["owed"], 110);
+        assert_eq!(
+            wallet(),
+            json!({ "chips": 25, "owned": ["straw_hat"], "savings": 0, "owed": 110, "is_wanted": true })
+        );
+        museum.changed_purses().await;
     }
 
     #[tokio::test]
