@@ -98,7 +98,9 @@
     {/each}
     <div class="flex flex-wrap items-center gap-2 border-t border-gray-700 pt-3 text-xs">
       {#if isGivingUp}
-        <span class="w-full">Its decoration will be gone, and anyone can take it.</span>
+        <span class="w-full"
+          >Its decoration and its guestbook will be gone, and anyone can take it.</span
+        >
         <button
           onclick={ongiveup}
           class="cursor-pointer rounded bg-red-700 px-3 py-2 font-semibold hover:bg-red-600"

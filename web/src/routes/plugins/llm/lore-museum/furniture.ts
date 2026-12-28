@@ -91,6 +91,9 @@ export type Target =
   | { type: 'couch'; tv: number }
   // To claim the one we're in, or decorate ours
   | { type: 'bedroom' }
+  // Of someone's bedroom
+  | { type: 'guestbook' }
+  | { type: 'doorbell'; number: number }
   // To see it bigger
   | { type: 'starred'; board: Board; id: string }
   | { type: 'cookbook' };

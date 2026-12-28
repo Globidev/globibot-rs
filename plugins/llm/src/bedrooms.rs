@@ -18,6 +18,13 @@ pub const MAX_BEDROOMS: u16 = 40;
 const MAX_NAME_CHARS: usize = 20;
 /// More than the website has
 const MAX_CHOICES: usize = 32;
+/// Same limit on the website
+const MAX_NOTE_CHARS: usize = 200;
+/// The oldest go first
+// ponytail: the whole room is sent to everyone after each change, notes included
+const MAX_NOTES: usize = 24;
+/// For nobody to fill a guestbook alone
+const MAX_NOTES_EACH: usize = 3;
 /// As many as there are walls for posters on the website
 const MAX_PICTURES: usize = 3;
 
@@ -37,6 +44,26 @@ pub struct Bedroom {
     /// Posts of the Starboard, by index in the website's list of walls for posters
     #[serde(default)]
     pub pictures: Vec<Option<MessageId>>,
+    /// The oldest first
+    #[serde(default)]
+    pub guestbook: Vec<Note>,
+    /// The last note its owner has read, by id
+    #[serde(default)]
+    pub read_until: u32,
+}
+
+/// What a guest left, for everyone to read
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Note {
+    /// Goes up from 1 in each room
+    pub id: u32,
+    pub by: DiscordProfile,
+    /// Can be empty with a present
+    pub text: String,
+    /// By index in the website's list
+    pub present: Option<u8>,
+    /// In seconds since 1970
+    pub at: u64,
 }
 
 impl StorageValue for Bedrooms {
@@ -75,6 +102,8 @@ impl Bedrooms {
                 name: String::new(),
                 choices: Vec::new(),
                 pictures: Vec::new(),
+                guestbook: Vec::new(),
+                read_until: 0,
             });
         self.0.insert(number, bedroom);
         old_number.into_iter().chain([number]).collect()
@@ -107,6 +136,79 @@ impl Bedrooms {
             bedroom.name = name;
             bedroom.choices = choices;
             bedroom.pictures = pictures;
+        })
+    }
+
+    /// `at` is in seconds since 1970
+    pub fn write_note(
+        &mut self,
+        by: &DiscordProfile,
+        number: u16,
+        text: &str,
+        present: Option<u8>,
+        at: u64,
+    ) -> Vec<u16> {
+        // One line, whatever was sent
+        let text = text.split_whitespace().join(" ");
+        let is_valid =
+            text.chars().count() <= MAX_NOTE_CHARS && (!text.is_empty() || present.is_some());
+        let Some(bedroom) = self.0.get_mut(&number).filter(|_| is_valid) else {
+            return Vec::new();
+        };
+        let guestbook = &mut bedroom.guestbook;
+        let is_theirs = |note: &Note| note.by.user_id == by.user_id;
+        // Also above what was read: the last note may have been taken back
+        let last_id = guestbook.last().map_or(0, |note| note.id);
+        let id = last_id.max(bedroom.read_until) + 1;
+        if guestbook.iter().filter(|note| is_theirs(note)).count() >= MAX_NOTES_EACH
+            && let Some(oldest) = guestbook.iter().position(is_theirs)
+        {
+            guestbook.remove(oldest);
+        }
+        if guestbook.len() >= MAX_NOTES {
+            guestbook.remove(0);
+        }
+        guestbook.push(Note {
+            id,
+            by: by.clone(),
+            text,
+            present,
+            at,
+        });
+        vec![number]
+    }
+
+    /// Whoever wrote it can, and the owner of the room
+    pub fn remove_note(&mut self, user_id: UserId, number: u16, id: u32) -> Vec<u16> {
+        let Some(bedroom) = self.0.get_mut(&number) else {
+            return Vec::new();
+        };
+        let is_owner = bedroom.member.user_id == user_id;
+        let before = bedroom.guestbook.len();
+        bedroom
+            .guestbook
+            .retain(|note| note.id != id || !(is_owner || note.by.user_id == user_id));
+        if bedroom.guestbook.len() == before {
+            return Vec::new();
+        }
+        vec![number]
+    }
+
+    /// Its owner has seen everything in it
+    pub fn read_guestbook(&mut self, user_id: UserId) -> Vec<u16> {
+        let has_news = |bedroom: &Bedroom| {
+            let last = bedroom.guestbook.last();
+            last.is_some_and(|note| note.id > bedroom.read_until)
+        };
+        let number = self.number_of(user_id);
+        if !number
+            .and_then(|number| self.get(number))
+            .is_some_and(has_news)
+        {
+            return Vec::new();
+        }
+        self.change(user_id, |bedroom| {
+            bedroom.read_until = bedroom.guestbook.last().map_or(0, |note| note.id);
         })
     }
 
@@ -213,9 +315,63 @@ mod tests {
         let loaded: Bedrooms = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded.get(0).unwrap().member.username, "New name");
         assert_eq!(loaded.get(0).unwrap().pictures, pictures);
-        // Before there were pictures
-        let old = json.replace(r#","pictures":[null,"7"]"#, "");
+        // Before there were pictures, and guestbooks
+        let old = json.replace(
+            r#","pictures":[null,"7"],"guestbook":[],"read_until":0"#,
+            "",
+        );
         assert_ne!(old, json);
         assert!(serde_json::from_str::<Bedrooms>(&old).is_ok());
+    }
+
+    #[test]
+    fn guests_leave_notes_which_their_owner_reads() {
+        let mut bedrooms = Bedrooms::default();
+        bedrooms.claim(&member(1), 4);
+        let ids = |bedrooms: &Bedrooms| {
+            let guestbook = &bedrooms.get(4).unwrap().guestbook;
+            guestbook.iter().map(|note| note.id).collect_vec()
+        };
+        let owner = UserId::new(1);
+
+        // Nothing in it, too long, or nobody's room
+        assert_eq!(bedrooms.write_note(&member(2), 4, " \n", None, 0), NONE);
+        let long = "é".repeat(MAX_NOTE_CHARS + 1);
+        assert_eq!(bedrooms.write_note(&member(2), 4, &long, None, 0), NONE);
+        assert_eq!(bedrooms.write_note(&member(2), 5, "hi", None, 0), NONE);
+        assert_eq!(bedrooms.read_guestbook(owner), NONE);
+
+        assert_eq!(bedrooms.write_note(&member(2), 4, "", Some(3), 0), [4]);
+        assert_eq!(
+            bedrooms.write_note(&member(3), 4, "nice\nbed", None, 9),
+            [4]
+        );
+        assert_eq!(bedrooms.get(4).unwrap().guestbook[1].text, "nice bed");
+        assert_eq!(bedrooms.read_guestbook(UserId::new(2)), NONE);
+        assert_eq!(bedrooms.read_guestbook(owner), [4]);
+        assert_eq!(bedrooms.read_guestbook(owner), NONE);
+
+        // Only by who wrote it, or the owner
+        assert_eq!(bedrooms.remove_note(UserId::new(2), 4, 2), NONE);
+        assert_eq!(bedrooms.remove_note(UserId::new(3), 4, 2), [4]);
+        // Still new for the owner
+        bedrooms.write_note(&member(3), 4, "again", None, 0);
+        assert_eq!(ids(&bedrooms), [1, 3]);
+        assert_eq!(bedrooms.read_guestbook(owner), [4]);
+        assert_eq!(bedrooms.remove_note(owner, 4, 1), [4]);
+
+        for _ in 0..MAX_NOTES_EACH {
+            bedrooms.write_note(&member(3), 4, "me", None, 0);
+        }
+        assert_eq!(ids(&bedrooms), [4, 5, 6]);
+        for id in 10..10 + MAX_NOTES as u64 {
+            bedrooms.write_note(&member(id), 4, "hello", None, 0);
+        }
+        assert_eq!(ids(&bedrooms).len(), MAX_NOTES);
+        assert_eq!(ids(&bedrooms)[0], 7);
+
+        // They come along
+        bedrooms.claim(&member(1), 0);
+        assert_eq!(bedrooms.get(0).unwrap().guestbook.len(), MAX_NOTES);
     }
 }

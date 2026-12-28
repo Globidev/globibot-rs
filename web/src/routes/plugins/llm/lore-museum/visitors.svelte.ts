@@ -209,6 +209,7 @@ type ServerMessage =
   | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
   | { type: 'bedroom_changed'; number: number; bedroom: Bedroom | null }
+  | { type: 'doorbell_rang'; number: number; id: number }
   | { type: 'photos_changed'; photos: SentPhotos }
   | { type: 'outfit_changed'; user_id: string; outfit: Outfit }
   | { type: 'tuned'; screen?: number; tv: Tv | null }
@@ -275,6 +276,8 @@ export function connectVisitors(onlorechange: () => void) {
   let members = $state.raw<DiscordMember[]>([]);
   let messages = $state.raw<ChatMessage[]>([]);
   let bedrooms = $state.raw<Bedrooms>({});
+  // The last one: `at` is by the clock of the page
+  let ring = $state.raw<{ number: number; id: number; name: string; at: number } | null>(null);
   // Null when the plugin doesn't keep them yet
   let outfits = $state.raw<Outfits | null>(null);
   // Same. No picture can be taken until `freeAt`, by the clock of the page
@@ -550,6 +553,10 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.bedroom) changed[message.number] = message.bedroom;
       else delete changed[message.number];
       bedrooms = changed;
+    } else if (message.type === 'doorbell_rang') {
+      const { number, id } = message;
+      const name = visitors.get(id)?.member.username ?? 'Someone';
+      ring = { number, id, name, at: performance.now() };
     } else if (message.type === 'photos_changed') {
       photos = photosNow(message.photos);
     } else if (message.type === 'outfit_changed') {
@@ -742,6 +749,9 @@ export function connectVisitors(onlorechange: () => void) {
     },
     /** Empty to turn the TV off */
     tune: (screen: number, channel: string) => send({ type: 'tune', screen, channel }),
+    get ring() {
+      return ring;
+    },
     get bedrooms() {
       return bedrooms;
     },
@@ -760,6 +770,13 @@ export function connectVisitors(onlorechange: () => void) {
     giveUpBedroom: () => send({ type: 'give_up_bedroom' }),
     decorateBedroom: (name: string, choices: number[], pictures: (string | null)[]) =>
       send({ type: 'decorate_bedroom', name, choices, pictures }),
+    ringDoorbell: (number: number) => send({ type: 'ring_doorbell', number }),
+    /** `present` is an index in `PRESENTS` */
+    writeNote: (number: number, text: string, present: number | null) =>
+      send({ type: 'write_note', number, text, present }),
+    removeNote: (number: number, note: number) => send({ type: 'remove_note', number, note }),
+    /** We've seen everything in ours */
+    readGuestbook: () => send({ type: 'read_guestbook' }),
     get ownId() {
       return ownId;
     },

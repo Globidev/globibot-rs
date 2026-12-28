@@ -12,7 +12,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -75,6 +75,8 @@ const MAX_MESSAGE_BYTES: usize = 1024;
 /// A bit more than on the website: people move meanwhile
 const TOUCH_DISTANCE: f32 = 4.0;
 const TOUCH_EVERY: Duration = Duration::from_millis(700);
+/// The chime of a doorbell is as long
+const RING_EVERY: Duration = Duration::from_secs(2);
 const MAX_CHAT_CHARS: usize = 200;
 /// Faster than anyone types
 const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
@@ -294,6 +296,9 @@ struct Visitor {
     /// When they last did something to someone, see [`Touch`]
     #[serde(skip)]
     touched_at: Option<Instant>,
+    /// When they last rang at a door
+    #[serde(skip)]
+    rang_at: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -481,6 +486,22 @@ enum FromVisitor {
         #[serde(default)]
         pictures: Vec<Option<MessageId>>,
     },
+    /// At the door of a claimed room
+    RingDoorbell {
+        number: u16,
+    },
+    /// Leaves a note, a present or both in a claimed room. See [`Note`](crate::bedrooms::Note)
+    WriteNote {
+        number: u16,
+        text: String,
+        present: Option<u8>,
+    },
+    RemoveNote {
+        number: u16,
+        note: u32,
+    },
+    /// In their own room: they've seen everything in it
+    ReadGuestbook,
     /// Replaces everything they have on, but not their accessories
     Dress {
         outfit: Outfit,
@@ -785,6 +806,11 @@ enum ToVisitor<'a> {
         number: u16,
         /// `None` when it's free now
         bedroom: Option<&'a Bedroom>,
+    },
+    /// By a visitor. The website knows who hears it
+    DoorbellRang {
+        number: u16,
+        id: u64,
     },
     OutfitChanged {
         user_id: UserId,
@@ -1906,6 +1932,19 @@ impl Museum {
                 ref choices,
                 ref pictures,
             } => bedrooms.decorate(member.user_id, name, choices.clone(), pictures.clone()),
+            FromVisitor::WriteNote {
+                number,
+                ref text,
+                present,
+            } if visitors.contains_key(&id) => {
+                let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH);
+                let at = since_1970.unwrap_or_default().as_secs();
+                bedrooms.write_note(member, number, text, present, at)
+            }
+            FromVisitor::RemoveNote { number, note } => {
+                bedrooms.remove_note(member.user_id, number, note)
+            }
+            FromVisitor::ReadGuestbook => bedrooms.read_guestbook(member.user_id),
             // They enter
             FromVisitor::Move { .. } if !visitors.contains_key(&id) => {
                 bedrooms.update_member(member)
@@ -1989,6 +2028,7 @@ impl Museum {
                         member,
                         pose,
                         touched_at: None,
+                        rang_at: None,
                     };
                     self.send(ToVisitor::Entered { visitor: &visitor });
                     visitors.insert(id, visitor);
@@ -2012,6 +2052,18 @@ impl Museum {
                 if id != target && is_ready && can_be_touched && is_close {
                     visitor.touched_at = Some(now);
                     self.send(ToVisitor::Touched { id, target, touch });
+                }
+            }
+            FromVisitor::RingDoorbell { number } => {
+                let Some(visitor) = visitors.get_mut(&id) else {
+                    return;
+                };
+                let is_ready = visitor
+                    .rang_at
+                    .is_none_or(|at| now.duration_since(at) >= RING_EVERY);
+                if is_ready && bedrooms.get(number).is_some() {
+                    visitor.rang_at = Some(now);
+                    self.send(ToVisitor::DoorbellRang { number, id });
                 }
             }
             FromVisitor::Say {
@@ -2064,6 +2116,9 @@ impl Museum {
             FromVisitor::ClaimBedroom { .. }
             | FromVisitor::GiveUpBedroom
             | FromVisitor::DecorateBedroom { .. }
+            | FromVisitor::WriteNote { .. }
+            | FromVisitor::RemoveNote { .. }
+            | FromVisitor::ReadGuestbook
             | FromVisitor::Dress { .. }
             | FromVisitor::TakePhoto { .. }
             | FromVisitor::JoinDarts
@@ -2647,6 +2702,39 @@ mod tests {
             parse(&messages.try_recv().unwrap()),
             json!({ "type": "bedroom_changed", "number": 4, "bedroom": null })
         );
+    }
+
+    #[test]
+    fn guests_ring_and_leave_notes() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let ring = json!({ "type": "ring_doorbell", "number": 4 });
+        send(json!({ "type": "write_note", "number": 4, "text": "hi", "present": null }));
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        // Nobody lives there
+        send(ring.clone());
+        assert!(messages.try_recv().is_err());
+
+        send(json!({ "type": "claim_bedroom", "number": 4 }));
+        messages.try_recv().unwrap();
+        send(ring.clone());
+        assert_eq!(
+            parse(&messages.try_recv().unwrap()),
+            json!({ "type": "doorbell_rang", "number": 4, "id": 2 })
+        );
+        // Not all the time
+        send(ring);
+        assert!(messages.try_recv().is_err());
+
+        send(json!({ "type": "write_note", "number": 4, "text": "hi", "present": 1 }));
+        let bedroom = &parse(&messages.try_recv().unwrap())["bedroom"];
+        assert_eq!(bedroom["guestbook"][0]["text"], "hi");
+        assert_eq!(bedroom["guestbook"][0]["present"], 1);
+        send(json!({ "type": "read_guestbook" }));
+        let bedroom = &parse(&messages.try_recv().unwrap())["bedroom"];
+        assert_eq!(bedroom["read_until"], 1);
     }
 
     #[tokio::test]

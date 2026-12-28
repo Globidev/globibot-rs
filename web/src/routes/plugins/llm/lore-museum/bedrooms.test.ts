@@ -25,7 +25,8 @@ import { SHARED_MIRRORS, SHARED_ROOMS, SHARED_ZONES, sharedDoorOf } from './shar
 const bedroom = (choices: number[]): Bedroom => ({
   member: { user_id: '1', username: 'Alice', avatar_url: null },
   name: '',
-  choices
+  choices,
+  guestbook: []
 });
 const taken = (numbers: number[]) =>
   Object.fromEntries(numbers.map((number) => [number, bedroom([])]));

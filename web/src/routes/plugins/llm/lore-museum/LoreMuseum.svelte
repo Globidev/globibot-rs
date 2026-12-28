@@ -31,6 +31,10 @@
   import { loadPosts, type Board, type StarboardPost } from './starboard';
   import type { FoodPost } from './food';
   import Cookbook from './Cookbook.svelte';
+  import Guestbook from './Guestbook.svelte';
+  import { doorOf } from './bedrooms';
+  import { guestbookNews, newNotes } from './guestbook';
+  import { playDoorbell } from './sounds';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { canShareScreen, shareScreen, type SharedScreen } from './stream';
@@ -114,6 +118,8 @@
   }: Props = $props();
 
   // The digit to press for each emote
+  // In meters
+  const DOORBELL_DISTANCE = 14;
   const CONTROLS_IDLE_MS = 3000;
   const EMOTE_KEYS: Record<number, number> = Object.fromEntries(EMOTES.map((_, i) => [i + 1, i]));
 
@@ -283,6 +289,47 @@
   let wantsToDecorate = $state(false);
   // Its panel would be over the player of the TV
   let isDecorating = $derived(wantsToDecorate && isInOwnBedroom && !isWatching);
+  let isReadingGuestbook = $state(false);
+  let ownBedroom = $derived(visitors.bedrooms[ownBedroomNumber ?? -1]);
+  let roomNews = $derived(ownBedroom ? guestbookNews(ownBedroom) : null);
+  // Until there's something newer
+  let dismissedNote = $state(0);
+  let isNewsShown = $derived(
+    ownBedroom !== undefined &&
+      roomNews !== null &&
+      !isReadingGuestbook &&
+      newNotes(ownBedroom).at(-1)!.id > dismissedNote
+  );
+  // Someone rang, or what we hear after we did. `room` is where to go to answer
+  let doorNews = $state.raw<{ text: string; room: number | null } | null>(null);
+  $effect(() => {
+    const { ring } = visitors;
+    // From before we came
+    if (!ring || performance.now() - ring.at > 1000) return;
+    untrack(() => {
+      const isOurs = ring.id === visitors.ownId;
+      const isForUs = ring.number === ownBedroomNumber && !isOurs;
+      const [own] = museum?.positions() ?? [];
+      const door = doorOf(ring.number);
+      const distance = own ? Math.hypot(own.x - door.x, own.z - door.z) : Infinity;
+      const volume = isForUs ? 1 : 1 - distance / DOORBELL_DISTANCE;
+      if (volume > 0) playDoorbell(volume);
+      const host = visitors.bedrooms[ring.number]?.member;
+      if (isForUs) doorNews = { text: `${ring.name} is at your door.`, room: ring.number };
+      else if (isOurs && host) {
+        const isHome = visitors.members.some(({ user_id }) => user_id === host.user_id);
+        const text = isHome
+          ? `${host.username} is in the house, and heard you.`
+          : `${host.username} is out. Come in, and leave a note in the guestbook.`;
+        doorNews = { text, room: null };
+      }
+    });
+  });
+  $effect(() => {
+    if (!doorNews) return;
+    const timeout = setTimeout(() => (doorNews = null), doorNews.room === null ? 6000 : 20_000);
+    return () => clearTimeout(timeout);
+  });
   // `?newyear` shows it before it's time, only to us
   const clockShift = new URLSearchParams(location.search).has('newyear')
     ? previewShift(Date.now(), 40)
@@ -391,6 +438,8 @@
     pizza: false,
     jukebox: false,
     cookbook: false,
+    guestbook: false,
+    doorbell: null,
     remote: false,
     stream: false,
     ring: false,
@@ -619,6 +668,14 @@
               else if (ownBedroomNumber === null) claimBedroom();
               return;
             }
+            if (target.type === 'doorbell') {
+              if (reach.doorbell === target.number) visitors.ringDoorbell(target.number);
+              return;
+            }
+            if (target.type === 'guestbook') {
+              if (reach.guestbook) openGuestbook();
+              return;
+            }
             if (target.type === 'darts') {
               if (visitors.darts) visitors.joinDarts();
               return;
@@ -675,6 +732,7 @@
           onbedroom: (number) => {
             bedroomNumber = number;
             wantsToDecorate = false;
+            isReadingGuestbook = false;
           },
           onnearcabinet: (cabinet) => (nearCabinet = cabinet),
           onarcade: (cabinet) => (playedCabinet = cabinet),
@@ -718,6 +776,7 @@
             visitors.messages.findLast(
               ({ discordId, member }) => discordId === null && member !== BUTLER
             ) ?? null,
+          guestbookNews: () => roomNews,
           orders: () => visitors.orders,
           ontakeorder: ({ dish }) => {
             visitors.takeOrder();
@@ -936,6 +995,18 @@
     museumDialog.focus();
   }
 
+  /** To whoever rang */
+  function openDoor() {
+    const room = doorNews?.room ?? null;
+    doorNews = null;
+    if (room !== null) travel({ bedroom: room, isFacingDoor: true });
+  }
+
+  function openGuestbook() {
+    museum?.stopWalking();
+    isReadingGuestbook = true;
+  }
+
   function goTo(floor: Floor) {
     museum?.goTo(floor);
     museumDialog.focus();
@@ -1045,6 +1116,7 @@
     else if (isMapOpen) isMapOpen = false;
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
+    else if (isReadingGuestbook) isReadingGuestbook = false;
     else if (isChatting) isChatting = false;
     else if (isPickingSong) isPickingSong = false;
     else if (isWatching) museum?.standUp();
@@ -1064,6 +1136,7 @@
     !isMapOpen &&
     !starred &&
     !isReadingCookbook &&
+    !isReadingGuestbook &&
     !isChatting &&
     !isPickingSong &&
     !selected &&
@@ -1168,6 +1241,29 @@
     {name}
     {@render hotkey(key)}
   </button>
+{/snippet}
+
+<!-- For a moment, above the other buttons -->
+{#snippet news(text: string, onanswer: (() => void) | null, answer: string, onhide: () => void)}
+  <div
+    class="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-lg bg-black/80 p-2 pl-3"
+  >
+    <span role="status">{text}</span>
+    {#if onanswer}
+      <button
+        onclick={houseButton(onanswer)}
+        class="cursor-pointer rounded bg-amber-400 px-3 py-1 font-semibold text-amber-950 hover:bg-amber-300"
+      >
+        {answer}
+      </button>
+    {/if}
+    <button
+      onclick={houseButton(onhide)}
+      class="cursor-pointer rounded bg-white/10 px-3 py-1 hover:bg-white/20"
+    >
+      {onanswer ? 'Later' : 'OK'}
+    </button>
+  </div>
 {/snippet}
 
 {#snippet toggle(name: string, setting: 'hasCinemaLights' | 'hasTwitchChat' | 'isTheater')}
@@ -1663,6 +1759,23 @@
           keyFor('jukebox')
         )}
       {/if}
+      {#if reach.doorbell !== null}
+        {@const number = reach.doorbell}
+        {@render mainButton(
+          'icon-[mdi--bell]',
+          `Ring at ${visitors.bedrooms[number]?.member.username}'s door`,
+          houseButton(() => visitors.ringDoorbell(number)),
+          keyFor('doorbell')
+        )}
+      {/if}
+      {#if reach.guestbook}
+        {@render mainButton(
+          'icon-[mdi--book-open-variant]',
+          isInOwnBedroom ? 'Read your guestbook' : 'Sign the guestbook',
+          openGuestbook,
+          keyFor('guestbook')
+        )}
+      {/if}
       {#if reach.cookbook}
         {@render mainButton(
           'icon-[mdi--book-open-variant]',
@@ -2113,6 +2226,21 @@
       {#if voices.notice}
         <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
       {/if}
+      {#if doorNews}
+        {@render news(
+          `🔔 ${doorNews.text}`,
+          doorNews.room === null || doorNews.room === bedroomNumber ? null : openDoor,
+          'Open the door',
+          () => (doorNews = null)
+        )}
+      {:else if isNewsShown}
+        {@render news(
+          `🎩 ${roomNews}`,
+          isInOwnBedroom ? openGuestbook : () => travel({ bedroom: ownBedroomNumber! }),
+          isInOwnBedroom ? 'Read it' : 'Go to your room',
+          () => (dismissedNote = newNotes(ownBedroom).at(-1)?.id ?? 0)
+        )}
+      {/if}
       {#if playedCabinet !== null}
         <div
           class="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-lg bg-black/70 p-2 text-xs *:rounded *:px-2 *:py-1"
@@ -2382,6 +2510,20 @@
       left={visitors.cookbook}
       onleave={visitors.openCookbook}
       onclose={() => (isReadingCookbook = false)}
+    />
+  {/if}
+
+  {#if isReadingGuestbook && bedroom && bedroomNumber !== null}
+    {@const number = bedroomNumber}
+    <Guestbook
+      {bedroom}
+      ownUserId={authStore.user?.user_id}
+      emojis={visitors.emojis}
+      {customEmoji}
+      onwrite={(text, present) => visitors.writeNote(number, text, present)}
+      onremove={(id) => visitors.removeNote(number, id)}
+      onread={visitors.readGuestbook}
+      onclose={() => (isReadingGuestbook = false)}
     />
   {/if}
 

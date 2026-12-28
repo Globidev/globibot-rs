@@ -23,6 +23,8 @@ import {
   bedroomTv,
   isAtBedroomTv,
   inBedroom,
+  isAtGuestbook,
+  ringableDoor,
   isNearBed,
   type BedPlace,
   LANDING,
@@ -274,6 +276,8 @@ type Callbacks = {
   takeButlerAnswer: () => string | null;
   /** The last message written in the house */
   lastSaid: () => { id: number; text: string } | null;
+  /** What's new in our room, null for nothing */
+  guestbookNews: () => string | null;
   orders: () => OrdersNow | null;
   /** The bossman is in front of us with what we ordered */
   ontakeorder: (order: Order) => void;
@@ -368,7 +372,8 @@ type Callbacks = {
 export type Destination =
   | { userId: string }
   | { floor: Floor }
-  | { bedroom: number }
+  /** To see who's at the door, or what's inside */
+  | { bedroom: number; isFacingDoor?: boolean }
   | { zone: HouseZone };
 
 /** Of each of `PETS`, from one pitch to another in some seconds */
@@ -400,6 +405,9 @@ export type Reach = {
   pizza: boolean;
   jukebox: boolean;
   cookbook: boolean;
+  guestbook: boolean;
+  /** The bedroom whose doorbell is in front of us */
+  doorbell: number | null;
   /** The remote of the cinema can be used from the couches too */
   remote: boolean;
   /** The live stream on the TV of the cinema is heard here */
@@ -431,6 +439,8 @@ export type Use =
   | 'whiteboard'
   | 'jukebox'
   | 'cookbook'
+  | 'guestbook'
+  | 'doorbell'
   | 'darts'
   | 'stage'
   | 'race'
@@ -456,7 +466,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.45.0';
+const MUSEUM_VERSION = '1.46.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1036,9 +1046,12 @@ export function createLoreMuseum(
   }
 
   /** Right behind its door */
-  function arriveInBedroom(number: number) {
+  function arriveInBedroom(number: number, isFacingDoor = false) {
     if (number >= upstairs.count) return arrive('bedrooms');
-    const { x, z, rotationY } = inBedroom(number, { x: 0, y: 0, z: -1.2, rotationY: 0 });
+    const spot = isFacingDoor
+      ? { x: 0, y: 0, z: -2, rotationY: Math.PI }
+      : { x: 0, y: 0, z: -1.2, rotationY: 0 };
+    const { x, z, rotationY } = inBedroom(number, spot);
     visitor.position.set(x, EYE_HEIGHT, z);
     visitor.yaw = rotationY;
     visitor.pitch = 0;
@@ -1096,7 +1109,7 @@ export function createLoreMuseum(
 
     if (!isFirst) return;
     if ('floor' in startAt) return arrive(startAt.floor);
-    if ('bedroom' in startAt) return arriveInBedroom(startAt.bedroom);
+    if ('bedroom' in startAt) return arriveInBedroom(startAt.bedroom, startAt.isFacingDoor);
     if ('zone' in startAt) return arriveInZone(startAt.zone);
     const start = hall.doors.get(startAt.userId)?.group;
     if (!start) return arrive('museum');
@@ -1967,6 +1980,8 @@ export function createLoreMuseum(
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       cookbook: isFree && isAtCookbook(),
+      guestbook: isFree && isAtOwnedGuestbook(),
+      doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
       stream: stream.isHeard(),
       ring: isFree && isNearRing(visitor.position),
@@ -1986,6 +2001,16 @@ export function createLoreMuseum(
   const closeAttraction = () =>
     insideId === null && !isSwimming ? attractionNear(visitor.position) : null;
   const nearTripod = () => (insideId === null ? closestTripod(visitor.position) : null);
+  const isAtOwnedGuestbook = () =>
+    bedroomNumber !== null &&
+    bedrooms[bedroomNumber]?.guestbook !== undefined &&
+    isAtGuestbook(bedroomNumber, visitor.position);
+  /** Not ours */
+  const doorToRing = () => {
+    const number = bedroomNumber === null ? ringableDoor(visitor.position, bedrooms) : null;
+    const host = bedrooms[number ?? -1]?.member.user_id;
+    return host === callbacks.ownMember()?.user_id ? null : number;
+  };
   const isAtCookbook = () =>
     Math.hypot(visitor.position.x - COOKBOOK.x, visitor.position.z - COOKBOOK.z) < 1.25;
   const isAtJukebox = () =>
@@ -1998,6 +2023,8 @@ export function createLoreMuseum(
     if (inReach.tuck !== null) return 'tuck';
     if (inReach.bed) return 'bed';
     if (closeTv() !== -1) return 'couch';
+    if (isAtOwnedGuestbook()) return 'guestbook';
+    if (doorToRing() !== null) return 'doorbell';
     // To claim it, or to decorate ours
     const host = bedrooms[bedroomNumber ?? -1]?.member.user_id;
     if (bedroomNumber !== null && (!host || host === callbacks.ownMember()?.user_id)) {
@@ -2036,6 +2063,9 @@ export function createLoreMuseum(
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
     else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
     else if (use === 'boxing') callbacks.onselect({ type: 'boxing' });
+    else if (use === 'guestbook') callbacks.onselect({ type: 'guestbook' });
+    else if (use === 'doorbell')
+      callbacks.onselect({ type: 'doorbell', number: doorToRing() ?? 0 });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
@@ -3118,7 +3148,8 @@ export function createLoreMuseum(
         asleep:
           callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null
       },
-      newYear && butlerLine(newYear)
+      newYear && butlerLine(newYear),
+      callbacks.guestbookNews()
     );
     const answer = callbacks.takeButlerAnswer();
     if (answer) butler.say(answer);
@@ -3890,7 +3921,7 @@ export function createLoreMuseum(
       pointing = null;
       getOff();
       if ('floor' in to) return arrive(to.floor);
-      if ('bedroom' in to) return arriveInBedroom(to.bedroom);
+      if ('bedroom' in to) return arriveInBedroom(to.bedroom, to.isFacingDoor);
       if ('zone' in to) return arriveInZone(to.zone);
       const doorGroup = hall.doors.get(to.userId)?.group;
       if (!doorGroup) return arrive('museum');

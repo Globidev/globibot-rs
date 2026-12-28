@@ -58,6 +58,21 @@ export type Bedroom = {
   choices: number[];
   // Posts of the starboard, for each of `POSTER_KEYS`. Older versions don't send them
   pictures?: (string | null)[];
+  // The oldest first. Older versions don't have one
+  guestbook?: Note[];
+  // The last one its owner has read, by id
+  read_until?: number;
+};
+/** Same as in the llm plugin */
+export type Note = {
+  id: number;
+  by: DiscordMember;
+  // Can be empty with a present
+  text: string;
+  // By index in `PRESENTS`
+  present: number | null;
+  // In seconds since 1970
+  at: number;
 };
 /** The claimed ones, by number */
 export type Bedrooms = Record<number, Bedroom>;
@@ -412,6 +427,26 @@ export const bedroomMirrors = (bedrooms: Bedrooms): Mirror[] =>
     }))
   );
 
+/** Against the wall of the door, seen from it */
+export const GUESTBOOK_SPOT: Spot = { x: -1.75, y: 0, z: -BEDROOM_WALL, rotationY: Math.PI };
+/** In the corridor, next to the door */
+export const DOORBELL_SPOT: Spot = { x: -1.05, y: 1.3, z: 0, rotationY: 0 };
+const IN_FRONT_OF_DOOR: Spot = { x: -0.4, y: 0, z: 0.9, rotationY: 0 };
+const isWithin = (spot: Spot, distance: number, { x, z }: { x: number; z: number }) =>
+  Math.hypot(spot.x - x, spot.z - z) < distance;
+
+export const isAtGuestbook = (number: number, position: { x: number; z: number }): boolean =>
+  isWithin(inBedroom(number, { ...GUESTBOOK_SPOT, z: -0.6 }), 1.1, position);
+
+/** The claimed room whose doorbell we could press from the corridor */
+export function ringableDoor(position: { x: number; z: number }, bedrooms: Bedrooms) {
+  const number = Object.entries(bedrooms).find(
+    ([number, { guestbook }]) =>
+      guestbook && isWithin(inBedroom(Number(number), IN_FRONT_OF_DOOR), 1.5, position)
+  )?.[0];
+  return number === undefined ? null : Number(number);
+}
+
 export const STATUE_SPOT: Spot = { x: 0.6, y: 0, z: -6.6, rotationY: 0 };
 
 /** What people bump into, none of it in a free room */
@@ -420,5 +455,6 @@ export const bedroomFurniture = (number: number, bedroom: Bedroom): Rect[] => [
   ...Object.entries(THING_SPOTS)
     .filter(([key]) => choiceOf(bedroom, key as ChoiceKey) !== 0)
     .map(([, spot]) => footprint(inBedroom(number, spot), 1.5, 0.8)),
-  ...(choiceOf(bedroom, 'statue') === 0 ? [] : [around(inBedroom(number, STATUE_SPOT), 0.5, 0.5)])
+  ...(choiceOf(bedroom, 'statue') === 0 ? [] : [around(inBedroom(number, STATUE_SPOT), 0.5, 0.5)]),
+  ...(bedroom.guestbook ? [footprint(inBedroom(number, GUESTBOOK_SPOT), 1.3, 0.4)] : [])
 ];

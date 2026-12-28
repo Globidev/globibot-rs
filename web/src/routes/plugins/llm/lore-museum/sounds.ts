@@ -10,6 +10,25 @@ export function playSplash(volume: number, size: number) {
   playNoise(volume, 0.08 + 0.14 * size, 1800 - 900 * size);
 }
 
+/** Ding dong. `volume` is from 0 to 1 */
+export function playDoorbell(volume: number) {
+  audio ??= new AudioContext();
+  for (const [pitch, delay] of [
+    [659, 0],
+    [523, 0.45]
+  ]) {
+    const start = audio.currentTime + delay;
+    const [oscillator, gain] = [audio.createOscillator(), audio.createGain()];
+    oscillator.frequency.value = pitch;
+    gain.gain.setValueAtTime(0.0005, start);
+    gain.gain.exponentialRampToValueAtTime(0.25 * volume + 0.001, start + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0005, start + 1.2);
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start(start);
+    oscillator.stop(start + 1.2);
+  }
+}
+
 /** Of a camera */
 export function playShutter() {
   playNoise(0.25, 0.007, null);

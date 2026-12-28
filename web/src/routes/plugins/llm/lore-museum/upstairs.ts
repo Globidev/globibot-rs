@@ -13,6 +13,7 @@ import {
   CORRIDOR_WIDTH,
   corridorsOf,
   DOOR_EVERY,
+  DOORBELL_SPOT,
   doorOf,
   doorway,
   inBedroom,
@@ -52,6 +53,7 @@ import {
 } from './furniture';
 import { buildStarred } from './gallery';
 import type { Spot } from './geometry';
+import { buildDoorbell, buildGuestbook } from './guestbook';
 import { buildFloor } from './house-shell';
 import { buildNeon, buildPlant, buildPoster, buildPouf, glow, place, POSTERS } from './living-room';
 import { DEFAULT_AVATAR } from './preview';
@@ -480,7 +482,10 @@ function buildRoom(
     ...buildDoorSign(bedroom, avatar),
     // Inside, next to the door
     place({ x: 1.5, y: 0, z: -BEDROOM_WALL, rotationY: Math.PI }, buildShelf(plushies)),
-    ...things.map((thing) => thing.apart)
+    ...things.map((thing) => thing.apart),
+    ...(bedroom?.guestbook
+      ? [buildGuestbook(bedroom), place(DOORBELL_SPOT, [buildDoorbell(number)])]
+      : [])
   ]);
 
   let statue: THREE.Object3D | null = null;

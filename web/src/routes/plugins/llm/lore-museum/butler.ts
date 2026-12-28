@@ -172,6 +172,8 @@ const ADVICE = [
   'The claw machine allows three tries a day. Dignity allows fewer.',
   'Bedrooms are upstairs. Claim one before someone paints it pink.',
   'There are three wings upstairs, with a library, a bathroom and a gymnasium. I have seen the first two used.',
+  'Do ring before entering a bedroom. The owner hears it wherever they are hiding.',
+  'Every bedroom has a guestbook by the door. Leave a note, or a present. Not another potato.',
   'Stand before any mirror to change clothes. Do be honest with yourself.',
   'One may print a picture of the starboard on a shirt. I have seen things on shirts that I cannot unsee.',
   'There is a camera in front of the whiteboard and one on the terrace. It has a timer, so nobody has to be left out. Not even you.',
@@ -255,6 +257,8 @@ export function createButler() {
   }
   setTarget(character.group, { type: 'butler' });
   let partyLine: string | null = null;
+  // What he told us last about our room
+  let toldNews: string | null = null;
   // Where he said something last
   let spokeAt: number | null = null;
   // Whoever is here for the first time since the page was opened
@@ -277,9 +281,16 @@ export function createButler() {
     },
     /**
      * `people` are the ones in the house, us included. `newYearLine` is what he has to say on New
-     * Year's Eve, null on other days
+     * Year's Eve, null on other days. `guestbook` is what we haven't seen in our room, null for
+     * nothing: only we see him say it
      */
-    update(seconds: number, people: Person[], news: News, newYearLine: string | null) {
+    update(
+      seconds: number,
+      people: Person[],
+      news: News,
+      newYearLine: string | null,
+      guestbook: string | null
+    ) {
       const { group } = character;
       const now = new Date(Date.now());
       const isParty = newYearLine !== null;
@@ -309,6 +320,9 @@ export function createButler() {
         if (newcomer) {
           greeted.add(newcomer.id);
           character.say(greeting(newcomer.username, now.getHours(), round + greeted.size));
+        } else if (guestbook && guestbook !== toldNews && near.some(({ id }) => id === null)) {
+          toldNews = guestbook;
+          character.say(`${guestbook} I have not looked. I merely held it up to the light.`);
         } else if (lines && stop !== spokeAt) {
           // Every other time about what goes on
           const decorated = isChristmas(now.getTime()) ? CHRISTMAS_LINES : [];
