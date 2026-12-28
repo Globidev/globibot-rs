@@ -45,6 +45,7 @@ use crate::{
     bowling,
     boxing::{self, Boxing},
     butler::{Butler, Situation},
+    casino::{self, Casino},
     claw::{self, Claw, Plushie},
     clips::{self, Clips},
     darts::{self, Darts},
@@ -111,6 +112,8 @@ pub struct Museum {
     boxing_started: Notify,
     shooting_changed: Notify,
     shooting_records_changed: Notify,
+    casino_changed: Notify,
+    purses_changed: Notify,
     trivia_started: Notify,
     butler_heard: Notify,
     /// It started, or something ended early
@@ -165,6 +168,7 @@ struct People {
     foosball: Foosball,
     boxing: Boxing,
     shooting: Shooting,
+    casino: Casino,
     claw: Claw,
     karaoke: Karaoke,
     trivia: Option<Trivia>,
@@ -548,6 +552,9 @@ enum FromVisitor {
         at: [f32; 2],
     },
     LeaveShooting,
+    Casino {
+        action: casino::Action,
+    },
     /// In meters from the middle of the machine. See [`Claw::drop`] for the rest
     DropClaw {
         x: f32,
@@ -653,6 +660,7 @@ enum ToVisitor<'a> {
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
         shooting: shooting::View<'a>,
+        casino: casino::View<'a>,
         orders: orders::View<'a>,
         /// This version has a butler who listens
         has_butler: bool,
@@ -738,6 +746,11 @@ enum ToVisitor<'a> {
     },
     ShootingChanged {
         shooting: shooting::View<'a>,
+    },
+    CasinoChanged {
+        casino: casino::View<'a>,
+        /// What made it change, when that's a slot machine
+        spin: Option<casino::Spin>,
     },
     RangeShot {
         shot: shooting::Shot,
@@ -831,6 +844,7 @@ impl Museum {
         best_laps: BestLaps,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
+        purses: casino::Purses,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -852,6 +866,7 @@ impl Museum {
                 foosball: Foosball::default(),
                 boxing: Boxing::default(),
                 shooting: Shooting::new(shooting_records),
+                casino: Casino::new(purses),
                 claw: Claw::new(claw),
                 karaoke: Karaoke::default(),
                 trivia: None,
@@ -875,6 +890,8 @@ impl Museum {
             boxing_started: Notify::new(),
             shooting_changed: Notify::new(),
             shooting_records_changed: Notify::new(),
+            casino_changed: Notify::new(),
+            purses_changed: Notify::new(),
             trivia_started: Notify::new(),
             butler_heard: Notify::new(),
             race_changed: Notify::new(),
@@ -950,6 +967,12 @@ impl Museum {
         self.people.lock().shooting.records.clone()
     }
 
+    /// Same for the chips of the casino
+    pub async fn changed_purses(&self) -> casino::Purses {
+        self.purses_changed.notified().await;
+        self.people.lock().casino.purses.clone()
+    }
+
     /// Same for the drawing
     pub async fn changed_whiteboard(&self) -> Whiteboard {
         self.whiteboard_changed.notified().await;
@@ -1001,6 +1024,31 @@ impl Museum {
             }
             self.send(ToVisitor::ShootingChanged {
                 shooting: shooting.view(now),
+            });
+        }
+    }
+
+    /// Same for the tables of the casino
+    pub async fn run_casino(&self) {
+        loop {
+            let until = self.people.lock().casino.until();
+            let changed = self.casino_changed.notified();
+            match until {
+                Some(until) => {
+                    _ = tokio::time::timeout_at(until.into(), changed).await;
+                }
+                None => changed.await,
+            }
+            let now = Instant::now();
+            let casino = &mut self.people.lock().casino;
+            if casino.until().is_none_or(|until| now < until) {
+                continue;
+            }
+            casino.next(now);
+            self.purses_changed.notify_one();
+            self.send(ToVisitor::CasinoChanged {
+                casino: casino.view(now),
+                spin: None,
             });
         }
     }
@@ -1092,6 +1140,10 @@ impl Museum {
                 .shooting
                 .is_shooting()
                 .then(|| "People are at the shooting range, in the arena".to_string()),
+            people
+                .casino
+                .is_open()
+                .then(|| "People gamble at the casino, in the arena".to_string()),
             people
                 .trivia
                 .is_some()
@@ -1359,6 +1411,24 @@ impl Museum {
             self.shooting_changed.notify_one();
             self.send(ToVisitor::ShootingChanged {
                 shooting: shooting.view(now),
+            });
+        }
+    }
+
+    fn gamble(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let action = match message {
+            FromVisitor::Casino { action } if people.visitors.contains_key(&id) => *action,
+            FromVisitor::Leave => casino::Action::Leave,
+            _ => return,
+        };
+        let casino = &mut people.casino;
+        let now = Instant::now();
+        if let Some(spin) = casino.act(id, member, action, claw::today(), now) {
+            self.casino_changed.notify_one();
+            self.purses_changed.notify_one();
+            self.send(ToVisitor::CasinoChanged {
+                casino: casino.view(now),
+                spin,
             });
         }
     }
@@ -1746,6 +1816,7 @@ impl Museum {
             touches: Touch::ALL,
             race: people.race.as_ref().map(|race| race.view(now)),
             shooting: people.shooting.view(now),
+            casino: people.casino.view(now),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
             has_butler: true,
@@ -1763,6 +1834,7 @@ impl Museum {
         self.play_music(id, member, &message, &mut people);
         self.fight(id, member, &message, &mut people);
         self.shoot(id, member, &message, &mut people);
+        self.gamble(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
@@ -1978,6 +2050,7 @@ impl Museum {
             | FromVisitor::StartShooting
             | FromVisitor::Shoot { .. }
             | FromVisitor::LeaveShooting
+            | FromVisitor::Casino { .. }
             | FromVisitor::QueueKaraoke { .. }
             | FromVisitor::PlayKaraoke { .. }
             | FromVisitor::SkipKaraoke
@@ -2264,6 +2337,7 @@ mod tests {
             BestLaps::default(),
             Whiteboard::default(),
             shooting::Records::default(),
+            casino::Purses::default(),
         )
     }
 
@@ -2873,6 +2947,35 @@ mod tests {
         messages.try_recv().unwrap();
         touch(4, 2, "tuck_in");
         assert_eq!(parse(&messages.try_recv().unwrap())["touch"], "tuck_in");
+    }
+
+    #[tokio::test]
+    async fn people_play_at_the_casino() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |action: Value| {
+            let message = json!({ "type": "casino", "action": action });
+            museum.receive(1, &member(), serde_json::from_value(message).unwrap());
+        };
+        send(json!({ "do": "sit", "table": 0 }));
+        assert!(messages.try_recv().is_err(), "only visitors play");
+        let moves = json!({ "type": "move", "pose": pose(0.0) });
+        museum.receive(1, &member(), serde_json::from_value(moves).unwrap());
+        send(json!({ "do": "sit", "table": 0 }));
+        send(json!({ "do": "spin", "chips": 5 }));
+        let changed = std::iter::from_fn(|| messages.try_recv().ok())
+            .map(|sent| parse(&sent))
+            .filter(|sent| sent["type"] == "casino_changed")
+            .collect_vec();
+        assert_eq!(changed[0]["casino"]["purses"]["7"], 100);
+        assert_eq!(changed[0]["spin"], Value::Null);
+        assert_eq!(changed[1]["spin"]["machine"], 0);
+        museum.changed_purses().await;
+        send(json!({ "do": "leave" }));
+        assert_eq!(
+            parse(&museum.join(2).0)["casino"]["machines"][0],
+            Value::Null
+        );
     }
 
     #[tokio::test]

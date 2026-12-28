@@ -4,6 +4,7 @@ mod billiards;
 mod bowling;
 mod boxing;
 mod butler;
+mod casino;
 mod chime_in;
 mod claw;
 mod clips;
@@ -51,6 +52,7 @@ use axum::{
 };
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 use bedrooms::{BEDROOMS_KEY, Bedrooms};
+use casino::CASINO_KEY;
 use chime_in::{Candidate, ChimeIn};
 use claw::CLAW_KEY;
 use commands::{
@@ -214,6 +216,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the records of the shooting range")?
             .unwrap_or_default();
+        let purses = storage
+            .get_opt::<casino::Purses>(CASINO_KEY)
+            .await
+            .context("Failed to load the chips of the casino")?
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -233,6 +240,7 @@ async fn main() -> anyhow::Result<()> {
             best_laps,
             whiteboard,
             shooting_records,
+            purses,
             storage.clone(),
         )
     })
@@ -372,6 +380,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_purses = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let purses = museum.changed_purses().await;
+                if let Err(err) = storage.set(CASINO_KEY, &purses).await {
+                    tracing::error!("Failed to save the chips of the casino: {err:?}");
+                }
+            }
+        }
+    };
+
     let save_whiteboard = {
         let museum = Arc::clone(&plugin.inner.museum);
         let mut storage = storage.clone();
@@ -391,6 +412,7 @@ async fn main() -> anyhow::Result<()> {
     let foosball = museum.run_foosball();
     let boxing = museum.run_boxing();
     let shooting = museum.run_shooting();
+    let casino = museum.run_casino();
     let trivia = {
         let museum = &museum;
         let llm_plugin = Arc::clone(&plugin.inner);
@@ -515,6 +537,12 @@ async fn main() -> anyhow::Result<()> {
         _ = foosball => {
             tracing::info!("Foosball task has shut down");
         }
+        _ = casino => {
+            tracing::info!("Casino task has shut down");
+        },
+        _ = save_purses => {
+            tracing::info!("Casino saving task has shut down");
+        },
         _ = shooting => {
             tracing::info!("Shooting range task has shut down");
         },
@@ -1720,6 +1748,7 @@ impl LlmPlugin {
         best_laps: BestLaps,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
+        purses: casino::Purses,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1819,6 +1848,7 @@ impl LlmPlugin {
                 best_laps,
                 whiteboard,
                 shooting_records,
+                purses,
             )),
             bot_id,
             bot_profile,
