@@ -16,6 +16,7 @@ import {
   directionOf,
   fromExit,
   GROUNDS,
+  FLOODLIGHTS,
   LAMP_POSTS,
   LANE_EVERY,
   LANE_SPOTS,
@@ -316,17 +317,10 @@ function buildAlley(): THREE.Object3D[] {
 
 /** As high as a floodlight is, around the circuit */
 const FLOODLIGHT_HEIGHT = 12;
-const FLOODLIGHTS: Spot[] = [
-  ...[HALL.north + 6, HALL.north + 32, HALL.south - 1].flatMap((z) =>
-    [-1, 1].map((side) => ({ x: side * 45.2, z }))
-  ),
-  { x: 0, z: HALL.south - 1 }
-].map(({ x, z }) => ({ x, y: 0, z, rotationY: Math.atan2(-x, HALL.north + 32 - z) }));
-
 function buildAroundCircuit(): THREE.Object3D[] {
   return [
     ...FLOODLIGHTS.map((at) =>
-      place(at, [
+      place(local(at), [
         cylinder(0.12, 0.2, FLOODLIGHT_HEIGHT, [0, FLOODLIGHT_HEIGHT / 2, 0], STEEL),
         box([2.6, 1.3, 0.2], [0, FLOODLIGHT_HEIGHT, 0], 0x17181c)
       ])
@@ -581,7 +575,7 @@ function buildLights(): THREE.Object3D[] {
     ...FLOODLIGHTS.map((at) => {
       const lamp = glow(new THREE.PlaneGeometry(2.4, 1.1), { color: '#f1f5ff' });
       lamp.position.z = 0.11;
-      return place({ ...at, y: FLOODLIGHT_HEIGHT }, [lamp]);
+      return place({ ...local(at), y: FLOODLIGHT_HEIGHT }, [lamp]);
     }),
     // Around the name of the alley
     ...[ALLEY_HEIGHT - 0.35, ALLEY_HEIGHT - 0.45 + SIGN_HEIGHT].map((y, i) =>

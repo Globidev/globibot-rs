@@ -19,6 +19,7 @@ import {
   POUF_HEIGHT,
   POUF_SPOTS,
   RIG_SPOTS,
+  SPEAKER_POLES,
   RIG_WIDTH,
   SEAT_HEIGHT,
   SEAT_WIDTH,
@@ -84,7 +85,11 @@ export function createLivingRoom() {
     // What the lights of the terrace hang from
     ...TERRACE_STRINGS.map(({ to: { x, y, z } }) =>
       cylinder(0.035, 0.045, y + 0.05, [x, (y + 0.05) / 2, z], BLACK)
-    )
+    ),
+    ...SPEAKER_POLES.flatMap(({ x, z }) => [
+      cylinder(0.05, 0.05, 3.1, [x, 1.55, z], BLACK),
+      cylinder(0.15, 0.17, 0.05, [x, 0.025, z], BLACK)
+    ])
   ];
   const couches = TVS.map((tv, i) => {
     const merged = mergeBoxes(tv.couches.map((spot, k) => place(spot, buildCouch(k))));

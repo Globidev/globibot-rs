@@ -109,6 +109,11 @@ export const AVENUE_BENCHES: Spot[] = [-10, 0, 10].flatMap((z) => [
   spot(-5.4, z, Math.PI / 2),
   spot(5.4, z, -Math.PI / 2)
 ]);
+/** Around the circuit, turned to its middle */
+export const FLOODLIGHTS: Spot[] = [
+  ...[26, 52, 81].flatMap((z) => [-1, 1].map((side) => ({ x: side * 45.2, z }))),
+  { x: 0, z: 81 }
+].map(({ x, z }) => spot(x, z, Math.atan2(-x, 52 - z)));
 /** In front of the circuit, to watch the race */
 export const PADDOCK_BENCHES: Spot[] = [-30, -24, 10, 15, 20, 25].map((x) => spot(x, 27.4));
 export const POPCORN_STANDS: Spot[] = [spot(8, 17, -Math.PI / 2), spot(-7.6, 4.5, Math.PI / 2)];

@@ -268,6 +268,13 @@ export const CHRISTMAS_FURNITURE: Rect[] = [
   around(TREE, 2 * TREE.radius, 2 * TREE.radius),
   around(SNOWMAN, 0.9, 0.9)
 ];
+/** On the terrace, in the corners by the end of the pool. They look at its middle */
+export const SPEAKER_POLES: Spot[] = [TERRACE.left + 0.6, TERRACE.right - 0.6].map((x) => ({
+  x,
+  y: 0,
+  z: TERRACE.south - 0.6,
+  rotationY: Math.atan2(-x, -14)
+}));
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };
 /** They're one below the bridge */
@@ -340,6 +347,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(POPCORN_SPOT, 0.8, 0.7),
   ...TRIPODS.map((spot) => around(spot, 0.4, 0.4)),
   around(PERCH_SPOT, 0.46, 0.46),
+  ...SPEAKER_POLES.map((spot) => around(spot, 0.3, 0.3)),
   around(PAINT_TABLE, PAINT_TABLE.width, PAINT_TABLE.depth),
   // Nobody goes behind the counter
   {

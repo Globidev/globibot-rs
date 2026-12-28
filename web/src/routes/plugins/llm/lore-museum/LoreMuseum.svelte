@@ -555,9 +555,12 @@
   let radioStation = $derived(
     visitors.music?.playing ? null : (visitors.radio?.playing?.station ?? null)
   );
+  let loudness = 0.5;
   function hearRadio(ear: { x: number; z: number }) {
     const isOn = settings.hasRadio && !isMusicQuiet;
-    const volume = settings.musicVolume * loudnessAt(ear) * (isSomeoneTalking() ? DUCKED : 1);
+    // Little by little, for who gets out of the elevator or travels with the map
+    loudness += (loudnessAt(ear) - loudness) * 0.05;
+    const volume = settings.musicVolume * loudness * (isSomeoneTalking() ? DUCKED : 1);
     radio.update(radioStation?.url ?? null, isOn ? volume : 0);
   }
   // The wardrobe: at a mirror until we walk away, or anywhere from the menu

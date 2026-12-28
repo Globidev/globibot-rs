@@ -1,6 +1,7 @@
 // The web radios of the jukebox, while no songs play. The plugin has which one is on, and every page
 // plays it by itself, straight from the station: people may hear it a few seconds apart
 import { JUKEBOX_SPOT } from './house';
+import { SPEAKERS } from './speakers';
 import type { Member } from './furniture';
 
 export type Station = { id: string; name: string; about: string; url: string };
@@ -9,19 +10,25 @@ export type Radio = {
   playing: { station: Station; member: Member } | null;
 };
 
-// In meters from the jukebox: up to where it's as loud as it gets, and from where it gets no quieter
-const CLOSE = 10;
-const FAR = 50;
-// Of the volume, from there on: other floors are further
+// In meters: up to where it's as loud as it gets, and from where it gets no quieter
+const SOURCES = [
+  { ...JUKEBOX_SPOT, close: 10, far: 50 },
+  ...SPEAKERS.map(({ x, z }) => ({ x, z, close: 4, far: 28 }))
+];
+// Of the volume, from there on
 const FAR_LOUDNESS = 0.5;
 const RETRY_MS = 5000;
 /** Of the volume of the jukebox, while someone talks */
 export const DUCKED = 0.35;
 
-/** From 0 to 1, for who stands there */
+/** From 0 to 1, for who stands there: from the jukebox or a speaker, whichever is the loudest */
 export function loudnessAt({ x, z }: { x: number; z: number }): number {
-  const distance = Math.hypot(x - JUKEBOX_SPOT.x, z - JUKEBOX_SPOT.z);
-  const closeness = Math.min(Math.max((FAR - distance) / (FAR - CLOSE), 0), 1);
+  const closeness = Math.max(
+    ...SOURCES.map(({ close, far, ...source }) => {
+      const distance = Math.hypot(x - source.x, z - source.z);
+      return Math.min(Math.max((far - distance) / (far - close), 0), 1);
+    })
+  );
   return FAR_LOUDNESS + (1 - FAR_LOUDNESS) * closeness;
 }
 

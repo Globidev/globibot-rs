@@ -167,6 +167,7 @@ import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
+import { createSpeakers } from './speakers';
 import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
 import { moveLamp } from './house-shell';
@@ -870,6 +871,8 @@ export function createLoreMuseum(
   house.group.add(pool.group);
   const jukebox = createJukebox();
   house.group.add(jukebox.group);
+  const speakers = createSpeakers();
+  scene.add(speakers.group);
   const tripods = createTripods();
   house.group.add(tripods.group);
   const whiteboard = createWhiteboard();
@@ -4031,6 +4034,7 @@ export function createLoreMuseum(
     });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
+    speakers.update(now / 1000, !reducedMotion.matches && callbacks.music() !== null);
     updateTripods();
     updatePool(seconds, now);
     pub.update(seconds, reducedMotion.matches ? 0 : now, visitor.position);
@@ -4297,7 +4301,7 @@ export function createLoreMuseum(
       surroundings?.dispose();
       upstairs.dispose();
       for (const screen of house.screens) screen.dispose();
-      for (const { group } of [house, museumHub, elevator, { group: arena }])
+      for (const { group } of [house, museumHub, elevator, speakers, { group: arena }])
         disposeGroup(group, new Set());
       disposeGroup(level, new Set());
       for (const texture of textures.values()) texture.dispose();

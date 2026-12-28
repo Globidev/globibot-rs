@@ -15,7 +15,7 @@ export const HALL_HEIGHT = 6;
  */
 export const MUSEUM_Z = -1000;
 const STREET_WIDTH = 8;
-const HUB_SIZE = 24;
+export const HUB_SIZE = 24;
 // From one door to the next
 const ROOM_PITCH = ROOM_WIDTH + 0.6;
 const AVENUE_COUNT = 3;
