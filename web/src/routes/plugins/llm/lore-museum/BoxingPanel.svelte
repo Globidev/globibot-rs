@@ -143,8 +143,8 @@
 <div
   class="absolute flex max-w-[94vw] flex-col items-center gap-2 rounded-lg bg-black/70 text-xs {boxing.phase ===
   'waiting'
-    ? 'bottom-20 left-1/2 -translate-x-1/2 p-3'
-    : 'right-3 bottom-20 p-1 pointer-coarse:right-1/2 pointer-coarse:translate-x-1/2 pointer-coarse:p-3'}"
+    ? 'bottom-[calc(var(--bottom)+1.5rem)] left-1/2 -translate-x-1/2 p-3'
+    : 'right-3 bottom-[calc(var(--bottom)+1.5rem)] p-1 pointer-coarse:right-1/2 pointer-coarse:translate-x-1/2 pointer-coarse:p-3'}"
 >
   {#if boxing.phase === 'waiting'}
     <p class="font-semibold text-amber-200">Waiting for someone who dares…</p>
