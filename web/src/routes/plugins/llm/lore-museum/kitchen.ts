@@ -145,7 +145,7 @@ export function buildFood(
     };
     const result = place(spot, [paper, picture]);
     result.rotation.z = 0.07 * Math.sin(i * 2.6 + 1);
-    setTarget(result, { type: 'cookbook', id: post.id });
+    setTarget(result, { type: 'starred', board: 'food', id: post.id });
     return result;
   });
   group.add(place(EAST_WALL, onFridge));
@@ -161,7 +161,7 @@ export function buildFood(
       picture,
       plate
     ]);
-    setTarget(framed, { type: 'cookbook', id: dish.id });
+    setTarget(framed, { type: 'starred', board: 'food', id: dish.id });
     group.add(framed);
   }
   return group;
@@ -210,7 +210,7 @@ export function buildCookbook(
   ]);
   // For its page to be read from above
   book.scale.setScalar(BOOK_SCALE);
-  setTarget(book, { type: 'cookbook', id: null });
+  setTarget(book, { type: 'cookbook' });
   return book;
 }
 

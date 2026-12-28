@@ -47,7 +47,7 @@ export function buildStarred(
     box([plateWidth, plateWidth * PLATE_RATIO, 0.03], [0, y, 0.015], GOLD),
     plate
   );
-  setTarget(result, { type: 'starred', id: post.id });
+  setTarget(result, { type: 'starred', board: 'starboard', id: post.id });
   return result;
 }
 

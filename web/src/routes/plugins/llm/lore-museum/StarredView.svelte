@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { pictureUrl, type StarboardPost } from './starboard';
+  import { pictureUrl, type Board, type StarboardPost } from './starboard';
 
-  type Props = { post: StarboardPost; onclose: () => void };
-  const { post, onclose }: Props = $props();
+  type Props = { post: StarboardPost; board: Board; onclose: () => void };
+  const { post, board, onclose }: Props = $props();
 
   const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
 </script>
@@ -16,7 +16,7 @@
     // The backdrop
     if (event.target === event.currentTarget) onclose();
   }}
-  aria-label="Starred message of {post.author}"
+  aria-label="{board === 'food' ? 'Food' : 'Starred message'} of {post.author}"
   class="m-auto max-h-[calc(100dvh-1.5rem)] max-w-[min(56rem,calc(100vw-1.5rem))] rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/50"
 >
   <div class="flex flex-col gap-3 p-4">
@@ -33,11 +33,17 @@
       </p>
     {/if}
     {#if post.text}
-      <p class="break-words {post.image ? '' : 'font-serif text-2xl'}">{post.text}</p>
+      <p
+        class="break-words {board === 'food' ? 'whitespace-pre-line' : ''} {post.image
+          ? ''
+          : 'font-serif text-2xl'}"
+      >
+        {post.text}
+      </p>
     {/if}
     {#if post.image}
       <img
-        src={pictureUrl(post, false)}
+        src={pictureUrl(post, false, board)}
         width={post.image.width}
         height={post.image.height}
         alt="Shared by {post.author}"
@@ -45,7 +51,9 @@
       />
     {/if}
     <p class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-gray-400">
-      <span>⭐ {post.stars} · {DATE.format(post.posted_at * 1000)}</span>
+      <span
+        >{board === 'food' ? '👍' : '⭐'} {post.stars} · {DATE.format(post.posted_at * 1000)}</span
+      >
       <a
         href={post.link}
         target="_blank"

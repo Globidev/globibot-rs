@@ -18,7 +18,7 @@ export type StarboardPost = {
 };
 
 /** `food` is what's in the kitchen, see `food.ts` */
-type Board = 'starboard' | 'food';
+export type Board = 'starboard' | 'food';
 
 /** The latest first. Empty when there's none, or when the plugin doesn't have it yet */
 export async function loadPosts<T extends StarboardPost>(board: Board): Promise<T[]> {

@@ -1,4 +1,5 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
+import type { Board } from './starboard';
 import type { TableName } from './table-game';
 import * as THREE from 'three';
 import { setSurface, surfaceMaterial, surfaceOf } from './surfaces';
@@ -91,9 +92,8 @@ export type Target =
   // To claim the one we're in, or decorate ours
   | { type: 'bedroom' }
   // To see it bigger
-  | { type: 'starred'; id: string }
-  // Opens at the page of a post, or at the first one
-  | { type: 'cookbook'; id: string | null };
+  | { type: 'starred'; board: Board; id: string }
+  | { type: 'cookbook' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

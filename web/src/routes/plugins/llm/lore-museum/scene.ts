@@ -454,7 +454,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.43.0';
+const MUSEUM_VERSION = '1.43.1';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2031,7 +2031,7 @@ export function createLoreMuseum(
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
     else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
     else if (use === 'boxing') callbacks.onselect({ type: 'boxing' });
-    else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook', id: null });
+    else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
