@@ -2,7 +2,7 @@
 
 /** For the ones without a key of their own. By position, and at the same place on most keyboards.
  * Nothing else in the house uses them while people walk around */
-export const SPARE_KEYS = ['H', 'J', 'K', 'L', 'N', 'U', 'I', 'O'];
+export const SPARE_KEYS = ['H', 'J', 'K', 'L', 'U', 'I', 'O'];
 
 type Wish = {
   /** What E does */
