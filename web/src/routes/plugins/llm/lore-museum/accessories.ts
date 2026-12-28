@@ -301,7 +301,9 @@ export const ACCESSORIES: Accessory[] = [
       phone.rotation.x = -HOLDING_ANGLE - 0.35;
       return [phone];
     }
-  }
+  },
+  // Never sold: see `secret_hat`
+  { name: 'Question mark hat', place: 'hat', on: 'head', build: () => buildQuestionHat() }
 ];
 
 /** From the bossman's shop, or the menu */
@@ -501,6 +503,33 @@ function buildCatBackpack(): THREE.Object3D[] {
     mesh(new THREE.TorusGeometry(0.13, 0.02, 8, 24).rotateX(Math.PI / 2), RED, [0, 1.115, Z]),
     round(0.03, [0, 1.09, Z + 0.15], GOLD),
     box([0.1, 0.17, 0.02], [-0.03, 0.94, Z + 0.195], GOLD)
+  ];
+}
+
+/** A small black hat with a golden question on it */
+function buildQuestionHat(): THREE.Object3D[] {
+  // Three quarters of a ring
+  const hook = mesh(
+    new THREE.TorusGeometry(0.075, 0.022, 8, 24, Math.PI * 1.45),
+    GOLD,
+    [0, 0.6, 0]
+  );
+  // Read by who is in front of us
+  hook.rotation.set(0, Math.PI, -Math.PI * 0.5);
+  const parts = [
+    hook,
+    mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.07, 10), GOLD, [0, 0.495, 0]),
+    mesh(new THREE.SphereGeometry(0.028, 12, 8), GOLD, [0, 0.425, 0])
+  ];
+  for (const { material } of parts) {
+    material.emissive.set(0xffb020);
+    material.emissiveIntensity = 0.5;
+  }
+  return [
+    mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.022, 28), BLACK, [0, 0.235, 0]),
+    mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.15, 28), BLACK, [0, 0.32, 0]),
+    mesh(new THREE.CylinderGeometry(0.193, 0.195, 0.035, 28), GOLD, [0, 0.262, 0]),
+    ...parts
   ];
 }
 

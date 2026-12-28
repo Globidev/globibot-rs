@@ -19,6 +19,7 @@ import { fitIn, pictureUrl } from './starboard';
 import {
   AIR_FRYER_SPOT,
   COOKBOOK,
+  CUPBOARD,
   ISLAND,
   ISLAND_STOOLS,
   KITCHEN,
@@ -320,7 +321,7 @@ function buildNorth(): THREE.Object3D[] {
   return [
     ...cabinets(left, right),
     ...splash(left, right),
-    ...wallCabinets(left, 28.4),
+    ...wallCabinets(left, CUPBOARD.x - CUPBOARD.width / 2),
     ...wallCabinets(31.6, right),
     // The sink
     box([0.86, 0.012, 0.46], [sink, TOP + 0.002, 0.36], STEEL),

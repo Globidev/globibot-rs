@@ -37,6 +37,7 @@ mod photos;
 mod purse;
 mod radio;
 mod reminders;
+mod secrets;
 mod settings;
 mod shooting;
 mod starboard;
@@ -82,6 +83,7 @@ use parking_lot::{Mutex, RwLock};
 use personalities::{PersonalityPrompt, personality_names};
 use purse::{PURSES_KEY, Purses};
 use reminders::{REMINDERS_KEY, Reminders};
+use secrets::{SECRETS_KEY, Secrets};
 use settings::{LlmSettings, SETTINGS_KEY};
 use shooting::SHOOTING_KEY;
 use starboard::Starboard;
@@ -229,6 +231,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the chips of the house")?
             .unwrap_or_default();
+        let secrets = storage
+            .get_opt::<Secrets>(SECRETS_KEY)
+            .await
+            .context("Failed to load who found the secrets of the house")?
+            .unwrap_or_default();
         // Not worth staying down for
         let chat_log = storage
             .get_opt::<ChatLog>(CHAT_LOG_KEY)
@@ -259,6 +266,7 @@ async fn main() -> anyhow::Result<()> {
             shooting_records,
             purses,
             chat_log,
+            secrets,
             storage.clone(),
         )
     })
@@ -412,6 +420,19 @@ async fn main() -> anyhow::Result<()> {
                 let purses = museum.changed_purses().await;
                 if let Err(err) = storage.set(PURSES_KEY, &purses).await {
                     tracing::error!("Failed to save the chips of the house: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_secrets = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let secrets = museum.changed_secrets().await;
+                if let Err(err) = storage.set(SECRETS_KEY, &secrets).await {
+                    tracing::error!("Failed to save who found the secrets: {err:?}");
                 }
             }
         }
@@ -601,6 +622,9 @@ async fn main() -> anyhow::Result<()> {
         _ = save_purses => {
             tracing::info!("Casino saving task has shut down");
         },
+        _ = save_secrets => {
+            tracing::info!("Secrets saving task has shut down");
+        },
         _ = shooting => {
             tracing::info!("Shooting range task has shut down");
         },
@@ -705,6 +729,7 @@ impl WebServer {
             .route("/starboard/image", axum::routing::get(starboard::web_image))
             .route("/food", axum::routing::get(food::web_list))
             .route("/food/image", axum::routing::get(food::web_image))
+            .route("/secrets", axum::routing::get(secrets::web_show))
             .route("/art", axum::routing::get(art::web_list))
             .route("/art/image", axum::routing::get(art::web_image))
             .route(
@@ -1835,6 +1860,7 @@ impl LlmPlugin {
         shooting_records: shooting::Records,
         purses: Purses,
         chat_log: ChatLog,
+        secrets: Secrets,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1938,6 +1964,7 @@ impl LlmPlugin {
                 shooting_records,
                 purses,
                 chat_log,
+                secrets,
             )),
             bot_id,
             bot_profile,

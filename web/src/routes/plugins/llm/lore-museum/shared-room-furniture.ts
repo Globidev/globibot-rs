@@ -11,7 +11,7 @@ import {
 } from './bedroom-furniture';
 import { box } from './furniture';
 import { buildCouch, buildPouf, cylinder, DARK_WOOD, glow, STONE, WOOD } from './living-room';
-import { PIECES, type PieceName } from './shared-rooms';
+import { FILM_GAP, PIECES, type PieceName } from './shared-rooms';
 import { madeOf } from './surfaces';
 
 const BLACK = 0x18181b;
@@ -211,6 +211,8 @@ const BUILDERS: Record<PieceName, () => Built> = {
       box([0.24, 0.1, 0.12], [0.8, 0.95, 0.5], 0x1d4ed8)
     ]
   }),
+  // It opens: see `secret-things.ts`
+  closet: () => ({}),
   clothesLine: () => ({
     solid: [
       box([4.4, 0.012, 0.012], [0, 2.3, 0.2], WHITE),
@@ -235,6 +237,27 @@ const BUILDERS: Record<PieceName, () => Built> = {
   }),
 
   bookshelf: () => ({ solid: buildBookshelf() }),
+  /** Of films, with a hole where one is missing */
+  films: () => {
+    const { shelf, x: gap } = FILM_GAP;
+    const shelves = [0.08, 0.5, 0.92, 1.34, 1.76, 2.16];
+    return {
+      solid: [
+        ...shelves.map((y) => box([2.2, 0.04, 0.3], [0, y, 0.16], DARK_WOOD)),
+        ...[-1.1, 0, 1.1].map((x) => box([0.05, 2.18, 0.3], [x, 1.09, 0.16], DARK_WOOD)),
+        box([2.2, 2.18, 0.02], [0, 1.09, 0.02], BLACK),
+        ...shelves.slice(0, -1).flatMap((y, row_) =>
+          row(56, (i) => {
+            const x = -1.06 + i * 0.0375;
+            const isGone = Math.abs(x) < 0.03 || (row_ === shelf && Math.abs(x - gap) < 0.025);
+            // They all come in the same blue
+            const color = [0x1d4e9e, 0x2360bd, 0x1a4488, 0x2b6cc9][(i * 7 + row_ * 3) % 4];
+            return isGone ? [] : [box([0.028, 0.3, 0.2], [x, y + 0.17, 0.2], color)];
+          })
+        )
+      ]
+    };
+  },
   fireplace: () => {
     const flames = row(5, (i) => [
       lit(

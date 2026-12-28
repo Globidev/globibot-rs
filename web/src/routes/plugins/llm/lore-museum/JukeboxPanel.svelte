@@ -66,9 +66,9 @@
 
 <div
   class="pointer-events-none absolute right-3 bottom-[calc(var(--bottom)+0.5rem)] flex max-h-[calc(100dvh-var(--bottom)-5.5rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 text-xs *:pointer-events-auto {hasSidePanel
-    ? 'max-sm:hidden sm:right-86 min-[1750px]:bottom-3'
+    ? 'max-sm:hidden min-[1750px]:bottom-3 sm:right-86'
     : hasPhone
-      ? 'max-sm:top-28 max-sm:bottom-auto sm:right-72.5 min-[1750px]:bottom-3'
+      ? 'max-sm:top-28 max-sm:bottom-auto min-[1750px]:bottom-3 sm:right-72.5'
       : 'xl:bottom-3'}"
 >
   {#if canPick}

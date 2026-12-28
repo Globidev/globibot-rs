@@ -25,7 +25,10 @@
   import { ELEVATOR_FLOORS, floorAt, FLOOR_NAMES, type Floor } from './floors';
   import type { Exhibit } from './furniture';
   import { outfitChoice, PLAIN_OUTFIT } from './outfits';
+  import Padlock from './Padlock.svelte';
   import Phone, { type PhoneApp } from './Phone.svelte';
+  import type { SecretPanel } from './secrets';
+  import Telescope from './Telescope.svelte';
   import { freePlaceInPhoto, sendPhoto } from './photos';
   import { createPreview } from './preview';
   import WardrobePanel from './WardrobePanel.svelte';
@@ -565,6 +568,7 @@
     chair: false,
     isSitting: false,
     attraction: null,
+    thing: null,
     pizza: false,
     jukebox: false,
     cookbook: false,
@@ -855,6 +859,12 @@
     return () => clearTimeout(timeout);
   });
 
+  // What we look at closely, while we're in front of it
+  let secretPanel = $state<SecretPanel | null>(null);
+  $effect(() => {
+    if (reach.thing === null) secretPanel = null;
+  });
+
   // Our phone, an accessory like what we eat: only one of them is in our hand
   let isPhoneOut = $derived(isWorn(settings.accessories, PHONE));
   // What we held before, for when it's put away
@@ -874,6 +884,7 @@
       !hasKaraoke &&
       !hasRemote &&
       counter === null &&
+      secretPanel === null &&
       boxingSide === null &&
       playedCabinet === null &&
       playedTable === null &&
@@ -1075,6 +1086,12 @@
             ownEmotes.push({ id: nextEmoteId++, emoji: '⚡' });
           },
           takeButlerAnswer: visitors.takeButlerAnswer,
+          takeSecretHint: visitors.takeSecretHint,
+          hasSecrets: () => visitors.hasSecrets,
+          onsecret: visitors.findSecret,
+          onsecretpanel: (panel) => (secretPanel = panel),
+          takeSecretNews: visitors.takeSecretNews,
+          honoured: () => visitors.secrets?.honoured ?? [],
           // The parrot wouldn't dare to repeat the butler
           lastSaid: () =>
             visitors.messages.findLast(
@@ -1251,6 +1268,7 @@
   function emote(index: number) {
     museumDialog.focus();
     visitors.emote(index);
+    museum?.sawUs(EMOTES[index]);
     if (EMOTES[index] === VANISH) museum?.vanish();
     if (!hasAudience) ownEmotes.push({ id: nextEmoteId++, emoji: EMOTES[index] });
   }
@@ -1368,7 +1386,10 @@
   }
 
   function sendChat() {
-    if (chatText.trim()) visitors.say(chatText, isButlerListening);
+    if (chatText.trim()) {
+      visitors.say(chatText, isButlerListening);
+      museum?.heardUs(chatText);
+    }
     chatText = '';
     isChatting = false;
   }
@@ -1455,6 +1476,7 @@
     else if (isMapOpen) isMapOpen = false;
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
+    else if (secretPanel) secretPanel = null;
     else if (isReadingGuestbook) isReadingGuestbook = false;
     else if (isChatting) isChatting = false;
     else if (isPickingSong) isPickingSong = false;
@@ -1563,6 +1585,13 @@
         icon: 'icon-[mdi--bed]',
         name: 'Lie down',
         run: houseButton(() => museum?.lieDown())
+      });
+    }
+    if (reach.thing) {
+      add({
+        use: 'thing',
+        name: reach.thing,
+        run: houseButton(() => museum?.useThing())
       });
     }
     if (reach.tv) {
@@ -1840,6 +1869,7 @@
       isTryingOn ||
       counter !== null ||
       isPickingMusic ||
+      secretPanel !== null ||
       (isPhoneShown && isTypingOnPhone) ||
       hasRemote ||
       isDrawing ||
@@ -2495,6 +2525,10 @@
         >
           <span class="icon-[mdi--cellphone] size-4" aria-hidden="true"></span>
           Phone <kbd class="text-gray-300 pointer-coarse:hidden">P</kbd>
+          {#if visitors.hasNewSecret}
+            <span class="size-2 rounded-full bg-red-500"></span>
+            <span class="sr-only">Something new</span>
+          {/if}
         </button>
       {/if}
       {#if !isWriting}
@@ -3226,6 +3260,18 @@
 
   {#if starred && starredAt}
     <StarredView post={starred} board={starredAt.board} onclose={() => (starredAt = null)} />
+  {/if}
+
+  {#if secretPanel === 'padlock'}
+    <Padlock
+      onunlock={(digits) => museum?.unlockCloset(digits) ?? false}
+      onclose={houseButton(() => (secretPanel = null))}
+    />
+  {:else if secretPanel === 'telescope'}
+    <Telescope
+      onfound={() => museum?.foundStar()}
+      onclose={houseButton(() => (secretPanel = null))}
+    />
   {/if}
 
   {#if isReadingCookbook}

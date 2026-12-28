@@ -443,6 +443,9 @@ function buildGiantMachine(): { solid: THREE.Object3D[]; apart: THREE.Object3D[]
 
 /** Five times as large as they are. Free ones above, those that are sold below */
 const PHONE_WALL = { x: 1.55, y: 1.6, width: 5.5, height: 2.2, every: 0.68, scale: 5 };
+/** The ones on display. The last one isn't for sale, and nobody at the shop knows what it is */
+const SHOWN_CASES = PHONE_CASES.slice(0, -1);
+
 function buildPhoneWall(): THREE.Object3D[] {
   const { x, y, width, height, every, scale } = PHONE_WALL;
   const PIXELS = 256;
@@ -456,7 +459,7 @@ function buildPhoneWall(): THREE.Object3D[] {
   context.textAlign = 'center';
   context.font = '700 24px system-ui, sans-serif';
   const isSold = (index: number) => outfitGood('phoneCase', index) !== undefined;
-  const indexes = PHONE_CASES.map((_, index) => index);
+  const indexes = SHOWN_CASES.map((_, index) => index);
   const phones = [false, true].flatMap((sold, row) =>
     indexes
       .filter((index) => isSold(index) === sold)
@@ -479,7 +482,7 @@ function buildPhoneWall(): THREE.Object3D[] {
   return [panel, ...phones];
 }
 
-const colorOf = (i: number) => new THREE.Color(PHONE_CASES[i % PHONE_CASES.length].color).getHex();
+const colorOf = (i: number) => new THREE.Color(SHOWN_CASES[i % SHOWN_CASES.length].color).getHex();
 /** To try them, each on its stand */
 function buildPhoneTable(): THREE.Object3D[] {
   const { width, depth } = PHONE_TABLE;

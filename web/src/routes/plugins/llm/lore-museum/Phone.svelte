@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type PhoneApp = 'map' | 'people' | 'wallet' | 'doner' | 'music' | 'tv';
+  export type PhoneApp = 'map' | 'people' | 'wallet' | 'doner' | 'music' | 'tv' | 'secrets';
 </script>
 
 <script lang="ts">
@@ -21,6 +21,7 @@
   import { PHONE_CASES } from './phone-cases';
   import PhoneMap from './PhoneMap.svelte';
   import PhonePeople from './PhonePeople.svelte';
+  import PhoneSecrets from './PhoneSecrets.svelte';
   import PhoneTv from './PhoneTv.svelte';
   import PhoneWallet from './PhoneWallet.svelte';
   import type { createLoreMuseum, Destination } from './scene';
@@ -71,8 +72,14 @@
     { id: 'wallet', name: 'Wallet', icon: 'icon-[mdi--wallet]', color: 'bg-amber-600' },
     { id: 'doner', name: 'Doner', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
     { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' },
-    { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' }
+    { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' },
+    { id: 'secrets', name: '???', icon: 'icon-[mdi--help]', color: 'bg-neutral-800' }
   ];
+  // Older plugins have no secrets
+  let apps = $derived(APPS.filter(({ id }) => id !== 'secrets' || visitors.hasSecrets));
+  $effect(() => {
+    if (app === 'secrets') untrack(visitors.showSecrets);
+  });
   let opened = $derived(APPS.find(({ id }) => id === app));
 
   // Where everyone is, for the apps that say so
@@ -243,6 +250,8 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
           {:else}
             <p class="p-4 text-center text-gray-300">The jukebox doesn't answer.</p>
           {/if}
+        {:else if app === 'secrets'}
+          <PhoneSecrets card={visitors.secrets} />
         {:else if app === 'tv'}
           <PhoneTv
             {visitors}
@@ -253,21 +262,26 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
             {onaction}
           />
         {:else}
-          <p class="pt-3 text-center text-4xl font-light tabular-nums" aria-hidden="true">{time}</p>
+          <p class="text-center text-4xl font-light tabular-nums" aria-hidden="true">{time}</p>
           <p class="text-center text-gray-300">
             {now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}
           </p>
-          <ul class="grid grid-cols-3 gap-x-2 gap-y-4 pt-3">
-            {#each APPS as { id, name, icon, color } (id)}
+          <ul class="grid grid-cols-3 gap-x-2 gap-y-2.5 pt-1">
+            {#each apps as { id, name, icon, color } (id)}
               <li>
                 <button
                   onclick={() => (app = id)}
                   class="group flex w-full cursor-pointer flex-col items-center gap-1"
                 >
                   <span
-                    class="grid size-13 place-items-center rounded-2xl shadow-lg group-hover:brightness-125 {color}"
+                    class="relative grid size-13 place-items-center rounded-2xl shadow-lg group-hover:brightness-125 {color}"
                   >
                     <span class="{icon} size-7" aria-hidden="true"></span>
+                    {#if id === 'secrets' && visitors.hasNewSecret}
+                      <span class="absolute -top-1 -right-1 size-3 rounded-full bg-red-500">
+                        <span class="sr-only">Something new</span>
+                      </span>
+                    {/if}
                   </span>
                   {name}
                 </button>

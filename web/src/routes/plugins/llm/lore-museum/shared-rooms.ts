@@ -53,6 +53,8 @@ export const PIECES = {
   washers: { width: 2.9, depth: 0.68 },
   detergents: { width: 1.5, depth: 0.4 },
   foldingTable: { width: 2, depth: 0.8 },
+  // Drawn in `secret-things.ts`
+  closet: { width: 1, depth: 0.5 },
   clothesLine: { width: 4.4, depth: 0.3, isOpen: true },
   bench: {
     width: 1.9,
@@ -61,6 +63,7 @@ export const PIECES = {
   },
   // The library
   bookshelf: { width: 1.36, depth: 0.36 },
+  films: { width: 2.2, depth: 0.36 },
   fireplace: { width: 1.9, depth: 0.5 },
   armchair: { width: 0.95, depth: 0.9, seats: [{ x: 0, z: 0.55, yaw: Math.PI, height: 0.46 }] },
   readingLamp: { width: 0.4, depth: 0.4 },
@@ -90,6 +93,9 @@ export const PIECES = {
   hats: { width: 1.5, depth: 0.4 },
   pouf: { width: 0.64, depth: 0.64, seats: [{ x: 0, z: 0.32, yaw: Math.PI, height: 0.36 }] }
 } satisfies Record<string, Piece>;
+/** Where one of the films isn't, seen from the front: which shelf from the bottom, how far from the
+ * middle and how high */
+export const FILM_GAP = { shelf: 3, x: 0.4025, y: 1.51 };
 export type PieceName = keyof typeof PIECES;
 type Placed = [PieceName, Spot];
 
@@ -125,7 +131,7 @@ export const SHARED_ROOMS: SharedRoom[] = [
     pieces: [
       ...[0.95, 2.33, 3.71, 5.09, 6.47].map((along): Placed => ['bookshelf', atLeft(along)]),
       ['bookshelf', atRight(1.2)],
-      ['bookshelf', atRight(6.47)],
+      ['films', atRight(6.05)],
       ['fireplace', atRight(3.85)],
       ['rug', spot(-0.1, -3.85, Math.PI / 2)],
       ['armchair', spot(0.3, -2.8, Math.PI / 2 - 0.25)],
@@ -176,6 +182,7 @@ export const SHARED_ROOMS: SharedRoom[] = [
     floor: 3,
     pieces: [
       ['washers', atLeft(3.7)],
+      ['closet', atLeft(6.3)],
       ['bench', spot(0.6, -3.7, -Math.PI / 2)],
       ['detergents', atRight(1.6)],
       ['foldingTable', atRight(4.6)],
@@ -233,12 +240,16 @@ export const LANDING_PIECES: Placed[] = [
   ])
 ];
 
-const PLACED: { piece: Piece; at: Spot }[] = [
+const PLACED: { name: PieceName; piece: Piece; at: Spot }[] = [
   ...LANDING_PIECES,
   ...SHARED_ROOMS.flatMap((room) =>
     room.pieces.map(([name, at]): Placed => [name, placedFrom(sharedDoorOf(room), at)])
   )
-].map(([name, at]) => ({ piece: PIECES[name], at }));
+].map(([name, at]) => ({ name, piece: PIECES[name], at }));
+
+/** Of the first one, for those there's only one of */
+export const spotOfPiece = (wanted: PieceName): Spot =>
+  PLACED.find(({ name }) => name === wanted)!.at;
 
 export const SHARED_FURNITURE: Rect[] = PLACED.filter(({ piece }) => !piece.isOpen).map(
   ({ piece, at }) => footprint(at, piece.width, piece.depth)

@@ -61,6 +61,7 @@ use crate::{
     photos::{self, Photos},
     purse::{self, Done, Purses},
     radio::{self, Radio, Station},
+    secrets::{self, Secrets},
     shooting::{self, Shooting},
     whiteboard::{self, Whiteboard},
 };
@@ -80,6 +81,10 @@ const TOUCH_DISTANCE: f32 = 4.0;
 const TOUCH_EVERY: Duration = Duration::from_millis(700);
 /// The chime of a doorbell is as long
 const RING_EVERY: Duration = Duration::from_secs(2);
+/// Nobody finds two secrets that fast
+const FIND_EVERY: Duration = Duration::from_secs(1);
+/// In meters, for whoever stands still
+const STILL_DISTANCE: f32 = 0.1;
 const MAX_CHAT_CHARS: usize = 200;
 /// Faster than anyone types
 const MIN_BETWEEN_CHATS: Duration = Duration::from_millis(300);
@@ -128,6 +133,7 @@ pub struct Museum {
     best_laps_changed: Notify,
     whiteboard_changed: Notify,
     chat_log_changed: Notify,
+    secrets_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -195,6 +201,7 @@ struct People {
     butler: Butler,
     whiteboard: Whiteboard,
     chat_log: ChatLog,
+    secrets: Secrets,
 }
 
 /// One of the TVs, with couches of its own
@@ -307,6 +314,12 @@ struct Visitor {
     /// When they last rang at a door
     #[serde(skip)]
     rang_at: Option<Instant>,
+    /// When they last said they found a secret
+    #[serde(skip)]
+    found_at: Option<Instant>,
+    /// Where they stand, and since when
+    #[serde(skip)]
+    still: (f32, f32, Instant),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -677,6 +690,10 @@ enum FromVisitor {
     PlayNotes {
         notes: Vec<Note>,
     },
+    /// By number, see [`secrets`]
+    FindSecret {
+        secret: u8,
+    },
     Leave,
 }
 
@@ -732,6 +749,8 @@ enum ToVisitor<'a> {
         has_whiteboard: bool,
         /// Same for what was said before
         has_chat_log: bool,
+        /// Same for the secrets, which come from `/secrets`
+        has_secrets: bool,
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
         cookbook: Option<MessageId>,
@@ -747,6 +766,14 @@ enum ToVisitor<'a> {
     },
     CookbookOpened {
         post: MessageId,
+    },
+    /// Someone did, whichever it is
+    SecretFound {
+        id: u64,
+    },
+    /// Only to who made it
+    AppealDenied {
+        number: u32,
     },
     Whiteboard {
         whiteboard: whiteboard::View<'a>,
@@ -969,6 +996,7 @@ impl Museum {
         shooting_records: shooting::Records,
         purses: Purses,
         chat_log: ChatLog,
+        secrets: Secrets,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -1006,6 +1034,7 @@ impl Museum {
                 butler: Butler::default(),
                 whiteboard,
                 chat_log,
+                secrets,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -1028,6 +1057,7 @@ impl Museum {
             best_laps_changed: Notify::new(),
             whiteboard_changed: Notify::new(),
             chat_log_changed: Notify::new(),
+            secrets_changed: Notify::new(),
         }
     }
 
@@ -1115,6 +1145,56 @@ impl Museum {
         self.chat_log_changed.notified().await;
         tokio::time::sleep(SAVE_AFTER).await;
         self.people.lock().chat_log.clone()
+    }
+
+    /// Same for who found what
+    pub async fn changed_secrets(&self) -> Secrets {
+        self.secrets_changed.notified().await;
+        self.secrets()
+    }
+
+    pub fn secrets(&self) -> Secrets {
+        self.people.lock().secrets.clone()
+    }
+
+    /// Someone says they found a secret. Returns what only they are told, if anything
+    fn find_secret(&self, id: u64, member: &DiscordProfile, secret: u8) -> Option<Utf8Bytes> {
+        /// They get a number each time
+        const APPEALS: u8 = 10;
+        let mut people = self.people.lock();
+        let People {
+            visitors,
+            secrets,
+            casino,
+            ..
+        } = &mut *people;
+        let visitor = visitors.get_mut(&id)?;
+        let now = Instant::now();
+        if visitor
+            .found_at
+            .is_some_and(|at| now.duration_since(at) < FIND_EVERY)
+        {
+            return None;
+        }
+        visitor.found_at = Some(now);
+        let still_for = now.duration_since(visitor.still.2);
+        if let Some(rewards) = secrets.find(member.user_id, secret, still_for, secrets::now()) {
+            let purses = &mut casino.purses;
+            purses.open(member, claw::today());
+            purses.give(member.user_id, secrets::CHIPS);
+            for key in rewards {
+                purses.reward(member.user_id, key);
+            }
+            self.purses_changed.notify_one();
+            self.secrets_changed.notify_one();
+            self.tell_purses(purses);
+            self.send(ToVisitor::SecretFound { id });
+        }
+        (secret == APPEALS).then(|| {
+            self.secrets_changed.notify_one();
+            let number = secrets.appeal();
+            ToVisitor::AppealDenied { number }.to_json()
+        })
     }
 
     /// Moves races on when their time is up
@@ -1684,12 +1764,20 @@ impl Museum {
 
     fn serve(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
         let People {
-            visitors, orders, ..
+            visitors,
+            orders,
+            secrets,
+            ..
         } = people;
         let now = Instant::now();
         let has_changed = match message {
             FromVisitor::OrderFood { dish, sauce } => {
-                visitors.contains_key(&id) && orders.order(id, member, (*dish, *sauce), now)
+                let is_ordered =
+                    visitors.contains_key(&id) && orders.order(id, member, (*dish, *sauce), now);
+                if is_ordered {
+                    secrets.ordered(member.user_id, *dish);
+                }
+                is_ordered
             }
             FromVisitor::TakeOrder => orders.take(id, now).is_some(),
             FromVisitor::BinOrder { number } => orders.bin(*number, now).is_some(),
@@ -2068,6 +2156,7 @@ impl Museum {
             has_butler: true,
             has_whiteboard: true,
             has_chat_log: true,
+            has_secrets: true,
             pets: people.pets.view(now),
             cookbook: people.cookbook,
             instruments: &people.instruments,
@@ -2107,6 +2196,7 @@ impl Museum {
             butler,
             chat_log,
             casino,
+            secrets,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -2205,6 +2295,10 @@ impl Museum {
         match message {
             FromVisitor::Move { pose } => match visitors.get_mut(&id) {
                 Some(visitor) => {
+                    let (x, z, _) = visitor.still;
+                    if (pose.x - x).hypot(pose.z - z) > STILL_DISTANCE {
+                        visitor.still = (pose.x, pose.z, now);
+                    }
                     visitor.pose = pose;
                     self.send(ToVisitor::Moved {
                         id,
@@ -2212,13 +2306,18 @@ impl Museum {
                     });
                 }
                 None => {
+                    if secrets.enter(member, secrets::now()) {
+                        self.secrets_changed.notify_one();
+                    }
                     let member = member.clone();
                     let visitor = Visitor {
                         id,
                         member,
+                        still: (pose.x, pose.z, now),
                         pose,
                         touched_at: None,
                         rang_at: None,
+                        found_at: None,
                     };
                     self.send(ToVisitor::Entered { visitor: &visitor });
                     visitors.insert(id, visitor);
@@ -2379,6 +2478,7 @@ impl Museum {
             | FromVisitor::ShowWhiteboard
             | FromVisitor::ShowChatLog
             | FromVisitor::ShowWallet
+            | FromVisitor::FindSecret { .. }
             | FromVisitor::Mall { .. }
             | FromVisitor::Draw { .. }
             | FromVisitor::UndoDrawing
@@ -2519,6 +2619,11 @@ impl Museum {
                             }
                             if matches!(message, FromVisitor::ShowWallet) {
                                 send(socket, Message::Text(self.wallet(member.user_id))).await?;
+                            }
+                            if let FromVisitor::FindSecret { secret } = message
+                                && let Some(answer) = self.find_secret(id, member, secret)
+                            {
+                                send(socket, Message::Text(answer)).await?;
                             }
                             self.receive(id, member, message);
                         }
@@ -2673,6 +2778,7 @@ mod tests {
             shooting::Records::default(),
             Purses::default(),
             ChatLog::default(),
+            Secrets::default(),
         )
     }
 
@@ -3459,6 +3565,64 @@ mod tests {
             wallet(),
             json!({ "chips": 25, "owned": ["straw_hat"], "savings": 0, "owed": 110, "is_wanted": true })
         );
+        museum.changed_purses().await;
+    }
+
+    #[tokio::test]
+    async fn a_secret_pays_once_and_nobody_is_told_which() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        assert_eq!(parse(&everyone)["has_secrets"], true);
+        let find = |secret| {
+            // Not that fast otherwise
+            if let Some(visitor) = museum.people.lock().visitors.get_mut(&1) {
+                visitor.found_at = None;
+            }
+            museum.find_secret(1, &member(), secret)
+        };
+        assert!(find(10).is_none(), "only visitors find them");
+        let moves = |x| {
+            let moves = json!({ "type": "move", "pose": pose(x) });
+            museum.receive(1, &member(), message(moves));
+        };
+        moves(1.0);
+        museum.changed_secrets().await;
+        messages.try_recv().unwrap();
+        let mut next = || parse(&messages.try_recv().unwrap());
+        assert!(find(1).is_none());
+        assert_eq!(next()["type"], "wallet_changed");
+        assert_eq!(next(), json!({ "type": "secret_found", "id": 1 }));
+        let chips = || parse(&museum.wallet(member().user_id))["wallet"]["chips"].take();
+        assert_eq!(chips(), 150);
+        assert!(find(1).is_none());
+        assert_eq!(chips(), 150);
+
+        let denied = |number| json!({ "type": "appeal_denied", "number": number });
+        assert_eq!(parse(&find(10).unwrap()), denied(4012));
+        assert!(museum.find_secret(1, &member(), 10).is_none(), "too fast");
+        assert_eq!(parse(&find(10).unwrap()), denied(4013));
+        assert_eq!(chips(), 200);
+
+        let stood_for = |time| {
+            let mut people = museum.people.lock();
+            let still = &mut people.visitors.get_mut(&1).unwrap().still;
+            still.2 = Instant::now().checked_sub(time).unwrap();
+        };
+        stood_for(secrets::STAND_STILL_FOR);
+        moves(1.5);
+        find(2);
+        assert_eq!(chips(), 200);
+        stood_for(secrets::STAND_STILL_FOR);
+        moves(1.52);
+        find(2);
+        assert_eq!(chips(), 250);
+
+        find(5);
+        assert_eq!(chips(), 250);
+        let order = json!({ "type": "order_food", "dish": 4, "sauce": 0 });
+        museum.receive(1, &member(), message(order));
+        find(5);
+        assert_eq!(chips(), 300);
         museum.changed_purses().await;
     }
 

@@ -271,6 +271,7 @@ export function createButler() {
   const greeted = new Set<number | null>();
   // Not the same first one for everyone
   let advice = Math.floor(Math.random() * ADVICE.length);
+  let asked = 0;
   let door: { x: number; z: number } | null = null;
 
   return {
@@ -281,21 +282,24 @@ export function createButler() {
     },
     /** What the plugin makes him say, instead of his own lines */
     say: character.say,
-    /** Someone wants to know what there is to do */
-    ask() {
-      character.say(ADVICE[advice++ % ADVICE.length]);
+    /** Someone wants to know what there is to do. Every other time he lets slip what he shouldn't:
+     * `takeHint` has it, or null */
+    ask(takeHint: () => string | null) {
+      const hint = asked++ % 2 === 1 ? takeHint() : null;
+      character.say(hint ?? ADVICE[advice++ % ADVICE.length]);
     },
     /**
      * `people` are the ones in the house, us included. `newYearLine` is what he has to say on New
      * Year's Eve, null on other days. `guestbook` is what we haven't seen in our room, null for
-     * nothing: only we see him say it
+     * nothing: only we see him say it. `honoured` are the names of who knows everything
      */
     update(
       seconds: number,
       people: Person[],
       news: News,
       newYearLine: string | null,
-      guestbook: string | null
+      guestbook: string | null,
+      honoured: string[]
     ) {
       const { group } = character;
       const now = new Date(Date.now());
@@ -325,7 +329,9 @@ export function createButler() {
         const lines = stop === null ? undefined : ROUTE[stop].lines;
         if (newcomer) {
           greeted.add(newcomer.id);
-          character.say(greeting(newcomer.username, now.getHours(), round + greeted.size));
+          const hello = greeting(newcomer.username, now.getHours(), round + greeted.size);
+          const knows = `Ah, ${newcomer.username}. You know everything now. I know nothing. Let us keep it that way.`;
+          character.say(honoured.includes(newcomer.username) ? knows : hello);
         } else if (guestbook && guestbook !== toldNews && near.some(({ id }) => id === null)) {
           toldNews = guestbook;
           character.say(`${guestbook} I have not looked. I merely held it up to the light.`);

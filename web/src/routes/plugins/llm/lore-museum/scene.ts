@@ -87,6 +87,8 @@ import {
   SECOND_DONER
 } from './accessories';
 import { createAudience } from './audience';
+import { createSecrets, type SecretPanel } from './secrets';
+import type { SecretNews } from './secrets-card';
 import { bossmanAt, createBossman, createShop, deliveryAt } from './bossman';
 import {
   BIN_MS,
@@ -323,6 +325,16 @@ type Callbacks = {
   onfinishdoner: () => void;
   /** What the butler answers to someone, only once */
   takeButlerAnswer: () => string | null;
+  /** What he lets slip, null for nothing */
+  takeSecretHint: () => string | null;
+  /** Whether the plugin knows about them */
+  hasSecrets: () => boolean;
+  /** By number, see `secrets.ts` */
+  onsecret: (secret: number) => void;
+  onsecretpanel: (panel: SecretPanel) => void;
+  takeSecretNews: () => SecretNews[];
+  /** Who found all of them */
+  honoured: () => string[];
   /** The last message written in the house */
   lastSaid: () => { id: number; text: string } | null;
   /** What's new in our room, null for nothing */
@@ -461,6 +473,8 @@ export type Reach = {
   isSitting: boolean;
   /** The slide or the board of the pool */
   attraction: Attraction | null;
+  /** What can be done with something small here, see `secrets.ts` */
+  thing: string | null;
   pizza: boolean;
   jukebox: boolean;
   cookbook: boolean;
@@ -490,6 +504,7 @@ export type Reach = {
 /** What E does where we stand, see `useAction` */
 export type Use =
   | 'leaveChair'
+  | 'thing'
   | 'tuck'
   | 'bed'
   | 'bedroom'
@@ -531,7 +546,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.53.1';
+const MUSEUM_VERSION = '1.54.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -808,6 +823,11 @@ export function createLoreMuseum(
     }
   }
 
+  function stopWalking() {
+    pressedKeys.clear();
+    path = [];
+  }
+
   function energize(seconds: number) {
     energy = Math.min(energy + seconds, MAX_ENERGY_SECONDS);
   }
@@ -939,6 +959,31 @@ export function createLoreMuseum(
     beep(PET_SOUNDS[pet], volume);
   });
   scene.add(pets.group);
+  const secrets = createSecrets({
+    find: callbacks.onsecret,
+    onpanel(panel) {
+      stopWalking();
+      callbacks.onsecretpanel(panel);
+    },
+    energize
+  });
+  scene.add(secrets.group);
+  function updateSecrets(seconds: number) {
+    const ownId = callbacks.ownId();
+    secrets.update(seconds, {
+      isOn: callbacks.hasSecrets(),
+      own: visitor.position,
+      ownId,
+      isCrouching: !ride && pressedKeys.has('KeyC'),
+      isRiding: ride !== null,
+      bossman: bossman?.group.position ?? null,
+      orders: callbacks.orders(),
+      news: callbacks.takeSecretNews(),
+      placeOf: (id) =>
+        id === ownId ? visitor.position : (positions().find((other) => other.id === id) ?? null),
+      honoured: callbacks.honoured()
+    });
+  }
   const pool = createPool((size, at) => {
     const volume = 0.5 * (0.3 + size) * (1 - at.distanceTo(visitor.position) / 25);
     if (settings.hasArcadeSounds && volume > 0) playSplash(volume, size);
@@ -2196,6 +2241,7 @@ export function createLoreMuseum(
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
       attraction: isFree ? closeAttraction() : null,
+      thing: isFree ? secrets.reach(visitor.position) : null,
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       cookbook: isFree && isAtCookbook(),
@@ -2245,6 +2291,8 @@ export function createLoreMuseum(
     if (ownChair) return 'leaveChair';
     if (inReach.tuck !== null) return 'tuck';
     if (inReach.bed) return 'bed';
+    // Before the couches: some are right behind them
+    if (secrets.reach(visitor.position) !== null) return 'thing';
     if (closeTv() !== -1) return 'couch';
     if (isAtOwnedGuestbook()) return 'guestbook';
     if (doorToRing() !== null) return 'doorbell';
@@ -2273,10 +2321,13 @@ export function createLoreMuseum(
     return 'door';
   }
 
+  const askButler = () => butler.ask(callbacks.takeSecretHint);
+
   function doUse(use: Use) {
     if (attraction) return;
     if (use === 'leaveChair') leaveChair();
     else if (use === 'tuck') touch('tuck_in');
+    else if (use === 'thing') secrets.act();
     else if (use === 'bed') lieDown();
     else if (use === 'bedroom') callbacks.onselect({ type: 'bedroom' });
     else if (use === 'couch') sitDown(closeTv());
@@ -2303,7 +2354,7 @@ export function createLoreMuseum(
     else if (use === 'attraction') climb();
     else if (use === 'takeChair') takeChair();
     else if (use === 'pet') petIt();
-    else if (use === 'butler') butler.ask();
+    else if (use === 'butler') askButler();
     else if (use === 'door') toggleClosestDoor();
   }
 
@@ -2673,7 +2724,7 @@ export function createLoreMuseum(
     // Players stay where they are
     if (isPlaying()) return;
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
-    else if (hit?.target?.type === 'butler') butler.ask();
+    else if (hit?.target?.type === 'butler') askButler();
     else if (hit?.target?.type === 'pump') orderDrink(hit.target.drink);
     else if (hit?.target?.type === 'pizza') takeSlice();
     else if (hit?.target?.type === 'instrument') {
@@ -3015,7 +3066,10 @@ export function createLoreMuseum(
 
   // Also how people sit on the slide
   const isCrouching = () =>
-    !ride && (pressedKeys.has('KeyC') || (attraction?.name === 'slide' && jump.height > 0.5));
+    !ride &&
+    (pressedKeys.has('KeyC') ||
+      secrets.isBowing() ||
+      (attraction?.name === 'slide' && jump.height > 0.5));
 
   /** Up the slide, or the diving board */
   function climb() {
@@ -3466,7 +3520,8 @@ export function createLoreMuseum(
           callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null
       },
       newYear && butlerLine(newYear),
-      callbacks.guestbookNews()
+      callbacks.guestbookNews(),
+      callbacks.honoured()
     );
     const answer = callbacks.takeButlerAnswer();
     if (answer) butler.say(answer);
@@ -4177,6 +4232,7 @@ export function createLoreMuseum(
     const people = [...characters].map(([id, { group }]) => [id, group.position] as const);
     callbacks.onhear({ position: camera.position, yaw: camera.rotation.y }, new Map(people));
     updateNewYear(seconds);
+    updateSecrets(seconds);
     pets.update(seconds, {
       now: performance.now(),
       follows: callbacks.pets() ?? new Map(),
@@ -4186,7 +4242,9 @@ export function createLoreMuseum(
         return place && floorAt(place) === 'house' ? place : null;
       },
       own: visitor.position,
-      lastSaid: callbacks.lastSaid()
+      lastSaid: callbacks.lastSaid(),
+      catFollowsUs: secrets.catFollowsUs() && floorAt(visitor.position) === 'house',
+      pigeonNods: secrets.pigeonNods()
     });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
@@ -4298,7 +4356,14 @@ export function createLoreMuseum(
     playArcade,
     leaveArcade,
     touch,
-    askButler: butler.ask,
+    askButler,
+    /** The button of `Reach.thing` */
+    useThing: secrets.act,
+    /** We wrote that, or sent that emote */
+    heardUs: secrets.heard,
+    sawUs: secrets.emoted,
+    unlockCloset: secrets.unlockCloset,
+    foundStar: secrets.foundStar,
     isHeardByButler: () => insideId === null && isNearButler(HEARING_DISTANCE),
     pet: petIt,
     lieDown,
@@ -4426,10 +4491,7 @@ export function createLoreMuseum(
       const table = playedTable();
       if (table && wasPressed && code === 'Space') tables[table].release();
     },
-    stopWalking() {
-      pressedKeys.clear();
-      path = [];
-    },
+    stopWalking,
     dispose() {
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
@@ -4459,6 +4521,8 @@ export function createLoreMuseum(
       wallMirror.dispose();
       surroundings?.dispose();
       upstairs.dispose();
+      secrets.dispose();
+      disposeGroup(secrets.group, new Set());
       for (const screen of house.screens) screen.dispose();
       for (const { group } of [house, museumHub, elevator, speakers, mall, train, { group: arena }])
         disposeGroup(group, new Set());

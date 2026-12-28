@@ -59,7 +59,10 @@ export const GOODS: Good[] = [
   good('phones', 'case_arcade', 'Arcade', { outfit: 'phoneCase', option: 9 }),
   good('phones', 'case_transparent', 'Transparent', { outfit: 'phoneCase', option: 10 }),
   good('phones', 'case_neon', 'Neon', { outfit: 'phoneCase', option: 11 }),
-  good('phones', 'case_gold', 'Solid gold', { outfit: 'phoneCase', option: 12 })
+  good('phones', 'case_gold', 'Solid gold', { outfit: 'phoneCase', option: 12 }),
+  // Never sold, some people just have them
+  good('accessories', 'secret_hat', 'Question mark hat', { accessory: 29 }),
+  good('phones', 'case_secret', 'Question mark', { outfit: 'phoneCase', option: 13 })
 ];
 
 function good(counter: Counter, key: string, name: string, unlocks: Unlocks): Good {
@@ -152,9 +155,10 @@ export function lockOf(
   wallet: Pick<Wallet, 'owned'> | null
 ): Lock {
   if (!good) return 'open';
+  // Also without a price: not everything is sold
+  if (wallet?.owned.includes(good.key)) return 'open';
   const price = mall?.prices[good.key];
-  if (price === undefined) return 'hidden';
-  return wallet?.owned.includes(good.key) ? 'open' : { price };
+  return price === undefined ? 'hidden' : { price };
 }
 
 /** What we'd look like with it. What would hide it comes off */

@@ -85,13 +85,23 @@ const ITEMS: [(&str, u32, Unlocks); 33] = [
     ("case_gold", 2500, Wear(11, 12)),
 ];
 
+/// Not sold: only for who finds enough of the [`secrets`](crate::secrets)
+const REWARDS: [(&str, Unlocks); 2] =
+    [("case_secret", Wear(11, 13)), ("secret_hat", Accessory(29))];
+
+/// All that people have to own first
+fn locks() -> impl Iterator<Item = (&'static str, &'static Unlocks)> {
+    let sold = ITEMS.iter().map(|(key, _, unlocks)| (*key, unlocks));
+    sold.chain(REWARDS.iter().map(|(key, unlocks)| (*key, unlocks)))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Purse {
     member: DiscordProfile,
     chips: u32,
     /// They got the ones of that day, since 1970 in UTC
     day: u64,
-    /// By key in [`ITEMS`], or once there
+    /// By key in [`ITEMS`] or [`REWARDS`], or once there
     #[serde(default)]
     owned: BTreeSet<String>,
     /// How many of each, by index in [`CAPSULES`]
@@ -268,6 +278,15 @@ impl Purses {
         }
     }
 
+    /// One of [`REWARDS`], by key
+    pub fn reward(&mut self, user_id: UserId, key: &str) {
+        if let Some(purse) = self.purses.get_mut(&user_id)
+            && purse.owned.insert(key.to_string())
+        {
+            self.changed.insert(user_id);
+        }
+    }
+
     pub fn chips(&self, user_id: UserId) -> Option<u32> {
         self.purses.get(&user_id).map(|purse| purse.chips)
     }
@@ -342,7 +361,7 @@ impl Purses {
 
     /// Whether none of these is something they'd have to buy first
     pub fn can_wear(&self, user_id: UserId, outfit: &Outfit) -> bool {
-        ITEMS.iter().all(|(key, _, unlocks)| match unlocks {
+        locks().all(|(key, unlocks)| match unlocks {
             Wear(choice, option) => {
                 outfit.choices.get(*choice) != Some(option) || self.owns(user_id, key)
             }
@@ -352,7 +371,7 @@ impl Purses {
 
     /// Same for the choices of their bedroom
     pub fn can_decorate(&self, user_id: UserId, choices: &[u8]) -> bool {
-        ITEMS.iter().all(|(key, _, unlocks)| match unlocks {
+        locks().all(|(key, unlocks)| match unlocks {
             Bedroom(places, option) => {
                 let is_picked = |place: &usize| choices.get(*place) == Some(option);
                 !places.iter().any(is_picked) || self.owns(user_id, key)
@@ -363,9 +382,8 @@ impl Purses {
 
     /// Without the ones they'd have to buy first
     pub fn allowed_accessories(&self, user_id: UserId, accessories: u32) -> u32 {
-        ITEMS
-            .iter()
-            .filter_map(|(key, _, unlocks)| match unlocks {
+        locks()
+            .filter_map(|(key, unlocks)| match unlocks {
                 Accessory(bit) if !self.owns(user_id, key) => Some(1 << bit),
                 _ => None,
             })
@@ -485,8 +503,8 @@ mod tests {
 
     #[test]
     fn everything_is_sold_once() {
-        assert!(ITEMS.iter().map(|(key, ..)| key).all_unique());
-        let options = ITEMS.iter().flat_map(|(.., unlocks)| match unlocks {
+        assert!(locks().map(|(key, _)| key).all_unique());
+        let options = locks().flat_map(|(_, unlocks)| match unlocks {
             Wear(choice, option) => vec![(0, *choice, u32::from(*option))],
             Accessory(bit) => vec![(1, 0, *bit)],
             Bedroom(places, option) => places
@@ -535,7 +553,7 @@ mod tests {
 
         assert_eq!(
             purses.allowed_accessories(USER, u32::MAX),
-            !(0b11_1111 << 22)
+            !(0b11_1111 << 22 | 1 << 29)
         );
         purses.give(USER, 50);
         assert!(act(&mut purses, buy("straw_hat"), 1));
@@ -543,6 +561,24 @@ mod tests {
             purses.allowed_accessories(USER, 0b11 << 22 | 5),
             1 << 22 | 5
         );
+    }
+
+    #[test]
+    fn rewards_cannot_be_bought() {
+        let mut purses = with_chips(u32::MAX);
+        let mut outfit = Outfit::default();
+        outfit.choices = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13];
+        for (key, _) in &REWARDS {
+            let item = key.to_string();
+            assert!(!act(&mut purses, Action::Buy { item }, 1));
+            assert!(!purses.view().prices.contains_key(key));
+        }
+        assert!(!purses.can_wear(USER, &outfit));
+        purses.reward(USER, "case_secret");
+        assert!(purses.can_wear(USER, &outfit));
+        assert_eq!(purses.allowed_accessories(USER, 1 << 29), 0);
+        purses.reward(USER, "secret_hat");
+        assert_eq!(purses.allowed_accessories(USER, 1 << 29), 1 << 29);
     }
 
     #[test]

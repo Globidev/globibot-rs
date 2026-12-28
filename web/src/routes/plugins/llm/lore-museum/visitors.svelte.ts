@@ -31,6 +31,7 @@ import {
 } from './casino';
 import { type Emojis, withEmojis } from './chat-emojis';
 import { addMessage, mergeLog, type ChatMessage } from './chat-log';
+import { loadSecrets, type SecretNews, type SecretsCard } from './secrets-card';
 import type { Mall, MallAction, MallMessage, Wallet } from './shop';
 import { afterShot, type Range, type RangeNow, type SentShot, type Shot } from './shooting';
 
@@ -188,7 +189,12 @@ type ServerMessage =
       has_whiteboard?: boolean;
       has_chat_log?: boolean;
       mall?: Mall;
+      has_secrets?: boolean;
     }
+  // Someone found one, nobody is told which. Only the first time
+  | { type: 'secret_found'; id: number }
+  // Only to who knocked
+  | { type: 'appeal_denied'; number: number }
   | MallMessage
   | { type: 'whiteboard'; whiteboard: Whiteboard }
   | { type: 'chat_log'; lines: LoggedMessage[] }
@@ -386,6 +392,14 @@ export function connectVisitors(onlorechange: () => void) {
   // Ours. Null until it comes
   let wallet = $state.raw<Wallet | null>(null);
   let wantsWallet = false;
+  // Whether the plugin knows about them: without it the house has none
+  let hasSecrets = $state(false);
+  // What we found, and riddles for the rest. Null until it comes
+  let secrets = $state.raw<SecretsCard | null>(null);
+  // Since we last looked at them
+  let hasNewSecret = $state(false);
+  // Until the scene shows them
+  let secretNews: SecretNews[] = [];
   // Until our capsule opens
   let isCapsuleComing = $state(false);
   // The last one that opened
@@ -438,6 +452,7 @@ export function connectVisitors(onlorechange: () => void) {
       casino = null;
       mall = null;
       wallet = null;
+      hasSecrets = false;
       isCapsuleComing = false;
       foosball = null;
       claw = null;
@@ -494,6 +509,8 @@ export function connectVisitors(onlorechange: () => void) {
       askForChatLog();
       mall = message.mall ?? null;
       askForWallet();
+      hasSecrets = message.has_secrets ?? false;
+      if (hasSecrets) void refreshSecrets();
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
@@ -547,6 +564,13 @@ export function connectVisitors(onlorechange: () => void) {
           i === lane ? thrown : (bowlingThrows[i] ?? null)
         );
       }
+    } else if (message.type === 'secret_found') {
+      secretNews.push({ finder: message.id });
+      if (message.id === ownId) hasNewSecret = true;
+      // Also who is on the plaque
+      void refreshSecrets();
+    } else if (message.type === 'appeal_denied') {
+      secretNews.push({ appeal: message.number });
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
     } else if (message.type === 'butler_said') {
@@ -679,6 +703,10 @@ export function connectVisitors(onlorechange: () => void) {
 
   function askForWhiteboard() {
     if (hasWhiteboard && wantsWhiteboard) send({ type: 'show_whiteboard' });
+  }
+
+  async function refreshSecrets() {
+    secrets = (await loadSecrets()) ?? secrets;
   }
 
   function askForWallet() {
@@ -1051,6 +1079,37 @@ export function connectVisitors(onlorechange: () => void) {
     showWallet() {
       wantsWallet = true;
       askForWallet();
+    },
+    get hasSecrets() {
+      return hasSecrets;
+    },
+    get secrets() {
+      return secrets;
+    },
+    get hasNewSecret() {
+      return hasNewSecret;
+    },
+    /** We look at them: loads them again, there may be a hint by now */
+    showSecrets() {
+      hasNewSecret = false;
+      if (hasSecrets) void refreshSecrets();
+    },
+    /** For the butler to let slip. The next one will be another */
+    takeSecretHint(): string | null {
+      const hint = (hasSecrets && secrets?.hint) || null;
+      if (hint) void refreshSecrets();
+      return hint;
+    },
+    /** By number, from 1. The plugin may not agree */
+    findSecret(secret: number) {
+      if (hasSecrets) send({ type: 'find_secret', secret });
+    },
+    /** What happened since the last time */
+    takeSecretNews(): SecretNews[] {
+      if (secretNews.length === 0) return secretNews;
+      const taken = secretNews;
+      secretNews = [];
+      return taken;
     },
     shop(action: MallAction) {
       // Older plugins close the connection for messages they don't know

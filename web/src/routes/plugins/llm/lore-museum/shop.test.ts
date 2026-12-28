@@ -48,6 +48,9 @@ it('locks what is sold until we own it, and hides what the plugin does not sell'
   expect(lockOf(kimono, mall, { owned: ['kimono'] })).toBe('open');
   expect(lockOf(kimono, null, null)).toBe('hidden');
   expect(lockOf(accessoryGood(22), mall, { owned: [] })).toBe('hidden');
+  // Without a price, but someone has it
+  expect(lockOf(good('case_secret'), mall, { owned: [] })).toBe('hidden');
+  expect(lockOf(good('case_secret'), mall, { owned: ['case_secret'] })).toBe('open');
   // Everything else is as free as before
   expect(lockOf(outfitGood('shirt', 1), null, null)).toBe('open');
   expect(lockOf(accessoryGood(0), null, null)).toBe('open');

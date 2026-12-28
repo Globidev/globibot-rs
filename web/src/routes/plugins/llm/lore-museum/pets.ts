@@ -151,6 +151,9 @@ type State = {
   own: Point;
   // The last one of the chat of the house
   lastSaid: { id: number; text: string } | null;
+  // For a while, for reasons of its own
+  catFollowsUs?: boolean;
+  pigeonNods?: boolean;
 };
 
 function removeSprite(sprite: THREE.Sprite) {
@@ -273,7 +276,10 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
       });
       return best;
     },
-    update(seconds: number, { now, follows, placeOf, own, lastSaid }: State) {
+    update(
+      seconds: number,
+      { now, follows, placeOf, own, lastSaid, catFollowsUs = false, pigeonNods = false }: State
+    ) {
       const clock = Date.now() / 1000;
       const owners = pets.map((pet, index) => {
         const follow = follows.get(index);
@@ -296,8 +302,8 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
 
       const isPetted = (index: number) => now - pets[index].petted < 3000 && pets[index].times > 0;
       for (const pet of walkers) {
-        // The cat follows nobody
-        const owner = pet.index === CAT ? null : owners[pet.index];
+        // The cat follows nobody, or nearly
+        const owner = pet.index === CAT ? (catFollowsUs ? own : null) : owners[pet.index];
         moveWalker(pet, seconds, clock, owner, isPetted(pet.index));
       }
       moveParrot(seconds, clock, owners[PARROT]);
@@ -306,7 +312,7 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
       const { x, z, yaw, isWalking } = pigeonAt(clock);
       pets[PIGEON].body.position.set(patch.x + x, 0, patch.z + z);
       turn(pets[PIGEON].body, yaw, seconds);
-      pigeon.update(clock, isWalking, isPetted(PIGEON));
+      pigeon.update(clock, isWalking && !pigeonNods, isPetted(PIGEON), pigeonNods);
 
       // The parrot repeats what people write, now and then says something by itself
       const isNew = heard !== undefined && lastSaid && lastSaid.id !== heard;
@@ -569,13 +575,13 @@ function buildPigeon() {
   group.add(body, head, feet);
   return {
     group,
-    update(clock: number, isWalking: boolean, isPuffed: boolean) {
+    update(clock: number, isWalking: boolean, isPuffed: boolean, isNodding: boolean) {
       const size = isPuffed ? 1.25 + 0.03 * Math.sin(clock * 9) : 1;
       body.scale.set(size, isPuffed ? 1.1 : 1, size);
       // Nods with every step, and looks for crumbs when he stops
       head.position.z = -0.14 + (isWalking ? 0.04 * Math.sin(clock * 16) : 0);
-      const peck = isWalking || isPuffed ? 0 : Math.max(Math.sin(clock * 5), 0);
-      head.rotation.x = -1.1 * peck;
+      const peck = isWalking || isPuffed || isNodding ? 0 : Math.max(Math.sin(clock * 5), 0);
+      head.rotation.x = isNodding ? -0.4 * Math.max(Math.sin(clock * 5), 0) : -1.1 * peck;
       head.position.y = 0.36 - 0.1 * peck;
     }
   };

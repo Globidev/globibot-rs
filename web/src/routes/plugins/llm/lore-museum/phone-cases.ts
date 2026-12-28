@@ -196,6 +196,19 @@ export const PHONE_CASES: PhoneCase[] = [
     circle(50, 50, 45, 'fill="#e0ae2f" stroke="#8a5a0c" stroke-width="4"') +
       text('金', 62, 'fill="#8a5a0c"'),
     0.45
+  ),
+  // The only one that isn't sold: see `case_secret`
+  sold(
+    'Question mark',
+    '#0c0c10',
+    '<g fill="none" stroke="#6b5420" stroke-width="1.2">' +
+      circle(12, 13, 7, 'stroke-dasharray="2.4 1.6"') +
+      circle(36, 36, 8, 'stroke-dasharray="2.4 1.6"') +
+      rect(29, 7, 13, 11, 'none', 2) +
+      rect(6, 31, 12, 12, 'none', 2) +
+      '</g>',
+    text('?', 96, 'fill="#e0ae2f"'),
+    0.25
   )
 ];
 const caseAt = (index: number) => PHONE_CASES[index] ?? PHONE_CASES[0];
