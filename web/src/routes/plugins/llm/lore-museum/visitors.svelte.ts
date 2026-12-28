@@ -20,6 +20,7 @@ import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
 import { addTo, type Drawn, type Line, type Stroke, type Whiteboard } from './whiteboard';
+import { type Emojis, withEmojis } from './chat-emojis';
 import { afterShot, type Range, type RangeNow, type SentShot, type Shot } from './shooting';
 import type { TableName } from './table-game';
 
@@ -144,6 +145,7 @@ type ServerMessage =
       bowling?: BowlingGame[];
       boxing?: BoxingNow;
       shooting?: Range;
+      emojis?: Emojis;
       foosball?: FoosballGame;
       claw?: ClawPlayers;
       clips?: Clips;
@@ -195,8 +197,14 @@ type ServerMessage =
   | ({ type: 'touched' } & Touch)
   | { type: 'said'; id: number; text: string }
   | { type: 'left'; id: number }
-  | { type: 'discord_said'; message_id: string; lounger: SentLounger; text: string }
-  | { type: 'bot_said'; message_id: string; member: DiscordMember; text: string }
+  | {
+      type: 'discord_said';
+      message_id: string;
+      lounger: SentLounger;
+      text: string;
+      emojis?: Emojis;
+    }
+  | { type: 'bot_said'; message_id: string; member: DiscordMember; text: string; emojis?: Emojis }
   | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
 
@@ -232,6 +240,8 @@ export function connectVisitors(onlorechange: () => void) {
   const loungers = new Map<string, Lounger>();
   // Null until we're connected
   let bot: Bot | null = null;
+  // Of our server. Empty when the plugin doesn't send them
+  let emojis = $state.raw<Emojis>({});
   // Null when it's off
   // Same order as `TVS`. Older plugins only have the first one
   let screens = $state.raw<ScreenNow[]>([]);
@@ -354,6 +364,7 @@ export function connectVisitors(onlorechange: () => void) {
     if (message.type === 'everyone') {
       ownId = message.your_id;
       if (message.bot) bot = { member: message.bot, said: null };
+      emojis = message.emojis ?? {};
       const { tv = null, clips = null } = message;
       screens = (message.screens ?? [{ tv, clips }]).map((sent) =>
         screenNow(sent.tv, sent.clips && { ...sent.clips, receivedAt: performance.now() })
@@ -403,11 +414,13 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'discord_said') {
       sit(message.lounger);
       const { member } = message.lounger;
-      showSaid(member.user_id, message.text);
-      keepMessage(member, message.text, message.message_id);
+      const text = withEmojis(message.text, message.emojis ?? {}, emojis);
+      showSaid(member.user_id, text);
+      keepMessage(member, text, message.message_id);
     } else if (message.type === 'bot_said') {
-      bot = { member: message.member, said: message.text };
-      keepMessage(message.member, message.text, message.message_id);
+      const text = withEmojis(message.text, message.emojis ?? {}, emojis);
+      bot = { member: message.member, said: text };
+      keepMessage(message.member, text, message.message_id);
     } else if (message.type === 'discord_deleted') {
       const deleted = messages.find(({ discordId }) => discordId === message.message_id);
       if (!deleted) return;
@@ -515,8 +528,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.type === 'moved') {
         visitor.pose = message.pose;
       } else if (message.type === 'said') {
-        visitor.said = message.text;
-        keepMessage(visitor.member, message.text, null);
+        visitor.said = withEmojis(message.text, emojis);
+        keepMessage(visitor.member, visitor.said, null);
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }
   }
@@ -595,6 +608,9 @@ export function connectVisitors(onlorechange: () => void) {
   return {
     get members() {
       return members;
+    },
+    get emojis() {
+      return emojis;
     },
     /** Ours too, oldest first */
     get messages() {

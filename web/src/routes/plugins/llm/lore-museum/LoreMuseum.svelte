@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import {
     DONER,
     FIRST_SNACK,
@@ -60,6 +61,14 @@
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { FIRST_BEDROOM_TV } from './house';
   import { STAND_COUNT } from './arena';
+  import {
+    completeEmoji,
+    emojiUrl,
+    isOnlyEmojis,
+    type ShownEmoji,
+    splitEmojis,
+    suggestEmojis
+  } from './chat-emojis';
   import { sideOf } from './boxing';
   import BoxingPanel from './BoxingPanel.svelte';
   import { KART, VEHICLES } from './vehicles';
@@ -122,7 +131,7 @@
     ['M', 'Map, to travel anywhere'],
     [`1 to ${EMOTES.length}`, 'React'],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
-    ['T, Enter', 'Chat with everyone here'],
+    ['T, Enter', 'Chat with everyone here. :name: for the emojis of the server'],
     ['Hold F', 'Talk to the people near you'],
     [
       'Hold, then release',
@@ -173,6 +182,8 @@
   // Since we started writing: people are told before he hears them
   let isButlerListening = $state(false);
   let chatText = $state('');
+  let chatInput = $state<HTMLInputElement>();
+  let suggested = $derived(suggestEmojis(chatText, visitors.emojis));
   let settings = $state(loadSettings());
   let layout = $derived(watchLayout(pageWidth, pageHeight, watchOptions(settings, screen)));
   // The ones who watch with us, and us, between the player and the buttons
@@ -831,6 +842,11 @@
     isButlerListening = visitors.hasButler && (museum?.isHeardByButler() ?? false);
   }
 
+  function addEmoji({ name }: ShownEmoji) {
+    chatText = completeEmoji(chatText, name);
+    chatInput?.focus();
+  }
+
   function sendChat() {
     if (chatText.trim()) visitors.say(chatText, isButlerListening);
     chatText = '';
@@ -1003,6 +1019,15 @@
     if (museum?.keyDown(event.code)) event.preventDefault();
   }
 </script>
+
+{#snippet customEmoji({ id, name, isAnimated }: ShownEmoji, size: string)}
+  <img
+    src={emojiUrl(id, 48, isAnimated && !prefersReducedMotion.current)}
+    alt=":{name}:"
+    title=":{name}:"
+    class="inline {size} object-contain align-text-bottom"
+  />
+{/snippet}
 
 {#snippet hotkey(key: string | null)}
   {#if key}
@@ -1848,7 +1873,11 @@
               <span class="sr-only">On Discord:</span>
             {/if}
             <span class="font-semibold text-amber-200">{member.username}</span>
-            {text}
+            {#each splitEmojis(text) as part, i (i)}
+              {#if typeof part === 'string'}{part}{:else}
+                {@render customEmoji(part, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
+              {/if}
+            {/each}
           </li>
         {/each}
       </ol>
@@ -1945,6 +1974,28 @@
           </div>
         </div>
       {/if}
+      {#if isChatting && suggested.length > 0}
+        <ul
+          aria-label="Emojis"
+          class="pointer-events-auto mx-auto flex max-w-lg flex-wrap justify-center gap-1 rounded-lg bg-black/80 p-1 text-xs"
+        >
+          {#each suggested as emoji, i (emoji.name)}
+            <li>
+              <button
+                onclick={() => addEmoji(emoji)}
+                class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 {i ===
+                0
+                  ? 'bg-white/10'
+                  : ''}"
+              >
+                {@render customEmoji(emoji, 'size-5')}
+                {emoji.name}
+                {#if i === 0}<kbd class="text-gray-400 pointer-coarse:hidden">Tab</kbd>{/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
       {#if isChatting}
         <form
           onsubmit={(event) => {
@@ -1955,7 +2006,13 @@
         >
           <input
             {@attach (input) => input.focus()}
+            bind:this={chatInput}
             bind:value={chatText}
+            onkeydown={(event) => {
+              if (event.key !== 'Tab' || event.shiftKey || suggested.length === 0) return;
+              event.preventDefault();
+              addEmoji(suggested[0]);
+            }}
             maxlength={MAX_CHAT_CHARS}
             enterkeyhint="send"
             autocomplete="off"

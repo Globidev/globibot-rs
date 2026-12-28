@@ -900,12 +900,19 @@ export function fitText(
     font,
     maxWidth,
     maxHeight,
-    fontSizes: [biggest, smallest]
-  }: { font: string; maxWidth: number; maxHeight: number; fontSizes: [number, number] }
+    fontSizes: [biggest, smallest],
+    measure = (line) => context.measureText(line).width
+  }: {
+    font: string;
+    maxWidth: number;
+    maxHeight: number;
+    fontSizes: [number, number];
+    measure?: (line: string, fontSize: number) => number;
+  }
 ): { lines: string[]; fontSize: number } {
   for (let fontSize = biggest; ; fontSize -= 4) {
     context.font = `${fontSize}px ${font}`;
-    const lines = wrapText(text, maxWidth, (line) => context.measureText(line).width);
+    const lines = wrapText(text, maxWidth, (line) => measure(line, fontSize));
     const maxLines = Math.floor(maxHeight / (fontSize * LINE_HEIGHT));
     if (lines.length <= maxLines) return { lines, fontSize };
     if (fontSize - 4 < smallest) {

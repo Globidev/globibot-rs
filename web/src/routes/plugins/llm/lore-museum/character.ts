@@ -8,6 +8,7 @@ import {
   SECOND_DONER,
   wearsHat
 } from './accessories';
+import { isOnlyEmojis, loadEmoji, splitEmojis } from './chat-emojis';
 import {
   box,
   buildVoxelEmoji,
@@ -727,13 +728,23 @@ export function buildBubble(text: string): THREE.Sprite {
   const width = 720;
   const padding = 28;
   const measuring = newCanvas(1, 1).context;
+  const isBig = isOnlyEmojis(text);
+  // Of an emoji, compared to the text around it
+  const zoom = 1.2;
+  const measure = (line: string, fontSize: number) =>
+    splitEmojis(line)
+      .map((part) =>
+        typeof part === 'string' ? measuring.measureText(part).width : fontSize * zoom
+      )
+      .reduce((sum, width) => sum + width, 0);
   const { lines, fontSize } = fitText(measuring, text, {
     font,
     maxWidth: width - 2 * padding,
     maxHeight: 420,
-    fontSizes: [44, 32]
+    fontSizes: [isBig ? 112 : 44, 32],
+    measure
   });
-  const textWidth = Math.max(...lines.map((line) => measuring.measureText(line).width));
+  const textWidth = Math.max(...lines.map((line) => measure(line, fontSize)));
   const boxWidth = Math.min(textWidth + 2 * padding, width);
   const boxHeight = lines.length * fontSize * LINE_HEIGHT + 2 * padding;
 
@@ -745,13 +756,31 @@ export function buildBubble(text: string): THREE.Sprite {
   context.fillStyle = '#1f1720';
   context.font = `${fontSize}px ${font}`;
   context.textBaseline = 'top';
-  lines.forEach((line, i) =>
-    context.fillText(line, padding, padding + i * fontSize * LINE_HEIGHT + 4)
-  );
+  const map = canvasTexture(canvas);
+  lines.forEach((line, i) => {
+    const y = padding + i * fontSize * LINE_HEIGHT;
+    let x = padding;
+    for (const part of splitEmojis(line)) {
+      if (typeof part === 'string') {
+        context.fillText(part, x, y + 4);
+        x += measuring.measureText(part).width;
+        continue;
+      }
+      const [left, size] = [x, fontSize * zoom];
+      x += size;
+      void loadEmoji(part.id).then((image) => {
+        if (!image) return;
+        // They aren't all square
+        const scale = (size * 0.94) / Math.max(image.width, image.height);
+        const [w, h] = [image.width * scale, image.height * scale];
+        const middle = y + (fontSize * LINE_HEIGHT) / 2;
+        context.drawImage(image, left + (size - w) / 2, middle - h / 2, w, h);
+        map.needsUpdate = true;
+      });
+    }
+  });
 
-  const bubble = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: canvasTexture(canvas), depthWrite: false })
-  );
+  const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false }));
   const metersPerPixel = 1.7 / width;
   bubble.scale.set(canvas.width * metersPerPixel, canvas.height * metersPerPixel, 1);
   // Grows upwards
