@@ -4191,7 +4191,7 @@ export function createLoreMuseum(
     leaveRoom() {
       if (insideId) goThrough(insideId);
     },
-    /** True when the key does something */
+    /** True when the key does something. The ones of the buttons are in `LoreMuseum.svelte`, but E */
     keyDown(code: string): boolean {
       if (arcade.playing !== null) {
         const isPress = code === 'Space' || code === 'Enter';
@@ -4229,20 +4229,6 @@ export function createLoreMuseum(
       } else if (ownBed) {
         if (code !== 'KeyE' && !(code in MOVE_KEYS)) return false;
         getUp();
-      } else if (code === 'KeyR') {
-        // Food and drinks: what we hold, else a slice, else what the bar pours
-        const atBar = isAtBar(visitor.position);
-        if (snackName() === null && !isNearPizza() && !atBar) return false;
-        if (pressedKeys.has(code)) return true;
-        if (snackName() !== null) sip();
-        else if (isNearPizza()) takeSlice();
-        else orderDrink(pumpAt(visitor.position));
-      } else if (code === 'KeyP') {
-        if (nearPet === null) return false;
-        if (!pressedKeys.has(code)) petIt();
-      } else if (code === 'KeyB') {
-        if (!isNearButler()) return false;
-        if (!pressedKeys.has(code)) butler.ask();
       } else if (code === 'KeyE') {
         // Not again while it's held
         if (!pressedKeys.has(code)) doUse(useAction());
