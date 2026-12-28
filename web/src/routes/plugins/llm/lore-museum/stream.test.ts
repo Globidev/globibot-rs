@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fitOnTv, inStereo, loudnessAt } from './stream';
+import { fitOnTv, inStereo, lightOf, loudnessAt } from './stream';
 
 it('fits any picture on the TV, and is quieter from further away', () => {
   expect(fitOnTv(1920, 1080)).toEqual({ x: 1, y: 1 });
@@ -23,4 +23,14 @@ it('asks for stereo, and leaves the rest as it is', () => {
   expect(lines.toSpliced(2, 1)).toEqual(sdp.toSpliced(2, 1));
   const silent = 'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=fmtp:96 x=1\r\n';
   expect(inStereo(silent)).toBe(silent);
+});
+
+it('gives the light of a picture', () => {
+  expect(lightOf([0, 0, 0, 255]).level).toBe(0);
+  const white = lightOf([255, 255, 255, 255, 255, 255, 255, 255]);
+  expect(white.level).toBeCloseTo(1);
+  const red = lightOf([128, 0, 0, 255, 0, 0, 0, 255]);
+  expect(red.color.toArray()).toEqual([1, 0, 0]);
+  expect(red.level).toBeGreaterThan(0.2);
+  expect(red.level).toBeLessThan(0.5);
 });

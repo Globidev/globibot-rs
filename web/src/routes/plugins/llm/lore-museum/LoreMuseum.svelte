@@ -2487,6 +2487,14 @@
                 />
               </label>
               <label class="flex cursor-pointer items-center justify-between gap-3">
+                Cinema lights
+                <input
+                  type="checkbox"
+                  bind:checked={settings.hasCinemaLights}
+                  class="size-4 accent-amber-400"
+                />
+              </label>
+              <label class="flex cursor-pointer items-center justify-between gap-3">
                 Floor reflections
                 <input
                   type="checkbox"

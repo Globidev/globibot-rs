@@ -79,7 +79,7 @@ import {
 import { createAudience } from './audience';
 import { bossmanAt, createBossman, createShop, deliveryAt } from './bossman';
 import { BIN_MS, createErrand, DISHES, errandLine, type Order, type OrdersNow } from './orders';
-import { createCinemaLights } from './cinema';
+import { closenessTo, createCinemaLights } from './cinema';
 import { createCrowd } from './crowd';
 import { createDesk } from './desk';
 import {
@@ -442,7 +442,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.39.0';
+const MUSEUM_VERSION = '1.40.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -753,7 +753,7 @@ export function createLoreMuseum(
   scene.add(house.group);
   const christmas = isChristmas(Date.now()) ? createChristmas() : null;
   if (christmas) house.group.add(christmas.group);
-  const stream = createStream();
+  const stream = createStream(renderer);
   house.group.add(stream.group);
   let gallery = new THREE.Group();
   // Of the walls of the museum, until someone goes there: they're large
@@ -973,8 +973,8 @@ export function createLoreMuseum(
   scene.add(aroundTv);
   // Where the camera goes for it, from there
   let tvEye = new THREE.Vector3();
-  const cinema = createCinemaLights(sky, sun, house.lamps);
-  aroundTv.add(cinema.group);
+  const cinema = createCinemaLights(sky, sun, house.lamps, stream.smallPicture);
+  scene.add(cinema.group);
   // Who has the last doner of the bossman, while we watch
   let served: { round: number; userId: string; hasIt: boolean } | null = null;
   const donerOf = (userId: string) => (served?.hasIt && served.userId === userId ? 1 << DONER : 0);
@@ -3498,17 +3498,21 @@ export function createLoreMuseum(
     if (floor === 'bedrooms') {
       upstairs.update(reducedMotion.matches ? 0 : performance.now() / 1000, visitor.position);
     }
+    const isSeated = isShown && isWatching;
+    // A live stream is for the whole room
+    const streamLight = stream.light();
+    const tv = !isSeated && streamLight ? TVS[0].place : watchedPlace;
     cinema.update(seconds, {
       isDark:
-        isShown &&
-        isWatching &&
-        (settings.hasCinemaLights || column !== null) &&
-        onTvAt(watchedTv) !== null,
+        (settings.hasCinemaLights || (isSeated && column !== null)) &&
+        (isSeated ? onTvAt(watchedTv) !== null : streamLight !== null && insideId === null),
       isTheater: column !== null,
-      tv: watchedPlace,
-      eye: tvEye,
+      tv,
+      eye: isSeated ? tvEye : null,
+      closeness: closenessTo(tv, visitor.position.x, visitor.position.z),
+      picture: tv === TVS[0].place ? streamLight : null,
       // Right away when we left its floor
-      isStill: reducedMotion.matches || floor !== floorAt(watchedPlace)
+      isStill: reducedMotion.matches || floor !== floorAt(tv)
     });
     if (ownCharacter) ownCharacter.group.visible = false;
     if (!isShown) {

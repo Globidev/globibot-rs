@@ -19,6 +19,29 @@ export function fitOnTv(width: number, height: number) {
   return ratio > 1 ? { x: 1, y: 1 / ratio } : { x: ratio, y: 1 };
 }
 
+/** A tiny copy of the picture, to know its colors */
+const [SMALL_WIDTH, SMALL_HEIGHT] = [16, 9];
+const LOOK_MS = 100;
+
+/** The light of a picture: `level` is from 0 when it's black to 1 when it's white */
+export type PictureLight = { color: THREE.Color; level: number };
+
+/** From the bytes of a picture (RGBA) */
+export function lightOf(pixels: ArrayLike<number>): PictureLight {
+  const color = new THREE.Color(0, 0, 0);
+  const pixel = new THREE.Color();
+  for (let i = 0; i < pixels.length; i += 4) {
+    // Light adds up in linear colors, which three.js turns it into
+    pixel.setRGB(pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255, THREE.SRGBColorSpace);
+    color.add(pixel);
+  }
+  const { r, g, b } = color.multiplyScalar(4 / pixels.length);
+  const brightest = Math.max(r, g, b);
+  if (brightest < 0.0005) return { color: color.set(0xffffff), level: 0 };
+  // Films are mostly dark: as eyes see it
+  return { color: color.multiplyScalar(1 / brightest), level: Math.sqrt(brightest) };
+}
+
 /** Browsers send and play music in mono, unless both sides ask for more */
 export const inStereo = (sdp: string) => {
   const opus = /a=rtpmap:(\d+) opus\//i.exec(sdp)?.[1];
@@ -174,7 +197,30 @@ async function firstPicture(picture: MediaStreamTrack) {
   }
 }
 
-export function createStream() {
+/** Each pixel is the average of 64 of its part of the video, as light adds up */
+const SHRINK_SHADER = {
+  vertexShader: /* glsl */ `
+    varying vec2 at;
+    void main() {
+      at = uv;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D video;
+    varying vec2 at;
+    void main() {
+      vec3 sum = vec3(0.0);
+      for (int i = 0; i < 64; i++) {
+        vec2 offset = (vec2(i % 8, i / 8) + 0.5) / 8.0 - 0.5;
+        vec2 size = vec2(${SMALL_WIDTH}.0, ${SMALL_HEIGHT}.0);
+        // three.js doesn't decode the colors of videos by itself
+        sum += pow(texture2D(video, at + offset / size).rgb, vec3(2.2));
+      }
+      gl_FragColor = vec4(sum / 64.0, 1.0);
+    }`
+};
+
+export function createStream(renderer: THREE.WebGLRenderer) {
   const video = document.createElement('video');
   video.playsInline = true;
   const texture = new THREE.VideoTexture(video);
@@ -198,6 +244,35 @@ export function createStream() {
   group.position.set(place.x, place.y, place.z + 0.006);
   group.add(black, picture);
   group.visible = false;
+
+  const small = new THREE.WebGLRenderTarget(SMALL_WIDTH, SMALL_HEIGHT, {
+    colorSpace: THREE.SRGBColorSpace,
+    depthBuffer: false
+  });
+  const shrink = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.ShaderMaterial({ ...SHRINK_SHADER, uniforms: { video: { value: texture } } })
+  );
+  shrink.frustumCulled = false;
+  const shrinkCamera = new THREE.Camera();
+  const pixels = new Uint8Array(SMALL_WIDTH * SMALL_HEIGHT * 4);
+  let light: PictureLight = { color: new THREE.Color(), level: 0 };
+  let lookedAt = 0;
+  async function look() {
+    if (performance.now() - lookedAt < LOOK_MS) return;
+    // Not before this one is done
+    lookedAt = Infinity;
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(small);
+    renderer.render(shrink, shrinkCamera);
+    renderer.setRenderTarget(before);
+    // Without waiting for the graphics card, which takes longer than a frame has
+    await renderer
+      .readRenderTargetPixelsAsync(small, 0, 0, SMALL_WIDTH, SMALL_HEIGHT, pixels)
+      .then(() => (light = lightOf(pixels)))
+      .catch((err) => console.warn('No light from the stream:', err));
+    lookedAt = performance.now();
+  }
 
   let watched: string | MediaStream | null = null;
   let leaving = new AbortController();
@@ -229,6 +304,10 @@ export function createStream() {
 
   return {
     group,
+    /** The picture, blurred by its few pixels */
+    smallPicture: small.texture,
+    /** What the picture gives now, null without any */
+    light: () => (group.visible ? light : null),
     /**
      * `source` is the user id of who streams, or our own screen. Null when nobody streams or when we're
      * somewhere else. `distance` is from the TV, and `volume` from 0 to 1. `isHidden` when something else is on the TV
@@ -245,12 +324,16 @@ export function createStream() {
       if (hasPicture) {
         const { x, y } = fitOnTv(video.videoWidth || 16, video.videoHeight || 9);
         picture.scale.set(x, y, 1);
+        if (group.visible) look();
       }
       video.volume = isHidden ? 0 : volume * loudnessAt(distance);
     },
     dispose() {
       tune(null);
       texture.dispose();
+      small.dispose();
+      shrink.geometry.dispose();
+      shrink.material.dispose();
     }
   };
 }
