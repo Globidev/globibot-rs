@@ -1,0 +1,75 @@
+// The web radios of the jukebox, while no songs play. The plugin has which one is on, and every page
+// plays it by itself, straight from the station: people may hear it a few seconds apart
+import { JUKEBOX_SPOT } from './house';
+import type { Member } from './furniture';
+
+export type Station = { id: string; name: string; about: string; url: string };
+export type Radio = {
+  presets: Station[];
+  playing: { station: Station; member: Member } | null;
+};
+
+// In meters from the jukebox: as loud as it gets, and not at all. Other floors are further
+const CLOSE = 4;
+const FAR = 50;
+const RETRY_MS = 5000;
+/** Of the volume of the jukebox, while someone talks */
+export const DUCKED = 0.35;
+
+/** From 0 to 1, for who stands there */
+export function loudnessAt({ x, z }: { x: number; z: number }): number {
+  const distance = Math.hypot(x - JUKEBOX_SPOT.x, z - JUKEBOX_SPOT.z);
+  return Math.min(Math.max((FAR - distance) / (FAR - CLOSE), 0), 1) ** 2;
+}
+
+export async function searchStations(text: string): Promise<Station[]> {
+  const res = await fetch(`/plugin-api/llm/radio/search?text=${encodeURIComponent(text)}`);
+  if (!res.ok) throw new Error(`Failed to search for radios: ${res.status}`);
+  return res.json();
+}
+
+/** `onproblem` says whether the station can't be heard at the moment */
+export function createRadio(onproblem: (hasProblem: boolean) => void) {
+  // A plain player, not Web Audio: many stations don't let pages have their sound
+  const audio = new Audio();
+  let url: string | null = null;
+  // The one that didn't answer, and when to ask again
+  let failed: string | null = null;
+  let retryAt = 0;
+
+  function stop() {
+    url = null;
+    audio.removeAttribute('src');
+    // Else it goes on downloading
+    audio.load();
+  }
+  function fail() {
+    if (url === null) return;
+    failed = url;
+    stop();
+    retryAt = performance.now() + RETRY_MS;
+    onproblem(true);
+  }
+  audio.addEventListener('error', fail);
+  // Stations have no end
+  audio.addEventListener('ended', fail);
+  audio.addEventListener('playing', () => onproblem(false));
+
+  return {
+    /** Several times a second. `volume` is from 0 to 1, and stops it at 0 */
+    update(wanted: string | null, volume: number) {
+      const next = volume > 0 ? wanted : null;
+      audio.volume = volume;
+      if (next === null) {
+        if (url !== null) stop();
+        failed = null;
+      } else if (next !== url && (next !== failed || performance.now() >= retryAt)) {
+        url = next;
+        audio.src = next;
+      }
+      // Browsers refuse until the first click on the page
+      if (url !== null && audio.paused) audio.play().catch(() => {});
+    },
+    close: stop
+  };
+}

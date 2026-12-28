@@ -9,6 +9,7 @@
     SECOND_DONER,
     toggleAccessory
   } from './accessories';
+  import { saveVisit, wasLongAway } from './last-visit';
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
   import { authStore } from '../../../../lib/stores/auth.svelte';
@@ -71,6 +72,7 @@
     type ClipLink
   } from './clips';
   import { followSong, playerUrl } from './karaoke';
+  import { createRadio, DUCKED, loudnessAt } from './radio';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { FIRST_BEDROOM_TV } from './house';
   import { STAND_COUNT } from './arena';
@@ -540,6 +542,18 @@
   // With the TV or the karaoke there's enough to listen to
   let isMusicQuiet = $derived((isWatching && screen?.onTv != null) || hasKaraoke);
   let wantsMusic = $state(false);
+  const isSomeoneTalking = () =>
+    voices.isTalking || band.isHeard() || visitors.others().some(({ id }) => voices.isHeard(id));
+  let hasRadioProblem = $state(false);
+  const radio = createRadio((hasProblem) => (hasRadioProblem = hasProblem));
+  let radioStation = $derived(
+    visitors.music?.playing ? null : (visitors.radio?.playing?.station ?? null)
+  );
+  function hearRadio(ear: { x: number; z: number }) {
+    const isOn = settings.hasMusic && !isMusicQuiet;
+    const volume = settings.musicVolume * loudnessAt(ear) * (isSomeoneTalking() ? DUCKED : 1);
+    radio.update(radioStation?.url ?? null, isOn ? volume : 0);
+  }
   // The wardrobe: at a mirror until we walk away, or anywhere from the menu
   let wantsOutfit = $state<'mirror' | 'anywhere' | null>(null);
   let isTryingOn = $derived(wantsOutfit !== null && !isDecorating && !isWatching);
@@ -885,13 +899,14 @@
           newYear: getNewYear,
           screens: () => visitors.screens,
           ownScreen: () => ownScreen?.stream ?? null,
-          music: () => visitors.music?.playing?.clip.title ?? null,
+          music: () => visitors.music?.playing?.clip.title ?? radioStation?.name ?? null,
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
           isTalking: () => voices.isTalking,
           onhear: (ear, people) => {
             voices.place(ear, people, singer);
             band.place(ear, people);
+            hearRadio(ear.position);
           },
           onwatch: (tv) => {
             isWatching = tv !== null;
@@ -913,6 +928,7 @@
           visitors.listenToNotes(null);
           voices.close();
           band.close();
+          radio.close();
           visitors.leave();
           created.dispose();
         };
@@ -952,6 +968,32 @@
   // Compared as text: every vote reloads the whole lore book, mostly unchanged
   let contentJson = $derived(JSON.stringify(content));
   $effect(() => museum?.show(JSON.parse(contentJson)));
+
+  // Whoever comes back after a while starts in their bedroom, unless they came for something else.
+  // Only at first: bedrooms are known once we're connected, mostly before we come in
+  const HOME_WITHIN_MS = 5000;
+  const cameAt = performance.now();
+  let isGoingHome = untrack(
+    () =>
+      'floor' in startAt &&
+      startAt.floor === 'house' &&
+      !new URLSearchParams(location.search).has('newyear') &&
+      wasLongAway()
+  );
+  $effect(() => {
+    if (!isGoingHome || !museum || visitors.ownId === null) return;
+    isGoingHome = false;
+    if (ownBedroomNumber !== null && performance.now() - cameAt < HOME_WITHIN_MS)
+      museum.travel({ bedroom: ownBedroomNumber });
+  });
+  $effect(() => {
+    saveVisit();
+    const interval = setInterval(saveVisit, 60_000);
+    return () => {
+      clearInterval(interval);
+      saveVisit();
+    };
+  });
 
   // Ours float up from the bottom: we don't see our own head, except in front of the TV
   let ownEmotes = $state<{ id: number; emoji: string }[]>([]);
@@ -1973,10 +2015,8 @@
       bind:volume={settings.musicVolume}
       bind:isOn={settings.hasMusic}
       bind:isSmall={settings.isMusicSmall}
-      isSomeoneTalking={() =>
-        voices.isTalking ||
-        band.isHeard() ||
-        visitors.others().some(({ id }) => voices.isHeard(id))}
+      {hasRadioProblem}
+      {isSomeoneTalking}
       hasSidePanel={isDecorating || isTryingOn || hasRemote}
       onaction={() => museumDialog.focus()}
     />
@@ -2305,7 +2345,7 @@
           'Open the door',
           () => (doorNews = null)
         )}
-      {:else if isNewsShown}
+      {:else if isNewsShown && !isPickingMusic}
         {@render news(
           `🎩 ${roomNews}`,
           isInOwnBedroom ? openGuestbook : () => travel({ bedroom: ownBedroomNumber! }),

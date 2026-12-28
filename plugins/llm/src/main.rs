@@ -33,6 +33,7 @@ mod outfits;
 mod personalities;
 mod pets;
 mod photos;
+mod radio;
 mod reminders;
 mod settings;
 mod shooting;
@@ -684,6 +685,7 @@ impl WebServer {
             .route("/stream/whep", axum::routing::post(stream::web_watch))
             .route("/stream/share", axum::routing::post(stream::web_share))
             .route("/stream/stop", axum::routing::post(stream::web_stop))
+            .route("/radio/search", axum::routing::get(radio::web_search))
             .route("/museum", axum::routing::any(museum::web_connect))
             .route(
                 "/museum/photo",

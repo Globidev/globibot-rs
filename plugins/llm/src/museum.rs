@@ -58,6 +58,7 @@ use crate::{
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
     photos::{self, Photos},
+    radio::{self, Radio, Station},
     shooting::{self, Shooting},
     whiteboard::{self, Whiteboard},
 };
@@ -161,6 +162,8 @@ struct People {
     stream: Option<DiscordProfile>,
     /// Of the jukebox, for the whole house
     music: Clips,
+    /// Also of the jukebox, while there's no music
+    radio: Radio,
     bedrooms: Bedrooms,
     outfits: Outfits,
     photos: Photos,
@@ -474,6 +477,10 @@ enum FromVisitor {
         clip: u32,
         seconds: f64,
     },
+    /// The jukebox plays that one when nobody's songs do. `None` turns it off
+    TuneRadio {
+        station: Option<String>,
+    },
     /// Takes a free room upstairs, instead of the one they have
     ClaimBedroom {
         number: u16,
@@ -695,6 +702,7 @@ enum ToVisitor<'a> {
         claw: claw::View<'a>,
         clips: clips::View<'a>,
         music: clips::View<'a>,
+        radio: radio::View<'a>,
         karaoke: karaoke::View<'a>,
         trivia: Option<house_trivia::View<'a>>,
         /// For the pages opened before `touches` was sent
@@ -762,6 +770,9 @@ enum ToVisitor<'a> {
     },
     MusicChanged {
         music: clips::View<'a>,
+    },
+    RadioChanged {
+        radio: radio::View<'a>,
     },
     /// `None` once it's over
     StreamChanged {
@@ -922,6 +933,7 @@ impl Museum {
                     .collect(),
                 stream: None,
                 music: Clips::default(),
+                radio: Radio::default(),
                 bedrooms,
                 outfits,
                 photos: Photos::default(),
@@ -1159,6 +1171,11 @@ impl Museum {
         }
     }
 
+    /// By someone's search: they can be played now
+    pub fn found_stations(&self, stations: &[Station]) {
+        self.people.lock().radio.found(stations);
+    }
+
     pub fn streamer(&self) -> Option<DiscordProfile> {
         self.people.lock().stream.clone()
     }
@@ -1208,6 +1225,7 @@ impl Museum {
             people
                 .music
                 .title()
+                .or_else(|| people.radio.name())
                 .map(|title| format!("The jukebox plays: {title}")),
             people
                 .karaoke
@@ -1730,7 +1748,10 @@ impl Museum {
         people: &mut People,
     ) {
         let People {
-            visitors, music, ..
+            visitors,
+            music,
+            radio,
+            ..
         } = people;
         // What was left in the queue goes on when someone comes in
         let is_moving = matches!(message, FromVisitor::Move { .. });
@@ -1752,6 +1773,14 @@ impl Museum {
                 // Nobody else has to know
                 if music.set_length(*clip, *seconds) {
                     self.clips_changed.notify_one();
+                }
+                false
+            }
+            FromVisitor::TuneRadio { station } => {
+                if radio.tune(member, station.as_deref()) {
+                    self.send(ToVisitor::RadioChanged {
+                        radio: radio.view(),
+                    });
                 }
                 false
             }
@@ -1899,6 +1928,7 @@ impl Museum {
             claw: people.claw.view(),
             clips: people.screens[0].clips.view(now),
             music: people.music.view(now),
+            radio: people.radio.view(),
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
             has_touches: true,
@@ -2190,6 +2220,7 @@ impl Museum {
             | FromVisitor::RemoveMusic { .. }
             | FromVisitor::SkipMusic { .. }
             | FromVisitor::MusicLength { .. }
+            | FromVisitor::TuneRadio { .. }
             | FromVisitor::StartTrivia
             | FromVisitor::JoinRace { .. }
             | FromVisitor::StartRace
@@ -3470,5 +3501,29 @@ mod tests {
         assert_eq!(send(1, next).unwrap()["queue"][0]["title"], "Other");
         let music = send(1, json!({ "type": "skip_music", "clip": 0 })).unwrap();
         assert_eq!(music["playing"]["clip"]["title"], "Other");
+    }
+
+    #[test]
+    fn the_radio_is_for_everyone() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        let everyone: Value = serde_json::from_str(&everyone).unwrap();
+        assert_eq!(everyone["radio"]["presets"][0]["name"], "FIP");
+        let tune = |station: Value| json!({ "type": "tune_radio", "station": station });
+        for sent in [
+            // Not from outside
+            tune(json!("FIP Jazz")),
+            json!({ "type": "move", "pose": pose(1.0) }),
+            tune(json!("FIP")),
+            tune(json!(null)),
+        ] {
+            museum.receive(1, &member(), message(sent));
+        }
+        let names = std::iter::from_fn(|| messages.try_recv().ok())
+            .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+            .filter(|message| message["type"] == "radio_changed")
+            .map(|message| message["radio"]["playing"]["station"]["name"].clone())
+            .collect_vec();
+        assert_eq!(names, [json!("FIP"), json!(null)]);
     }
 }

@@ -13,6 +13,7 @@ import type { Outfit, Outfits } from './outfits';
 import type { PhotoTimer } from './photos';
 import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
+import type { Radio } from './radio';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Orders, OrdersNow } from './orders';
 import type { Follow, Following } from './pets';
@@ -167,6 +168,7 @@ type ServerMessage =
       claw?: ClawPlayers;
       clips?: Clips;
       music?: Clips;
+      radio?: Radio;
       karaoke?: Karaoke;
       // Undefined from older versions, which don't have it
       trivia?: Trivia | null;
@@ -196,6 +198,7 @@ type ServerMessage =
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'clips_changed'; screen?: number; clips: Clips }
   | { type: 'music_changed'; music: Clips }
+  | { type: 'radio_changed'; radio: Radio }
   | { type: 'trivia_changed'; trivia: Trivia | null }
   | { type: 'race_changed'; race: Race | null }
   | { type: 'best_laps_changed'; best_laps: BestLaps }
@@ -316,6 +319,7 @@ export function connectVisitors(onlorechange: () => void) {
   let karaoke = $state.raw<KaraokeNow | null>(null);
   // Of the jukebox. Null when the plugin doesn't know about it
   let music = $state.raw<ClipsNow | null>(null);
+  let radio = $state.raw<Radio | null>(null);
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
   let knownTouches = $state.raw<TouchName[]>([]);
@@ -441,6 +445,7 @@ export function connectVisitors(onlorechange: () => void) {
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       music = message.music ? { ...message.music, receivedAt: performance.now() } : null;
+      radio = message.radio ?? null;
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
@@ -567,6 +572,8 @@ export function connectVisitors(onlorechange: () => void) {
       screens = screens.map((screen, i) => (i === changed ? screenNow(screen.tv, clips) : screen));
     } else if (message.type === 'stream_changed') {
       stream = message.stream;
+    } else if (message.type === 'radio_changed') {
+      radio = message.radio;
     } else if (message.type === 'music_changed') {
       music = { ...message.music, receivedAt: performance.now() };
     } else if (message.type === 'tuned') {
@@ -716,6 +723,11 @@ export function connectVisitors(onlorechange: () => void) {
     get music() {
       return music;
     },
+    get radio() {
+      return radio;
+    },
+    /** Null turns it off */
+    tuneRadio: (station: string | null) => send({ type: 'tune_radio', station }),
     addMusic: (video: string, title: string) => send({ type: 'add_music', video, title }),
     voteMusic: (clip: Clip['id']) => send({ type: 'vote_music', clip }),
     removeMusic: (clip: Clip['id']) => send({ type: 'remove_music', clip }),
