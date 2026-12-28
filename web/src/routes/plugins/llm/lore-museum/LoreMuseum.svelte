@@ -186,10 +186,7 @@
     ],
     [`1 to ${EMOTES.length}`, 'React'],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
-    [
-      'T, Enter',
-      'Chat with everyone here. :name: for the emojis of the server, @name to call someone'
-    ],
+    ['T, Enter', 'Chat with everyone here. :name: for an emoji, @name to call someone'],
     ['Page Up, Page Down', 'Read what was said before'],
     ['Hold F', 'Talk to the people near you'],
     ['N', 'Open your microphone, for them to hear you whenever you speak, or close it'],

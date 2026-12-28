@@ -152,11 +152,14 @@ pub type Emojis = BTreeMap<String, Emoji>;
 pub struct Emoji {
     pub id: EmojiId,
     pub is_animated: bool,
+    /// In how many messages of ours. `None` when it's from our server, or doesn't matter
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses: Option<u32>,
 }
 
 #[derive(Debug)]
 struct People {
-    /// Of our server
+    /// Of our server and of others, see [`PostedEmojis`](crate::emojis::PostedEmojis)
     emojis: Emojis,
     /// Has its own character there, which the website moves around
     bot: DiscordProfile,
@@ -947,9 +950,14 @@ enum ToVisitor<'a> {
         said_at: u64,
         id: u64,
         text: &'a str,
+        /// The ones in the text that are from other servers
+        emojis: &'a Emojis,
     },
     Left {
         id: u64,
+    },
+    EmojisChanged {
+        emojis: &'a Emojis,
     },
     /// Posted on Discord, in the lounge's channel
     DiscordSaid {
@@ -2034,9 +2042,13 @@ impl Museum {
         self.send(ToVisitor::LoreChanged);
     }
 
-    /// Pages get them when they connect
+    /// Pages get them when they connect, then when they change
     pub fn set_emojis(&self, emojis: Emojis) {
-        self.people.lock().emojis = emojis;
+        let mut people = self.people.lock();
+        if people.emojis != emojis {
+            self.send(ToVisitor::EmojisChanged { emojis: &emojis });
+            people.emojis = emojis;
+        }
     }
 
     /// `text` is what [`discord_text`] makes of the message, `emojis` what [`discord_emojis`] does
@@ -2197,6 +2209,7 @@ impl Museum {
             chat_log,
             casino,
             secrets,
+            emojis,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -2363,13 +2376,15 @@ impl Museum {
                 let text = text.split_whitespace().join(" ");
                 let is_sendable = !text.is_empty() && text.chars().count() <= MAX_CHAT_CHARS;
                 if is_sendable && visitors.contains_key(&id) {
-                    // Its emojis are ours: pages have them
-                    let said_at = chat_log.add(Some(member.clone()), &text, &Emojis::new(), None);
+                    // Pages have the ones of our server, but maybe not all of the others
+                    let emojis = others_in(&text, emojis);
+                    let said_at = chat_log.add(Some(member.clone()), &text, &emojis, None);
                     self.chat_log_changed.notify_one();
                     self.send(ToVisitor::Said {
                         said_at,
                         id,
                         text: &text,
+                        emojis: &emojis,
                     });
                     if is_near_butler {
                         butler.hear(&member.username, &text, Instant::now());
@@ -2698,6 +2713,15 @@ pub fn without_spoilers(content: &str) -> String {
     name_custom_emojis(&without_spoilers).0
 }
 
+/// The ones of `known` that are from other servers and in `text`, as `:name:`
+fn others_in(text: &str, known: &Emojis) -> Emojis {
+    text.split(':')
+        .filter_map(|name| known.get_key_value(name))
+        .filter(|(name, emoji)| emoji.uses.is_some() && text.contains(&format!(":{name}:")))
+        .map(|(name, emoji)| (name.clone(), emoji.clone()))
+        .collect()
+}
+
 /// The custom emojis of a Discord message
 pub fn discord_emojis(content: &str) -> Emojis {
     name_custom_emojis(content).1
@@ -2721,7 +2745,14 @@ fn name_custom_emojis(text: &str) -> (String, Emojis) {
             Some((name, id, is_animated, end)) => {
                 named.push_str(&format!(":{name}:"));
                 let id = EmojiId::from(id);
-                emojis.insert(name.to_string(), Emoji { id, is_animated });
+                emojis.insert(
+                    name.to_string(),
+                    Emoji {
+                        id,
+                        is_animated,
+                        uses: None,
+                    },
+                );
                 rest = &rest[end + 1..];
             }
             None => {
@@ -2824,6 +2855,8 @@ mod tests {
         let dance = json!({ "dance": { "id": "4", "is_animated": true } });
         assert_eq!(said["emojis"], dance);
         museum.set_emojis(emojis);
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["emojis"], dance);
         assert_eq!(parse(&museum.join(9).0)["emojis"], dance);
         assert_eq!(said["type"], "discord_said");
         assert_eq!(said["message_id"], "5");
@@ -3566,6 +3599,23 @@ mod tests {
             json!({ "chips": 25, "owned": ["straw_hat"], "savings": 0, "owed": 110, "is_wanted": true })
         );
         museum.changed_purses().await;
+    }
+
+    #[test]
+    fn only_emojis_of_other_servers_are_sent_with_a_text() {
+        let emoji = |id, uses| Emoji {
+            id: EmojiId::new(id),
+            is_animated: false,
+            uses,
+        };
+        let known = Emojis::from([
+            ("ours".to_string(), emoji(1, None)),
+            ("wave".to_string(), emoji(2, Some(3))),
+            ("cat".to_string(), emoji(3, Some(3))),
+        ]);
+        let names = |text: &str| others_in(text, &known).into_keys().collect_vec();
+        assert_eq!(names(":ours: :wave::cat: :nope:"), ["cat", "wave"]);
+        assert!(names("wave: cat :wave").is_empty());
     }
 
     #[tokio::test]

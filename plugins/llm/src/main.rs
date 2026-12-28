@@ -14,6 +14,7 @@ mod commands;
 mod context;
 mod cooldown;
 mod darts;
+mod emojis;
 mod food;
 mod foosball;
 mod fun;
@@ -70,6 +71,7 @@ use commands::{
 use context::{ChannelContext, ContextMessage, SavedContext};
 use cooldown::Cooldowns;
 use darts::DARTS_KEY;
+use emojis::{EMOJIS_KEY, PostedEmojis};
 use fun::{Vibe, sanitize_llm_output};
 use grand_prix::{BEST_LAPS_KEY, BestLaps};
 use image_generation::{DailyCounts, ImageSettings};
@@ -519,27 +521,57 @@ async fn main() -> anyhow::Result<()> {
     let emojis = {
         let museum = &museum;
         let rpc = plugin.rpc.clone();
+        let llm_plugin = Arc::clone(&plugin.inner);
+        let mut storage = storage.clone();
         async move {
+            let mut ours = museum::Emojis::new();
+            // Not worth staying down for: they're read again
+            let mut posted_emojis = storage
+                .get_opt::<PostedEmojis>(EMOJIS_KEY)
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::error!("Failed to load which emojis were posted: {err:?}");
+                    None
+                })
+                .unwrap_or_default();
             loop {
                 match rpc
                     .list_guild_emojis(rpc::context::current(), guild_id)
                     .await
                 {
-                    Ok(Ok(emojis)) => museum.set_emojis(
-                        emojis
+                    Ok(Ok(emojis)) => {
+                        ours = emojis
                             .into_iter()
                             // Not anymore when the server lost some boosts
                             .filter(|emoji| emoji.available)
                             .map(|emoji| {
-                                let (id, is_animated) = (emoji.id, emoji.animated);
-                                (emoji.name, museum::Emoji { id, is_animated })
+                                let emoji_of = museum::Emoji {
+                                    id: emoji.id,
+                                    is_animated: emoji.animated,
+                                    uses: None,
+                                };
+                                (emoji.name, emoji_of)
                             })
-                            .collect(),
-                    ),
+                            .collect();
+                    }
                     Ok(Err(err)) => tracing::error!("Failed to list the emojis: {err}"),
                     Err(err) => tracing::error!("Failed to ask for the emojis: {err}"),
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                museum.set_emojis(posted_emojis.with(&ours));
+                let http = llm_plugin.llm_client.http();
+                if let Err(err) = posted_emojis
+                    .learn(&rpc, http, guild_id, llm_plugin.bot_id)
+                    .await
+                {
+                    tracing::warn!("Failed to read which emojis were posted: {err:?}");
+                }
+                let all = posted_emojis.with(&ours);
+                tracing::info!("{} emojis, {} of our server", all.len(), ours.len());
+                museum.set_emojis(all);
+                if let Err(err) = storage.set(EMOJIS_KEY, &posted_emojis).await {
+                    tracing::error!("Failed to save which emojis were posted: {err:?}");
+                }
+                tokio::time::sleep(emojis::REFRESH_EVERY).await;
             }
         }
     };

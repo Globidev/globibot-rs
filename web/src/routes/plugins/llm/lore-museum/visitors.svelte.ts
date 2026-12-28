@@ -236,7 +236,9 @@ type ServerMessage =
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
   | ({ type: 'touched' } & Touch)
-  | { type: 'said'; said_at?: number; id: number; text: string }
+  // `emojis` are the ones of other servers
+  | { type: 'said'; said_at?: number; id: number; text: string; emojis?: Emojis }
+  | { type: 'emojis_changed'; emojis: Emojis }
   | { type: 'left'; id: number }
   | {
       type: 'discord_said';
@@ -564,6 +566,8 @@ export function connectVisitors(onlorechange: () => void) {
           i === lane ? thrown : (bowlingThrows[i] ?? null)
         );
       }
+    } else if (message.type === 'emojis_changed') {
+      emojis = message.emojis;
     } else if (message.type === 'secret_found') {
       secretNews.push({ finder: message.id });
       if (message.id === ownId) hasNewSecret = true;
@@ -695,7 +699,7 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.type === 'moved') {
         visitor.pose = message.pose;
       } else if (message.type === 'said') {
-        visitor.said = withEmojis(message.text, emojis);
+        visitor.said = withEmojis(message.text, message.emojis ?? {}, emojis);
         keepMessage(message.said_at, visitor.member, visitor.said, null);
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }

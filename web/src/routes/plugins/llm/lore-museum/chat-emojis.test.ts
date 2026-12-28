@@ -30,6 +30,18 @@ it('knows when there is nothing else', () => {
   expect(isOnlyEmojis(withEmojis(':a: hi', some(['a'])))).toBe(false);
 });
 
+it('suggests the emojis of our server first, then the most used', () => {
+  const emoji = { id: '1', is_animated: false };
+  const emojis = {
+    catRare: { ...emoji, uses: 1 },
+    catOften: { ...emoji, uses: 9 },
+    aCat: emoji,
+    catOurs: emoji
+  };
+  const names = suggestEmojis(':cat', emojis).map(({ name }) => name);
+  expect(names).toEqual(['catOurs', 'catOften', 'catRare', 'aCat']);
+});
+
 it('suggests the one being written', () => {
   const emojis = some(['sadpepe', 'PepeLaugh', 'dance']);
   const names = (text: string) => suggestEmojis(text, emojis).map(({ name }) => name);
