@@ -155,6 +155,8 @@ struct People {
     /// The TVs: the one of the cinema, the one of the studio, then room for more, and from
     /// [`FIRST_BEDROOM_SCREEN`] on the ones of the bedrooms
     screens: Vec<Screen>,
+    /// Who streams live on the first screen, instead of all that's on there
+    stream: Option<DiscordProfile>,
     /// Of the jukebox, for the whole house
     music: Clips,
     bedrooms: Bedrooms,
@@ -636,6 +638,7 @@ enum ToVisitor<'a> {
         visitors: Vec<&'a Visitor>,
         lounge: Vec<&'a Lounger>,
         screens: Vec<ScreenView<'a>>,
+        stream: Option<&'a DiscordProfile>,
         /// The first screen, for the pages that only know this one. Same for `clips`
         tv: Option<&'a Tv>,
         /// The claimed ones, by number
@@ -706,6 +709,10 @@ enum ToVisitor<'a> {
     },
     MusicChanged {
         music: clips::View<'a>,
+    },
+    /// `None` once it's over
+    StreamChanged {
+        stream: Option<&'a DiscordProfile>,
     },
     KaraokeChanged {
         karaoke: karaoke::View<'a>,
@@ -855,6 +862,7 @@ impl Museum {
                 screens: std::iter::repeat_with(Screen::default)
                     .take(SCREENS)
                     .collect(),
+                stream: None,
                 music: Clips::default(),
                 bedrooms,
                 outfits,
@@ -1072,7 +1080,9 @@ impl Museum {
             let now = Instant::now();
             let people = &mut *self.people.lock();
             for (screen, Screen { clips, .. }) in people.screens.iter_mut().enumerate() {
-                let has_audience = !audience(&people.visitors, screen).is_empty();
+                // Clips wait for the end of the stream
+                let is_free = screen != 0 || people.stream.is_none();
+                let has_audience = is_free && !audience(&people.visitors, screen).is_empty();
                 if clips.update(has_audience, now) {
                     self.send(ToVisitor::ClipsChanged {
                         screen,
@@ -1087,6 +1097,15 @@ impl Museum {
                 });
             }
         }
+    }
+
+    pub fn set_stream(&self, stream: Option<DiscordProfile>) {
+        let mut people = self.people.lock();
+        people.stream = stream;
+        self.send(ToVisitor::StreamChanged {
+            stream: people.stream.as_ref(),
+        });
+        self.clips_changed.notify_one();
     }
 
     /// Someone wrote something close to the butler
@@ -1118,6 +1137,10 @@ impl Museum {
             .filter(|visitor| visitor.pose.rest.is_some())
             .map(|visitor| format!("{} is in bed", visitor.member.username));
         let news = [
+            people
+                .stream
+                .as_ref()
+                .map(|member| format!("{} streams live on the TV of the cinema", member.username)),
             people
                 .music
                 .title()
@@ -1797,6 +1820,7 @@ impl Museum {
                     clips: clips.view(now),
                 })
                 .collect(),
+            stream: people.stream.as_ref(),
             tv: people.screens[0].tv.as_ref(),
             bedrooms: people.bedrooms.all(),
             outfits: &people.outfits,
@@ -2947,6 +2971,20 @@ mod tests {
         messages.try_recv().unwrap();
         touch(4, 2, "tuck_in");
         assert_eq!(parse(&messages.try_recv().unwrap())["touch"], "tuck_in");
+    }
+
+    #[tokio::test]
+    async fn says_who_streams() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        assert_eq!(parse(&everyone)["stream"], Value::Null);
+        museum.set_stream(Some(member()));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["type"], "stream_changed");
+        assert_eq!(changed["stream"]["user_id"], "7");
+        assert_eq!(parse(&museum.join(2).0)["stream"]["user_id"], "7");
+        museum.set_stream(None);
+        assert_eq!(parse(&museum.join(3).0)["stream"], Value::Null);
     }
 
     #[tokio::test]

@@ -35,6 +35,7 @@ mod reminders;
 mod settings;
 mod shooting;
 mod starboard;
+mod stream;
 mod tool;
 mod tool_traces;
 mod tools;
@@ -414,6 +415,18 @@ async fn main() -> anyhow::Result<()> {
     let boxing = museum.run_boxing();
     let shooting = museum.run_shooting();
     let casino = museum.run_casino();
+    let streams = {
+        let museum = &museum;
+        let llm_plugin = Arc::clone(&plugin.inner);
+        async move {
+            match &llm_plugin.media_host {
+                Some(host) => {
+                    stream::watch(host, llm_plugin.llm_client.http(), &llm_plugin, museum).await;
+                }
+                None => std::future::pending().await,
+            }
+        }
+    };
     let trivia = {
         let museum = &museum;
         let llm_plugin = Arc::clone(&plugin.inner);
@@ -541,6 +554,9 @@ async fn main() -> anyhow::Result<()> {
         _ = casino => {
             tracing::info!("Casino task has shut down");
         },
+        _ = streams => {
+            tracing::info!("Stream task has shut down");
+        },
         _ = save_purses => {
             tracing::info!("Casino saving task has shut down");
         },
@@ -648,6 +664,8 @@ impl WebServer {
             .route("/starboard/image", axum::routing::get(starboard::web_image))
             .route("/art", axum::routing::get(art::web_list))
             .route("/art/image", axum::routing::get(art::web_image))
+            .route("/stream/key", axum::routing::get(stream::web_key))
+            .route("/stream/whep", axum::routing::post(stream::web_watch))
             .route("/museum", axum::routing::any(museum::web_connect))
             .route(
                 "/museum/photo",
@@ -655,7 +673,17 @@ impl WebServer {
                     .layer(axum::extract::DefaultBodyLimit::max(photos::MAX_BYTES)),
             )
             .with_state(self.clone())
-            .layer(middleware::from_fn_with_state(self, discord_auth));
+            .layer(middleware::from_fn_with_state(self.clone(), discord_auth));
+        // OBS isn't logged in: it has a key, which these check
+        let app = app.merge(
+            axum::Router::new()
+                .route("/stream/whip", axum::routing::post(stream::publish))
+                .route(
+                    "/stream/whip/{session}",
+                    axum::routing::delete(stream::unpublish),
+                )
+                .with_state(self),
+        );
 
         let listener = tokio::net::TcpListener::bind(addr).await?;
         axum::serve(listener, app).await?;
@@ -1062,6 +1090,8 @@ struct LlmPlugin {
     starboard: Starboard,
     /// For the walls of the museum. Empty without `ART_IMG_PATH`
     arts: Vec<art::Art>,
+    /// Where MediaMTX runs, for live streams. There are none without it
+    media_host: Option<String>,
     /// Where Starboard comments are posted, instead of replying in the Starboard channel
     starboard_comment_channel_id: Option<ChannelId>,
     /// Where lore is suggested every night, from that channel's messages
@@ -1867,6 +1897,7 @@ impl LlmPlugin {
             starboard_channel_id,
             starboard: Starboard::default(),
             arts,
+            media_host: optional_env("LLM_MEDIA_HOST")?,
             starboard_comment_channel_id,
             nightly_lore_channel_id,
             personality_announce_channel_id,
@@ -2325,6 +2356,19 @@ impl LlmPlugin {
         };
         let emojis = museum::discord_emojis(&message.content);
         self.museum.discord_said(message.id, member, &text, &emojis);
+    }
+
+    /// To say who streams
+    fn stream_profile(&self, user_id: UserId) -> DiscordProfile {
+        let lore = self.lore_book.read();
+        lore.lore_by_user.get(&user_id).map_or_else(
+            || DiscordProfile {
+                user_id,
+                username: "Someone".to_string(),
+                avatar_url: None,
+            },
+            |lore| lore.member.clone(),
+        )
     }
 
     /// Our own message, posted in the lounge's channel

@@ -1,0 +1,328 @@
+//! Live streams of members on the main TV of the house. OBS sends them with WHIP and pages watch
+//! them with WHEP, two web requests to agree on a WebRTC connection: they go through this plugin,
+//! which knows who may, to MediaMTX. The video itself goes straight from and to MediaMTX, on a port
+//! of its own.
+//!
+//! Each streamer has their own path there, their user id: that's how we know who streams, also after
+//! a restart of this plugin.
+
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use axum::{
+    Extension, Json,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use globibot_core::{
+    serenity::all::UserId,
+    storage::{DiscordProfile, JsonFormat, RedisStorage, StorageValue},
+};
+
+use crate::{LlmPlugin, museum::Museum};
+
+const KEYS_KEY: &str = "keys";
+/// Of MediaMTX, only within the server
+const HANDSHAKE_PORT: u16 = 8889;
+const API_PORT: u16 = 9997;
+const CHECK_EVERY: Duration = Duration::from_secs(2);
+const TIMEOUT: Duration = Duration::from_secs(10);
+const SDP: &str = "application/sdp";
+/// Where the bot serves [`publish`] to OBS
+const PUBLIC_PATH: &str = "/plugin-api/llm/stream/whip";
+
+/// Who each secret stream key belongs to
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct StreamKeys(BTreeMap<String, UserId>);
+
+impl StorageValue for StreamKeys {
+    type Format = JsonFormat;
+
+    const REDIS_NS: &'static str = "llm_stream";
+}
+
+impl StreamKeys {
+    /// The one they have, or a new one
+    fn key_of(&mut self, user_id: UserId) -> String {
+        if let Some((key, _)) = self.0.iter().find(|(_, owner)| **owner == user_id) {
+            return key.clone();
+        }
+        let key = format!("{:032x}", rand::random::<u128>());
+        self.0.insert(key.clone(), user_id);
+        key
+    }
+
+    fn owner(&self, headers: &HeaderMap) -> Option<UserId> {
+        let sent = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+        self.0.get(sent.strip_prefix("Bearer ")?.trim()).copied()
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Paths {
+    items: Vec<StreamPath>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct StreamPath {
+    name: String,
+    ready: bool,
+}
+
+/// The one who's on, as long as they are. Someone else who streams has to wait
+fn choose(paths: &Paths, current: Option<UserId>) -> Option<UserId> {
+    let live = || {
+        let ready = paths.items.iter().filter(|path| path.ready);
+        ready.filter_map(|path| {
+            let id = path.name.parse().ok().filter(|id| *id != 0)?;
+            Some(UserId::new(id))
+        })
+    };
+    live()
+        .find(|id| Some(*id) == current)
+        .or_else(|| live().next())
+}
+
+/// Tells the house who streams. `host` is where MediaMTX runs
+pub async fn watch(host: &str, http: &reqwest::Client, plugin: &LlmPlugin, museum: &Museum) {
+    let url = format!("http://{host}:{API_PORT}/v3/paths/list");
+    let mut current = None;
+    let mut is_working = true;
+    loop {
+        let paths = async {
+            let response = http.get(&url).timeout(TIMEOUT).send().await?;
+            response.error_for_status()?.json::<Paths>().await
+        };
+        let live = match paths.await {
+            Ok(paths) => {
+                is_working = true;
+                choose(&paths, current)
+            }
+            Err(err) => {
+                // Not every time
+                if std::mem::take(&mut is_working) {
+                    tracing::warn!("Can't ask MediaMTX who streams: {err}");
+                }
+                None
+            }
+        };
+        if live != current {
+            current = live;
+            museum.set_stream(live.map(|user_id| plugin.stream_profile(user_id)));
+        }
+        tokio::time::sleep(CHECK_EVERY).await;
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+struct WebKey {
+    key: String,
+}
+
+// ponytail: only for the admin, while we try it out. Whoever has the key streams under their name
+pub async fn web_key(
+    State(mut storage): State<RedisStorage>,
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+) -> Response {
+    if profile.user_id != plugin.admin_id || plugin.media_host.is_none() {
+        return (StatusCode::FORBIDDEN, "Not for everyone yet").into_response();
+    }
+    let result = async {
+        let mut keys: StreamKeys = storage.get_opt(KEYS_KEY).await?.unwrap_or_default();
+        let key = keys.key_of(profile.user_id);
+        storage.set(KEYS_KEY, &keys).await?;
+        anyhow::Ok(key)
+    };
+    match result.await {
+        Ok(key) => ([(header::CACHE_CONTROL, "no-store")], Json(WebKey { key })).into_response(),
+        Err(err) => {
+            tracing::error!("Failed to get a stream key: {err:?}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// From OBS, which has no session: only a key
+pub async fn publish(
+    State(storage): State<RedisStorage>,
+    State(plugin): State<Arc<LlmPlugin>>,
+    headers: HeaderMap,
+    offer: String,
+) -> Response {
+    let Some(user_id) = owner(storage, &headers).await else {
+        return (StatusCode::UNAUTHORIZED, "Unknown stream key").into_response();
+    };
+    tracing::info!("{user_id} starts streaming");
+    answer(&plugin, &format!("{user_id}/whip"), offer).await
+}
+
+/// OBS stops
+pub async fn unpublish(
+    State(storage): State<RedisStorage>,
+    State(plugin): State<Arc<LlmPlugin>>,
+    Path(session): Path<String>,
+    headers: HeaderMap,
+) -> StatusCode {
+    let (Some(user_id), Some(host)) = (owner(storage, &headers).await, &plugin.media_host) else {
+        return StatusCode::UNAUTHORIZED;
+    };
+    if !session
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return StatusCode::NOT_FOUND;
+    }
+    let url = format!("http://{host}:{HANDSHAKE_PORT}/{user_id}/whip/{session}");
+    let request = plugin.llm_client.http().delete(url).timeout(TIMEOUT);
+    match request.send().await {
+        Ok(_) => StatusCode::OK,
+        Err(err) => {
+            tracing::warn!("Failed to end a stream: {err}");
+            StatusCode::BAD_GATEWAY
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct WatchQuery {
+    user_id: UserId,
+}
+
+/// From the pages of logged-in people
+pub async fn web_watch(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Query(WatchQuery { user_id }): Query<WatchQuery>,
+    offer: String,
+) -> Response {
+    answer(&plugin, &format!("{user_id}/whep"), offer).await
+}
+
+async fn owner(mut storage: RedisStorage, headers: &HeaderMap) -> Option<UserId> {
+    match storage.get_opt::<StreamKeys>(KEYS_KEY).await {
+        Ok(keys) => keys?.owner(headers),
+        Err(err) => {
+            tracing::error!("Failed to load the stream keys: {err:?}");
+            None
+        }
+    }
+}
+
+async fn answer(plugin: &LlmPlugin, path: &str, offer: String) -> Response {
+    let Some(host) = &plugin.media_host else {
+        return (StatusCode::NOT_FOUND, "No live streams here").into_response();
+    };
+    let url = format!("http://{host}:{HANDSHAKE_PORT}/{path}");
+    shake_hands(plugin.llm_client.http(), &url, offer).await
+}
+
+/// Sends an offer to MediaMTX, and its answer back
+async fn shake_hands(http: &reqwest::Client, url: &str, offer: String) -> Response {
+    let request = http
+        .post(url)
+        .header("content-type", SDP)
+        .timeout(TIMEOUT)
+        .body(offer);
+    let answer = async {
+        let response = request.send().await?;
+        let status = response.status().as_u16();
+        // Like /1234/whip/<session>
+        let location = response.headers().get("location");
+        let session = location
+            .and_then(|location| location.to_str().ok()?.rsplit('/').next())
+            .map(|session| format!("{PUBLIC_PATH}/{session}"));
+        reqwest::Result::Ok((status, session, response.text().await?))
+    };
+    match answer.await {
+        Ok((201, session, answer)) => (
+            StatusCode::CREATED,
+            [
+                (header::CONTENT_TYPE, SDP.to_string()),
+                (header::LOCATION, session.unwrap_or_default()),
+            ],
+            answer,
+        )
+            .into_response(),
+        Ok((404, ..)) => (StatusCode::NOT_FOUND, "They don't stream").into_response(),
+        Ok((status, _, text)) => {
+            tracing::warn!("MediaMTX refused a connection ({status}): {text}");
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+        Err(err) => {
+            tracing::warn!("Failed to reach MediaMTX: {err}");
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_belong_to_someone() {
+        let mut keys = StreamKeys::default();
+        let (own, other) = (keys.key_of(UserId::new(1)), keys.key_of(UserId::new(2)));
+        assert_eq!(keys.key_of(UserId::new(1)), own);
+        assert_ne!(own, other);
+        let owner = |sent: &str| {
+            let headers = HeaderMap::from_iter([(header::AUTHORIZATION, sent.parse().unwrap())]);
+            keys.owner(&headers)
+        };
+        assert_eq!(owner(&format!("Bearer {other}")), Some(UserId::new(2)));
+        for wrong in ["Bearer ", "Bearer nope", &own, &format!("Basic {own}")] {
+            assert_eq!(owner(wrong), None);
+        }
+        assert_eq!(keys.owner(&HeaderMap::new()), None);
+    }
+
+    #[tokio::test]
+    async fn passes_the_answer_on() {
+        let media = axum::Router::new().route(
+            "/7/whip",
+            axum::routing::post(async |headers: HeaderMap, offer: String| {
+                assert_eq!(headers["content-type"], SDP);
+                let location = [("location", "/7/whip/12-ab")];
+                (StatusCode::CREATED, location, format!("answer to {offer}"))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, media).into_future());
+        let http = reqwest::Client::new();
+        let answer = shake_hands(&http, &format!("{url}/7/whip"), "offer".to_string()).await;
+        assert_eq!(answer.status(), StatusCode::CREATED);
+        assert_eq!(
+            answer.headers()["location"],
+            "/plugin-api/llm/stream/whip/12-ab"
+        );
+        let body = axum::body::to_bytes(answer.into_body(), 100).await.unwrap();
+        assert_eq!(body, "answer to offer");
+        let nobody = shake_hands(&http, &format!("{url}/9/whep"), String::new()).await;
+        assert_eq!(nobody.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn stays_on_who_streams() {
+        let paths = |items: &[(&str, bool)]| {
+            let items = items.iter().map(|&(name, ready)| StreamPath {
+                name: name.to_string(),
+                ready,
+            });
+            Paths {
+                items: items.collect(),
+            }
+        };
+        let two = paths(&[("7", true), ("9", true)]);
+        assert_eq!(choose(&two, None), Some(UserId::new(7)));
+        assert_eq!(choose(&two, Some(UserId::new(9))), Some(UserId::new(9)));
+        assert_eq!(
+            choose(&two, Some(UserId::new(5))),
+            Some(UserId::new(7)),
+            "that one is over"
+        );
+        let nobody = paths(&[("7", false), ("test", true), ("0", true)]);
+        assert_eq!(choose(&nobody, Some(UserId::new(7))), None);
+    }
+}
