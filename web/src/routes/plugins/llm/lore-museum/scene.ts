@@ -31,6 +31,7 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
+import type { Counter } from './shop';
 import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
@@ -442,6 +443,8 @@ export type Reach = {
   /** The camera we're at */
   tripod: number | null;
   tv: boolean;
+  /** Of the mall, that we're in front of */
+  counter: Counter | null;
   /** For how many more seconds we're faster, after a meal */
   energy: number;
   /** What E does, so its button shows the key. Null while lying, playing or watching */
@@ -471,6 +474,7 @@ export type Use =
   | 'race'
   | 'trivia'
   | 'takeChair'
+  | 'counter'
   | 'attraction'
   | 'pet'
   | 'butler'
@@ -2116,6 +2120,7 @@ export function createLoreMuseum(
       instrument: isFree ? freeInstrument() : null,
       tripod: isFree ? nearTripod() : null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
+      counter: null,
       energy: Math.ceil(energy),
       use: isFree ? useAction() : null
     };

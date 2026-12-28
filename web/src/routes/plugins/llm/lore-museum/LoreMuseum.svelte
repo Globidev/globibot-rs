@@ -487,6 +487,7 @@
     instrument: null,
     tripod: null,
     tv: false,
+    counter: null,
     energy: 0,
     use: null
   });
