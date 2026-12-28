@@ -144,6 +144,7 @@ import {
 } from './grand-prix';
 import { createRaceTrack } from './race-track';
 import { createPets, PETS, type Following } from './pets';
+import { createMouseLook, MAX_PITCH, turnView } from './mouse-look';
 import { bedroomChairs, chairAt, chairNear, CHAIRS, INSTRUMENT_CHAIRS, type Chair } from './chairs';
 import { buildHeld, createInstruments, GRIPS, HOLDS } from './instrument-models';
 import { SAXOPHONE, type Players } from './instruments';
@@ -247,6 +248,10 @@ export type MuseumContent = {
 };
 
 type Callbacks = {
+  /** The mouse looks around now, or not anymore. `isLost` when the browser took it back */
+  onlook: (isLooking: boolean, isLost: boolean) => void;
+  /** Whether there's something to use in the middle of the view, while the mouse looks around */
+  onaim: (hasTarget: boolean) => void;
   onselect: (target: Exclude<Target, { type: 'door' | 'couch' | 'arcade' }>) => void;
   /** Whose room the visitor is in now, null in the hall */
   onenter: (userId: string | null) => void;
@@ -485,7 +490,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.48.0';
+const MUSEUM_VERSION = '1.49.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -572,6 +577,8 @@ const PANE_SECONDS = 0.5;
 const STATUE_TURN_SECONDS = 16;
 const DESK_VIEW_SECONDS = 0.8;
 const TV_VIEW_SECONDS = 0.9;
+// After the mouse last moved, for the view of who drives to turn ahead again
+const LOOK_BACK_MS = 1000;
 // To know what's under the mouse
 const HOVER_MS = 100;
 const POSE_MS = 100;
@@ -1385,7 +1392,14 @@ export function createLoreMuseum(
 
   const raycaster = new THREE.Raycaster();
   raycaster.layers.enable(DETAILS_LAYER);
-  function rayOf(event: PointerEvent): THREE.Ray {
+  type OnPage = { clientX: number; clientY: number };
+  /** Of the view, where we aim while the mouse looks around */
+  function middle(): OnPage {
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    return { clientX: left + width / 2, clientY: top + height / 2 };
+  }
+
+  function rayOf(event: OnPage): THREE.Ray {
     const rect = canvas.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -1396,7 +1410,7 @@ export function createLoreMuseum(
   }
 
   /** What's under the pointer, and whose room that is in: null for the hall */
-  function pick(event: PointerEvent): {
+  function pick(event: OnPage): {
     target?: Target;
     point: THREE.Vector3;
     isFloor: boolean;
@@ -1432,7 +1446,7 @@ export function createLoreMuseum(
   let pointing: { at: THREE.Vector3; secondsLeft: number } | null = null;
   let ownPointer: ReturnType<typeof buildPointer> | null = null;
   /** For everyone to see, people included */
-  function pointAt(event: PointerEvent) {
+  function pointAt(event: OnPage) {
     const hit = pick(event);
     const { origin, direction } = raycaster.ray;
     const people = [
@@ -1796,6 +1810,8 @@ export function createLoreMuseum(
     const players = callbacks.instruments();
     if (!players || insideId !== null || ownInstrument() !== null || ride) return null;
     const { x, z } = visitor.position;
+    // Not from the arcade, through the wall
+    if (x > MUSIC_ROOM.right) return null;
     const near = INSTRUMENT_SPOTS.map((spot, index) => {
       const at = INSTRUMENT_CHAIRS[index] ?? spot;
       return { index, distance: Math.hypot(at.x - x, at.z - z) };
@@ -2389,7 +2405,16 @@ export function createLoreMuseum(
   // The last move of the mouse, until we know what's under it
   let hover: PointerEvent | null = null;
   let hoveredAt = 0;
+  const aimedFrom = new THREE.Matrix4();
   function updateCursor(now: number) {
+    if (look.isLocked()) {
+      // Half as often: walking around changes it all the time
+      if (now - hoveredAt < 2 * HOVER_MS || aimedFrom.equals(camera.matrixWorld)) return;
+      hoveredAt = now;
+      aimedFrom.copy(camera.matrixWorld);
+      callbacks.onaim(pick(middle())?.target !== undefined);
+      return;
+    }
     if (!hover || press || isWriting || isWatching || now - hoveredAt < HOVER_MS) return;
     const isOnBoard = callbacks.pen() !== null && pointOnBoard(rayOf(hover)) !== null;
     canvas.style.cursor = isOnBoard ? 'crosshair' : pick(hover)?.target ? 'pointer' : 'grab';
@@ -2399,9 +2424,23 @@ export function createLoreMuseum(
 
   let press: { x: number; y: number; dragged: boolean } | null = null;
 
+  // Ours is down since the mouse looks around: the click that locks it does nothing else
+  let isLookPress = false;
+  let lookedAt = -Infinity;
+  const look = createMouseLook(canvas, (isLocked, isLost) => {
+    press = null;
+    hover = null;
+    isLookPress = false;
+    callbacks.onlook(isLocked, isLost);
+  });
+
   function onPointerDown(event: PointerEvent) {
     if (!event.isPrimary || isWatching) return;
-    canvas.setPointerCapture(event.pointerId);
+    const isLooking = look.isLocked();
+    if (!isLooking) {
+      canvas.setPointerCapture(event.pointerId);
+      if (event.pointerType === 'mouse') look.request();
+    }
     if (arcade.playing !== null) {
       arcade.pointAt(rayOf(event));
       if (event.button === 0) arcade.press();
@@ -2425,6 +2464,10 @@ export function createLoreMuseum(
       if (event.button === 0 || event.button === 2) box(event.button === 2);
       return;
     }
+    if (isLooking) {
+      isLookPress = event.button === 0;
+      return;
+    }
     const pen = callbacks.pen();
     // The other button still looks around
     if (pen && event.button === 0) {
@@ -2445,6 +2488,15 @@ export function createLoreMuseum(
 
   function onPointerMove(event: PointerEvent) {
     if (!event.isPrimary) return;
+    if (look.isLocked()) {
+      turnsAlongPath = false;
+      lookedAt = performance.now();
+      Object.assign(
+        visitor,
+        turnView(visitor, event.movementX, event.movementY, settings.lookSpeed)
+      );
+      return;
+    }
     if (isWriting || isWatching) {
       canvas.style.cursor = 'default';
       return;
@@ -2483,7 +2535,7 @@ export function createLoreMuseum(
     turnsAlongPath = false;
     const turn = LOOK_SPEED * settings.lookSpeed * (settings.isLookInverted ? 1 : -1);
     visitor.yaw += dx * turn;
-    visitor.pitch = THREE.MathUtils.clamp(visitor.pitch + dy * turn, -1.2, 1.2);
+    visitor.pitch = THREE.MathUtils.clamp(visitor.pitch + dy * turn, -MAX_PITCH, MAX_PITCH);
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -2504,17 +2556,19 @@ export function createLoreMuseum(
       aim.held = null;
       return;
     }
-    const isClick = press && !press.dragged && event.button === 0;
+    const isClick = event.button === 0 && (isLookPress || (press && !press.dragged));
+    const at = isLookPress ? middle() : event;
     press = null;
+    isLookPress = false;
     canvas.style.cursor = 'grab';
     if (!isClick || isWatching || ownBed) return;
-    const hit = pick(event);
+    const hit = pick(at);
     if (isWriting) {
       if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
       return;
     }
     const isMouse = event.pointerType === 'mouse';
-    if (isMouse) pointAt(event);
+    if (isMouse) pointAt(at);
     // Players stay where they are
     if (isPlaying()) return;
     if (hit?.target?.type === 'door') clickDoor(hit.target.userId);
@@ -2685,7 +2739,7 @@ export function createLoreMuseum(
     // Not when it traveled
     if (moved < TELEPORT_DISTANCE) ride.vehicle.roll(isBackwards ? -moved : moved, seconds);
     // Back to looking ahead
-    if (moved > 0.5 * seconds && !press?.dragged) {
+    if (moved > 0.5 * seconds && !press?.dragged && performance.now() - lookedAt > LOOK_BACK_MS) {
       const share = 1 - Math.exp(-3 * seconds);
       visitor.yaw += angleBetween(visitor.yaw, ride.heading) * share;
     }
@@ -4075,6 +4129,7 @@ export function createLoreMuseum(
       }
       drafts = newDrafts;
     },
+    setMouseLook: look.setMode,
     setWriting(writing: boolean) {
       isWriting = writing;
     },
@@ -4215,6 +4270,7 @@ export function createLoreMuseum(
     dispose() {
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
+      look.dispose();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);

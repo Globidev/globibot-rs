@@ -34,7 +34,7 @@
 
 <section
   aria-label="Decorate your room"
-  class="absolute inset-x-3 bottom-16 flex max-h-[45dvh] flex-col rounded-lg bg-gray-900/95 text-sm shadow-2xl ring-1 ring-gray-700 sm:top-16 sm:right-3 sm:bottom-3 sm:left-auto sm:max-h-none sm:w-80"
+  class="absolute inset-x-3 bottom-[calc(var(--bottom)+0.5rem)] flex max-h-[45dvh] flex-col rounded-lg bg-gray-900/95 text-sm shadow-2xl ring-1 ring-gray-700 sm:top-16 sm:right-3 sm:bottom-[calc(var(--bottom)+0.5rem)] sm:left-auto sm:max-h-none sm:w-80 xl:bottom-3"
 >
   <header class="flex items-center justify-between border-b border-gray-700 px-4 py-3">
     <h2 class="font-semibold">Your room</h2>

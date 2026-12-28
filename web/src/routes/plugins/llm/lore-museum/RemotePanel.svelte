@@ -53,7 +53,7 @@
 
 <section
   aria-label="Remote of the TV"
-  class="absolute inset-x-3 bottom-16 flex max-h-[45dvh] flex-col rounded-lg bg-gray-900/95 text-xs shadow-2xl ring-1 ring-[#b8862f] sm:top-16 sm:right-3 sm:bottom-auto sm:left-auto sm:max-h-[calc(100dvh-5rem)] sm:w-88"
+  class="absolute inset-x-3 bottom-[calc(var(--bottom)+0.5rem)] flex max-h-[45dvh] flex-col rounded-lg bg-gray-900/95 text-xs shadow-2xl ring-1 ring-[#b8862f] sm:top-16 sm:right-3 sm:bottom-auto sm:left-auto sm:max-h-[calc(100dvh-var(--bottom)-5rem)] sm:w-88 xl:max-h-[calc(100dvh-5rem)]"
 >
   <header class="flex items-center justify-between border-b border-gray-700 px-4 py-3">
     <h2 class="text-sm font-semibold">Remote</h2>

@@ -25,8 +25,6 @@
     isSomeoneTalking: () => boolean;
     /** There's something else on the right */
     hasSidePanel: boolean;
-    /** There's something at the bottom, as wide as a phone */
-    hasNews: boolean;
     /** The keyboard goes back to the house */
     onaction: () => void;
   };
@@ -42,7 +40,6 @@
     hasRadioProblem,
     isSomeoneTalking,
     hasSidePanel,
-    hasNews,
     onaction
   }: Props = $props();
 
@@ -160,9 +157,9 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 
 <div
-  class="pointer-events-none absolute right-3 flex max-h-[calc(100dvh-9rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 text-xs *:pointer-events-auto lg:bottom-3 {hasNews
-    ? 'bottom-40'
-    : 'bottom-16'} {hasSidePanel ? 'max-sm:hidden sm:right-86' : ''}"
+  class="pointer-events-none absolute right-3 bottom-[calc(var(--bottom)+0.5rem)] flex max-h-[calc(100dvh-var(--bottom)-5.5rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 text-xs *:pointer-events-auto xl:bottom-3 {hasSidePanel
+    ? 'max-sm:hidden sm:right-86'
+    : ''}"
 >
   {#if canPick}
     <section
