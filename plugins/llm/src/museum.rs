@@ -180,6 +180,9 @@ struct People {
     best_laps: BestLaps,
     orders: Orders,
     pets: Pets,
+    /// The post the cookbook of the kitchen lies open at, see [`food`](crate::food)
+    // ponytail: not saved, it's at its cover after a restart
+    cookbook: Option<MessageId>,
     butler: Butler,
     whiteboard: Whiteboard,
 }
@@ -596,6 +599,10 @@ enum FromVisitor {
     Pet {
         pet: u8,
     },
+    /// Leaves the cookbook open at the page of a post, for everyone to see
+    OpenCookbook {
+        post: MessageId,
+    },
     /// Of the bossman's shop, by index in the website's menu
     OrderFood {
         dish: u8,
@@ -673,6 +680,10 @@ enum ToVisitor<'a> {
         has_whiteboard: bool,
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
+        cookbook: Option<MessageId>,
+    },
+    CookbookOpened {
+        post: MessageId,
     },
     Whiteboard {
         whiteboard: whiteboard::View<'a>,
@@ -885,6 +896,7 @@ impl Museum {
                 best_laps,
                 orders: Orders::new(Instant::now()),
                 pets: Pets::default(),
+                cookbook: None,
                 butler: Butler::default(),
                 whiteboard,
             }),
@@ -1853,6 +1865,7 @@ impl Museum {
             has_butler: true,
             has_whiteboard: true,
             pets: people.pets.view(now),
+            cookbook: people.cookbook,
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -1879,6 +1892,7 @@ impl Museum {
             arcade,
             claw,
             pets,
+            cookbook,
             butler,
             ..
         } = &mut *people;
@@ -2117,6 +2131,12 @@ impl Museum {
             FromVisitor::Pet { pet } => {
                 if visitors.contains_key(&id) && pets.pet(pet, id, Instant::now()) {
                     self.send(ToVisitor::Petted { pet, id });
+                }
+            }
+            FromVisitor::OpenCookbook { post } => {
+                if visitors.contains_key(&id) && *cookbook != Some(post) {
+                    *cookbook = Some(post);
+                    self.send(ToVisitor::CookbookOpened { post });
                 }
             }
             FromVisitor::Leave => {
@@ -3235,6 +3255,32 @@ mod tests {
         assert_eq!(board["whiteboard"]["strokes"][0]["by"], "7");
         museum.receive(1, &member(), message(json!({ "type": "undo_drawing" })));
         assert_eq!(next(), json!({ "type": "erased", "ids": [1] }));
+    }
+
+    #[test]
+    fn the_cookbook_stays_open_where_it_was_left() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        let everyone: Value = serde_json::from_str(&everyone).unwrap();
+        assert_eq!(everyone["cookbook"], Value::Null);
+        let open = json!({ "type": "open_cookbook", "post": "20" });
+        // Not from outside
+        museum.receive(1, &member(), message(open.clone()));
+        let enter = json!({ "type": "move", "pose": pose(1.0) });
+        for sent in [enter, open.clone(), open] {
+            museum.receive(1, &member(), message(sent));
+        }
+        let received = std::iter::from_fn(|| messages.try_recv().ok())
+            .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+            .collect_vec();
+        assert_eq!(received.len(), 2);
+        assert_eq!(
+            received[1],
+            json!({ "type": "cookbook_opened", "post": "20" })
+        );
+        // For who comes later
+        let everyone: Value = serde_json::from_str(&museum.join(2).0).unwrap();
+        assert_eq!(everyone["cookbook"], "20");
     }
 
     #[test]

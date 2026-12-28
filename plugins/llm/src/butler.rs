@@ -64,7 +64,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     Next to the shop, a large kitchen with stools around its island, and Dory's own air fryer, \
     the pride of the house, under a neon sign: nobody else touches it. \
     On the island lies the cookbook of the house: a page for each picture that members posted in \
-    the food channel of Discord. The latest ones people reacted to are on the fridge, and a \
+    the food channel of Discord. Whoever reads it can leave it open at a page, which everyone \
+    then sees on the island. The latest ones people reacted to are on the fridge, and a \
     different one hangs on the wall every day, as the dish of the day. \
     Finishing a doner, or a slice of the pizza of the dining table, makes one faster for a while.
     - By a pillar north-west of the dance floor, a jukebox: anyone queues music from YouTube, \
