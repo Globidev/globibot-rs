@@ -1113,8 +1113,8 @@
       {#if photoTimer && photoSeconds !== null}
         {@const { by, member, tripod } = photoTimer}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200 tabular-nums">
-          📸 {by === visitors.ownId ? 'Your' : `${member.username}'s`} group photo on
-          {TRIPODS[tripod]?.name ?? 'the terrace'}, for the general channel:
+          📸 {by === visitors.ownId ? 'Your' : `${member.username}'s`} group photo
+          {TRIPODS[tripod]?.name ?? 'in the house'}, for the general channel:
           {photoSeconds > 0 ? `${photoSeconds} s` : 'cheese!'}
         </span>
         {#if photoSeconds > 1 && TRIPODS[tripod] && !isWatching}

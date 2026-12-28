@@ -198,9 +198,10 @@ export const HOUSE_MIRROR: Mirror = {
 export type Tripod = { name: string; x: number; z: number; yaw: number };
 /** For group photos. By index in the plugin: only ever add some at the end */
 export const TRIPODS: Tripod[] = [
-  { name: 'the dance floor', x: -4.6, z: 8.4, yaw: -0.8 },
-  // With the pool behind, and the fireworks
-  { name: 'the terrace', x: -8, z: 15.6, yaw: Math.PI }
+  // With the whole drawing behind
+  { name: 'in front of the whiteboard', x: 32, z: WHITEBOARD.z, yaw: -Math.PI / 2 },
+  // With the pools behind, and the fireworks. The slide is just out of the picture
+  { name: 'on the terrace', x: -4.5, z: 17.5, yaw: Math.PI + 0.55 }
 ];
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };

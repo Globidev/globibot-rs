@@ -239,17 +239,27 @@ function plankTexture(depth: number): THREE.Texture {
 
 const DISCORD_GREY = 0x36393f;
 
-/** Avatars can be see-through: `behind` shows there, they'd be black otherwise */
-export function avatarMaterial(map: THREE.Texture, behind = DISCORD_GREY) {
-  const material = new THREE.MeshBasicMaterial({ map, color: behind });
+/** Avatars can be see-through: a color shows there, they'd be black otherwise */
+export function avatarMaterial(map: THREE.Texture) {
+  const material = new THREE.MeshBasicMaterial({ map, color: DISCORD_GREY });
+  material.onBeforeCompile = showBehind;
+  return material;
+}
+/** On a head: the skin behind is in the same light as the rest of it, the picture is always bright */
+export function faceMaterial(map: THREE.Texture, skin: number) {
+  const material = new THREE.MeshStandardMaterial({ map, color: skin });
   material.onBeforeCompile = showBehind;
   return material;
 }
 function showBehind(shader: { fragmentShader: string }) {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <map_fragment>',
-    `vec4 picture = texture2D(map, vMapUv);
-    diffuseColor.rgb = mix(diffuseColor.rgb, picture.rgb, picture.a);`
+    'vec4 picture = texture2D(map, vMapUv);'
+  );
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <opaque_fragment>',
+    `outgoingLight = mix(outgoingLight, picture.rgb, picture.a);
+    #include <opaque_fragment>`
   );
 }
 

@@ -12,9 +12,9 @@ import {
   box,
   buildVoxelEmoji,
   canvasTexture,
-  avatarMaterial,
   DETAILS_LAYER,
   disposeGroup,
+  faceMaterial,
   fitText,
   LINE_HEIGHT,
   newCanvas,
@@ -177,7 +177,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   head.position.y = HEAD_HEIGHT;
   const face = new THREE.Mesh(
     new THREE.PlaneGeometry(HEAD_SIZE, HEAD_SIZE),
-    avatarMaterial(avatar, own.skin)
+    faceMaterial(avatar, own.skin)
   );
   face.position.z = -HEAD_SIZE / 2 - 0.002;
   face.rotation.y = Math.PI;
@@ -193,10 +193,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   );
   const name = buildName(username);
   // Instead of the name when they're seen from behind, on the back of the couch
-  const badge = new THREE.Mesh(
-    new THREE.CircleGeometry(0.24, 32),
-    avatarMaterial(avatar, own.skin)
-  );
+  const badge = new THREE.Mesh(new THREE.CircleGeometry(0.24, 32), faceMaterial(avatar, own.skin));
   badge.visible = false;
   // Everything that floats above their head
   const above = new THREE.Group();
