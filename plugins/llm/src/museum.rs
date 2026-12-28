@@ -6,7 +6,7 @@
 //! Poses are passed around as they are: the browsers know the museum's layout, not the plugin.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     num::NonZeroU64,
     sync::{
         Arc,
@@ -46,6 +46,7 @@ use crate::{
     boxing::{self, Boxing},
     butler::{Butler, Situation},
     casino::{self, Casino},
+    chat_log::{self, ChatLog},
     claw::{self, Claw, Plushie},
     clips::{self, Clips},
     darts::{self, Darts},
@@ -92,7 +93,7 @@ const MAX_VOICE_PACKETS_PER_SECOND: u32 = 50;
 const MAX_VOICE_PACKET_BYTES: usize = 400;
 /// Older ones are skipped for whoever is late: nobody wants to hear them anymore
 const MAX_LATE_VOICE_PACKETS: usize = 64;
-/// After the first change to a bedroom, which is often followed by others
+/// After the first change to a bedroom, or the first message, which is often followed by others
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// People draw for a while, and all of it is saved each time
 const SAVE_WHITEBOARD_AFTER: Duration = Duration::from_secs(10);
@@ -125,6 +126,7 @@ pub struct Museum {
     clips_changed: Notify,
     best_laps_changed: Notify,
     whiteboard_changed: Notify,
+    chat_log_changed: Notify,
 }
 
 /// 20 ms of someone talking. Only passed on, never kept
@@ -139,7 +141,7 @@ struct Voice {
 /// The custom emojis of Discord by name, for the website to show `:name:` as a picture
 pub type Emojis = BTreeMap<String, Emoji>;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Emoji {
     pub id: EmojiId,
     pub is_animated: bool,
@@ -191,6 +193,7 @@ struct People {
     instruments: Instruments,
     butler: Butler,
     whiteboard: Whiteboard,
+    chat_log: ChatLog,
 }
 
 /// One of the TVs, with couches of its own
@@ -646,6 +649,8 @@ enum FromVisitor {
     },
     /// They want to see it from now on. Only they get it
     ShowWhiteboard,
+    /// They want what was said before they came. Only they get it
+    ShowChatLog,
     Draw {
         line: whiteboard::Line,
     },
@@ -717,6 +722,8 @@ enum ToVisitor<'a> {
         has_butler: bool,
         /// Same for the whiteboard. It's only sent to who asks for it: it's big
         has_whiteboard: bool,
+        /// Same for what was said before
+        has_chat_log: bool,
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
         cookbook: Option<MessageId>,
@@ -735,6 +742,9 @@ enum ToVisitor<'a> {
     },
     Whiteboard {
         whiteboard: whiteboard::View<'a>,
+    },
+    ChatLog {
+        lines: &'a VecDeque<chat_log::Line>,
     },
     Drawn {
         #[serde(flatten)]
@@ -869,10 +879,13 @@ enum ToVisitor<'a> {
         target: u64,
         touch: Touch,
     },
+    // `said_at` is the one of the line in the chat log
     ButlerSaid {
+        said_at: u64,
         text: &'a str,
     },
     Said {
+        said_at: u64,
         id: u64,
         text: &'a str,
     },
@@ -881,6 +894,7 @@ enum ToVisitor<'a> {
     },
     /// Posted on Discord, in the lounge's channel
     DiscordSaid {
+        said_at: u64,
         message_id: MessageId,
         lounger: &'a Lounger,
         text: &'a str,
@@ -889,6 +903,7 @@ enum ToVisitor<'a> {
     },
     /// The bot did, in the same channel
     BotSaid {
+        said_at: u64,
         message_id: MessageId,
         member: &'a DiscordProfile,
         text: &'a str,
@@ -921,6 +936,7 @@ impl Museum {
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
         purses: casino::Purses,
+        chat_log: ChatLog,
     ) -> Self {
         Self {
             people: Mutex::new(People {
@@ -957,6 +973,7 @@ impl Museum {
                 instruments: Instruments::default(),
                 butler: Butler::default(),
                 whiteboard,
+                chat_log,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -978,6 +995,7 @@ impl Museum {
             clips_changed: Notify::new(),
             best_laps_changed: Notify::new(),
             whiteboard_changed: Notify::new(),
+            chat_log_changed: Notify::new(),
         }
     }
 
@@ -1058,6 +1076,13 @@ impl Museum {
         self.whiteboard_changed.notified().await;
         tokio::time::sleep(SAVE_WHITEBOARD_AFTER).await;
         self.people.lock().whiteboard.clone()
+    }
+
+    /// Same for what was said
+    pub async fn changed_chat_log(&self) -> ChatLog {
+        self.chat_log_changed.notified().await;
+        tokio::time::sleep(SAVE_AFTER).await;
+        self.people.lock().chat_log.clone()
     }
 
     /// Moves races on when their time is up
@@ -1265,8 +1290,11 @@ impl Museum {
     }
 
     pub fn say_as_butler(&self, text: &str) {
-        self.people.lock().butler.say(text, Instant::now());
-        self.send(ToVisitor::ButlerSaid { text });
+        let people = &mut *self.people.lock();
+        people.butler.say(text, Instant::now());
+        let said_at = people.chat_log.add(None, text, &Emojis::new(), None);
+        self.chat_log_changed.notify_one();
+        self.send(ToVisitor::ButlerSaid { said_at, text });
     }
 
     pub async fn trivia_wanted(&self) {
@@ -1860,7 +1888,12 @@ impl Museum {
         emojis: &Emojis,
     ) {
         let mut people = self.people.lock();
+        let said_at = people
+            .chat_log
+            .add(Some(member.clone()), text, emojis, Some(message_id));
+        self.chat_log_changed.notify_one();
         self.send(ToVisitor::DiscordSaid {
+            said_at,
             message_id,
             lounger: people.lounge(member, Instant::now()),
             text,
@@ -1877,8 +1910,13 @@ impl Museum {
         emojis: &Emojis,
     ) {
         let mut people = self.people.lock();
+        let said_at = people
+            .chat_log
+            .add(Some(bot.clone()), text, emojis, Some(message_id));
+        self.chat_log_changed.notify_one();
         people.bot = bot;
         self.send(ToVisitor::BotSaid {
+            said_at,
             message_id,
             member: &people.bot,
             text,
@@ -1887,7 +1925,17 @@ impl Museum {
     }
 
     pub fn discord_deleted(&self, message_id: MessageId) {
+        let mut people = self.people.lock();
+        if people.chat_log.delete(message_id) {
+            self.chat_log_changed.notify_one();
+        }
         self.send(ToVisitor::DiscordDeleted { message_id });
+    }
+
+    fn chat_log(&self) -> Utf8Bytes {
+        let mut people = self.people.lock();
+        let lines = people.chat_log.lines();
+        ToVisitor::ChatLog { lines }.to_json()
     }
 
     fn send(&self, message: ToVisitor) {
@@ -1940,6 +1988,7 @@ impl Museum {
             orders: people.orders.view(now),
             has_butler: true,
             has_whiteboard: true,
+            has_chat_log: true,
             pets: people.pets.view(now),
             cookbook: people.cookbook,
             instruments: &people.instruments,
@@ -1972,6 +2021,7 @@ impl Museum {
             cookbook,
             instruments,
             butler,
+            chat_log,
             ..
         } = &mut *people;
         let changed_bedrooms = match message {
@@ -2126,7 +2176,14 @@ impl Museum {
                 let text = text.split_whitespace().join(" ");
                 let is_sendable = !text.is_empty() && text.chars().count() <= MAX_CHAT_CHARS;
                 if is_sendable && visitors.contains_key(&id) {
-                    self.send(ToVisitor::Said { id, text: &text });
+                    // Its emojis are ours: pages have them
+                    let said_at = chat_log.add(Some(member.clone()), &text, &Emojis::new(), None);
+                    self.chat_log_changed.notify_one();
+                    self.send(ToVisitor::Said {
+                        said_at,
+                        id,
+                        text: &text,
+                    });
                     if is_near_butler {
                         butler.hear(&member.username, &text, Instant::now());
                         self.butler_heard.notify_one();
@@ -2232,6 +2289,7 @@ impl Museum {
             | FromVisitor::CancelOrder
             | FromVisitor::BinOrder { .. }
             | FromVisitor::ShowWhiteboard
+            | FromVisitor::ShowChatLog
             | FromVisitor::Draw { .. }
             | FromVisitor::UndoDrawing
             | FromVisitor::WipeWhiteboard { .. }
@@ -2364,6 +2422,10 @@ impl Museum {
                             // it has
                             if matches!(message, FromVisitor::ShowWhiteboard) {
                                 send(socket, Message::Text(self.whiteboard())).await?;
+                            }
+                            // Same
+                            if matches!(message, FromVisitor::ShowChatLog) {
+                                send(socket, Message::Text(self.chat_log())).await?;
                             }
                             self.receive(id, member, message);
                         }
@@ -2517,6 +2579,7 @@ mod tests {
             Whiteboard::default(),
             shooting::Records::default(),
             casino::Purses::default(),
+            ChatLog::default(),
         )
     }
 
@@ -3095,8 +3158,55 @@ mod tests {
         assert_eq!(situation.people.len(), 1);
         let (_, mut messages) = museum.join(9);
         museum.say_as_butler("Is it?");
+        let mut said = parse(&messages.try_recv().unwrap());
+        assert!(said["said_at"].take().is_u64());
+        let expected = json!({ "type": "butler_said", "said_at": null, "text": "Is it?" });
+        assert_eq!(said, expected);
+    }
+
+    #[test]
+    fn what_was_said_is_kept_for_who_comes_later() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let say = |text: &str| {
+            museum.receive(
+                1,
+                &member(),
+                message(json!({ "type": "say", "text": text })),
+            );
+        };
+        say("not in the house yet");
+        museum.receive(
+            1,
+            &member(),
+            message(json!({ "type": "move", "pose": pose(0.0) })),
+        );
+        messages.try_recv().unwrap();
+        say("hi  there");
+        museum.say_as_butler("Good evening");
+        let emojis = discord_emojis("<:dance:4>");
+        museum.discord_said(MessageId::new(5), member(), ":dance:", &emojis);
+        museum.discord_said(MessageId::new(6), member(), "oops", &Emojis::new());
+        museum.bot_said(MessageId::new(7), bot(), "next!", &Emojis::new());
+        museum.discord_deleted(MessageId::new(6));
+
+        let log = parse(&museum.chat_log());
+        assert_eq!(log["type"], "chat_log");
+        let lines = log["lines"].as_array().unwrap();
+        let texts = lines.iter().map(|line| line["text"].as_str().unwrap());
+        assert_eq!(
+            texts.collect_vec(),
+            ["hi there", "Good evening", ":dance:", "next!"]
+        );
+        assert_eq!(lines[0]["member"]["username"], "Alice");
+        assert_eq!(lines[1]["member"], Value::Null);
+        assert_eq!(lines[2]["emojis"]["dance"]["id"], "4");
+        assert_eq!(lines[3]["message_id"], "7");
+
+        // For pages to know which ones they have
         let said = parse(&messages.try_recv().unwrap());
-        assert_eq!(said, json!({ "type": "butler_said", "text": "Is it?" }));
+        assert_eq!(said["type"], "said");
+        assert_eq!(said["said_at"], lines[0]["said_at"]);
     }
 
     #[test]
@@ -3371,10 +3481,10 @@ mod tests {
             );
             next()
         };
-        assert_eq!(
-            say(" hi\n there ").unwrap(),
-            json!({ "type": "said", "id": 2, "text": "hi there" })
-        );
+        let said = say(" hi\n there ").unwrap();
+        assert_eq!(said["type"], "said");
+        assert_eq!(said["id"], 2);
+        assert_eq!(said["text"], "hi there");
         assert_eq!(say(" \n"), None);
         assert_eq!(say(&"é".repeat(MAX_CHAT_CHARS + 1)), None);
         assert!(say(&"é".repeat(MAX_CHAT_CHARS)).is_some());

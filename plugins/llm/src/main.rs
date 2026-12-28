@@ -6,6 +6,7 @@ mod bowling;
 mod boxing;
 mod butler;
 mod casino;
+mod chat_log;
 mod chime_in;
 mod claw;
 mod clips;
@@ -58,6 +59,7 @@ use axum::{
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 use bedrooms::{BEDROOMS_KEY, Bedrooms};
 use casino::CASINO_KEY;
+use chat_log::{CHAT_LOG_KEY, ChatLog};
 use chime_in::{Candidate, ChimeIn};
 use claw::CLAW_KEY;
 use commands::{
@@ -226,6 +228,15 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the chips of the casino")?
             .unwrap_or_default();
+        // Not worth staying down for
+        let chat_log = storage
+            .get_opt::<ChatLog>(CHAT_LOG_KEY)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::error!("Failed to load the chat of the house: {err:?}");
+                None
+            })
+            .unwrap_or_default();
 
         LlmPlugin::from_env(
             guild_id,
@@ -246,6 +257,7 @@ async fn main() -> anyhow::Result<()> {
             whiteboard,
             shooting_records,
             purses,
+            chat_log,
             storage.clone(),
         )
     })
@@ -417,6 +429,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_chat_log = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let chat_log = museum.changed_chat_log().await;
+                if let Err(err) = storage.set(CHAT_LOG_KEY, &chat_log).await {
+                    tracing::error!("Failed to save the chat of the house: {err:?}");
+                }
+            }
+        }
+    };
+
     let museum = Arc::clone(&plugin.inner.museum);
     let races = museum.run_races();
     let clips = museum.run_clips();
@@ -550,6 +575,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_whiteboard => {
             tracing::info!("Whiteboard saving task has shut down");
+        },
+        _ = save_chat_log => {
+            tracing::info!("Chat log saving task has shut down");
         },
         _ = clips => {
             tracing::info!("Clips task has shut down");
@@ -1805,6 +1833,7 @@ impl LlmPlugin {
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
         purses: casino::Purses,
+        chat_log: ChatLog,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -1907,6 +1936,7 @@ impl LlmPlugin {
                 whiteboard,
                 shooting_records,
                 purses,
+                chat_log,
             )),
             bot_id,
             bot_profile,

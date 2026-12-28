@@ -34,6 +34,8 @@
   import { loadArts, type Art } from './art';
   import { loadPosts, type Board, type StarboardPost } from './starboard';
   import type { FoodPost } from './food';
+  import ChatPanel from './ChatPanel.svelte';
+  import type { ChatMessage } from './chat-log';
   import Cookbook from './Cookbook.svelte';
   import Guestbook from './Guestbook.svelte';
   import { doorOf } from './bedrooms';
@@ -133,8 +135,10 @@
 
   // How long messages stay in view
   const CHAT_SECONDS = 12;
-  // Negative for older ones: already gone
   const fadeDelay = (at: number) => `${at + CHAT_SECONDS * 1000 - Date.now()}ms`;
+  const isRecent = ({ at }: ChatMessage) => Date.now() - at < CHAT_SECONDS * 1000;
+  // What was said is always in the corner of wider pages, next to the emotes
+  const MIN_WIDTH_FOR_CHAT = 900;
 
   const TABLE_ICONS: Record<TableName, string> = {
     billiards: 'icon-[mdi--billiards]',
@@ -170,6 +174,7 @@
     [`1 to ${EMOTES.length}`, 'React'],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
     ['T, Enter', 'Chat with everyone here. :name: for the emojis of the server'],
+    ['Page Up, Page Down', 'Read what was said before'],
     ['Hold F', 'Talk to the people near you'],
     ['N', 'Open your microphone, for them to hear you whenever you speak, or close it'],
     [
@@ -263,6 +268,7 @@
   let isButlerListening = $state(false);
   let chatText = $state('');
   let chatInput = $state<HTMLInputElement>();
+  let chatPanel = $state<ChatPanel>();
   let suggested = $derived(suggestEmojis(chatText, visitors.emojis));
   let settings = $state(loadSettings());
   let layout = $derived(watchLayout(pageWidth, pageHeight, watchOptions(settings, screen)));
@@ -283,6 +289,14 @@
   let column = $derived(isWatching ? layout.column : null);
   // Of what's at the bottom of the page, from the emotes up: the panels stay above it, with --bottom
   let bottomHeight = $state(0);
+  const hasMouse = window.matchMedia('(pointer: fine)').matches;
+  let hasChatCorner = $derived(hasMouse && !isWatching && pageWidth >= MIN_WIDTH_FOR_CHAT);
+  let isChatInCorner = $derived(hasChatCorner && (settings.hasChat || isChatting));
+  // Back to the latest messages
+  $effect(() => {
+    if (!isChatting) chatPanel?.scrollToEnd();
+  });
+  untrack(() => visitors.showChatLog());
   let museumDialog: HTMLDialogElement;
   const voices = untrack(() => createVoices(visitors.talk));
   // Its button is clicked when it's down for less than that, held otherwise
@@ -1585,9 +1599,7 @@
     )
   );
 
-  // The mouse looks around, unless something here has to be clicked, or aimed at
-  const hasMouse = window.matchMedia('(pointer: fine)').matches;
-  // It does, as far as the browser lets it
+  // The mouse looks around, as far as the browser lets it
   let isLooking = $state(false);
   // With something in the middle of the view to click on
   let isAiming = $state(false);
@@ -1667,8 +1679,19 @@
       isMouseFree = true;
       return;
     }
+    const isTyping = event.target instanceof HTMLInputElement;
+    const pages = { PageUp: -1, PageDown: 1 } as const;
+    if (
+      (event.key === 'PageUp' || event.key === 'PageDown') &&
+      chatPanel &&
+      (isChatting || (areKeysForMuseum() && !isTyping))
+    ) {
+      event.preventDefault();
+      chatPanel.turnPage(pages[event.key]);
+      return;
+    }
     // Typing a channel
-    if (event.target instanceof HTMLInputElement) return;
+    if (isTyping) return;
     // Not AltGr, which some keyboards type with. Browsers would open their menu
     if (event.key === 'Alt' && !event.ctrlKey && (alt || lookMode !== 'off')) {
       event.preventDefault();
@@ -1740,6 +1763,76 @@
     title=":{name}:"
     class="inline {size} object-contain align-text-bottom"
   />
+{/snippet}
+
+{#snippet chatLine({ member, text, discordId }: ChatMessage)}
+  {#if discordId}
+    <span class="icon-[mdi--discord] size-4 align-text-bottom text-indigo-300"></span>
+    <span class="sr-only">On Discord:</span>
+  {/if}
+  <span class="font-semibold text-amber-200">{member.username}</span>
+  {#each splitEmojis(text) as part, i (i)}
+    {#if typeof part === 'string'}{part}{:else}
+      {@render customEmoji(part, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
+    {/if}
+  {/each}
+{/snippet}
+
+{#snippet chatForm()}
+  {#if suggested.length > 0}
+    <ul
+      aria-label="Emojis"
+      class="pointer-events-auto mx-auto flex max-w-lg flex-wrap justify-center gap-1 rounded-lg bg-black/80 p-1 text-xs"
+    >
+      {#each suggested as emoji, i (emoji.name)}
+        <li>
+          <button
+            onclick={() => addEmoji(emoji)}
+            class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 {i ===
+            0
+              ? 'bg-white/10'
+              : ''}"
+          >
+            {@render customEmoji(emoji, 'size-5')}
+            {emoji.name}
+            {#if i === 0}<kbd class="text-gray-400 pointer-coarse:hidden">Tab</kbd>{/if}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  <form
+    onsubmit={(event) => {
+      event.preventDefault();
+      sendChat();
+    }}
+    class="pointer-events-auto mx-auto flex w-full max-w-lg gap-2"
+  >
+    <input
+      {@attach (input) => input.focus()}
+      bind:this={chatInput}
+      bind:value={chatText}
+      onkeydown={(event) => {
+        if (event.key !== 'Tab' || event.shiftKey || suggested.length === 0) return;
+        event.preventDefault();
+        addEmoji(suggested[0]);
+      }}
+      maxlength={MAX_CHAT_CHARS}
+      enterkeyhint="send"
+      autocomplete="off"
+      placeholder={isButlerListening
+        ? 'The butler (an AI) can hear you…'
+        : 'Say something to everyone here…'}
+      aria-label="Chat message"
+      class="min-w-0 flex-1 rounded-full border border-gray-600 bg-black/80 px-4 py-2 outline-none focus:border-amber-400"
+    />
+    <button
+      type="submit"
+      class="cursor-pointer rounded-full bg-amber-400 px-4 py-2 font-semibold text-amber-950 hover:bg-amber-300"
+    >
+      Send
+    </button>
+  </form>
 {/snippet}
 
 <!-- What can be done here, each with its key. What E does stands out, before the others -->
@@ -2307,7 +2400,7 @@
       style:width="{column ? column.width - 8 : width}px"
       class="absolute flex flex-wrap items-center justify-center text-xs transition-opacity duration-500 *:h-9 {column
         ? 'gap-1'
-        : 'gap-2'} {areControlsIdle && hasAudience && screen?.onTv
+        : 'gap-2'} {hasAudience && (isChatting || (areControlsIdle && screen?.onTv))
         ? 'pointer-events-none opacity-0'
         : ''}"
     >
@@ -2486,44 +2579,85 @@
       {#if error}<p class="text-xs text-red-400">⚠ {error}</p>{/if}
     </div>
   {:else if !sceneError}
+    {#if isChatInCorner || isChatting}
+      {@const { audience } = layout}
+      <section
+        aria-label="Chat"
+        style:left={isWatching ? `${audience.left}px` : undefined}
+        style:top={isWatching ? `${audience.top}px` : undefined}
+        style:width={isWatching ? `${Math.min(audience.width, 384)}px` : undefined}
+        style:max-height={isWatching
+          ? `${Math.min(audience.height, pageHeight - audience.top - bottomHeight - 20)}px`
+          : isChatInCorner && !isChatting && ownPhoto
+            ? `${bottomHeight}px`
+            : undefined}
+        class="group absolute flex flex-col rounded-lg text-sm {isWatching
+          ? // Under the player, instead of its buttons
+            'bg-black/80'
+          : isChatInCorner
+            ? `bottom-3 left-3 w-76 ${isChatting ? `bg-black/75 ${hasKaraoke || isTriviaShown ? 'max-h-52' : 'max-h-[60dvh]'}` : 'max-h-42 bg-black/60'}`
+            : 'inset-x-3 bottom-[calc(var(--bottom)+0.5rem)] mx-auto max-h-[45dvh] max-w-lg bg-black/75'}"
+      >
+        <ChatPanel bind:this={chatPanel} messages={visitors.messages} line={chatLine} />
+        {#if isChatInCorner}
+          {#if isChatting}
+            <div class="flex flex-col gap-2 p-2">{@render chatForm()}</div>
+          {:else if !isLooking}
+            <button
+              onclick={houseButton(() => (settings.hasChat = false))}
+              aria-label="Hide the chat"
+              title="Hide the chat"
+              class="absolute top-1 right-3 grid size-6 cursor-pointer place-items-center rounded bg-black/50 text-gray-300 opacity-50 group-hover:opacity-100 hover:bg-black/80 hover:text-white focus-visible:opacity-100"
+            >
+              <span class="icon-[mdi--chevron-down] size-4" aria-hidden="true"></span>
+            </button>
+          {/if}
+        {/if}
+      </section>
+    {:else if hasChatCorner}
+      <button
+        onclick={houseButton(() => (settings.hasChat = true))}
+        aria-label="Show the chat"
+        title="Show the chat"
+        class="absolute bottom-3 left-3 grid size-9 cursor-pointer place-items-center rounded-full bg-black/60 hover:bg-black/80"
+      >
+        <span class="icon-[mdi--message-text-outline] size-5" aria-hidden="true"></span>
+      </button>
+    {/if}
     <div
       style:left={column && `${column.left + 4}px`}
       style:right={column && '4px'}
       class="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col gap-2 text-sm"
     >
-      <!-- Old messages come back while chatting -->
+      <!-- What's new, for a moment. Only said by screen readers when the chat shows it too -->
       <ol
         aria-live="polite"
-        class="flex w-fit flex-col items-start justify-end gap-1 {hasAudience && !isChatting
-          ? // Next to the emotes. They're also above the heads of whoever said them
-            column
-            ? 'sr-only'
-            : 'absolute bottom-0 left-0 max-h-11 max-w-[calc(50%-11.5rem)] overflow-hidden max-md:sr-only'
-          : isWatching
-            ? 'max-h-16 max-w-sm overflow-hidden'
-            : 'max-w-sm'}"
+        class="flex w-fit flex-col items-start justify-end gap-1 {isChatInCorner || isChatting
+          ? 'sr-only'
+          : hasAudience
+            ? // Next to the emotes. They're also above the heads of whoever said them
+              column
+              ? 'sr-only'
+              : 'absolute bottom-0 left-0 max-h-11 max-w-[calc(50%-11.5rem)] overflow-hidden max-md:sr-only'
+            : isWatching
+              ? 'max-h-16 max-w-sm overflow-hidden'
+              : 'max-w-sm'}"
       >
-        {#each visitors.messages.slice(isChatting ? -8 : -4) as { id, member, text, at, discordId } (id)}
+        {#each visitors.messages.slice(-4).filter(isRecent) as message (message.id)}
           <li
-            style:animation-delay={isChatting ? undefined : fadeDelay(at)}
-            class="chat-message rounded bg-black/60 px-2 py-1 break-words {isChatting
-              ? ''
-              : 'fading'} {hasAudience && !isChatting ? 'line-clamp-2 shrink-0' : ''}"
+            style:animation-delay={fadeDelay(message.at)}
+            class="chat-message rounded bg-black/60 px-2 py-1 break-words {hasAudience
+              ? 'line-clamp-2 shrink-0'
+              : ''}"
           >
-            {#if discordId}
-              <span class="icon-[mdi--discord] size-4 align-text-bottom text-indigo-300"></span>
-              <span class="sr-only">On Discord:</span>
-            {/if}
-            <span class="font-semibold text-amber-200">{member.username}</span>
-            {#each splitEmojis(text) as part, i (i)}
-              {#if typeof part === 'string'}{part}{:else}
-                {@render customEmoji(part, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
-              {/if}
-            {/each}
+            {@render chatLine(message)}
           </li>
         {/each}
       </ol>
-      <div bind:clientHeight={bottomHeight} class="flex flex-col gap-2">
+      <div
+        bind:clientHeight={bottomHeight}
+        class="flex flex-col gap-2 {isChatInCorner ? 'pl-78 xl:pr-78' : ''}"
+      >
         {#if voices.notice}
           <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
         {/if}
@@ -2657,61 +2791,8 @@
             </div>
           </div>
         {/if}
-        {#if isChatting && suggested.length > 0}
-          <ul
-            aria-label="Emojis"
-            class="pointer-events-auto mx-auto flex max-w-lg flex-wrap justify-center gap-1 rounded-lg bg-black/80 p-1 text-xs"
-          >
-            {#each suggested as emoji, i (emoji.name)}
-              <li>
-                <button
-                  onclick={() => addEmoji(emoji)}
-                  class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 {i ===
-                  0
-                    ? 'bg-white/10'
-                    : ''}"
-                >
-                  {@render customEmoji(emoji, 'size-5')}
-                  {emoji.name}
-                  {#if i === 0}<kbd class="text-gray-400 pointer-coarse:hidden">Tab</kbd>{/if}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if isChatting}
-          <form
-            onsubmit={(event) => {
-              event.preventDefault();
-              sendChat();
-            }}
-            class="pointer-events-auto mx-auto flex w-full max-w-lg gap-2"
-          >
-            <input
-              {@attach (input) => input.focus()}
-              bind:this={chatInput}
-              bind:value={chatText}
-              onkeydown={(event) => {
-                if (event.key !== 'Tab' || event.shiftKey || suggested.length === 0) return;
-                event.preventDefault();
-                addEmoji(suggested[0]);
-              }}
-              maxlength={MAX_CHAT_CHARS}
-              enterkeyhint="send"
-              autocomplete="off"
-              placeholder={isButlerListening
-                ? 'The butler (an AI) can hear you…'
-                : 'Say something to everyone here…'}
-              aria-label="Chat message"
-              class="min-w-0 flex-1 rounded-full border border-gray-600 bg-black/80 px-4 py-2 outline-none focus:border-amber-400"
-            />
-            <button
-              type="submit"
-              class="cursor-pointer rounded-full bg-amber-400 px-4 py-2 font-semibold text-amber-950 hover:bg-amber-300"
-            >
-              Send
-            </button>
-          </form>
+        {#if isChatting && !isChatInCorner}
+          {@render chatForm()}
         {:else}
           {#if !areActionsOnTop}
             {@render actions()}
@@ -3153,7 +3234,7 @@
 </dialog>
 
 <style>
-  .chat-message.fading {
+  .chat-message {
     animation: fade-out 1s forwards;
   }
 
