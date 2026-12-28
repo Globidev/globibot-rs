@@ -237,14 +237,27 @@ function plankTexture(depth: number): THREE.Texture {
   return texture;
 }
 
+const DISCORD_GREY = 0x36393f;
+
+/** Avatars can be see-through: `behind` shows there, they'd be black otherwise */
+export function avatarMaterial(map: THREE.Texture, behind = DISCORD_GREY) {
+  const material = new THREE.MeshBasicMaterial({ map, color: behind });
+  material.onBeforeCompile = showBehind;
+  return material;
+}
+function showBehind(shader: { fragmentShader: string }) {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <map_fragment>',
+    `vec4 picture = texture2D(map, vMapUv);
+    diffuseColor.rgb = mix(diffuseColor.rgb, picture.rgb, picture.a);`
+  );
+}
+
 export function buildPortrait(picture: THREE.Texture, title: string, spot: Spot): THREE.Group {
   const group = new THREE.Group();
   group.position.set(spot.x, spot.y, spot.z);
   group.rotation.y = spot.rotationY;
-  const image = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.8, 1.8),
-    new THREE.MeshBasicMaterial({ map: picture })
-  );
+  const image = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), avatarMaterial(picture));
   image.position.set(0, 2.3, 0.11);
 
   const name = buildNamePlate(2.4, title);
@@ -289,7 +302,7 @@ export function buildSign({ spot, front, back }: Sign, avatars: THREE.Texture[])
       doors.forEach((door, j) => {
         const avatar = new THREE.Mesh(
           new THREE.CircleGeometry(pitch * 0.44, 24),
-          new THREE.MeshBasicMaterial({ map: avatars[door] })
+          avatarMaterial(avatars[door])
         );
         const middle = (group + 0.5) * share - width / 2;
         const x = middle + (j - (doors.length - 1) / 2) * pitch;
@@ -471,11 +484,8 @@ export function buildMapBoard({ streets, rooms, bounds }: City) {
 
   // Reused from one frame to the next
   const markers: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>[][] = [];
-  const disc = (radius: number, material: THREE.MeshBasicMaterialParameters) => {
-    const mesh = new THREE.Mesh(
-      new THREE.CircleGeometry(radius, 24),
-      new THREE.MeshBasicMaterial(material)
-    );
+  const disc = (radius: number, material: THREE.MeshBasicMaterial) => {
+    const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), material);
     // Clicks go to the board
     mesh.raycast = () => {};
     board.add(mesh);
@@ -486,7 +496,10 @@ export function buildMapBoard({ streets, rooms, bounds }: City) {
     /** Moves everyone's avatar to where they are now */
     show(people: Marker[]) {
       people.forEach(({ x, z, avatar, isOwn }, i) => {
-        const [ring, face] = (markers[i] ??= [disc(0.062, {}), disc(0.05, { map: avatar })]);
+        const [ring, face] = (markers[i] ??= [
+          disc(0.062, new THREE.MeshBasicMaterial()),
+          disc(0.05, avatarMaterial(avatar))
+        ]);
         ring.material.color.set(isOwn ? 0xdc2626 : 0x16a34a);
         face.material.map = avatar;
         // From the pixels of the canvas, 512 per meter
@@ -602,10 +615,7 @@ export function buildDoor(
     new THREE.MeshStandardMaterial({ color: GOLD, roughness: 0.7 })
   );
   rim.position.set(0, 3.27, 0.02);
-  const avatar = new THREE.Mesh(
-    new THREE.CircleGeometry(0.4, 40),
-    new THREE.MeshBasicMaterial({ map: avatarTexture })
-  );
+  const avatar = new THREE.Mesh(new THREE.CircleGeometry(0.4, 40), avatarMaterial(avatarTexture));
   avatar.position.set(0, 3.27, 0.03);
   group.add(frame, leaf, plate, rim, avatar);
 

@@ -12,6 +12,7 @@ import {
   box,
   buildVoxelEmoji,
   canvasTexture,
+  avatarMaterial,
   DETAILS_LAYER,
   disposeGroup,
   fitText,
@@ -160,7 +161,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   head.position.y = HEAD_HEIGHT;
   const face = new THREE.Mesh(
     new THREE.PlaneGeometry(HEAD_SIZE, HEAD_SIZE),
-    new THREE.MeshBasicMaterial({ map: avatar })
+    avatarMaterial(avatar, own.skin)
   );
   face.position.z = -HEAD_SIZE / 2 - 0.002;
   face.rotation.y = Math.PI;
@@ -178,7 +179,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // Instead of the name when they're seen from behind, on the back of the couch
   const badge = new THREE.Mesh(
     new THREE.CircleGeometry(0.24, 32),
-    new THREE.MeshBasicMaterial({ map: avatar })
+    avatarMaterial(avatar, own.skin)
   );
   badge.visible = false;
   // Everything that floats above their head
@@ -327,9 +328,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       [dressed, printed] = [outfit, print];
       const colors = colorsIn(outfit, own);
       const paint = (part: THREE.Object3D, color: number) =>
-        ((part as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set(color);
+        ((part as THREE.Mesh).material as THREE.MeshBasicMaterial).color.set(color);
       paint(chest, colors.shirt);
-      paint(skull, colors.skin);
+      for (const part of [skull, face, badge]) paint(part, colors.skin);
       for (const arm of [leftArm, rightArm])
         paint(arm.children[0], hasBareArms(outfit) ? colors.skin : colors.shirt);
       for (const leg of [leftLeg, rightLeg])

@@ -40,6 +40,7 @@ import {
   box,
   buildNamePlate,
   buildVoxelEmoji,
+  avatarMaterial,
   DETAILS_LAYER,
   disposeGroup,
   flatGeometry,
@@ -590,10 +591,7 @@ function buildDoorSign(bedroom: Bedroom | undefined, avatar: THREE.Texture | nul
     : buildNamePlate(1.7, 'Free room');
   plate.position.set(0, BEDROOM_DOOR.height + 0.32, 0.03);
   if (!avatar) return [plate];
-  const picture = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.6, 0.6),
-    new THREE.MeshBasicMaterial({ map: avatar })
-  );
+  const picture = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.6), avatarMaterial(avatar));
   picture.position.set(1.35, 1.65, 0.075);
   return [plate, box([0.7, 0.7, 0.06], [1.35, 1.65, 0.04], 0xb8862f), picture];
 }
@@ -616,7 +614,12 @@ function buildPosters(bedroom: Bedroom, avatar: THREE.Texture): THREE.Object3D[]
       : [
           box([1.3, 1.3, 0.06], [0, 0, 0], 0xb8862f),
           place({ x: 0, y: 0, z: 0.034, rotationY: 0 }, [
-            glow(new THREE.PlaneGeometry(1.14, 1.14), { map: avatar, color: 0xd8d8d8 })
+            glow(new THREE.PlaneGeometry(1.14, 1.14), {
+              map: avatar,
+              color: 0xd8d8d8,
+              // The frame shows where it's see-through
+              transparent: true
+            })
           ])
         ];
     const result = place(POSTER_SPOTS[key], parts);
