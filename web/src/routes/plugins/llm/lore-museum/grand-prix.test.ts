@@ -46,6 +46,9 @@ it('has a closed track with nothing on it, and sections that are apart', () => {
   expect(closest).toBeGreaterThan(10.2);
   for (let i = 0; i < 12; i++) expect(isFree(gridSpot(i)) && isNearStart(gridSpot(i))).toBe(true);
   for (const pad of BOOST_PADS) expect(isOnTrack(pad)).toBe(true);
+  // Straight ahead from the last one to the line
+  expect(onTrack(0.99).heading).toBeCloseTo(BOOST_PADS.at(-1)!.heading);
+  expect(BOOST_PADS.at(-1)!.z).toBeCloseTo(START.z);
 });
 
 it('keeps karts between the barriers, however fast, and lets them out at the gate', () => {

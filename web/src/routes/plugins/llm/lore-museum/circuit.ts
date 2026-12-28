@@ -112,8 +112,11 @@ export function alongBarrier(from: Point, to: Point): Point {
   return between(middle, to, wanted / away);
 }
 
-/** Pads on the track that make whoever drives over them faster for a while */
-export const BOOST_PADS = [0.17, 0.5, 0.79].map((share, i) => {
+/**
+ * Pads on the track that make whoever drives over them faster for a while. The last one is out of the
+ * final corner, for the long straight to the line
+ */
+export const BOOST_PADS = [0.17, 0.5, 0.885].map((share, i) => {
   const { x, z, heading } = onTrack(share);
   // Not always in the middle
   const aside = [1.6, -1.6, 0][i];
