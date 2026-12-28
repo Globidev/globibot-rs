@@ -30,6 +30,7 @@ import {
   type Spin
 } from './casino';
 import { type Emojis, withEmojis } from './chat-emojis';
+import { addMessage, mergeLog, type ChatMessage } from './chat-log';
 import { afterShot, type Range, type RangeNow, type SentShot, type Shot } from './shooting';
 
 /** The plugin knows who plays at these */
@@ -107,13 +108,13 @@ type SentLounger = { member: DiscordMember; seat: number; seconds_left: number }
 
 type SentVisitor = Omit<Visitor, 'emote' | 'said'>;
 
-export type ChatMessage = {
-  id: number;
-  member: DiscordMember;
+type LoggedMessage = {
+  said_at: number;
+  // Null for the butler
+  member: DiscordMember | null;
   text: string;
-  at: number;
-  // Null when it's from the museum
-  discordId: string | null;
+  emojis: Emojis;
+  message_id: string | null;
 };
 
 /** `onTv` is what plays: a clip, or the channel. `clips` is null when the plugin has none */
@@ -184,12 +185,14 @@ type ServerMessage =
       instruments?: Players;
       has_butler?: boolean;
       has_whiteboard?: boolean;
+      has_chat_log?: boolean;
     }
   | { type: 'whiteboard'; whiteboard: Whiteboard }
+  | { type: 'chat_log'; lines: LoggedMessage[] }
   | ({ type: 'drawn' } & Drawn)
   | { type: 'erased'; ids: number[] }
   | { type: 'whiteboard_changed' }
-  | { type: 'butler_said'; text: string }
+  | { type: 'butler_said'; said_at?: number; text: string }
   | { type: 'cookbook_opened'; post: string }
   | { type: 'petted'; pet: number; id: number }
   | { type: 'instruments_changed'; instruments: Players }
@@ -224,16 +227,25 @@ type ServerMessage =
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
   | ({ type: 'touched' } & Touch)
-  | { type: 'said'; id: number; text: string }
+  | { type: 'said'; said_at?: number; id: number; text: string }
   | { type: 'left'; id: number }
   | {
       type: 'discord_said';
+      // Older plugins don't keep what's said, and don't tell
+      said_at?: number;
       message_id: string;
       lounger: SentLounger;
       text: string;
       emojis?: Emojis;
     }
-  | { type: 'bot_said'; message_id: string; member: DiscordMember; text: string; emojis?: Emojis }
+  | {
+      type: 'bot_said';
+      said_at?: number;
+      message_id: string;
+      member: DiscordMember;
+      text: string;
+      emojis?: Emojis;
+    }
   | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
 
@@ -249,7 +261,6 @@ export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎',
 
 /** Same limit in the llm plugin */
 export const MAX_CHAT_CHARS = 200;
-const MAX_KEPT_MESSAGES = 50;
 
 const RECONNECT_MS = 3000;
 // Of an instrument. The plugin takes a bit more in one message, and not that many messages
@@ -294,7 +305,6 @@ export function connectVisitors(onlorechange: () => void) {
   let photos = $state.raw<{ timer: PhotoTimer | null; freeAt: number } | null>(null);
   // Null until we're connected, or when the plugin doesn't have them yet
   let darts = $state.raw<DartsGame | null>(null);
-  let nextMessageId = 0;
   // Same
   let arcade = $state.raw<HighScores | null>(null);
   // Same
@@ -330,6 +340,8 @@ export function connectVisitors(onlorechange: () => void) {
   let hasScreenSharing = $state(false);
   // It's big: only once we're in the house
   let wantsWhiteboard = false;
+  let hasChatLog = false;
+  let wantsChatLog = false;
   let strokes: Stroke[] = [];
   // Until the scene shows them. Null when it has to draw all of them again
   let drawn: Line[] | null = null;
@@ -410,6 +422,7 @@ export function connectVisitors(onlorechange: () => void) {
       knownTouches = [];
       hasButler = false;
       hasWhiteboard = false;
+      hasChatLog = false;
       race = null;
       bestLaps = null;
       orders = null;
@@ -452,6 +465,8 @@ export function connectVisitors(onlorechange: () => void) {
       hasButler = message.has_butler ?? false;
       hasWhiteboard = message.has_whiteboard ?? false;
       askForWhiteboard();
+      hasChatLog = message.has_chat_log ?? false;
+      askForChatLog();
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
@@ -482,11 +497,11 @@ export function connectVisitors(onlorechange: () => void) {
       const { member } = message.lounger;
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
       showSaid(member.user_id, text);
-      keepMessage(member, text, message.message_id);
+      keepMessage(message.said_at, member, text, message.message_id);
     } else if (message.type === 'bot_said') {
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
       bot = { member: message.member, said: text };
-      keepMessage(message.member, text, message.message_id);
+      keepMessage(message.said_at, message.member, text, message.message_id);
     } else if (message.type === 'discord_deleted') {
       const deleted = messages.find(({ discordId }) => discordId === message.message_id);
       if (!deleted) return;
@@ -509,7 +524,16 @@ export function connectVisitors(onlorechange: () => void) {
       foosball = message.foosball;
     } else if (message.type === 'butler_said') {
       butlerAnswer = message.text;
-      keepMessage(BUTLER, message.text, null);
+      keepMessage(message.said_at, BUTLER, message.text, null);
+    } else if (message.type === 'chat_log') {
+      const log = message.lines.map(({ said_at, member, text, emojis: own, message_id }) => ({
+        id: said_at,
+        member: member ?? BUTLER,
+        text: withEmojis(text, own, emojis),
+        at: said_at,
+        discordId: message_id
+      }));
+      messages = mergeLog(messages, log);
     } else if (message.type === 'whiteboard') {
       const { whiteboard } = message;
       strokes = whiteboard.strokes;
@@ -602,7 +626,7 @@ export function connectVisitors(onlorechange: () => void) {
       // Only between them
       if (by && target && message.target === ownId) {
         const touch = TOUCHES[message.touch];
-        if (touch) keepMessage(by.member, `${touch.told} ${touch.emoji}`, null);
+        if (touch) keepMessage(undefined, by.member, `${touch.told} ${touch.emoji}`, null);
       }
     } else {
       const visitor = visitors.get(message.id);
@@ -611,13 +635,17 @@ export function connectVisitors(onlorechange: () => void) {
         visitor.pose = message.pose;
       } else if (message.type === 'said') {
         visitor.said = withEmojis(message.text, emojis);
-        keepMessage(visitor.member, visitor.said, null);
+        keepMessage(message.said_at, visitor.member, visitor.said, null);
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }
   }
 
   function askForWhiteboard() {
     if (hasWhiteboard && wantsWhiteboard) send({ type: 'show_whiteboard' });
+  }
+
+  function askForChatLog() {
+    if (hasChatLog && wantsChatLog) send({ type: 'show_chat_log' });
   }
 
   function updateArtists(known: DiscordMember[]) {
@@ -671,9 +699,14 @@ export function connectVisitors(onlorechange: () => void) {
     }
   }
 
-  function keepMessage(member: DiscordMember, text: string, discordId: string | null) {
-    const message = { id: nextMessageId++, member, text, at: Date.now(), discordId };
-    messages = [...messages, message].slice(-MAX_KEPT_MESSAGES);
+  function keepMessage(
+    saidAt: number | undefined,
+    member: DiscordMember,
+    text: string,
+    discordId: string | null
+  ) {
+    const message = { id: saidAt ?? null, member, text, at: Date.now(), discordId };
+    messages = addMessage(messages, message);
   }
 
   function updateMembers() {
@@ -934,6 +967,11 @@ export function connectVisitors(onlorechange: () => void) {
       wantsWhiteboard = true;
       askForWhiteboard();
     },
+    /** What was said before comes too, from now on */
+    showChatLog() {
+      wantsChatLog = true;
+      askForChatLog();
+    },
     /** What's new since the last time, or everything when it has to be drawn again */
     takeDrawn(): { lines: Line[]; isAll: boolean } {
       const taken = drawn ? { lines: drawn, isAll: false } : { lines: strokes, isAll: true };
@@ -1007,6 +1045,7 @@ export function connectVisitors(onlorechange: () => void) {
     leave() {
       ownPose = null;
       wantsWhiteboard = false;
+      wantsChatLog = false;
       strokes = [];
       drawn = null;
       send({ type: 'leave' });

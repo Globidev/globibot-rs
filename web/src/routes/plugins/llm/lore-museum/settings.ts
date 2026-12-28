@@ -40,6 +40,8 @@ export type Settings = {
   // Says the scores of the darts out loud
   hasAnnouncer: boolean;
   hasArcadeSounds: boolean;
+  // What was said, at the bottom left. Without it, only what's new shows up for a moment
+  hasChat: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -65,7 +67,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hasMusic: !window.matchMedia('(pointer: coarse)').matches,
   microphone: '',
   hasAnnouncer: true,
-  hasArcadeSounds: true
+  hasArcadeSounds: true,
+  hasChat: true
 };
 
 const STORAGE_KEY = 'lore_museum_settings';
