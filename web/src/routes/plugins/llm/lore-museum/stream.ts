@@ -6,6 +6,8 @@ import { TVS } from './house';
 const RETRY_MS = 2500;
 /** MediaMTX only answers once we know how we can be reached. Browsers can take long to be sure */
 const GATHERING_MS = 1500;
+/** Behind who streams: what got lost on its way to MediaMTX is sent again, and comes this late */
+const BUFFER_MS = 500;
 /** From the TV, in meters: up to where it's as loud as it gets, and from where it's silent */
 const [LOUD, SILENT] = [13, 26];
 
@@ -84,7 +86,8 @@ async function connect(userId: string, video: HTMLVideoElement, signal: AbortSig
   try {
     connection.addEventListener('track', ({ track }) => stream.addTrack(track));
     for (const kind of ['video', 'audio']) {
-      connection.addTransceiver(kind, { direction: 'recvonly' });
+      const { receiver } = connection.addTransceiver(kind, { direction: 'recvonly' });
+      receiver.jitterBufferTarget = BUFFER_MS;
     }
     await shakeHands(connection, `/plugin-api/llm/stream/whep?user_id=${userId}`, signal);
     signal.throwIfAborted();
