@@ -1803,6 +1803,8 @@ export function createLoreMuseum(
     const players = callbacks.instruments();
     if (!players || insideId !== null || ownInstrument() !== null || ride) return null;
     const { x, z } = visitor.position;
+    // Not from the arcade, through the wall
+    if (x > MUSIC_ROOM.right) return null;
     const near = INSTRUMENT_SPOTS.map((spot, index) => {
       const at = INSTRUMENT_CHAIRS[index] ?? spot;
       return { index, distance: Math.hypot(at.x - x, at.z - z) };
