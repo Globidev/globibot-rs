@@ -200,7 +200,7 @@
           class="flex flex-col gap-1.5"
         >
           <label for="jukebox-station" aria-live="polite" class={radioHint ? 'text-amber-200' : ''}>
-            {radioHint || 'Plays on this floor while no songs are queued'}
+            {radioHint || 'The whole house hears it while no songs are queued'}
           </label>
           <div class="flex gap-1">
             <input

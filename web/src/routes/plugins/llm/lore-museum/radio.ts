@@ -9,9 +9,11 @@ export type Radio = {
   playing: { station: Station; member: Member } | null;
 };
 
-// In meters from the jukebox: as loud as it gets, and not at all. Other floors are further
-const CLOSE = 4;
+// In meters from the jukebox: up to where it's as loud as it gets, and from where it gets no quieter
+const CLOSE = 10;
 const FAR = 50;
+// Of the volume, from there on: other floors are further
+const FAR_LOUDNESS = 0.5;
 const RETRY_MS = 5000;
 /** Of the volume of the jukebox, while someone talks */
 export const DUCKED = 0.35;
@@ -19,7 +21,8 @@ export const DUCKED = 0.35;
 /** From 0 to 1, for who stands there */
 export function loudnessAt({ x, z }: { x: number; z: number }): number {
   const distance = Math.hypot(x - JUKEBOX_SPOT.x, z - JUKEBOX_SPOT.z);
-  return Math.min(Math.max((FAR - distance) / (FAR - CLOSE), 0), 1) ** 2;
+  const closeness = Math.min(Math.max((FAR - distance) / (FAR - CLOSE), 0), 1);
+  return FAR_LOUDNESS + (1 - FAR_LOUDNESS) * closeness;
 }
 
 export async function searchStations(text: string): Promise<Station[]> {
