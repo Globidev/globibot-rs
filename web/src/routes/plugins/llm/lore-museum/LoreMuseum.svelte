@@ -1268,7 +1268,7 @@
   {@attach (dialog) => dialog.showModal()}
   aria-label={insideId && content.rooms[insideId]
     ? `Lore room of ${content.rooms[insideId].member.username}`
-    : 'The Movie Night Gaming House'}
+    : 'The Movie House'}
   {onclose}
   oncancel={(event) => {
     // The back button of phones
@@ -1994,7 +1994,7 @@
         <span role="status">{ownPhoto.status}</span>
         <span class="flex shrink-0 gap-2">
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- not a page -->
-          <a href={ownPhoto.url} download="movie-night-gaming-house.jpg" class="underline">Save</a>
+          <a href={ownPhoto.url} download="movie-house.jpg" class="underline">Save</a>
           <button onclick={houseButton(closeOwnPhoto)} class="cursor-pointer underline"
             >Close</button
           >
@@ -2391,7 +2391,7 @@
           id="museum-menu-title"
           class="text-center font-serif text-xl font-semibold text-amber-100"
         >
-          The Movie Night Gaming House
+          The Movie House
         </h2>
         <button
           onclick={() => (isMenuOpen = false)}

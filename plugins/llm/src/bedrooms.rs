@@ -1,4 +1,4 @@
-//! The rooms upstairs in the gaming house of the website. Everyone can claim one, and decorate it
+//! The rooms upstairs in the Movie House of the website. Everyone can claim one, and decorate it
 //! for all to see.
 //!
 //! What can be picked is up to the website: here, it's only numbers.

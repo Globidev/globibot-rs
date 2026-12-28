@@ -447,7 +447,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.41.0';
+const MUSEUM_VERSION = '1.41.1';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1102,7 +1102,7 @@ export function createLoreMuseum(
     memberNames = new Map(doors.map(({ userId, member }) => [userId, member.username]));
     const faces = doors.map(({ member }) => loadTexture(member.avatar_url));
     const welcomes = [
-      { title: 'The Movie Night Gaming House', x: ARRIVAL.x, z: ARRIVAL.z - 5 },
+      { title: 'The Movie House', x: ARRIVAL.x, z: ARRIVAL.z - 5 },
       { title: 'Museum of Lore', x: 0, z: MUSEUM_Z + 3.5 }
     ].map(({ title, x, z }) => ({
       spot: { x, y: 0, z, rotationY: 0 },

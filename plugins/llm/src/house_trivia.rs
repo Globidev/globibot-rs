@@ -1,4 +1,4 @@
-//! The lore trivia of the gaming house: whose lore is this? People answer by standing on one of the
+//! The lore trivia of the Movie House: whose lore is this? People answer by standing on one of the
 //! four lanes of the dance floor. Whoever is right gets a point, the others fall through it.
 
 use std::{

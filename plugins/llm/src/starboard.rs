@@ -1,4 +1,4 @@
-//! What's on the Starboard (`LLM_STARBOARD_CHANNEL_ID`), hung on the walls of the gaming house of
+//! What's on the Starboard (`LLM_STARBOARD_CHANNEL_ID`), hung on the walls of the Movie House of
 //! the website.
 //!
 //! Only for who is logged in, so members of the server. Pictures go through here instead of being

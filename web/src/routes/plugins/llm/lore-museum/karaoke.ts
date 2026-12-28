@@ -1,4 +1,4 @@
-// The karaoke of the gaming house. Songs are videos on YouTube: the player of the singer says where
+// The karaoke of the Movie House. Songs are videos on YouTube: the player of the singer says where
 // the song is, ours follows a bit later, for their voice to be in time with the music.
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 

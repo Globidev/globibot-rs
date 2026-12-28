@@ -1,4 +1,4 @@
-//! Group photos in the gaming house: someone starts the timer of a camera, and everyone gets ready
+//! Group photos in the Movie House: someone starts the timer of a camera, and everyone gets ready
 //! in front of it. The page of whoever started it draws the picture and sends it here, to be posted
 //! in the general channel (`LLM_LOUNGE_CHANNEL_ID`).
 
@@ -171,7 +171,7 @@ fn caption(by: &DiscordProfile, others: &[DiscordProfile]) -> String {
         [names @ .., last] => format!(" with {} and {last}", names.join(", ")),
     };
     format!(
-        "📸 **{}** took a photo{with} in the [Movie Night Gaming House](<{HOUSE_URL}>)",
+        "📸 **{}** took a photo{with} in the [Movie House](<{HOUSE_URL}>)",
         plain(&by.username)
     )
 }

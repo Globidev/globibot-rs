@@ -63,7 +63,7 @@ export function signPhoto(context: CanvasRenderingContext2D, date: Date) {
   context.shadowColor = 'rgba(0, 0, 0, 0.8)';
   context.shadowBlur = 8;
   context.fillStyle = '#fef3c7';
-  context.fillText(`The Movie Night Gaming House · ${day}`, width - 28, height - 26);
+  context.fillText(`The Movie House · ${day}`, width - 28, height - 26);
 }
 
 /** Null when it went well, else what to tell them */

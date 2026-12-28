@@ -1,4 +1,4 @@
-// The clips on the TV of the gaming house: the llm plugin has the queue, the votes and the time.
+// The clips on the TV of the Movie House: the llm plugin has the queue, the votes and the time.
 // Videos of YouTube follow it. Clips of Twitch play by themselves: their player doesn't talk to us
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { lookUpVideo, videoOf } from './karaoke';

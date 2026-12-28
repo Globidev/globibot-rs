@@ -1,4 +1,4 @@
-//! The whiteboard of the gaming house, on which everyone draws at once. The website draws it: here
+//! The whiteboard of the Movie House, on which everyone draws at once. The website draws it: here
 //! are only the strokes, in the order they were made.
 
 use std::collections::BTreeMap;

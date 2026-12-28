@@ -1,4 +1,4 @@
-//! What people wear in the gaming house of the website, for everyone to see.
+//! What people wear in the Movie House of the website, for everyone to see.
 //!
 //! What can be picked is up to the website: here, it's only numbers.
 

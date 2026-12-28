@@ -1,4 +1,4 @@
-//! The foosball of the gaming house. The ball moves here, for both players to see the same: the
+//! The foosball of the Movie House. The ball moves here, for both players to see the same: the
 //! website sends where their hands are, and gets where everything is 30 times a second.
 //!
 //! A side without a player belongs to the house, which plays well enough to train.

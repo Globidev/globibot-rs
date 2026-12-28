@@ -29,12 +29,9 @@
 {#snippet content()}
   <span
     class="neon font-extrabold tracking-wide uppercase {isCompact
-      ? 'text-2xl sm:text-3xl'
-      : 'text-3xl sm:text-5xl'}">Movie Night</span
+      ? 'mb-2 text-2xl sm:text-3xl'
+      : 'text-3xl sm:text-5xl'}">Movie House</span
   >
-  <span class="font-semibold text-indigo-100 {isCompact ? 'mb-2' : 'text-lg sm:text-2xl'}">
-    Gaming House
-  </span>
   {#if !isCompact}
     <span class="my-3 flex flex-col gap-2 text-left text-sm text-indigo-100/90">
       {#each FLOORS as [icon, name, text] (name)}

@@ -290,7 +290,7 @@ fn kind_name(kind: UsageKind) -> &'static str {
         UsageKind::ImageGeneration => "generated images",
         UsageKind::NightlyLore => "nightly lore suggestions and lore emojis",
         UsageKind::ChimeInCheck => "chime-in checks",
-        UsageKind::Butler => "the butler of the gaming house",
+        UsageKind::Butler => "the butler of the Movie House",
     }
 }
 

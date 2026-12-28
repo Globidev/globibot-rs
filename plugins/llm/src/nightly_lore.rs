@@ -197,7 +197,7 @@ impl LlmPlugin {
                 let text = format!(
                     "🌙 Tonight's lore suggestions: {summary}.\n🏛️ Vote behind the glowing doors of the \
                      [Museum of Lore](<{MUSEUM_URL}>), in the basement of the \
-                     [Movie Night Gaming House](<{HOUSE_URL}>)"
+                     [Movie House](<{HOUSE_URL}>)"
                 );
                 let text = sanitize_llm_output(&text);
                 let send = async {

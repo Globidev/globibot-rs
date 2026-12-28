@@ -1,4 +1,4 @@
-//! The darts of the gaming house: one board, one game at a time. The website says where a dart
+//! The darts of the Movie House: one board, one game at a time. The website says where a dart
 //! lands, everything else is decided here.
 //!
 //! 301: down to exactly zero, by any field. Going below ends the turn and takes its points back.

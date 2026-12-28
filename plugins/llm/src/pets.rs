@@ -1,4 +1,4 @@
-//! The pets of the gaming house. They follow whoever petted them last for a bit: the website walks
+//! The pets of the Movie House. They follow whoever petted them last for a bit: the website walks
 //! them, this only knows who that is.
 
 use std::{

@@ -35,7 +35,7 @@ const ROUTE: (RoutePoint & { lines?: string[] })[] = [
     seconds: 16,
     lines: [
       'Do wipe your feet. Or your wheels, as the case may be.',
-      'Welcome to the Gaming House. Dinner is whatever the bossman says it is.',
+      'Welcome to the Movie House. Dinner is whatever the bossman says it is.',
       'The door is always open. I have asked about that. Repeatedly.'
     ]
   },

@@ -1,4 +1,4 @@
-//! The claw machine of the gaming house. The website aims, and says which plushie is under the
+//! The claw machine of the Movie House. The website aims, and says which plushie is under the
 //! claw: they're the emojis of people's lore. Whether it holds on is decided here.
 
 use std::{

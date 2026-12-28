@@ -4,14 +4,14 @@
   import LoreBookTab from '../plugins/llm/tabs/LoreBookTab.svelte';
 </script>
 
-<svelte:head><title>The Movie Night Gaming House</title></svelte:head>
+<svelte:head><title>The Movie House</title></svelte:head>
 
 <div class="mx-auto max-w-5xl">
   {#if !authStore.initialized}
     <p class="text-center text-sm">Loading authentication status...</p>
   {:else if authStore.user == null}
     <div class="flex flex-col items-center gap-4 text-center text-sm">
-      <p>You must be logged in to enter the Movie Night Gaming House.</p>
+      <p>You must be logged in to enter the Movie House.</p>
       <DiscordLogin />
     </div>
   {:else}

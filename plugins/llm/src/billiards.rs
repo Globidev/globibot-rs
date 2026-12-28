@@ -1,4 +1,4 @@
-//! The billiards of the gaming house: 8-ball for two, with friendly rules. The balls roll here: the
+//! The billiards of the Movie House: 8-ball for two, with friendly rules. The balls roll here: the
 //! website gets where they are at every moment of a shot, and only plays it back.
 //!
 //! Whoever pots one of theirs goes on. The first one potted decides who has which. The 8 comes

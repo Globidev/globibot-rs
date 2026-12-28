@@ -1,4 +1,4 @@
-//! The high scores of the arcade cabinets in the gaming house. The games run on the website.
+//! The high scores of the arcade cabinets in the Movie House. The games run on the website.
 // ponytail: scores are whatever the website says, anyone could make theirs up. It's among friends
 
 use std::collections::BTreeMap;

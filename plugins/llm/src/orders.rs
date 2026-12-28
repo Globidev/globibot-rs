@@ -1,4 +1,4 @@
-//! The orders of the bossman's shop in the gaming house. The website walks him to whoever ordered,
+//! The orders of the bossman's shop in the Movie House. The website walks him to whoever ordered,
 //! this has the queue and the numbers.
 
 use std::{

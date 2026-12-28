@@ -1,4 +1,4 @@
-//! The karaoke stage of the gaming house: who sings, who's next, and the applause. The songs are
+//! The karaoke stage of the Movie House: who sings, who's next, and the applause. The songs are
 //! videos on YouTube. The player of the singer says where the song is, everyone else's follows.
 
 use std::{

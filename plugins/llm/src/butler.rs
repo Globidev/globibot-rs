@@ -1,4 +1,4 @@
-//! Sir Globington answers the ones who write something close to him in the gaming house. He walks
+//! Sir Globington answers the ones who write something close to him in the Movie House. He walks
 //! and says his usual lines on the website by himself: this has what he heard, and asks a small
 //! model what to say about it, if anything.
 
@@ -28,8 +28,8 @@ const REMEMBER_FOR: Duration = Duration::from_secs(10 * 60);
 const MAX_ANSWER_CHARS: usize = 240;
 const SILENT: &str = "SILENT";
 
-const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie Night Gaming \
-    House: a 3D house on a website, where the members of a Discord community of friends called \
+const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie House: \
+    a 3D house on a website, where the members of a Discord community of friends called \
     Movie Night walk around as blocky characters, chat and play. You wear tails and white gloves \
     and carry a tray of champagne.
 

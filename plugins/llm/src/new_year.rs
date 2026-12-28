@@ -28,7 +28,7 @@ pub async fn call_everyone(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient) {
         // Discord counts down on its own
         let text = format!(
             "🎆 Midnight in Paris <t:{midnight}:R>! Countdown, fireworks and champagne on the \
-             terrace of the [Movie Night Gaming House](<{HOUSE_URL}>), come over!\n\
+             terrace of the [Movie House](<{HOUSE_URL}>), come over!\n\
              -# Later tonight: London, New York, Chicago and Los Angeles"
         );
         match rpc

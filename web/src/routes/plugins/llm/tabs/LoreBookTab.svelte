@@ -513,8 +513,7 @@
           The Museum of Lore
         </span>
         <span class="text-sm text-amber-100/80">
-          In the basement of the Movie Night Gaming House: a room for each of us, a statue for each
-          fact.
+          In the basement of the Movie House: a room for each of us, a statue for each fact.
         </span>
         <span
           class="mt-1 flex items-center gap-2 rounded bg-amber-400 px-4 py-2 text-sm font-semibold text-amber-950 transition-colors group-hover:bg-amber-300"

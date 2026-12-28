@@ -1,5 +1,5 @@
 /**
- * The ground floor of the Movie Night Gaming House, where everyone arrives. In meters, with the
+ * The ground floor of the Movie House, where everyone arrives. In meters, with the
  * middle of the house at x = 0 and z = 0, and the north towards -z.
  *
  * From west to east: the LAN hall and the arcade, the cinema, the bossman's kitchen and the dining

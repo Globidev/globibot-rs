@@ -1,4 +1,4 @@
-// The lore trivia of the gaming house: a question on the TV, an answer on each lane of the dance
+// The lore trivia of the Movie House: a question on the TV, an answer on each lane of the dance
 // floor. The llm plugin asks, and sees who stands where when the time is up
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { DANCE_FLOOR } from './house';
