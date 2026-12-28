@@ -18,6 +18,10 @@ export const TERRACE_DOOR = { left: -3, right: 3 };
 /** West of the terrace, with its door in the east */
 export const PUB: Rect = { left: -29, right: TERRACE.left, north: 18, south: 26 };
 export const PUB_DOOR = { north: 20.6, south: 23.4 };
+/** The platform of the train to the mall, east of the terrace and south of the studio */
+export const STATION: Rect = { left: TERRACE.right, right: 40, north: TERRACE.north, south: 21.4 };
+/** From the terrace, always open */
+export const STATION_GATE = { north: 16.2, south: 20.9 };
 /** The middle of the counter. The barman is west of it */
 export const BAR = { x: -26.9, z: 22, width: 0.7, depth: 6 };
 /** Along the counter, from its middle */
@@ -56,7 +60,9 @@ export const HOUSE_AREAS: Rect[] = [
   MUSIC_ROOM,
   { ...MUSIC_DOOR, left: HOUSE.left - 2, right: HOUSE.left + 2 },
   PUB,
-  { ...PUB_DOOR, left: PUB.right - 2, right: PUB.right + 2 }
+  { ...PUB_DOOR, left: PUB.right - 2, right: PUB.right + 2 },
+  STATION,
+  { ...STATION_GATE, left: STATION.left - 2, right: STATION.left + 2 }
 ];
 
 /** Where people arrive: with all of it in front of them, looking north */
@@ -83,7 +89,8 @@ export const HOUSE_ZONES = [
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
   { name: 'Pub', x: -23.8, z: 22, yaw: Math.PI / 2 },
-  { name: 'Pool', x: 1.5, z: 27.6, yaw: Math.PI }
+  { name: 'Pool', x: 1.5, z: 27.6, yaw: Math.PI },
+  { name: 'Station', x: 30, z: 18.6, yaw: Math.PI }
 ];
 export type HouseZone = (typeof HOUSE_ZONES)[number];
 
@@ -275,6 +282,16 @@ export const SPEAKER_POLES: Spot[] = [TERRACE.left + 0.6, TERRACE.right - 0.6].m
   z: TERRACE.south - 0.6,
   rotationY: Math.atan2(-x, -14)
 }));
+/** The machines people walk between, and what's on the platform: all of it faces the train */
+export const TICKET_GATES = [16.55, 18.55, 20.55].map((z) => ({ x: 21.3, z }));
+export const STATION_PILLARS = [24.4, 30, 35.6].map((x) => ({ x, z: STATION.north + 0.6 }));
+export const STATION_BENCHES: Spot[] = [27.2, 32.8].map((x) => ({
+  x,
+  y: 0,
+  z: STATION.north + 0.7,
+  rotationY: 0
+}));
+export const STATION_VENDING: Spot = { x: 37.6, y: 0, z: STATION.north + 0.15, rotationY: 0 };
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };
 /** They're one below the bridge */
@@ -363,6 +380,10 @@ export const HOUSE_FURNITURE: Rect[] = [
     DIVIDER.south - DIVIDER.north
   ),
   ...POOL_FURNITURE,
+  ...TICKET_GATES.map((spot) => around(spot, 1.1, 0.24)),
+  ...STATION_PILLARS.map((spot) => around(spot, 0.3, 0.3)),
+  ...STATION_BENCHES.map((spot) => around(spot, 1.7, 0.6)),
+  footprint(STATION_VENDING, 1.1, 0.8),
   ...(isChristmas(Date.now()) ? CHRISTMAS_FURNITURE : [])
 ];
 

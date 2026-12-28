@@ -13,16 +13,21 @@ import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } f
 import { isBarrierAt } from './circuit';
 import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
+import { MALL_AREAS, MALL_FURNITURE, MALL_Z } from './mall';
 import { SHARED_FURNITURE } from './shared-rooms';
 
-/** From top to bottom, sent as indexes */
-export const FLOORS = ['bedrooms', 'house', 'museum', 'arena'] as const;
+/** The ones of the elevator, from top to bottom, sent as indexes */
+export const ELEVATOR_FLOORS = ['bedrooms', 'house', 'museum', 'arena'] as const;
+export type ElevatorFloor = (typeof ELEVATOR_FLOORS)[number];
+/** The train goes to the last one, see `train.ts` */
+export const FLOORS = [...ELEVATOR_FLOORS, 'mall'] as const;
 export type Floor = (typeof FLOORS)[number];
 export const FLOOR_NAMES: Record<Floor, string> = {
   bedrooms: 'Bedrooms',
   house: 'The house',
   museum: 'Museum of Lore',
-  arena: 'The Arena'
+  arena: 'The Arena',
+  mall: 'The mall'
 };
 
 /** Inside. It opens towards +z on every floor: whoever rides it stays where they are in it */
@@ -30,7 +35,7 @@ export const CABIN = { width: 3, depth: 3, height: 2.7, opening: 2 };
 
 type Point = { x: number; z: number };
 /** The middle of the cabin on each floor */
-export const CABINS: Record<Floor, Point> = {
+export const CABINS: Record<ElevatorFloor, Point> = {
   bedrooms: { x: 0, z: BEDROOMS_Z + 1.65 },
   house: { x: 9.3, z: -13.35 },
   museum: { x: 8.6, z: MUSEUM_Z - 10.35 },
@@ -40,34 +45,37 @@ export const CABINS: Record<Floor, Point> = {
  * Where people are while they ride. Whoever rides together sees and hears each other there: each
  * way to go has its own place. The ones of the arena come last: older pages don't know it
  */
-export const RIDES = FLOORS.flatMap((from) =>
-  FLOORS.filter((to) => to !== from).map((to) => ({ from, to }))
+export const RIDES = ELEVATOR_FLOORS.flatMap((from) =>
+  ELEVATOR_FLOORS.filter((to) => to !== from).map((to) => ({ from, to }))
 )
   .toSorted((a, b) => Number(isToArena(a)) - Number(isToArena(b)))
   .map((ride, i) => ({ ...ride, x: 500, z: i * 100 }));
-function isToArena({ from, to }: { from: Floor; to: Floor }) {
+function isToArena({ from, to }: { from: ElevatorFloor; to: ElevatorFloor }) {
   return from === 'arena' || to === 'arena';
 }
 
 // How far from the middle people can stand in it
 const REACH = CABIN.width / 2 - BODY;
 
-/** Null in the elevator while it moves */
+/** Null in the elevator and the train while they move */
 export const floorAt = ({ x, z }: Point): Floor | null =>
   x > 400
     ? null
-    : z < (ARENA_Z + MUSEUM_Z) / 2
-      ? 'arena'
-      : z < MUSEUM_Z / 2
-        ? 'museum'
-        : z > BEDROOMS_Z / 2
-          ? 'bedrooms'
-          : 'house';
+    : z < (MALL_Z + ARENA_Z) / 2
+      ? 'mall'
+      : z < (ARENA_Z + MUSEUM_Z) / 2
+        ? 'arena'
+        : z < MUSEUM_Z / 2
+          ? 'museum'
+          : z > BEDROOMS_Z / 2
+            ? 'bedrooms'
+            : 'house';
 
 const isAround = (middle: Point, { x, z }: Point) =>
   Math.abs(x - middle.x) <= REACH + 0.05 && Math.abs(z - middle.z) <= REACH + 0.05;
 /** In whose cabin someone is, waiting or having arrived */
-export const cabinAt = (point: Point) => FLOORS.find((floor) => isAround(CABINS[floor], point));
+export const cabinAt = (point: Point) =>
+  ELEVATOR_FLOORS.find((floor) => isAround(CABINS[floor], point));
 /** The ride someone is on */
 export const rideAt = (point: Point) => RIDES.find((ride) => isAround(ride, point));
 
@@ -78,15 +86,16 @@ const RIDE_AREAS = RIDES.map(({ x, z }): Rect => {
 
 /**
  * Everywhere but in the rooms of the museum. `areas` are the ones that depend on how many people
- * there are: the streets of the museum and the bedrooms
+ * there are: the streets of the museum and the bedrooms. The train isn't either, it leaves
  */
 export const canStandOnFloors = (areas: Rect[], x: number, z: number) =>
   canStandInHall(areas, x, z) ||
   canStandInHall(HOUSE_AREAS, x, z) ||
   canStandInHall(ARENA_AREAS, x, z) ||
+  canStandInHall(MALL_AREAS, x, z) ||
   canStandInHall(RIDE_AREAS, x, z);
 
-const CABIN_WALLS = FLOORS.flatMap((floor) => {
+const CABIN_WALLS = ELEVATOR_FLOORS.flatMap((floor) => {
   const { x, z } = CABINS[floor];
   const { width, depth, opening } = CABIN;
   const side = (width - opening) / 2;
@@ -103,6 +112,7 @@ const ALL_FURNITURE = [
   ...MUSEUM_FURNITURE,
   ...SHARED_FURNITURE,
   ...ARENA_FURNITURE,
+  ...MALL_FURNITURE,
   ...CABIN_WALLS
 ];
 // Only what's on the same floor is looked at: finding a way asks thousands of times
@@ -112,7 +122,8 @@ const FURNITURE: Record<Floor, Rect[]> = {
   bedrooms: furnitureOf('bedrooms'),
   house: furnitureOf('house'),
   museum: furnitureOf('museum'),
-  arena: furnitureOf('arena')
+  arena: furnitureOf('arena'),
+  mall: furnitureOf('mall')
 };
 
 /**
@@ -131,7 +142,7 @@ export const isInCircuitHall = ({ z }: Point) => z > CIRCUIT_HALL.north && z < C
 export const toCircuit = ({ x, z }: Point): Point => ({ x: x - CIRCUIT.x, z: z - CIRCUIT.z });
 
 /** In front of the elevator, coming out of it */
-export const inFrontOfCabin = (floor: Floor): Point => {
+export const inFrontOfCabin = (floor: ElevatorFloor): Point => {
   const { x, z } = CABINS[floor];
   return { x, z: z + CABIN.depth / 2 + 1.4 };
 };

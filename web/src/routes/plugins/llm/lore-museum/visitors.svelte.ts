@@ -31,6 +31,7 @@ import {
 } from './casino';
 import { type Emojis, withEmojis } from './chat-emojis';
 import { addMessage, mergeLog, type ChatMessage } from './chat-log';
+import type { Mall, MallAction, MallMessage, Wallet } from './shop';
 import { afterShot, type Range, type RangeNow, type SentShot, type Shot } from './shooting';
 
 /** The plugin knows who plays at these */
@@ -186,7 +187,9 @@ type ServerMessage =
       has_butler?: boolean;
       has_whiteboard?: boolean;
       has_chat_log?: boolean;
+      mall?: Mall;
     }
+  | MallMessage
   | { type: 'whiteboard'; whiteboard: Whiteboard }
   | { type: 'chat_log'; lines: LoggedMessage[] }
   | ({ type: 'drawn' } & Drawn)
@@ -261,6 +264,9 @@ export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎',
 
 /** Same limit in the llm plugin */
 export const MAX_CHAT_CHARS = 200;
+
+/** For the crank and the capsule, before anyone knows what's in it */
+export const CAPSULE_MS = 3200;
 
 const RECONNECT_MS = 3000;
 // Of an instrument. The plugin takes a bit more in one message, and not that many messages
@@ -373,6 +379,20 @@ export function connectVisitors(onlorechange: () => void) {
   }
   // Null when the plugin doesn't take orders
   let orders = $state.raw<OrdersNow | null>(null);
+  // Null when the plugin doesn't have one
+  let mall = $state.raw<Mall | null>(null);
+  // Ours. Null until it comes
+  let wallet = $state.raw<Wallet | null>(null);
+  let wantsWallet = false;
+  // Until our capsule opens
+  let isCapsuleComing = $state(false);
+  // The last one that opened
+  let openedCapsule = $state.raw<{
+    id: number;
+    name: string;
+    capsule: number;
+    isNew: boolean;
+  } | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
   // The last one we saw
   let clawDrop = $state.raw<ClawDrop | null>(null);
@@ -414,6 +434,9 @@ export function connectVisitors(onlorechange: () => void) {
       boxing = null;
       shooting = null;
       casino = null;
+      mall = null;
+      wallet = null;
+      isCapsuleComing = false;
       foosball = null;
       claw = null;
       karaoke = null;
@@ -467,6 +490,8 @@ export function connectVisitors(onlorechange: () => void) {
       askForWhiteboard();
       hasChatLog = message.has_chat_log ?? false;
       askForChatLog();
+      mall = message.mall ?? null;
+      askForWallet();
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
@@ -586,6 +611,16 @@ export function connectVisitors(onlorechange: () => void) {
       boxing = message.boxing;
     } else if (message.type === 'boxing_moves') {
       boxingMoves = [...boxingMoves.slice(-20), ...message.events];
+    } else if (message.type === 'wallet') {
+      wallet = message.wallet;
+    } else if (message.type === 'wallet_changed') {
+      if (message.user_id === visitors.get(ownId ?? -1)?.member.user_id) askForWallet();
+    } else if (message.type === 'wanted_changed') {
+      if (mall) mall = { ...mall, wanted: message.wanted };
+    } else if (message.type === 'capsule_drawn') {
+      openCapsule(message);
+    } else if (message.type === 'bought') {
+      // Nobody else has to know: our wallet comes too
     } else if (message.type === 'foosball_moved') {
       foosballMoment = message.moment;
     } else if (message.type === 'darts_changed') {
@@ -642,6 +677,25 @@ export function connectVisitors(onlorechange: () => void) {
 
   function askForWhiteboard() {
     if (hasWhiteboard && wantsWhiteboard) send({ type: 'show_whiteboard' });
+  }
+
+  function askForWallet() {
+    if (mall && wantsWallet) send({ type: 'show_wallet' });
+  }
+
+  /** Not right away: its machine takes a while, and its collection would tell */
+  function openCapsule(drawn: Extract<MallMessage, { type: 'capsule_drawn' }>) {
+    const { id, user_id, capsule, is_new: isNew, capsules } = drawn;
+    const name = visitors.get(id)?.member.username ?? 'Someone';
+    const drawnOn = socket;
+    if (id === ownId) isCapsuleComing = true;
+    setTimeout(() => {
+      // We have newer ones from the next connection
+      if (socket !== drawnOn || !mall) return;
+      mall = { ...mall, capsules: { ...mall.capsules, [user_id]: capsules } };
+      openedCapsule = { id, name, capsule, isNew };
+      if (id === ownId) isCapsuleComing = false;
+    }, CAPSULE_MS);
   }
 
   function askForChatLog() {
@@ -972,6 +1026,27 @@ export function connectVisitors(onlorechange: () => void) {
       wantsChatLog = true;
       askForChatLog();
     },
+    get mall() {
+      return mall;
+    },
+    get wallet() {
+      return wallet;
+    },
+    get isCapsuleComing() {
+      return isCapsuleComing;
+    },
+    get openedCapsule() {
+      return openedCapsule;
+    },
+    /** From now on, also when it changes */
+    showWallet() {
+      wantsWallet = true;
+      askForWallet();
+    },
+    shop(action: MallAction) {
+      // Older plugins close the connection for messages they don't know
+      if (mall) send({ type: 'mall', action });
+    },
     /** What's new since the last time, or everything when it has to be drawn again */
     takeDrawn(): { lines: Line[]; isAll: boolean } {
       const taken = drawn ? { lines: drawn, isAll: false } : { lines: strokes, isAll: true };
@@ -1046,6 +1121,7 @@ export function connectVisitors(onlorechange: () => void) {
       ownPose = null;
       wantsWhiteboard = false;
       wantsChatLog = false;
+      wantsWallet = false;
       strokes = [];
       drawn = null;
       send({ type: 'leave' });

@@ -18,12 +18,14 @@ import { HUB_SIZE, MUSEUM_Z } from './city';
 import { CABIN, CABINS, RIDES } from './floors';
 import { box, DETAILS_LAYER, mergeBoxes, setLayer } from './furniture';
 import type { Spot } from './geometry';
+import { MALL_PLATFORM, STREET } from './mall';
 import {
   HOUSE,
   KITCHEN,
   MUSIC_ROOM,
   PUB,
   SPEAKER_POLES,
+  STATION_PILLARS,
   STUDIO,
   TERRACE,
   TERRACE_DOOR,
@@ -74,6 +76,8 @@ export const SPEAKERS: Spot[] = [
   on(TERRACE_DOOR.left, TERRACE.north + 0.05, HIGH, SOUTH),
   on(TERRACE_DOOR.right, TERRACE.north + 0.05, HIGH, SOUTH),
   ...SPEAKER_POLES.map((pole) => onPole(pole, 2.7, 0.05)),
+  // Over the platform of the train
+  onPole({ ...STATION_PILLARS[1], y: 0, rotationY: SOUTH }, LOW + 0.1, 0.1),
 
   // Upstairs: the hall, on the wall across from the elevator, then a corridor after the other
   ...[-1, 1].map((side) => on(side * 8.8, LANDING.south - 0.02, LOW, NORTH)),
@@ -98,6 +102,13 @@ export const SPEAKERS: Spot[] = [
   ...[RING_MASTS[0], RING_MASTS[3]].map(({ x, z }) =>
     onPole(on(x, z, 0, Math.atan2(RING.x - x, RING.z - z)), 4.2, 0.2)
   ),
+
+  // The mall: its platform, then the walls between the shops, on one side after the other
+  on(-7.5, MALL_PLATFORM.north, LOW, SOUTH),
+  on(STREET.left, STREET.south - 6.5, LOW, EAST),
+  on(STREET.right, STREET.south - 17, LOW, WEST),
+  on(STREET.left, STREET.south - 32.5, LOW, EAST),
+  on(STREET.right, STREET.south - 44, LOW, WEST),
 
   // In every elevator, also while it moves
   ...[...Object.values(CABINS), ...RIDES].map(({ x, z }) =>

@@ -12,11 +12,44 @@ export function playSplash(volume: number, size: number) {
 
 /** Ding dong. `volume` is from 0 to 1 */
 export function playDoorbell(volume: number) {
-  audio ??= new AudioContext();
-  for (const [pitch, delay] of [
+  playBells(volume, [
     [659, 0],
     [523, 0.45]
-  ]) {
+  ]);
+}
+
+/** Of the station, before the train leaves. Every line of Tokyo has its own */
+export function playDepartureMelody(volume: number) {
+  playBells(
+    volume,
+    [784, 988, 1175, 988, 1319, 1175, 988, 1175, 880, 1047, 1319, 1568].map((pitch, i) => [
+      pitch,
+      i * 0.21
+    ])
+  );
+}
+
+/** Of the doors of the train: three times, then they move */
+export function playTrainDoors(volume: number) {
+  playBells(
+    volume,
+    [0, 1, 2].flatMap((i) => [
+      [1319, i * 0.36],
+      [1047, i * 0.36 + 0.18]
+    ])
+  );
+  playNoise(0.12 * volume, 0.09, 900);
+}
+
+/** The wheels, from a rail to the next one */
+export function playRails(volume: number) {
+  playNoise(volume, 0.018, 320);
+}
+
+/** Each is a pitch, and in how many seconds it comes */
+function playBells(volume: number, bells: number[][]) {
+  audio ??= new AudioContext();
+  for (const [pitch, delay] of bells) {
     const start = audio.currentTime + delay;
     const [oscillator, gain] = [audio.createOscillator(), audio.createGain()];
     oscillator.frequency.value = pitch;

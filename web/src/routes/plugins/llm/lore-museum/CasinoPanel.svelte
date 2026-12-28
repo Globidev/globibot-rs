@@ -236,6 +236,6 @@
     <button onclick={act(onleave)}>Leave the game</button>
   </div>
   {#if chips < CHIPS[0] && betSum === 0 && !seat?.chips && !isSpinning}
-    <p>No chips left: the house gives you 100 more tomorrow</p>
+    <p>No chips left: the house gives you more tomorrow</p>
   {/if}
 </div>

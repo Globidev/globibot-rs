@@ -12,6 +12,7 @@
     type OutfitKey,
     type OutfitOption
   } from './outfits';
+  import { accessoryGood, outfitGood, type Good, type Lock } from './shop';
   import type { StarboardPost } from './starboard';
   import StarboardPicker from './StarboardPicker.svelte';
 
@@ -22,6 +23,8 @@
     onwear: ((outfit: Outfit) => void) | null;
     accessories: number;
     onaccessories: (worn: number) => void;
+    // What the mall sells can only be worn once it's theirs
+    lockOf: (good: Good | undefined) => Lock;
     // The latest first
     starboard: StarboardPost[];
     // Of their lore
@@ -36,6 +39,7 @@
     onwear,
     accessories,
     onaccessories,
+    lockOf,
     starboard,
     loreEmojis,
     mountPreview,
@@ -91,31 +95,47 @@
   const css = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 </script>
 
+{#snippet locked(name: string, price: number)}
+  <button
+    disabled
+    title="{name}: {price} chips, at the mall"
+    class="rounded bg-white/5 px-2 py-1 text-gray-400"
+  >
+    🔒 {name} <span class="text-xs text-amber-200/80">{price}</span>
+    <span class="sr-only">chips, at the mall</span>
+  </button>
+{/snippet}
+
 {#snippet option(key: OutfitKey)}
   {@const i = indexOf(key)}
   {@const { name: title, options } = OUTFIT_CHOICES[i]}
   <div class="flex flex-wrap gap-1.5" role="group" aria-label={title}>
     {#each options as OutfitOption[] as { name, color }, index (name)}
       {@const swatch = color ?? ownColor(key)}
-      <button
-        onclick={() => {
-          choices[i] = index;
-          wear();
-        }}
-        title={name}
-        aria-label={name}
-        aria-pressed={choices[i] === index}
-        style:background-color={swatch === undefined ? undefined : css(swatch)}
-        class="cursor-pointer rounded {swatch === undefined
-          ? choices[i] === index
-            ? 'bg-amber-400 px-2 py-1 font-semibold text-amber-950'
-            : 'bg-white/10 px-2 py-1 hover:bg-white/20'
-          : `size-6 ring-offset-2 ring-offset-gray-900 hover:brightness-125 ${
-              choices[i] === index ? 'ring-2 ring-amber-400' : ''
-            }`}"
-      >
-        {swatch === undefined ? name : ''}
-      </button>
+      {@const lock = lockOf(outfitGood(key, index))}
+      {#if typeof lock === 'object'}
+        {@render locked(name, lock.price)}
+      {:else if lock === 'open'}
+        <button
+          onclick={() => {
+            choices[i] = index;
+            wear();
+          }}
+          title={name}
+          aria-label={name}
+          aria-pressed={choices[i] === index}
+          style:background-color={swatch === undefined ? undefined : css(swatch)}
+          class="cursor-pointer rounded {swatch === undefined
+            ? choices[i] === index
+              ? 'bg-amber-400 px-2 py-1 font-semibold text-amber-950'
+              : 'bg-white/10 px-2 py-1 hover:bg-white/20'
+            : `size-6 ring-offset-2 ring-offset-gray-900 hover:brightness-125 ${
+                choices[i] === index ? 'ring-2 ring-amber-400' : ''
+              }`}"
+        >
+          {swatch === undefined ? name : ''}
+        </button>
+      {/if}
     {/each}
   </div>
 {/snippet}
@@ -223,7 +243,10 @@
       <h3 class="text-gray-400">Accessories</h3>
       <div class="flex flex-wrap gap-1.5" role="group" aria-label="Accessories">
         {#each ACCESSORIES as { name }, i (name)}
-          {#if !isSnack(i)}
+          {@const lock = lockOf(accessoryGood(i))}
+          {#if typeof lock === 'object'}
+            {@render locked(name, lock.price)}
+          {:else if lock === 'open' && !isSnack(i)}
             {@const worn = isWorn(accessories, i)}
             <button
               onclick={() => onaccessories(toggleAccessory(accessories, i))}

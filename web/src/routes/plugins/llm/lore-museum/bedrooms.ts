@@ -201,7 +201,12 @@ const THINGS: Option[] = [
   { name: 'Mini fridge', emoji: '🧃' },
   { name: 'Telescope', emoji: '🔭' },
   { name: 'Sleeping cat', emoji: '🐈' },
-  { name: 'Mirror', emoji: '🪞' }
+  { name: 'Mirror', emoji: '🪞' },
+  // From the mall, like the last floor and the last beds: see `GOODS`
+  { name: 'Kotatsu', emoji: '🍊' },
+  { name: 'Zen garden', emoji: '🪨' },
+  { name: 'Vending machine', emoji: '🥤' },
+  { name: 'Samurai armor', emoji: '👹' }
 ];
 const POSTERS: Option[] = [
   NOTHING,
@@ -241,7 +246,8 @@ export const CHOICES = [
       { name: 'Oak', color: 0x8f6643 },
       { name: 'Walnut', color: 0x573a28 },
       { name: 'Grey carpet', color: 0x6b6f78 },
-      { name: 'Checkers', emoji: '🏁' }
+      { name: 'Checkers', emoji: '🏁' },
+      { name: 'Tatami floor', emoji: '🎍' }
     ]
   },
   {
@@ -268,7 +274,9 @@ export const CHOICES = [
       { name: 'Bunk bed', emoji: '🪜' },
       { name: 'Race car', emoji: '🏎️' },
       { name: 'Four-poster', emoji: '👑' },
-      { name: 'Mattress on the floor', emoji: '😴' }
+      { name: 'Mattress on the floor', emoji: '😴' },
+      { name: 'Futon', emoji: '🎎' },
+      { name: 'Capsule bed', emoji: '🚀' }
     ]
   },
   {
@@ -342,7 +350,7 @@ const HALF_WIDTH = BEDROOM.width / 2;
 export const BED_SPOT: Spot = { x: -HALF_WIDTH, y: 0, z: -5.1, rotationY: Math.PI / 2 };
 export const BED = { width: 1.7, length: 2.2 };
 // From the ground to the top of the mattress, by what's picked for `bed`
-const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24];
+export const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24, 0.32, 0.62];
 
 /** How someone lies in a bed: where their feet are, what they lie on, and where they'd look to */
 export type BedPlace = { x: number; y: number; z: number; yaw: number };
@@ -391,6 +399,8 @@ export const BEDROOM_TV = {
   screen: { x: 0, y: 1.02, z: 0.207, width: 1.28, height: 0.72 },
   poufs: [-0.33, 0.33, -0.99, 0.99].map((x) => ({ x, z: 1.8 }))
 };
+/** Where people sit at what's called "Kotatsu", from where it stands */
+export const KOTATSU_CUSHIONS = [-0.33, 0.33].map((x) => ({ x, z: 1.06 }));
 const TV_REACH = 1.5;
 
 /** The one people watch, when there's one: the others are only for show */

@@ -19,6 +19,8 @@ import {
   DECKS,
   POOL_FURNITURE,
   PUB,
+  STATION,
+  STATION_GATE,
   STUDIO,
   TERRACE,
   TERRACE_DOOR
@@ -251,7 +253,10 @@ const RAILINGS: typeof GLASS = [
   // The pub is in between
   { from: [TERRACE.left, TERRACE.north], to: [TERRACE.left, PUB.north] },
   { from: [TERRACE.left, PUB.south], to: [TERRACE.left, TERRACE.south] },
-  { from: [TERRACE.right, TERRACE.north], to: [TERRACE.right, TERRACE.south] }
+  // The station too
+  { from: [TERRACE.right, TERRACE.north], to: [TERRACE.right, STATION_GATE.north] },
+  { from: [TERRACE.right, STATION_GATE.south], to: [TERRACE.right, TERRACE.south] },
+  { from: [STATION.right, STATION.north], to: [STATION.right, STATION.south] }
 ];
 
 function buildWindowFrames(): THREE.Object3D[] {
@@ -388,7 +393,16 @@ export function createLamps(): THREE.PointLight[] {
  * slower to draw
  */
 export function moveLamp(lamp: THREE.PointLight, { x, z }: { x: number; z: number }) {
-  if (z > HOUSE.south) return;
+  if (z > HOUSE.south) {
+    // To the station, for who is close to it
+    if (x < 6) return;
+    lamp.intensity *= Math.min(Math.abs(x - 12) / 5, 1);
+    if (x < 12) return;
+    lamp.color.set(0xfff0d8);
+    lamp.position.set(29.5, 3, 19.4);
+    lamp.intensity *= 1.3;
+    return;
+  }
   if (x < -3) {
     // Off at -8, so that nobody sees it move
     lamp.intensity *= Math.min(Math.abs(x + 8) / 5, 1);

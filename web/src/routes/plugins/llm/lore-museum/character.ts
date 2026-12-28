@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import {
-  DONER,
-  heldSnack,
+  hatHeightOf,
+  HELD_THINGS,
   HOLDING_ANGLE,
   IN_HANDS,
-  isWorn,
+  IN_LEFT_HAND,
+  IN_RIGHT_HAND,
   putOn,
-  SECOND_DONER,
-  wearsHat
+  UMBRELLA_TILT
 } from './accessories';
 import { isOnlyEmojis, loadEmoji, splitEmojis } from './chat-emojis';
 import {
@@ -67,8 +67,6 @@ const GESTURES: Record<string, { arms: [number, number]; swing: number }> = {
 const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
-// Names and what's above them make room for it
-const HAT_HEIGHT = 0.3;
 
 /** Of the clothes they have from the start, and of what they ride */
 export function colorsOf(userId: string) {
@@ -216,7 +214,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let accessories: THREE.Group[] = [];
   // Among them, what's in their hands
   let carried: THREE.Group[] = [];
+  // Same, but for our eyes too
+  let heldThings: THREE.Group[] = [];
+  // Its stick, which stays straight
+  let umbrella: THREE.Object3D | null = null;
   let worn = 0;
+  // Names and what's above them make room for it
   let hatHeight = 0;
   let riding: { index: number; vehicle: BuiltVehicle } | null = null;
   let helmet: THREE.Group | null = null;
@@ -328,8 +331,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
      */
     seeAsOurs(isOurs: boolean) {
       // Thinner: they're right in front of our eyes
-      const width = isOurs ? OWN_ARM_WIDTH : 1;
-      for (const arm of [leftArm, rightArm]) arm.scale.set(width, 1, width);
+      for (const arm of [leftArm, rightArm]) {
+        // What they hold would get thinner too
+        const isEmpty = heldThings.every(({ parent }) => parent !== arm);
+        const width = isOurs && isEmpty ? OWN_ARM_WIDTH : 1;
+        arm.scale.set(width, 1, width);
+      }
       // Down to the floor, and not through the table
       for (const leg of [leftLeg, rightLeg])
         if (isOurs && leg.rotation.x > 1.5) leg.rotation.x = 1.15;
@@ -412,8 +419,10 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
       const on = { head, body: upper, leftArm, rightArm, leftLeg, rightLeg };
       carried = putOn(worn & IN_HANDS, on);
-      accessories = [...carried, ...putOn(worn & ~IN_HANDS, on)];
-      hatHeight = wearsHat(worn) ? HAT_HEIGHT : 0;
+      heldThings = putOn(worn & HELD_THINGS, on);
+      umbrella = heldThings.find(({ parent }) => parent === leftArm)?.children[0] ?? null;
+      accessories = [...carried, ...heldThings, ...putOn(worn & ~IN_HANDS & ~HELD_THINGS, on)];
+      hatHeight = hatHeightOf(worn);
       name.position.y = NAME_HEIGHT + hatHeight;
     },
     /** Index in `VEHICLES`, null to get off. Shiny ones reflect `surroundings` */
@@ -507,10 +516,11 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const angle = riding ? 0 : Math.sin(stride) * swing;
       leftLeg.rotation.x = angle;
       // It turned every way if it was pointing
-      const holdsSomething = isWorn(worn, DONER) || heldSnack(worn) !== null;
+      const holdsSomething = (worn & IN_RIGHT_HAND) !== 0;
+      const holdsLeft = (worn & IN_LEFT_HAND) !== 0;
       rightArm.rotation.set(holdsSomething ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
       rightLeg.rotation.x = -angle;
-      leftArm.rotation.x = isWorn(worn, SECOND_DONER) ? HOLDING_ANGLE - angle * 0.1 : -angle;
+      leftArm.rotation.x = holdsLeft ? HOLDING_ANGLE - angle * 0.1 : -angle;
       head.rotation.x = state.pitch * 0.6;
       crouch += (Number(state.isCrouching) - crouch) * (1 - Math.exp(-seconds * 15));
       const hipHeight = HIP_HEIGHT - crouch * CROUCH_DEPTH;
@@ -523,7 +533,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (state.isSitting) {
         // Half a leg above the seat
         sit(SEAT_HEIGHT + 0.1, 'sitting');
-        if (!isWorn(worn, SECOND_DONER)) leftArm.rotation.x = 0.6;
+        if (!holdsLeft) leftArm.rotation.x = 0.6;
         if (!holdsSomething) rightArm.rotation.x = 0.6;
         // The wall behind the couch would cut it
         if (bubble) bubble.sprite.position.z = bubble.tip.position.z = -0.5;
@@ -631,6 +641,10 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const top = audience
         ? HEAD_HEIGHT + HEAD_SIZE / 2 + hatHeight
         : NAME_HEIGHT + 0.12 + hatHeight;
+
+      // They need their hands
+      for (const held of heldThings) held.visible = !instrument && !riding && !isLying;
+      if (umbrella) umbrella.rotation.x = UMBRELLA_TILT - leftArm.rotation.x;
 
       const shoulder = rightArm.position.clone().add(upper.position);
       const at = state.point && group.worldToLocal(state.point.at.clone());

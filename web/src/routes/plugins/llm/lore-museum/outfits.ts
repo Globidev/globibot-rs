@@ -62,7 +62,11 @@ export const OUTFIT_CHOICES = [
       'Tank top',
       'Striped shirt',
       'Polo shirt',
-      'Shirt and tie'
+      'Shirt and tie',
+      // From the mall, like the last ones of the others: see `GOODS`
+      'Kimono',
+      'Golden kimono',
+      'Judo gi'
     )
   },
   { key: 'shirtColor', name: 'Shirt color', options: COLORS },
@@ -76,20 +80,43 @@ export const OUTFIT_CHOICES = [
       'Blazer',
       'Varsity jacket',
       'Puffer jacket',
-      'Vest'
+      'Vest',
+      'Happi coat',
+      'Sukajan',
+      'Tuxedo',
+      'Space suit'
     )
   },
   { key: 'jacketColor', name: 'Jacket color', options: COLORS },
   {
     key: 'trousers',
     name: 'Trousers',
-    options: named('Trousers', 'Shorts', 'Skirt', 'Track pants', 'Cargo pants', 'Ripped jeans')
+    options: named(
+      'Trousers',
+      'Shorts',
+      'Skirt',
+      'Track pants',
+      'Cargo pants',
+      'Ripped jeans',
+      'Hakama',
+      'Leather trousers'
+    )
   },
   { key: 'trousersColor', name: 'Trousers color', options: COLORS },
   {
     key: 'shoes',
     name: 'Shoes',
-    options: named('Sneakers', 'Boots', 'Sandals', 'Smart shoes', 'Bunny slippers', 'Barefoot')
+    options: named(
+      'Sneakers',
+      'Boots',
+      'Sandals',
+      'Smart shoes',
+      'Bunny slippers',
+      'Barefoot',
+      'Geta',
+      'Light-up sneakers',
+      'Golden sneakers'
+    )
   },
   { key: 'shoesColor', name: 'Shoes color', options: COLORS },
   // Of the starboard
@@ -113,6 +140,13 @@ export const outfitColor = (outfit: Outfit, key: OutfitKey): number | undefined 
   (OUTFIT_CHOICES.find((choice) => choice.key === key)!.options as OutfitOption[])[
     outfitChoice(outfit, key)
   ].color;
+/** The same outfit with something else in one place */
+export const withChoice = (outfit: Outfit, key: OutfitKey, option: number): Outfit => ({
+  ...outfit,
+  choices: OUTFIT_CHOICES.map((choice) =>
+    choice.key === key ? option : outfitChoice(outfit, choice.key)
+  )
+});
 /** By name, for the code to say what it's about */
 export const outfitName = (outfit: Outfit, key: OutfitKey): string =>
   OUTFIT_CHOICES.find((choice) => choice.key === key)!.options[outfitChoice(outfit, key)].name;

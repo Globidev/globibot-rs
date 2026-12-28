@@ -31,7 +31,7 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
-import type { Counter } from './shop';
+import type { Counter, Mall } from './shop';
 import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
@@ -67,6 +67,7 @@ import {
   TVS,
   FIRST_BEDROOM_TV,
   type TvPlace,
+  STATION,
   TERRACE,
   type HouseZone,
   TRIPODS,
@@ -151,7 +152,16 @@ import { buildHeld, createInstruments, GRIPS, HOLDS } from './instrument-models'
 import { SAXOPHONE, type Players } from './instruments';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
-import { beep, createElevatorMusic, playShutter, playSlap, playSplash } from './sounds';
+import {
+  beep,
+  createElevatorMusic,
+  playDepartureMelody,
+  playRails,
+  playShutter,
+  playSlap,
+  playSplash,
+  playTrainDoors
+} from './sounds';
 import {
   attractionNear,
   ATTRACTIONS,
@@ -172,6 +182,19 @@ import { createSpeakers } from './speakers';
 import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
 import { moveLamp } from './house-shell';
+import { counterAt, MALL_AREAS, MALL_ARRIVAL, MALL_MIRROR, MALL_Z } from './mall';
+import { createMall, MALL_LAMP_REACH, MALL_LAMPS } from './mall-shell';
+import {
+  canStandInTrain,
+  carried,
+  isInside,
+  isInTrain,
+  isOnRide,
+  STOP_SECONDS,
+  timetable,
+  TRAIN_SEATS
+} from './train';
+import { createTrain } from './train-models';
 import { createSkyline } from './skyline';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
@@ -495,7 +518,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.49.0';
+const MUSEUM_VERSION = '1.50.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -612,12 +635,16 @@ const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
   ArrowRight: [1, 0]
 };
 
+/** For the melody of the station, since the train is there */
+const MELODY_AT = 9.5;
+
 // The house is lit by its lamps at night, the museum from its ceiling
 const LIGHTS = {
   house: { sky: [0xffe2cc, 0x4a3840, 1.5], sun: [0x93a8ff, 0.45] },
   bedrooms: { sky: [0xffe2cc, 0x4a3840, 1.1], sun: [0x93a8ff, 0.35] },
   museum: { sky: [0xfff1dd, 0x4a3328, 2.1], sun: [0xffe2b8, 1.1] },
-  arena: { sky: [0x9fb0ff, 0x2a2440, 0.9], sun: [0x93a8ff, 0.5] }
+  arena: { sky: [0x9fb0ff, 0x2a2440, 0.9], sun: [0x93a8ff, 0.5] },
+  mall: { sky: [0xffe6cf, 0x4a3a44, 1.2], sun: [0x93a8ff, 0.4] }
 } as const;
 
 /**
@@ -657,6 +684,7 @@ export function createLoreMuseum(
     sun.intensity = LIGHTS[floor].sun[1];
     upstairs.group.visible = floor === 'bedrooms';
     arena.visible = floor === 'arena';
+    mall.group.visible = floor === 'mall';
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
     if (floor === 'arena') {
       const lamps = arenaLamps(eye.z - ARENA_Z);
@@ -669,6 +697,16 @@ export function createLoreMuseum(
       });
       return;
     }
+    if (floor === 'mall') {
+      house.lamps.forEach((lamp, i) => {
+        const [color, intensity, x, y, z] = MALL_LAMPS[i];
+        lamp.position.set(x, y, MALL_Z + z);
+        lamp.color.set(color);
+        lamp.intensity = intensity;
+        lamp.distance = MALL_LAMP_REACH;
+      });
+      return;
+    }
     house.lamps.forEach((lamp, i) => {
       const { position, color, intensity, distance } = houseLamps[i];
       lamp.position.copy(position);
@@ -677,6 +715,16 @@ export function createLoreMuseum(
       lamp.distance = distance;
     });
     moveLamp(house.lamps.at(-1)!, eye);
+  }
+  /** In the train between two stops. It's lit by itself, the lamps are for who is in it */
+  function lightRide({ x, z }: { x: number; z: number }) {
+    light('house', visitor.position);
+    if (cityOnRide) city.showAround(cityOnRide);
+    house.lamps.slice(-3).forEach((lamp, i) => {
+      lamp.position.set(x + (i - 1) * 3.6, 2.35, z);
+      lamp.color.set(0xfff3dc);
+      lamp.intensity = 9;
+    });
   }
 
   const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, NEAR, 300);
@@ -856,6 +904,12 @@ export function createLoreMuseum(
   const arenaShell = createArenaShell();
   arena.add(arenaShell.group);
   scene.add(arena);
+  const mall = createMall(loadTexture);
+  scene.add(mall.group);
+  const train = createTrain(mall.station);
+  scene.add(train.group);
+  // Where the middle of the city is while we ride, for it to be around the train
+  let cityOnRide: { x: number; z: number } | null = null;
   light('house', new THREE.Vector3());
   const elevator = createElevator();
   scene.add(elevator.group);
@@ -918,7 +972,7 @@ export function createLoreMuseum(
   let mirrorStrength = 0;
   const wallMirror = createWallMirror();
   scene.add(wallMirror.mirror);
-  const HOUSE_MIRRORS = [HOUSE_MIRROR, ...SHARED_MIRRORS];
+  const HOUSE_MIRRORS = [HOUSE_MIRROR, MALL_MIRROR, ...SHARED_MIRRORS];
   let mirrors = HOUSE_MIRRORS;
   // Null until the hall is there
   let surroundings: THREE.WebGLRenderTarget | null = null;
@@ -1061,14 +1115,16 @@ export function createLoreMuseum(
   let looked: { userId: string; at: number } | null = null;
 
   function arrive(floor: Floor = 'house') {
-    // Out of the elevator, looking at the fountain or down the corridor
-    const { x, z } = floor === 'house' ? ARRIVAL : inFrontOfCabin(floor);
+    // Out of the elevator, looking at the fountain or down the corridor. In the mall, down its street
+    const { x, z } =
+      floor === 'house' ? ARRIVAL : floor === 'mall' ? MALL_ARRIVAL : inFrontOfCabin(floor);
     visitor.position.set(x, EYE_HEIGHT, z);
     visitor.yaw = {
       house: 0,
       museum: Math.atan2(x, z - MUSEUM_Z),
       bedrooms: Math.PI,
-      arena: Math.PI
+      arena: Math.PI,
+      mall: 0
     }[floor];
     visitor.pitch = 0;
   }
@@ -1110,12 +1166,14 @@ export function createLoreMuseum(
       MUSIC_ROOM,
       TERRACE,
       PUB,
+      STATION,
       GROUNDS,
       // The rest of the lanes
       { ...LANES, right: GROUNDS.left },
       LANDING,
       ...corridorsOf(upstairs.count),
-      ...streetCells(hall.city.streets)
+      ...streetCells(hall.city.streets),
+      ...streetCells(MALL_AREAS)
     ]);
   }
 
@@ -1133,7 +1191,11 @@ export function createLoreMuseum(
       if (inRoom && movedDoor && oldYaw != null) {
         visitor.position.copy(movedDoor.localToWorld(inRoom));
         visitor.yaw += movedDoor.rotation.y - oldYaw;
-      } else if (!canStand(visitor.position.x, visitor.position.z)) {
+      } else if (
+        !canStand(visitor.position.x, visitor.position.z) &&
+        // On its benches
+        !isInTrain(visitor.position)
+      ) {
         // The avenues moved
         arrive('museum');
       }
@@ -1432,6 +1494,8 @@ export function createLoreMuseum(
       [null, upstairs.group],
       [null, elevator.group],
       [null, arena],
+      [null, mall.group],
+      [null, train.group],
       [null, butler.group],
       [null, pets.group]
     ];
@@ -1907,13 +1971,20 @@ export function createLoreMuseum(
   let ownChair: { chair: Chair; from: THREE.Vector3 } | null = null;
 
   // The ones of the bedrooms too
-  let chairs = CHAIRS;
+  const HOUSE_CHAIRS = [...CHAIRS, ...TRAIN_SEATS];
+  let chairs = HOUSE_CHAIRS;
   // ponytail: people of Discord may get the seat of who sits without watching, the plugin only
   // knows who watches
   const freeChair = (at: { x: number; z: number } = visitor.position) => {
     if (insideId !== null) return undefined;
     const loungers = callbacks.loungers().flatMap(({ seat }) => loungeSeat(seat) ?? []);
-    return chairNear(at, [...positions().slice(1), ...loungers], chairs);
+    // The ones of the train only from inside
+    const inTrain = isInside(visitor.position);
+    return chairNear(
+      at,
+      [...positions().slice(1), ...loungers],
+      chairs.filter((chair) => isInTrain(chair) === inTrain)
+    );
   };
 
   function takeChair(chair = freeChair()) {
@@ -2120,7 +2191,7 @@ export function createLoreMuseum(
       instrument: isFree ? freeInstrument() : null,
       tripod: isFree ? nearTripod() : null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
-      counter: null,
+      counter: isFree ? closeCounter() : null,
       energy: Math.ceil(energy),
       use: isFree ? useAction() : null
     };
@@ -2129,6 +2200,7 @@ export function createLoreMuseum(
     shownReach = json;
   }
 
+  const closeCounter = () => (insideId === null ? counterAt(visitor.position) : null);
   const isAtMirror = () =>
     insideId === null && closestMirror(mirrors, visitor.position, TRY_ON_DISTANCE) !== undefined;
   const closeAttraction = () =>
@@ -2169,6 +2241,7 @@ export function createLoreMuseum(
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
     if (isAtCookbook()) return 'cookbook';
+    if (closeCounter() !== null) return 'counter';
     if (isAtMirror()) return 'mirror';
     if (nearTripod() !== null) return 'tripod';
     if (isNearRing(visitor.position) && callbacks.boxing()) return 'boxing';
@@ -2195,7 +2268,10 @@ export function createLoreMuseum(
       callbacks.onselect({ type: 'table', table: nearTable });
     else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
-    else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
+    else if (use === 'counter') {
+      const counter = closeCounter();
+      if (counter) callbacks.onselect({ type: 'counter', counter });
+    } else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
     else if (use === 'boxing') callbacks.onselect({ type: 'boxing' });
     else if (use === 'guestbook') callbacks.onselect({ type: 'guestbook' });
     else if (use === 'doorbell')
@@ -2588,6 +2664,8 @@ export function createLoreMuseum(
     } else if (hit?.target?.type === 'pet') {
       // Not from across the room
       if (hit.target.pet === nearPet) petIt();
+    } else if (hit?.target?.type === 'counter') {
+      if (hit.target.counter === closeCounter()) callbacks.onselect(hit.target);
     }
     // Writing is for who is in the room
     else if (hit?.target?.type === 'desk' && hit.roomId !== insideId) goThrough(hit.roomId!);
@@ -2614,6 +2692,7 @@ export function createLoreMuseum(
   // ponytail: visitors walk through furniture, only walls and closed doors stop them
   function canStand(x: number, z: number): boolean {
     if (canStandOnFloors(areas, x, z)) return true;
+    if (canStandInTrain({ x, z }, timetable(Date.now() / 1000))) return true;
     const point = new THREE.Vector3(x, 0, z);
     if (insideId !== null) {
       const position = fromDoor(insideId, point);
@@ -2762,6 +2841,46 @@ export function createLoreMuseum(
     elevator.update(seconds, time, own, [...others, butler.door], elevatorRide.isShut(own));
     intercom.update(own, others);
     elevatorMusic.update(settings.hasArcadeSounds && cabinOf(own) !== undefined);
+  }
+
+  let trainClock = 0;
+  let railsPassed = 0;
+  /** Takes us along when we're in it, on a seat or not. After the elevator, for the same reason */
+  function updateTrain() {
+    const own = visitor.position;
+    const clock = Date.now() / 1000;
+    const now = timetable(clock);
+    if (insideId === null && ride && isInTrain(own)) getOff();
+    const moved = insideId === null ? carried(own, now) : null;
+    if (moved) {
+      const [dx, dz] = [moved.x - own.x, moved.z - own.z];
+      const from = ownChair?.from;
+      own.set(moved.x, own.y, moved.z);
+      // The same seat, where the train is now
+      const chair = from && chairAt(own, TRAIN_SEATS);
+      if (chair) ownChair = { chair, from: from.clone().add(new THREE.Vector3(dx, 0, dz)) };
+      path = [];
+    }
+    const isRiding = isOnRide(own);
+    const floor = floorAt(own);
+    const from = isRiding ? 'ride' : floor === 'house' || floor === 'mall' ? floor : null;
+    cityOnRide = train.update(clock, from, reducedMotion.matches);
+    if (floor === 'mall') mall.update(reducedMotion.matches ? 0 : performance.now() / 1000);
+
+    const before = timetable(trainClock);
+    // Not what we missed in the background
+    const isInTime = clock - trainClock < 1;
+    trainClock = clock;
+    if (!isInTime || !settings.hasArcadeSounds) return;
+    const rails = Math.floor(clock * 1.15);
+    if (isRiding && rails !== railsPassed && now.ridden > 2 && now.ridden < 23) playRails(0.15);
+    railsPassed = rails;
+    if (!now.isStopped) return;
+    const comes = (second: number) => before.seconds < second && now.seconds >= second;
+    const volume = 1 - Math.hypot(own.x - now.place.x, own.z - now.place.z) / 26;
+    if (volume <= 0) return;
+    if (comes(MELODY_AT)) playDepartureMelody(0.35 * volume);
+    if (comes(STOP_SECONDS - 2)) playTrainDoors(0.3 * volume);
   }
 
   let bedroomNumber: number | null = null;
@@ -3564,6 +3683,12 @@ export function createLoreMuseum(
       return;
     }
 
+    // Only drawn around who is in it
+    if (pose.place === null && isInTrain(group.position)) {
+      screen.show(null, `${username} · on the train`);
+      return;
+    }
+
     const ownCharacter = poseOwnCharacter(own, 0, group.position);
 
     const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
@@ -3811,7 +3936,8 @@ export function createLoreMuseum(
     audience.group.visible = isShown;
     // Before the cinema dims them
     const floor = floorAt(visitor.position) ?? 'museum';
-    light(floor, visitor.position);
+    if (isOnRide(visitor.position)) lightRide(timetable(Date.now() / 1000).place);
+    else light(floor, visitor.position);
     if (floor === 'museum') hangArts();
     if (floor === 'bedrooms') {
       upstairs.update(reducedMotion.matches ? 0 : performance.now() / 1000, visitor.position);
@@ -4007,6 +4133,7 @@ export function createLoreMuseum(
     updatePointing(seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateElevator(seconds, now);
+    updateTrain();
     updateHeight(seconds);
     updateTrivia(seconds);
     updateInside();
@@ -4079,6 +4206,8 @@ export function createLoreMuseum(
       house.group.add(gallery);
       upstairs.setPosts(posts);
     },
+    /** On the poster of the bank */
+    showWanted: mall.showWanted,
     /** Open at a page, or at its cover */
     showCookbook(post: FoodPost | null) {
       house.group.remove(cookbook);
@@ -4096,7 +4225,7 @@ export function createLoreMuseum(
       bedrooms = newBedrooms;
       const before = upstairs.count;
       upstairs.show(bedrooms);
-      chairs = [...CHAIRS, ...bedroomChairs(bedrooms)];
+      chairs = [...HOUSE_CHAIRS, ...bedroomChairs(bedrooms)];
       mirrors = [...HOUSE_MIRRORS, ...bedroomMirrors(bedrooms)];
       // It's gone, maybe with the room
       if (isWatching && !placeOfTv(watchedTv)) standUp();
@@ -4163,6 +4292,7 @@ export function createLoreMuseum(
     },
     /** By user */
     showPlushies: (players: ClawPlayers) => upstairs.setPlushies(players),
+    showCapsules: (capsules: Mall['capsules']) => upstairs.setCapsules(capsules),
     travel(to: Destination) {
       standUp();
       getUp();
@@ -4292,7 +4422,7 @@ export function createLoreMuseum(
       surroundings?.dispose();
       upstairs.dispose();
       for (const screen of house.screens) screen.dispose();
-      for (const { group } of [house, museumHub, elevator, speakers, { group: arena }])
+      for (const { group } of [house, museumHub, elevator, speakers, mall, train, { group: arena }])
         disposeGroup(group, new Set());
       disposeGroup(level, new Set());
       for (const texture of textures.values()) texture.dispose();

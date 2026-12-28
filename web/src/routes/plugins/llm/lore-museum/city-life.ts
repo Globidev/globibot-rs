@@ -46,7 +46,7 @@ export const cityLines = (clock: number): string[] => [
 ];
 
 /** Merged and lit by itself: the lamps of the house are too far away. Darker towards the ground */
-function atNight(parts: THREE.Object3D[], brightness = 1) {
+export function atNight(parts: THREE.Object3D[], brightness = 1) {
   const { geometry, material } = mergeBoxes(parts);
   material.dispose();
   const { normal, color } = geometry.attributes;

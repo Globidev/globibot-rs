@@ -269,7 +269,24 @@ export const ACCESSORIES: Accessory[] = [
       )
     ]
   },
-  { name: 'Santa hat', place: 'hat', on: 'head', build: () => buildSantaHat() }
+  { name: 'Santa hat', place: 'hat', on: 'head', build: () => buildSantaHat() },
+  // From the mall: `GOODS` has their indexes
+  { name: 'Straw hat', place: 'hat', on: 'head', build: () => buildStrawHat() },
+  {
+    name: 'Folding fan',
+    place: 'hand',
+    on: 'rightArm',
+    build: () => [inHand(buildFan(), -HOLDING_ANGLE)]
+  },
+  {
+    name: 'Paper umbrella',
+    place: 'other hand',
+    on: 'leftArm',
+    build: () => [inHand(buildUmbrella(), UMBRELLA_TILT - HOLDING_ANGLE)]
+  },
+  { name: 'Fox mask', place: 'eyes', on: 'head', build: () => buildFoxMask() },
+  { name: 'Lucky cat backpack', place: 'back', on: 'body', build: () => buildCatBackpack() },
+  { name: 'Halo', place: 'hat', on: 'head', build: () => buildHalo() }
 ];
 
 /** From the bossman's shop, or the menu */
@@ -285,6 +302,14 @@ export const IN_HANDS = [DONER, SECOND_DONER, ...SNACKS.map((_, i) => FIRST_SNAC
   (bits, index) => bits | (1 << index),
   0
 );
+const bitsOf = (isWanted: (accessory: Accessory) => boolean) =>
+  ACCESSORIES.reduce((bits, accessory, i) => (isWanted(accessory) ? bits | (1 << i) : bits), 0);
+/** Whatever keeps that arm up, as bits */
+export const IN_RIGHT_HAND = bitsOf(({ place }) => place === 'hand');
+export const IN_LEFT_HAND = bitsOf(({ place }) => place === 'other hand');
+/** They stay in our hands for our own eyes too, unlike food and drinks */
+export const UMBRELLA = bitsOf(({ name }) => name === 'Paper umbrella');
+export const HELD_THINGS = UMBRELLA | bitsOf(({ name }) => name === 'Folding fan');
 /** By index in `SNACKS` */
 export function heldSnack(worn: number): number | null {
   const snack = SNACKS.findIndex((_, i) => isWorn(worn, FIRST_SNACK + i));
@@ -292,6 +317,181 @@ export function heldSnack(worn: number): number | null {
 }
 /** Of the arm that holds something up */
 export const HOLDING_ANGLE = 1.15;
+/** Towards their head */
+export const UMBRELLA_TILT = 0.25;
+
+/** At the end of an arm */
+function inHand(parts: THREE.Object3D[], turn: number): THREE.Group {
+  const held = new THREE.Group();
+  held.position.set(0, -0.56, 0);
+  held.rotation.x = turn;
+  held.add(...parts);
+  return held;
+}
+
+const STRAW = 0xe0bd6a;
+const PAPER = 0xf6eedd;
+const RED = 0xc3272b;
+
+/** Seen from both sides */
+function paper(
+  geometry: THREE.BufferGeometry,
+  color: number,
+  position: [number, number, number]
+): THREE.Mesh {
+  const result = mesh(geometry, color, position);
+  result.material.side = THREE.DoubleSide;
+  return result;
+}
+
+const buildStrawHat = (): THREE.Object3D[] => [
+  mesh(new THREE.CylinderGeometry(0.4, 0.44, 0.025, 28), STRAW, [0, 0.225, 0]),
+  mesh(new THREE.CylinderGeometry(0.405, 0.405, 0.03, 28), 0xc79f4c, [0, 0.224, 0]),
+  mesh(new THREE.CylinderGeometry(0.19, 0.245, 0.17, 28), STRAW, [0, 0.315, 0]),
+  mesh(new THREE.CylinderGeometry(0.242, 0.252, 0.05, 28), RED, [0, 0.262, 0])
+];
+
+/** Open, facing who they look at, with a sun on it */
+function buildFan(): THREE.Object3D[] {
+  const RIBS = 9;
+  const SPREAD = 2.3;
+  const start = (Math.PI - SPREAD) / 2;
+  const ribs = Array.from({ length: RIBS }, (_, i) => {
+    const angle = start + (i * SPREAD) / (RIBS - 1);
+    const rib = box(
+      [0.29, 0.007, 0.008],
+      [Math.cos(angle) * 0.145, Math.sin(angle) * 0.145, 0],
+      0x3b2417
+    );
+    rib.rotation.z = angle;
+    return rib;
+  });
+  return [
+    ...ribs,
+    paper(new THREE.RingGeometry(0.11, 0.3, 24, 1, start, SPREAD), PAPER, [0, 0, 0]),
+    paper(new THREE.RingGeometry(0.28, 0.302, 24, 1, start, SPREAD), 0xd4a733, [0, 0, -0.002]),
+    ...[-1, 1].map((side) => {
+      const sun = paper(new THREE.CircleGeometry(0.062, 20), RED, [0, 0.2, side * 0.003]);
+      return sun;
+    })
+  ];
+}
+
+/** Held by its stick, open above their head */
+function buildUmbrella(): THREE.Object3D[] {
+  const canopy = (color: number, from: number, to: number) => {
+    // A cone 0.24 high for 0.64 around
+    const [top, bottom] = [from * 0.24, to * 0.24];
+    return paper(
+      new THREE.CylinderGeometry(from * 0.64, to * 0.64, bottom - top, 16, 1, true),
+      color,
+      [0, 1.2 - (top + bottom) / 2, 0]
+    );
+  };
+  const parts = [
+    mesh(new THREE.CylinderGeometry(0.011, 0.013, 1.32, 8), 0x6b3f22, [0, 0.54, 0]),
+    mesh(new THREE.CylinderGeometry(0.03, 0.022, 0.07, 10), 0x26150d, [0, 1.22, 0]),
+    canopy(RED, 0, 0.55),
+    canopy(PAPER, 0.55, 0.72),
+    canopy(RED, 0.72, 1),
+    ...Array.from({ length: 8 }, (_, i) => {
+      const angle = (i * Math.PI) / 4;
+      const rib = box([0.5, 0.008, 0.01], [0.25, 0, 0], 0x6b3f22);
+      const turned = new THREE.Group();
+      turned.position.y = 0.96 + 0.14;
+      turned.rotation.set(0, angle, 0);
+      rib.rotation.z = -0.359;
+      rib.position.y = -0.03;
+      turned.add(rib);
+      return turned;
+    })
+  ];
+  // For it to clear their head
+  for (const part of parts) part.position.y += 0.08;
+  return parts;
+}
+
+/** Over their eyes: the rest of the face stays theirs */
+function buildFoxMask(): THREE.Object3D[] {
+  const WHITE = 0xf8f5ef;
+  const Z = -0.245;
+  const tilted = (part: THREE.Mesh, angle: number) => {
+    part.rotation.z = angle;
+    return part;
+  };
+  const snout = mesh(new THREE.ConeGeometry(0.085, 0.13, 4), WHITE, [0, -0.045, Z - 0.05]);
+  snout.rotation.set(-Math.PI / 2, Math.PI / 4, 0);
+  return [
+    box([0.42, 0.24, 0.04], [0, 0.09, Z], WHITE),
+    box([0.24, 0.1, 0.04], [0, -0.05, Z], WHITE),
+    snout,
+    mesh(new THREE.SphereGeometry(0.02, 8, 6), BLACK, [0, -0.045, Z - 0.118]),
+    ...[-1, 1].flatMap((side) => {
+      const ear = mesh(new THREE.ConeGeometry(0.075, 0.19, 4), WHITE, [
+        side * 0.14,
+        0.27,
+        Z + 0.01
+      ]);
+      ear.rotation.y = Math.PI / 4;
+      const inner = mesh(new THREE.ConeGeometry(0.04, 0.12, 4), RED, [
+        side * 0.14,
+        0.255,
+        Z - 0.03
+      ]);
+      inner.rotation.y = Math.PI / 4;
+      return [
+        ear,
+        inner,
+        tilted(box([0.11, 0.028, 0.01], [side * 0.1, 0.07, Z - 0.022], BLACK), side * 0.3),
+        tilted(box([0.12, 0.014, 0.01], [side * 0.105, 0.105, Z - 0.022], RED), side * 0.3),
+        tilted(box([0.07, 0.014, 0.01], [side * 0.155, 0.0, Z - 0.022], RED), side * -0.25)
+      ];
+    }),
+    mesh(new THREE.SphereGeometry(0.022, 10, 8), RED, [0, 0.16, Z - 0.018]),
+    box([0.455, 0.03, 0.25], [0, 0.1, -0.11], RED)
+  ];
+}
+
+/** A cat that waves at whoever is behind */
+function buildCatBackpack(): THREE.Object3D[] {
+  const WHITE = 0xf8f5ef;
+  const Z = 0.3;
+  const round = (radius: number, position: [number, number, number], color = WHITE) =>
+    mesh(new THREE.SphereGeometry(radius, 16, 12), color, position);
+  return [
+    ...[-0.13, 0.13].flatMap((x) => [
+      box([0.045, 0.42, 0.012], [x, 1.1, -0.172], RED),
+      box([0.045, 0.012, 0.36], [x, 1.335, 0], RED)
+    ]),
+    round(0.2, [0, 0.98, Z]),
+    round(0.16, [0, 1.24, Z + 0.01]),
+    ...[-1, 1].flatMap((side) => {
+      const ear = mesh(new THREE.ConeGeometry(0.055, 0.1, 4), WHITE, [side * 0.095, 1.385, Z]);
+      const inside = mesh(new THREE.ConeGeometry(0.03, 0.06, 4), RED, [
+        side * 0.095,
+        1.378,
+        Z + 0.03
+      ]);
+      return [ear, inside, round(0.018, [side * 0.055, 1.265, Z + 0.155], BLACK)];
+    }),
+    round(0.014, [0, 1.225, Z + 0.168], 0xe879a0),
+    // Its paw, up
+    round(0.055, [0.19, 1.3, Z + 0.06]),
+    mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.24, 12), WHITE, [0.19, 1.16, Z + 0.04]),
+    mesh(new THREE.TorusGeometry(0.13, 0.02, 8, 24).rotateX(Math.PI / 2), RED, [0, 1.115, Z]),
+    round(0.03, [0, 1.09, Z + 0.15], GOLD),
+    box([0.1, 0.17, 0.02], [-0.03, 0.94, Z + 0.195], GOLD)
+  ];
+}
+
+function buildHalo(): THREE.Object3D[] {
+  const ring = mesh(new THREE.TorusGeometry(0.19, 0.022, 10, 36), 0xffe08a, [0, 0.42, 0]);
+  ring.rotation.x = Math.PI / 2 - 0.12;
+  // Of its own light
+  ring.material.emissive.set(0xffc94a);
+  ring.material.emissiveIntensity = 1.4;
+  return [ring];
+}
 
 /** Held from around its middle */
 export function buildDoner(): THREE.Group {
@@ -422,8 +622,13 @@ export function toggleAccessory(worn: number, index: number): number {
   );
 }
 
-export const wearsHat = (worn: number) =>
-  ACCESSORIES.some(({ place }, i) => place === 'hat' && isWorn(worn, i));
+/** How much room it takes above a head, for their name */
+export const hatHeightOf = (worn: number): number =>
+  worn & UMBRELLA
+    ? 0.55
+    : ACCESSORIES.some(({ place }, i) => place === 'hat' && isWorn(worn, i))
+      ? 0.3
+      : 0;
 
 /** Attaches them, and returns them by what they hang on */
 export function putOn(worn: number, parts: Parts): THREE.Group[] {

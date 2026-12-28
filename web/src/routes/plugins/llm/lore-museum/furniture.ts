@@ -1,4 +1,5 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
+import type { Counter } from './shop';
 import type { Board } from './starboard';
 import type { TableName } from './table-game';
 import * as THREE from 'three';
@@ -85,6 +86,8 @@ export type Target =
   | { type: 'remote' }
   // To try things on in front of it
   | { type: 'mirror' }
+  // To shop in the mall, or go to its bank
+  | { type: 'counter'; counter: Counter }
   // To draw on
   | { type: 'whiteboard' }
   // For a group photo

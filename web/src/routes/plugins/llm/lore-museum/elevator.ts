@@ -2,7 +2,17 @@
 import * as THREE from 'three';
 import { buildBubble } from './character';
 import { box, buildNamePlate, mergeBoxes } from './furniture';
-import { CABIN, cabinAt, CABINS, FLOOR_NAMES, FLOORS, rideAt, RIDES, type Floor } from './floors';
+import {
+  CABIN,
+  cabinAt,
+  CABINS,
+  ELEVATOR_FLOORS,
+  FLOOR_NAMES,
+  rideAt,
+  RIDES,
+  type ElevatorFloor,
+  type Floor
+} from './floors';
 import { glow, place } from './living-room';
 
 // After a button is pressed, which closes the doors
@@ -22,7 +32,8 @@ type Point = { x: number; z: number };
 /** `goingTo` is the button they pressed */
 export type Passenger = Point & { goingTo: Floor | null };
 
-const isAbove = (floor: Floor, other: Floor) => FLOORS.indexOf(floor) < FLOORS.indexOf(other);
+const isAbove = (floor: ElevatorFloor, other: ElevatorFloor) =>
+  ELEVATOR_FLOORS.indexOf(floor) < ELEVATOR_FLOORS.indexOf(other);
 
 /** Takes someone to the floor they pick, with everyone who's in the cabin with them */
 export function createRide() {
@@ -35,7 +46,8 @@ export function createRide() {
     },
     press(own: Point, floor: Floor) {
       const current = cabinAt(own);
-      if (current && current !== floor) goingTo ??= floor;
+      // It doesn't go to the mall
+      if (RIDES.some(({ from, to }) => from === current && to === floor)) goingTo ??= floor;
     },
     /** Whether they can't walk out anymore */
     isShut: (own: Point) =>
@@ -134,7 +146,7 @@ export function cabinOf(point: Point): Point | undefined {
 
 export function createElevator() {
   const group = new THREE.Group();
-  const cabins = FLOORS.map((floor) => {
+  const cabins = ELEVATOR_FLOORS.map((floor) => {
     const cabin = buildCabin(FLOOR_NAMES[floor], true);
     cabin.group.position.set(CABINS[floor].x, 0, CABINS[floor].z);
     group.add(cabin.group);
@@ -212,7 +224,7 @@ function buildCabin(title: string, isOnFloor: boolean) {
   const outside = buildNamePlate(
     1.9,
     'Elevator',
-    FLOORS.map((floor) => FLOOR_NAMES[floor]).join(' · '),
+    ELEVATOR_FLOORS.map((floor) => FLOOR_NAMES[floor]).join(' · '),
     56
   );
   // Right above the doors: the ceiling of the bedrooms is low

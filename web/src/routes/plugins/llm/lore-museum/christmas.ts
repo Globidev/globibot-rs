@@ -435,7 +435,6 @@ function buildSnowman(): THREE.Object3D[] {
 /** On what's flat outside. Not where people walk */
 function buildSnowCover(): THREE.Object3D[] {
   const { left, right, north, south } = TERRACE;
-  const middle = (north + south) / 2;
   const drift = (x: number, z: number, size: number) => {
     const heap = mesh(new THREE.SphereGeometry(size, 18, 10), SNOW, [x, -size * 0.1, z]);
     heap.scale.y = 0.38;
@@ -443,7 +442,8 @@ function buildSnowCover(): THREE.Object3D[] {
   };
   return [
     box([right - left, 0.07, 0.13], [0, 1.06, south], SNOW),
-    box([0.13, 0.07, south - north], [right, 1.06, middle], SNOW),
+    // From the station on
+    box([0.13, 0.07, south - 20.9], [right, 1.06, (south + 20.9) / 2], SNOW),
     box([0.13, 0.07, south - 26], [left, 1.06, (south + 26) / 2], SNOW),
     ...[
       [left + 0.3, south - 0.3, 1],
@@ -463,8 +463,13 @@ const FLAKES = 2600;
 
 /** Twice the same flakes, one above the other, for them to fall forever. The floor hides the rest */
 function createSnow(): Moving {
-  // Not on the pub, which has a roof but no snow in it
-  const [west, east, north, south] = [TERRACE.left + 0.4, 46, HOUSE.south + 1, TERRACE.south + 10];
+  // Not on the pub nor the station, which have a roof but no snow in it
+  const [west, east, north, south] = [
+    TERRACE.left + 0.4,
+    TERRACE.right,
+    HOUSE.south + 1,
+    TERRACE.south + 10
+  ];
   const flakes = range(FLAKES, (i) =>
     at(
       west + pick(i) * (east - west),

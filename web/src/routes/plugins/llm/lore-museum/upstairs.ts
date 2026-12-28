@@ -36,6 +36,7 @@ import {
   type ChoiceKey
 } from './bedrooms';
 import { buildBed, buildRug, buildThing } from './bedroom-furniture';
+import { buildCapsuleShelf, type Collection } from './capsules';
 import { buildShelf, type ClawPlayers, type Plushie } from './claw';
 import {
   box,
@@ -105,6 +106,7 @@ export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
   const sharedRooms: (THREE.Group | null)[] = SHARED_ROOMS.map(() => null);
   let posts = new Map<string, StarboardPost>();
   let clawPlayers: ClawPlayers = {};
+  let capsules: Record<string, Collection> = {};
   // Avatars and pictures: they'd flicker with every change of a room otherwise
   const kept = new Set<THREE.Texture>();
   const keepTexture = (url: string) => {
@@ -134,6 +136,8 @@ export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
     },
     /** Won at the claw machine */
     setPlushies: (players: ClawPlayers) => void (clawPlayers = players),
+    /** From the machine of the mall, by user */
+    setCapsules: (newCapsules: typeof capsules) => void (capsules = newCapsules),
     show(newBedrooms: Bedrooms) {
       bedrooms = newBedrooms;
       const newCount = bedroomCount(bedrooms);
@@ -171,7 +175,8 @@ export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
         // The ones that aren't on the starboard anymore are gone from here too
         const pictures = (bedroom?.pictures ?? []).map((id) => (id && posts.get(id)) || null);
         const plushies = clawPlayers[bedroom?.member.user_id ?? '']?.plushies ?? [];
-        const json = JSON.stringify([bedroom ?? null, pictures, plushies]);
+        const collection = capsules[bedroom?.member.user_id ?? ''] ?? {};
+        const json = JSON.stringify([bedroom ?? null, pictures, plushies, collection]);
         if (old?.json === json) {
           if (old.statue) {
             old.statue.rotation.y = (seconds / STATUE_TURN_SECONDS) * 2 * Math.PI;
@@ -180,7 +185,7 @@ export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
         }
         isBuilding = true;
         if (old) remove(old.group);
-        const room = buildRoom(number, bedroom, pictures, plushies, keepTexture);
+        const room = buildRoom(number, bedroom, pictures, plushies, collection, keepTexture);
         rooms.set(number, { json, ...room });
         group.add(room.group);
       }
@@ -440,6 +445,7 @@ function buildRoom(
   bedroom: Bedroom | undefined,
   pictures: (StarboardPost | null)[],
   plushies: Plushie[],
+  collection: Collection,
   loadTexture: (url: string) => THREE.Texture
 ) {
   const avatar = bedroom ? loadTexture(bedroom.member.avatar_url ?? DEFAULT_AVATAR) : null;
@@ -481,7 +487,10 @@ function buildRoom(
     ...lightStrips(WIDTH, light),
     ...buildDoorSign(bedroom, avatar),
     // Inside, next to the door
-    place({ x: 1.5, y: 0, z: -BEDROOM_WALL, rotationY: Math.PI }, buildShelf(plushies)),
+    place({ x: 1.5, y: 0, z: -BEDROOM_WALL, rotationY: Math.PI }, [
+      ...buildShelf(plushies),
+      ...buildCapsuleShelf(collection)
+    ]),
     ...things.map((thing) => thing.apart),
     ...(bedroom?.guestbook
       ? [buildGuestbook(bedroom), place(DOORBELL_SPOT, [buildDoorbell(number)])]
@@ -625,9 +634,26 @@ function buildPosters(bedroom: Bedroom, avatar: THREE.Texture): THREE.Object3D[]
 
 function buildRoomFloor(door: Spot, width: number, bedroom: Pick<Bedroom, 'choices'>): THREE.Mesh {
   const { canvas, context } = newCanvas(256, 256);
-  const { color } = optionOf(bedroom, 'floor');
+  const { color, name } = optionOf(bedroom, 'floor');
   let surface: Surface = 'stone';
-  if (color !== undefined) {
+  if (name === 'Tatami floor') {
+    surface = 'fabric';
+    // Mats of 1 m by 2
+    for (const [x, y] of [
+      [0, 0],
+      [128, 128],
+      [128, -128]
+    ]) {
+      context.fillStyle = x === 0 ? '#c2b678' : '#b8ad6e';
+      context.fillRect(x, y, 128, 256);
+      context.fillStyle = 'rgb(80 70 20 / 0.16)';
+      for (let row = 0; row < 256; row += 4) context.fillRect(x, y + row, 128, 1.5);
+      context.fillStyle = '#2f4a3a';
+      for (const edge of [0, 121]) context.fillRect(x + edge, y, 7, 256);
+      context.fillStyle = 'rgb(0 0 0 / 0.45)';
+      context.fillRect(x, y, 128, 2);
+    }
+  } else if (color !== undefined) {
     const base = new THREE.Color(color);
     const isWood = choiceOf(bedroom, 'floor') < 2;
     surface = isWood ? 'wood' : 'carpet';

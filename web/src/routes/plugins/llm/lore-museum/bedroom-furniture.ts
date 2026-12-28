@@ -2,8 +2,8 @@
 // z = 0 and faces +z
 import * as THREE from 'three';
 import { mesh } from './accessories';
-import { BED, BEDROOM_MIRROR } from './bedrooms';
-import { box, buildVoxelEmoji, canvasTexture, setTarget } from './furniture';
+import { BED, BEDROOM_MIRROR, KOTATSU_CUSHIONS } from './bedrooms';
+import { box, buildVoxelEmoji, canvasTexture, newCanvas, setTarget } from './furniture';
 import {
   buildBeanbag,
   buildCabinet,
@@ -95,7 +95,11 @@ const THINGS: ((color: number) => Built)[] = [
       apart: cat ? [cat] : []
     };
   },
-  () => buildMirror(BEDROOM_MIRROR)
+  () => buildMirror(BEDROOM_MIRROR),
+  (color) => ({ solid: buildKotatsu(color) }),
+  () => ({ solid: buildZenGarden() }),
+  (color) => buildVendingMachine(color),
+  (color) => ({ solid: buildArmor(color) })
 ];
 export const buildThing = (index: number, color: number): Built => THINGS[index]?.(color) ?? {};
 
@@ -263,6 +267,219 @@ export function buildTelescope(): THREE.Object3D[] {
   return [...legs, tube];
 }
 
+/** A low table with a warm blanket: legs go under it */
+function buildKotatsu(color: number): THREE.Object3D[] {
+  const light = new THREE.Color(color).offsetHSL(0, 0, 0.14).getHex();
+  const Z = 0.5;
+  return [
+    // The blanket falls to the floor, wider down there
+    box([1.3, 0.1, 0.76], [0, 0.33, Z], color),
+    box([1.4, 0.16, 0.86], [0, 0.2, Z], color),
+    box([1.48, 0.12, 0.94], [0, 0.06, Z], color),
+    box([1.485, 0.03, 0.945], [0, 0.03, Z], light),
+    ...[-0.5, -0.25, 0, 0.25, 0.5].map((x) => box([0.05, 0.1, 0.866], [x, 0.21, Z], light)),
+    box([1.16, 0.045, 0.7], [0, 0.405, Z], WOOD),
+    box([1.1, 0.01, 0.64], [0, 0.43, Z], DARK_WOOD),
+    // Mandarins and tea
+    cylinder(0.15, 0.09, 0.07, [0, 0.465, Z - 0.05], DARK_WOOD),
+    ...[
+      [-0.05, 0.51, -0.05],
+      [0.055, 0.51, -0.06],
+      [0, 0.51, 0.03],
+      [0, 0.565, -0.03]
+    ].map(([x, y, z]) =>
+      mesh(new THREE.SphereGeometry(0.048, 10, 8), 0xf28c28, [x, y, Z + z - 0.03])
+    ),
+    ...[-0.36, 0.36].flatMap((x) => [
+      cylinder(0.04, 0.034, 0.08, [x, 0.475, Z + 0.14], WHITE),
+      cylinder(0.034, 0.034, 0.004, [x, 0.517, Z + 0.14], 0x7c9a3c)
+    ]),
+    ...KOTATSU_CUSHIONS.flatMap(({ x, z }) => [
+      box([0.52, 0.1, 0.42], [x, 0.05, z + 0.03], light),
+      box([0.05, 0.104, 0.05], [x, 0.052, z + 0.03], color)
+    ])
+  ];
+}
+
+/** Raked sand, stones and a tiny pine */
+function buildZenGarden(): THREE.Object3D[] {
+  const SAND = 0xe3d9c0;
+  const STONE = 0x6f7378;
+  const Z = 0.42;
+  const rings = [
+    { x: -0.34, z: Z - 0.06, radii: [0.17, 0.225, 0.28] },
+    { x: 0.2, z: Z + 0.1, radii: [0.12, 0.17] }
+  ].flatMap(({ x, z, radii }) =>
+    radii.map((radius) =>
+      mesh(new THREE.TorusGeometry(radius, 0.009, 4, 32).rotateX(Math.PI / 2), 0xc9bc9c, [
+        x,
+        0.402,
+        z
+      ])
+    )
+  );
+  const stone = (x: number, z: number, size: number, height: number) => {
+    const result = mesh(new THREE.SphereGeometry(size, 6, 5), STONE, [
+      x,
+      0.4 + height * size * 0.6,
+      z
+    ]);
+    result.scale.y = height;
+    result.rotation.y = x * 7;
+    return result;
+  };
+  return [
+    box([1.44, 0.1, 0.8], [0, 0.35, Z], DARK_WOOD),
+    box([1.34, 0.02, 0.7], [0, 0.393, Z], SAND),
+    ...[-0.6, 0.6].map((x) => box([0.12, 0.3, 0.6], [x, 0.15, Z], DARK_WOOD)),
+    ...Array.from({ length: 9 }, (_, i) =>
+      box([0.28, 0.008, 0.012], [0.5, 0.404, Z - 0.3 + i * 0.075], 0xc9bc9c)
+    ),
+    ...rings,
+    stone(-0.36, Z - 0.08, 0.1, 1.3),
+    stone(-0.25, Z + 0.01, 0.055, 0.8),
+    stone(0.2, Z + 0.1, 0.07, 0.9),
+    // A bridge for nobody
+    ...[-0.08, 0, 0.08].map((x, i) =>
+      box([0.085, 0.015, 0.12], [x - 0.02, 0.425 + (i === 1 ? 0.015 : 0), Z + 0.24], 0xa8322d)
+    ),
+    // The pine
+    box([0.22, 0.07, 0.16], [0.46, 0.44, Z - 0.22], 0x3f5a73),
+    ...[0, 1, 2].map((i) => {
+      const trunk = cylinder(0.016 - i * 0.003, 0.02 - i * 0.003, 0.14, [0, 0, 0], 0x5a3a24);
+      trunk.position.set(0.46 + [0, 0.035, 0.01][i], 0.53 + i * 0.115, Z - 0.22);
+      trunk.rotation.z = [-0.3, 0.25, -0.1][i];
+      return trunk;
+    }),
+    ...[
+      [0.36, 0.62, 0.1],
+      [0.56, 0.7, 0.11],
+      [0.45, 0.84, 0.13]
+    ].map(([x, y, size]) => {
+      const cloud = mesh(new THREE.SphereGeometry(size, 12, 8), 0x3f7a45, [x, y, Z - 0.22]);
+      cloud.scale.y = 0.45;
+      return cloud;
+    }),
+    // Its rake, against the wall
+    box([0.018, 0.7, 0.018], [-0.62, 0.74, 0.06], WOOD),
+    box([0.16, 0.03, 0.02], [-0.62, 1.1, 0.06], WOOD)
+  ];
+}
+
+function buildVendingMachine(color: number): Built {
+  const CANS = [0xd62828, 0x2a9d8f, 0xf4a261, 0x3a86ff, 0xffd166, 0x8338ec, 0xfb5607, 0x2dc653];
+  const shelves = [1.52, 1.22, 0.92];
+  const window = glow(new THREE.PlaneGeometry(0.76, 0.98), { color: 0xf4fbff });
+  window.position.set(0, 1.24, 0.682);
+  const { canvas, context } = newCanvas(256, 48);
+  context.fillStyle = `#${new THREE.Color(color).getHexString()}`;
+  context.fillRect(0, 0, 256, 48);
+  context.fillStyle = '#ffffff';
+  context.font = 'bold 32px system-ui, sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText('つめた〜い', 128, 26);
+  const sign = glow(new THREE.PlaneGeometry(0.76, 0.14), { map: canvasTexture(canvas) });
+  sign.position.set(0, 1.83, 0.712);
+  // Cans are lit from behind
+  const cans = shelves.flatMap((y, row) =>
+    [0, 1, 2, 3, 4].map((i) => {
+      const can = glow(new THREE.CylinderGeometry(0.045, 0.045, 0.17, 12), {
+        color: CANS[(i * 3 + row * 2) % CANS.length]
+      });
+      can.position.set(-0.29 + i * 0.145, y + 0.02, 0.7);
+      return can;
+    })
+  );
+  const buttons = shelves.map((y) => {
+    const row = glow(new THREE.PlaneGeometry(0.66, 0.02), { color: 0x4ade80 });
+    row.position.set(0, y - 0.113, 0.758);
+    return row;
+  });
+  return {
+    solid: [
+      box([0.94, 1.9, 0.66], [0, 0.99, 0.35], color),
+      box([0.86, 0.06, 0.6], [0, 0.03, 0.35], BLACK),
+      ...[-0.43, 0.43].map((x) => box([0.08, 1.9, 0.06], [x, 0.99, 0.7], WHITE)),
+      box([0.94, 0.05, 0.08], [0, 1.73, 0.7], WHITE),
+      ...shelves.map((y) => box([0.76, 0.05, 0.07], [0, y - 0.095, 0.72], WHITE)),
+      // Coins of the house only
+      box([0.76, 0.6, 0.04], [0, 0.4, 0.69], WHITE),
+      box([0.5, 0.18, 0.02], [-0.06, 0.24, 0.715], BLACK),
+      box([0.1, 0.16, 0.02], [0.28, 0.54, 0.715], METAL),
+      box([0.02, 0.07, 0.01], [0.28, 0.56, 0.728], BLACK)
+    ],
+    apart: [window, sign, ...cans, ...buttons]
+  };
+}
+
+/** Sitting on its box, with nobody in it */
+function buildArmor(color: number): THREE.Object3D[] {
+  const LACQUER = 0x1f1a1c;
+  const Z = 0.42;
+  const light = new THREE.Color(color).offsetHSL(0, 0, 0.1).getHex();
+  /** Rows of plates held by laces */
+  const plates = (x: number, top: number, rows: number, width: number, z: number, depth: number) =>
+    Array.from({ length: rows }, (_, i) => {
+      const wider = width + i * 0.014;
+      const y = top - i * 0.075;
+      return [
+        box([wider, 0.058, depth + i * 0.008], [x, y, z], i % 2 ? color : LACQUER),
+        box([wider + 0.004, 0.014, depth + i * 0.008 + 0.006], [x, y - 0.035, z], light)
+      ];
+    }).flat();
+  const horn = (side: number) =>
+    [0, 1, 2, 3].map((i) => {
+      const piece = box([0.034 - i * 0.005, 0.12, 0.012], [0, 0, 0], GOLD);
+      piece.position.set(side * (0.05 + i * 0.05 - i * i * 0.004), 1.72 + i * 0.095, Z + 0.17);
+      piece.rotation.z = -side * (0.75 - i * 0.2);
+      return piece;
+    });
+  return [
+    box([0.72, 0.5, 0.56], [0, 0.25, Z - 0.04], DARK_WOOD),
+    box([0.74, 0.03, 0.58], [0, 0.5, Z - 0.04], GOLD),
+    // Skirts and legs, chest, shoulders
+    ...[-0.2, 0, 0.2].flatMap((x) => plates(x, 0.78, 4, 0.17, Z + 0.12, 0.07)),
+    ...[-0.17, 0.17].flatMap((x) => [
+      box([0.17, 0.34, 0.14], [x, 0.22, Z + 0.28], LACQUER),
+      box([0.05, 0.34, 0.016], [x, 0.22, Z + 0.355], GOLD),
+      box([0.18, 0.09, 0.24], [x, 0.045, Z + 0.31], LACQUER)
+    ]),
+    ...plates(0, 1.24, 6, 0.44, Z, 0.27),
+    box([0.2, 0.13, 0.02], [0, 1.16, Z + 0.15], GOLD),
+    ...[-1, 1].flatMap((side) => [
+      ...plates(side * 0.34, 1.28, 5, 0.17, Z, 0.24),
+      box([0.11, 0.32, 0.13], [side * 0.34, 0.82, Z + 0.06], LACQUER),
+      box([0.12, 0.1, 0.14], [side * 0.3, 0.64, Z + 0.17], color)
+    ]),
+    // The mask has a moustache
+    box([0.22, 0.2, 0.2], [0, 1.44, Z], LACQUER),
+    box([0.2, 0.11, 0.03], [0, 1.41, Z + 0.115], 0x7c1d1d),
+    ...[-1, 1].map((side) => {
+      const half = box([0.09, 0.025, 0.02], [side * 0.05, 1.42, Z + 0.14], WHITE);
+      half.rotation.z = -side * 0.35;
+      return half;
+    }),
+    // The helmet
+    mesh(new THREE.SphereGeometry(0.19, 18, 10, 0, 2 * Math.PI, 0, Math.PI / 2), LACQUER, [
+      0,
+      1.54,
+      Z
+    ]),
+    box([0.32, 0.03, 0.1], [0, 1.545, Z + 0.18], LACQUER),
+    ...[0, 1, 2].map((i) =>
+      box(
+        [0.44 + i * 0.05, 0.045, 0.24 + i * 0.03],
+        [0, 1.52 - i * 0.05, Z - 0.09],
+        i % 2 ? color : LACQUER
+      )
+    ),
+    mesh(new THREE.SphereGeometry(0.035, 10, 8), GOLD, [0, 1.73, Z]),
+    ...horn(-1),
+    ...horn(1)
+  ];
+}
+
 /** With its headboard at z = 0 */
 export function buildBed(index: number, fabric: number): THREE.Object3D[] {
   const { width, length } = BED;
@@ -357,6 +574,54 @@ export function buildBed(index: number, fabric: number): THREE.Object3D[] {
     ];
   }
   if (index === 4) return bedding(0.24);
+  if (index === 5) {
+    const light = new THREE.Color(fabric).offsetHSL(0, 0, 0.16).getHex();
+    return [
+      ...bedding(0.32, 1.5),
+      // Low slats, and a pattern on the blanket
+      ...Array.from({ length: 7 }, (_, i) =>
+        box([width, 0.05, 0.2], [0, 0.09, 0.14 + i * 0.32], WOOD)
+      ),
+      ...[-0.6, 0, 0.6].map((x) => box([0.12, 0.07, length - 0.06], [x, 0.035, middle], DARK_WOOD)),
+      ...[0.95, 1.35, 1.75].flatMap((z, row) =>
+        [-0.5, -0.17, 0.17, 0.5].map((x, i) => {
+          const patch = box([0.13, 0.012, 0.13], [x, 0.372, z], (row + i) % 2 ? light : WHITE);
+          patch.rotation.y = Math.PI / 4;
+          return patch;
+        })
+      ),
+      // Paper lantern, not lit
+      box([0.2, 0.34, 0.2], [width / 2 + 0.2, 0.2, 0.16], 0xfff1cf),
+      ...[0.03, 0.37].map((y) => box([0.22, 0.03, 0.22], [width / 2 + 0.2, y, 0.16], DARK_WOOD))
+    ];
+  }
+  if (index === 6) {
+    const SHELL = 0xe9ecef;
+    const inside = width / 2;
+    return [
+      ...bedding(0.62, 1.5),
+      box([width, 0.42, length], [0, 0.21, middle], SHELL),
+      box([width, 1.5, 0.08], [0, 0.75, 0.04], SHELL),
+      // Open towards the room at its foot, and through its sides
+      ...[-1, 1].flatMap((side) => [
+        box([0.09, 0.4, length], [side * (inside - 0.045), 0.6, middle], SHELL),
+        box([0.09, 0.3, length], [side * (inside - 0.045), 1.4, middle], SHELL),
+        box([0.09, 0.6, 0.55], [side * (inside - 0.045), 1.0, 0.27], SHELL),
+        box([0.09, 0.6, 0.2], [side * (inside - 0.045), 1.0, length - 0.1], SHELL),
+        box([0.012, 0.05, length], [side * (inside + 0.004), 0.36, middle], fabric),
+        box([0.02, 0.03, length - 0.7], [side * (inside - 0.1), 1.5, middle], 0xfff3c4)
+      ]),
+      box([width, 0.09, length], [0, 1.58, middle], SHELL),
+      box([width + 0.012, 0.05, length + 0.012], [0, 1.5, middle], fabric),
+      // A screen, buttons and an antenna
+      box([0.5, 0.3, 0.02], [0, 1.22, 0.09], BLACK),
+      ...[0xef4444, 0x22c55e, 0x38bdf8].map((color, i) =>
+        box([0.045, 0.045, 0.02], [0.36 + i * 0.075, 1.15, 0.09], color)
+      ),
+      cylinder(0.012, 0.012, 0.35, [-0.65, 1.8, 0.2], METAL),
+      mesh(new THREE.SphereGeometry(0.035, 10, 8), 0xef4444, [-0.65, 1.98, 0.2])
+    ];
+  }
   return [
     ...bedding(0.55),
     box([width + 0.06, 0.24, length], [0, 0.24, middle], WOOD),

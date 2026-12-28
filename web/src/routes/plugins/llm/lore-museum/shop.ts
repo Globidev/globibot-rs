@@ -1,8 +1,9 @@
 // What the mall sells for chips of the casino, and its bank. The plugin (`purse.rs`) has the prices,
 // what everyone owns and all the counting: the website only shows it, and asks
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import type { ChoiceKey } from './bedrooms';
-import type { OutfitKey } from './outfits';
+import { isWorn, toggleAccessory } from './accessories';
+import { THING_SPOTS, type ChoiceKey } from './bedrooms';
+import { outfitName, withChoice, type Outfit, type OutfitKey } from './outfits';
 
 /** Where things are sold in the mall, by index in its shops */
 export const COUNTERS = ['clothes', 'accessories', 'furniture', 'capsules', 'bank'] as const;
@@ -104,3 +105,64 @@ export type MallMessage =
       capsules: Record<number, number>;
     }
   | { type: 'wanted_changed'; wanted: Wanted | null };
+
+// What follows is only for the website
+
+export const outfitGood = (key: OutfitKey, option: number) =>
+  GOODS.find(
+    ({ unlocks }) => 'outfit' in unlocks && unlocks.outfit === key && unlocks.option === option
+  );
+export const accessoryGood = (accessory: number) =>
+  GOODS.find(({ unlocks }) => 'accessory' in unlocks && unlocks.accessory === accessory);
+export const bedroomGood = (key: ChoiceKey, option: number) =>
+  GOODS.find(({ unlocks }) => {
+    if (!('bedroom' in unlocks) || unlocks.option !== option) return false;
+    // `window` is any place against a wall
+    return unlocks.bedroom === key || (unlocks.bedroom === 'window' && key in THING_SPOTS);
+  });
+
+/** Whether people can pick something: `hidden` is for what the plugin doesn't sell yet */
+export type Lock = 'open' | 'hidden' | { price: number };
+/** Without a good it's free. Nothing is ours until we have the wallet */
+export function lockOf(
+  good: Good | undefined,
+  mall: Pick<Mall, 'prices'> | null,
+  wallet: Pick<Wallet, 'owned'> | null
+): Lock {
+  if (!good) return 'open';
+  const price = mall?.prices[good.key];
+  if (price === undefined) return 'hidden';
+  return wallet?.owned.includes(good.key) ? 'open' : { price };
+}
+
+/** What we'd look like with it. What would hide it comes off */
+export function tryOn(
+  { unlocks }: Good,
+  worn: { outfit: Outfit; accessories: number }
+): { outfit: Outfit; accessories: number } {
+  if ('accessory' in unlocks) {
+    const { accessory } = unlocks;
+    const { accessories } = worn;
+    return {
+      ...worn,
+      accessories: isWorn(accessories, accessory)
+        ? accessories
+        : toggleAccessory(accessories, accessory)
+    };
+  }
+  if (!('outfit' in unlocks)) return worn;
+  let outfit = withChoice(worn.outfit, unlocks.outfit, unlocks.option);
+  const isInSuit = outfitName(outfit, 'jacket') === 'Space suit';
+  if (unlocks.outfit === 'shirt' || (unlocks.outfit === 'trousers' && isInSuit))
+    outfit = withChoice(outfit, 'jacket', 0);
+  const isInRobe = ['Kimono', 'Golden kimono'].includes(outfitName(outfit, 'shirt'));
+  // Hakama go over a kimono
+  if (unlocks.outfit === 'trousers' && isInRobe && outfitName(outfit, 'trousers') !== 'Hakama')
+    outfit = withChoice(outfit, 'shirt', 0);
+  return { ...worn, outfit };
+}
+
+/** The bank's, same as in the plugin */
+export const withFee = (chips: number) => Math.ceil((chips * 11) / 10);
+/** Out of the free chips of the day */
+export const PAID_BACK_PER_DAY = 50;

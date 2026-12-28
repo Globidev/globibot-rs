@@ -15,9 +15,12 @@
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
   import { authStore } from '../../../../lib/stores/auth.svelte';
+  import BankPanel from './BankPanel.svelte';
   import BedroomPanel from './BedroomPanel.svelte';
+  import CapsulePanel from './CapsulePanel.svelte';
+  import { CAPSULES } from './capsules';
   import CityMap from './CityMap.svelte';
-  import { FLOOR_NAMES, FLOORS, type Floor } from './floors';
+  import { ELEVATOR_FLOORS, floorAt, FLOOR_NAMES, type Floor } from './floors';
   import type { Exhibit } from './furniture';
   import { PLAIN_OUTFIT } from './outfits';
   import { freePlaceInPhoto, sendPhoto } from './photos';
@@ -42,6 +45,8 @@
   import { guestbookNews, newNotes } from './guestbook';
   import { playDoorbell } from './sounds';
   import StarredView from './StarredView.svelte';
+  import { lockOf, tryOn, type Counter, type Good } from './shop';
+  import ShopPanel from './ShopPanel.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { canShareScreen, shareScreen, type SharedScreen } from './stream';
   import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
@@ -169,8 +174,12 @@
     ['Other letters', 'What the buttons above the emotes say'],
     ['P', 'Pet a pet'],
     ['B', 'Ask the butler'],
-    [`1 to ${FLOORS.length}`, 'In the elevator: pick a floor'],
+    [`1 to ${ELEVATOR_FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
+    [
+      'At the mall',
+      'The train leaves from the terrace, or use the map. E at a counter: spend the chips of the casino on clothes, accessories, furniture and capsules, or go to the bank. There are 100 free ones every day'
+    ],
     [`1 to ${EMOTES.length}`, 'React'],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
     ['T, Enter', 'Chat with everyone here. :name: for the emojis of the server'],
@@ -591,6 +600,64 @@
   $effect(() => {
     if (!reach.mirror && wantsOutfit === 'mirror') wantsOutfit = null;
   });
+  // The mall: at one of its counters, until we walk away
+  let isAtMall = $state(false);
+  let hasMall = $derived(visitors.mall !== null);
+  $effect(() => {
+    // For the free chips of the day
+    if (isAtMall && hasMall) untrack(() => visitors.shop({ do: 'enter' }));
+  });
+  let wantsCounter = $state(false);
+  let counter = $derived(
+    wantsCounter && visitors.mall && !isWatching && !isDecorating && !isTryingOn
+      ? reach.counter
+      : null
+  );
+  $effect(() => {
+    if (!reach.counter) wantsCounter = false;
+  });
+  // Only on our page, until its panel closes
+  let tried = $state.raw<Good | null>(null);
+  $effect(() => {
+    if (counter !== 'clothes' && counter !== 'accessories') tried = null;
+  });
+  const lockHere = (good: Good | undefined) => lockOf(good, visitors.mall, visitors.wallet);
+  let ownOutfit = $derived(visitors.outfits?.[ownUserId ?? ''] ?? PLAIN_OUTFIT);
+  let shownLook = $derived.by(() => {
+    const own = { outfit: ownOutfit, accessories: settings.accessories };
+    return tried ? tryOn(tried, own) : own;
+  });
+  // In mirrors, and for our own eyes
+  let shownOutfits = $derived(
+    tried && visitors.outfits && ownUserId
+      ? { ...visitors.outfits, [ownUserId]: shownLook.outfit }
+      : visitors.outfits
+  );
+  function wearGood(good: Good) {
+    const look = tryOn(good, { outfit: ownOutfit, accessories: settings.accessories });
+    if ('accessory' in good.unlocks) settings.accessories = look.accessories;
+    else visitors.wearOutfit(look.outfit);
+    tried = null;
+  }
+  const COUNTER_ACTIONS: Record<Counter, string> = {
+    clothes: '👘 Look at the clothes',
+    accessories: '🎭 Look at the accessories',
+    furniture: '🛋️ Look at the furniture',
+    capsules: '🔮 Try the capsule machine',
+    bank: '🏦 Go to the bank'
+  };
+  // Everyone at the mall hears about the best ones
+  let mallNotice = $state<string | null>(null);
+  $effect(() => {
+    const opened = visitors.openedCapsule;
+    if (!opened || opened.id === untrack(() => visitors.ownId) || !untrack(() => isAtMall)) return;
+    const { name, emoji, rarity } = CAPSULES[opened.capsule] ?? CAPSULES[0];
+    if (rarity !== 'very rare') return;
+    mallNotice = `${emoji} ${opened.name} got a very rare capsule: ${name}!`;
+    const timer = setTimeout(() => (mallNotice = null), 8000);
+    return () => clearTimeout(timer);
+  });
+
   let isPickingMusic = $derived(wantsMusic && reach.jukebox && visitors.music !== null);
   // Not again when we come back
   $effect(() => {
@@ -783,6 +850,10 @@
               if (reach.mirror) wantsOutfit = wantsOutfit ? null : 'mirror';
               return;
             }
+            if (target.type === 'counter') {
+              if (reach.counter === target.counter && visitors.mall) wantsCounter = !wantsCounter;
+              return;
+            }
             if (target.type === 'tripod') {
               if (reach.tripod !== null) startPhoto(reach.tripod);
               return;
@@ -928,9 +999,12 @@
           onride: (riding) => (isRiding = riding),
           own: visitors.own,
           ownMember: visitors.ownMember,
-          outfits: () => visitors.outfits,
+          outfits: () => shownOutfits,
           photoTimer: () => visitors.photos?.timer ?? null,
-          onmove: visitors.move,
+          onmove: (pose) => {
+            visitors.move(pose);
+            isAtMall = pose.place === null && floorAt(pose) === 'mall';
+          },
           others: visitors.others,
           loungers: visitors.loungers,
           bot: visitors.bot,
@@ -960,6 +1034,7 @@
         museum = created;
         visitors.listen(voices.receive);
         visitors.watchWhiteboard();
+        visitors.showWallet();
         return () => {
           clearTimeout(idleTimeout);
           visitors.listen(null);
@@ -983,10 +1058,10 @@
     if (!member) return;
     const preview = createPreview(canvas, member);
     $effect(() => {
-      const outfit = visitors.outfits?.[member.user_id] ?? PLAIN_OUTFIT;
+      const { outfit } = shownLook;
       preview.dress(outfit, starboard.find(({ id }) => id === outfit.picture) ?? null);
     });
-    $effect(() => preview.wear(settings.accessories));
+    $effect(() => preview.wear(shownLook.accessories));
     $effect(() => preview.ride(isPreviewRiding ? settings.vehicle : null));
     return preview.dispose;
   }
@@ -999,6 +1074,8 @@
   $effect(() => museum?.showArts(arts));
   $effect(() => museum?.showBedrooms(visitors.bedrooms));
   $effect(() => museum?.showPlushies(visitors.claw ?? {}));
+  $effect(() => museum?.showCapsules(visitors.mall?.capsules ?? {}));
+  $effect(() => museum?.showWanted?.(visitors.mall?.wanted ?? null));
   $effect(() => museum?.setSettings({ ...settings }));
   $effect(() => saveSettings(settings));
   $effect(() => museum?.setDrafts({ ...drafts }));
@@ -1261,6 +1338,7 @@
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
     else if (isTryingOn) wantsOutfit = null;
+    else if (counter) wantsCounter = false;
     else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
     else if (ownInstrument !== null) putDownInstrument();
@@ -1507,6 +1585,13 @@
         run: houseButton(() => (wantsOutfit = 'mirror'))
       });
     }
+    if (reach.counter && visitors.mall && !counter) {
+      add({
+        use: 'counter',
+        name: COUNTER_ACTIONS[reach.counter],
+        run: houseButton(() => (wantsCounter = true))
+      });
+    }
     if (reach.jukebox && visitors.music && !isPickingMusic) {
       add({
         use: 'jukebox',
@@ -1613,6 +1698,7 @@
       isWatching ||
       isDecorating ||
       isTryingOn ||
+      counter !== null ||
       isPickingMusic ||
       hasRemote ||
       isDrawing ||
@@ -1738,7 +1824,7 @@
       pickTouch(wheelTouches[Number(digit[1]) - 1] ?? null);
       return;
     }
-    const floor = cabin && FLOORS[Number(digit?.[1]) - 1];
+    const floor = cabin && ELEVATOR_FLOORS[Number(digit?.[1]) - 1];
     if (floor) {
       goTo(floor);
       return;
@@ -2200,6 +2286,8 @@
       {:else if photoNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{photoNotice}</span
         >
+      {:else if mallNotice}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{mallNotice}</span>
       {/if}
       {#if visitors.members.length > 1}
         <span
@@ -2299,7 +2387,7 @@
       bind:isSmall={settings.isMusicSmall}
       {hasRadioProblem}
       {isSomeoneTalking}
-      hasSidePanel={isDecorating || isTryingOn || hasRemote}
+      hasSidePanel={isDecorating || isTryingOn || hasRemote || counter !== null}
       onaction={() => museumDialog.focus()}
     />
   {/if}
@@ -2489,7 +2577,7 @@
       aria-label="Elevator"
       class="absolute inset-x-0 bottom-[calc(var(--bottom)+1.5rem)] mx-auto flex w-56 flex-col gap-1.5 rounded-lg bg-black/75 p-2 text-sm"
     >
-      {#each FLOORS as floor, i (floor)}
+      {#each ELEVATOR_FLOORS as floor, i (floor)}
         {@const isHere = floor === cabin.floor}
         <button
           onclick={() => goTo(floor)}
@@ -2514,6 +2602,7 @@
   {#if isDecorating && bedroom}
     <BedroomPanel
       {bedroom}
+      lockOf={lockHere}
       {starboard}
       ondecorate={visitors.decorateBedroom}
       ongiveup={() => {
@@ -2525,6 +2614,38 @@
         museumDialog.focus();
       }}
     />
+  {/if}
+
+  {#if counter === 'bank' && visitors.mall}
+    <BankPanel
+      wallet={visitors.wallet}
+      maxLoan={visitors.mall.max_loan}
+      onask={visitors.shop}
+      onclose={houseButton(() => (wantsCounter = false))}
+    />
+  {:else if counter === 'capsules' && visitors.mall}
+    <CapsulePanel
+      {visitors}
+      wallet={visitors.wallet}
+      price={visitors.mall.capsule_price}
+      collection={visitors.mall.capsules[ownUserId ?? ''] ?? {}}
+      hasBedroom={ownBedroomNumber !== null}
+      onclose={houseButton(() => (wantsCounter = false))}
+    />
+  {:else if counter && visitors.mall}
+    {#key counter}
+      <ShopPanel
+        {counter}
+        prices={visitors.mall.prices}
+        wallet={visitors.wallet}
+        bind:tried
+        mountPreview={counter === 'furniture' ? null : mountPreview}
+        hasBedroom={ownBedroomNumber !== null}
+        onbuy={(good) => visitors.shop({ do: 'buy', item: good.key })}
+        onwear={wearGood}
+        onclose={houseButton(() => (wantsCounter = false))}
+      />
+    {/key}
   {/if}
 
   {#if ownPhoto && !isWatching}
@@ -2548,7 +2669,8 @@
   {#if isTryingOn && ownUserId}
     <WardrobePanel
       userId={ownUserId}
-      outfit={visitors.outfits?.[ownUserId] ?? PLAIN_OUTFIT}
+      outfit={ownOutfit}
+      lockOf={lockHere}
       onwear={visitors.outfits && visitors.wearOutfit}
       accessories={settings.accessories}
       onaccessories={(worn) => (settings.accessories = worn)}

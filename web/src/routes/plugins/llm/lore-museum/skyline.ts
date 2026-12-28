@@ -9,6 +9,7 @@ import type { Rect } from './city';
 import { createCityLife } from './city-life';
 import { box, canvasTexture, disposeGroup, mergeBoxes, newCanvas, repeated } from './furniture';
 import type { Floor } from './floors';
+import { MALL_Z } from './mall';
 import { HOUSE, MUSIC_ROOM, PUB, STUDIO, TERRACE } from './house';
 import { cylinder, glow, place } from './living-room';
 import { isSlopOffSoon } from './slop-off';
@@ -127,7 +128,7 @@ export function createSkyline() {
   group.traverse((part) => (part.raycast = () => {}));
   // What doesn't get lower with the city
   const upright: THREE.Object3D[] = [...signs.map((sign) => sign.group), ...life.upright];
-  let shownFrom: Floor = 'house';
+  let shownFrom: Floor | 'train' = 'house';
 
   return {
     group,
@@ -138,14 +139,27 @@ export function createSkyline() {
       group.visible = floor !== 'museum';
       near.visible = life.near.visible = floor === 'house';
       // From the street, lower than from up there, for more of the sky
-      const height = floor === 'arena' ? 0.55 : 1;
+      const height = floor === 'arena' || floor === 'mall' ? 0.55 : 1;
       group.scale.y = height;
       for (const part of upright) part.scale.y = 1 / height;
       if (floor === 'arena') {
         const middle = (GROUNDS.north + GROUNDS.south) / 2;
         group.position.set(0, -STREET * height - 0.3, middle);
+      } else if (floor === 'mall') {
+        // Below the tracks
+        group.position.set(0, -STREET * height - 1.3, MALL_Z - 25);
       } else if (floor === 'bedrooms') group.position.set(0, -4, LANDING_MIDDLE);
       else group.position.set(0, 0, 0);
+      group.updateMatrixWorld(true);
+    },
+    /** From the train, `at` is where its middle is. Without what's next to the house */
+    showAround(at: { x: number; z: number }) {
+      shownFrom = 'train';
+      group.visible = true;
+      near.visible = life.near.visible = false;
+      group.scale.y = 1;
+      for (const part of upright) part.scale.y = 1;
+      group.position.set(at.x, 0, at.z);
       group.updateMatrixWorld(true);
     },
     /** `clock` is in seconds. `news` is for the blimp */

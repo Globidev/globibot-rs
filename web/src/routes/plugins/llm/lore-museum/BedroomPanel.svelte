@@ -9,11 +9,14 @@
     type Bedroom,
     type Option
   } from './bedrooms';
+  import { bedroomGood, type Good, type Lock } from './shop';
   import type { StarboardPost } from './starboard';
   import StarboardPicker from './StarboardPicker.svelte';
 
   type Props = {
     bedroom: Bedroom;
+    // What the mall sells can only be put there once it's theirs
+    lockOf: (good: Good | undefined) => Lock;
     // The latest first
     starboard: StarboardPost[];
     // Right away: everyone sees it change
@@ -21,7 +24,7 @@
     ongiveup: () => void;
     onclose: () => void;
   };
-  const { bedroom, starboard, ondecorate, ongiveup, onclose }: Props = $props();
+  const { bedroom, lockOf, starboard, ondecorate, ongiveup, onclose }: Props = $props();
 
   // Ours from now on: what comes back from the server is always a bit late
   let name = $state(untrack(() => bedroom.name));
@@ -62,24 +65,38 @@
         </span>
         <div class="flex flex-wrap gap-1.5">
           {#each options as Option[] as option, index (option.name)}
-            <button
-              onclick={() => {
-                choices[i] = index;
-                decorate();
-              }}
-              title={option.name}
-              aria-label={option.name}
-              aria-pressed={choices[i] === index}
-              style:background-color={option.color === undefined
-                ? undefined
-                : `#${option.color.toString(16).padStart(6, '0')}`}
-              class="grid size-7 cursor-pointer place-items-center rounded text-base ring-offset-2 ring-offset-gray-900 {option.color ===
-              undefined
-                ? 'bg-white/10 hover:bg-white/20'
-                : 'hover:brightness-125'} {choices[i] === index ? 'ring-2 ring-amber-400' : ''}"
-            >
-              {option.emoji ?? ''}
-            </button>
+            {@const lock = lockOf(bedroomGood(key, index))}
+            {#if typeof lock === 'object'}
+              <button
+                disabled
+                title="{option.name}: {lock.price} chips, at the mall"
+                class="flex h-7 items-center gap-1 rounded bg-white/5 px-1.5 text-xs text-amber-200/80"
+              >
+                🔒 <span class="text-base opacity-60" aria-hidden="true">{option.emoji}</span>
+                <span class="sr-only">{option.name}</span>
+                {lock.price}
+                <span class="sr-only">chips, at the mall</span>
+              </button>
+            {:else if lock === 'open'}
+              <button
+                onclick={() => {
+                  choices[i] = index;
+                  decorate();
+                }}
+                title={option.name}
+                aria-label={option.name}
+                aria-pressed={choices[i] === index}
+                style:background-color={option.color === undefined
+                  ? undefined
+                  : `#${option.color.toString(16).padStart(6, '0')}`}
+                class="grid size-7 cursor-pointer place-items-center rounded text-base ring-offset-2 ring-offset-gray-900 {option.color ===
+                undefined
+                  ? 'bg-white/10 hover:bg-white/20'
+                  : 'hover:brightness-125'} {choices[i] === index ? 'ring-2 ring-amber-400' : ''}"
+              >
+                {option.emoji ?? ''}
+              </button>
+            {/if}
           {/each}
         </div>
         {#each POSTER_KEYS as poster, wall (poster)}

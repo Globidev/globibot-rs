@@ -1,10 +1,11 @@
 // Everything people can sit on, in the house, the museum and the bedrooms: new furniture to sit on
 // goes here. Nobody has to be told who sits: whoever is exactly at a chair does. From the ones in
-// front of a TV people can also watch it, that's in their pose
+// front of a TV people can also watch it, that's in their pose. The ones of the train are in `train.ts`
 import {
   BEDROOM_TV,
   inBedroom,
   inFrontOf,
+  KOTATSU_CUSHIONS,
   spotsOf,
   tvSpot,
   type Bedroom,
@@ -13,6 +14,7 @@ import {
 import { ALLEY_COUCHES, AVENUE_BENCHES, PADDOCK_BENCHES, RING_BENCHES } from './arena';
 import { BENCH_SPOTS } from './city';
 import type { Spot } from './geometry';
+import { MALL_BENCHES, RAMEN_STOOLS } from './mall';
 import { SHARED_SEATS } from './shared-rooms';
 import {
   BAR,
@@ -32,6 +34,7 @@ import {
   SEAT_WIDTH,
   SEATS_PER_TV,
   seatsOf,
+  STATION_BENCHES,
   TABLE_SPOT,
   TVS
 } from './house';
@@ -92,9 +95,16 @@ export const CHAIRS: Chair[] = [
   ),
   ...ISLAND_STOOLS.map(({ x, z }) => ({ x, z, yaw: 0, height: 0.66 })),
   // Two on each bench
-  ...[...BENCH_SPOTS, ...AVENUE_BENCHES, ...PADDOCK_BENCHES, ...RING_BENCHES].flatMap((spot) =>
-    [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))
-  ),
+  ...[
+    ...BENCH_SPOTS,
+    ...AVENUE_BENCHES,
+    ...PADDOCK_BENCHES,
+    ...RING_BENCHES,
+    ...STATION_BENCHES,
+    ...MALL_BENCHES
+  ].flatMap((spot) => [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))),
+  // Towards the ramen
+  ...RAMEN_STOOLS.map(({ x, z }) => ({ x, z, yaw: -Math.PI / 2, height: 0.66 })),
   ...ALLEY_COUCHES.flatMap((spot) =>
     [-1, 0, 1].map((seat) => from(spot, seat * SEAT_WIDTH, 0.45, Math.PI, SEAT_HEIGHT))
   ),
@@ -118,6 +128,7 @@ function chairsOf(number: number, bedroom: Bedroom): Chair[] {
     ...on('Gaming rig', RIG_CHAIR.x, RIG_CHAIR.z, RIG_CHAIR.yaw, 0.51),
     ...on('Piano', 0, 0.98, 0, 0.52),
     ...on('Beanbag', 0, 0.55, Math.PI, 0.42),
+    ...KOTATSU_CUSHIONS.flatMap(({ x, z }) => on('Kotatsu', x, z, 0, 0.14)),
     ...(tv
       ? BEDROOM_TV.poufs.map(({ x, z }, i) => ({
           ...from(inBedroom(number, tv), x, z, 0, POUF_HEIGHT),

@@ -27,7 +27,9 @@
   import { layoutCity, type Rect } from './city';
   import { HALF_WIDTH, TRACK } from './circuit';
   import { FLOOR_NAMES, floorAt, FLOORS, type Floor } from './floors';
+  import { MALL_FURNITURE, MALL_PLATFORM, MALL_ZONES, shopRect, SHOPS, STREET } from './mall';
   import { DEFAULT_AVATAR } from './preview';
+  import { COUNTERS } from './shop';
   import type { Door } from './furniture';
   import {
     HOUSE,
@@ -72,7 +74,8 @@
         south: TERRACE.south
       },
       bedrooms: upstairs,
-      arena: { ...GROUNDS, left: LANES.left }
+      arena: { ...GROUNDS, left: LANES.left },
+      mall: { left: -34, right: 34, north: SHOPS.bank.back.z - 1, south: MALL_PLATFORM.south + 4 }
     }[floor]
   );
   // In a part of the map 50 m wide, for both floors to have markers of the same size
@@ -271,6 +274,43 @@
             font-weight="600"
             stroke="#141a2c"
             stroke-width="0.8"
+            paint-order="stroke"
+            aria-hidden="true"
+            class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
+          >
+            {zone.name}
+          </text>
+        {/each}
+      {:else if floor === 'mall'}
+        {@render rect(MALL_PLATFORM, '#6b7280')}
+        {@render rect(STREET, '#8a7a62')}
+        {#each COUNTERS as shop (shop)}
+          {@render rect(shopRect(shop), '#6f4a2f')}
+        {/each}
+        {#each MALL_FURNITURE as furniture, i (i)}
+          {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
+        {/each}
+        <!-- The train -->
+        {@render rect(
+          {
+            left: -6.6,
+            right: 6.6,
+            north: MALL_PLATFORM.south + 0.2,
+            south: MALL_PLATFORM.south + 2.9
+          },
+          '#c8432b'
+        )}
+        {#each MALL_ZONES as zone (zone.name)}
+          <!-- The way there without a pointer is to walk -->
+          <text
+            onclick={() => ontravel({ zone })}
+            x={zone.x}
+            y={zone.z}
+            text-anchor="middle"
+            font-size="2"
+            font-weight="600"
+            stroke="#141a2c"
+            stroke-width="0.5"
             paint-order="stroke"
             aria-hidden="true"
             class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"

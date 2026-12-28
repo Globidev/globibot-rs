@@ -23,6 +23,11 @@
       'icon-[mdi--bowling]',
       'The Arena',
       'Bowling, boxing, go-karts, a shooting range and a casino, under the night sky'
+    ],
+    [
+      'icon-[mdi--train]',
+      'The mall',
+      'A train ride away: clothes, furniture and capsules for your chips, and a bank'
     ]
   ];
 </script>
