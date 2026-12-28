@@ -1,7 +1,8 @@
 //! The darts of the Movie House: one board, one game at a time. The website says where a dart
 //! lands, everything else is decided here.
 //!
-//! 301: down to exactly zero, by any field. Going below ends the turn and takes its points back.
+//! 301: down to exactly zero, with a double or the bullseye as the last dart. Going below, to zero
+//! with anything else, or to 1 ends the turn and takes its points back.
 
 use std::{
     collections::BTreeMap,
@@ -138,6 +139,13 @@ fn dart_at(x: f32, y: f32) -> Dart {
     }
 }
 
+impl Dart {
+    /// What a game can end with. The bullseye is the double of the 25
+    fn is_double(&self) -> bool {
+        self.field == "Bull" || self.field.starts_with('D')
+    }
+}
+
 impl View<'_> {
     pub fn has_winner(&self) -> bool {
         self.winner.is_some()
@@ -253,17 +261,21 @@ impl Darts {
         }
         let dart = dart_at(x, y);
         let points = dart.points;
+        let is_double = dart.is_double();
         self.thrown.push(dart);
         self.thrown_by = Some(id);
         self.throws = self.throws.wrapping_add(1);
         self.turn_since = Some(now);
         player.darts += 1;
 
-        if points > player.left {
-            player.left = player.left_before_turn;
-            self.is_bust = true;
-        } else {
-            player.left -= points;
+        match player.left.checked_sub(points) {
+            Some(0) if is_double => player.left = 0,
+            // No double is worth 1
+            Some(0 | 1) | None => {
+                player.left = player.left_before_turn;
+                self.is_bust = true;
+            }
+            Some(left) => player.left = left,
         }
         if player.left == 0 {
             self.winner = Some(id);
@@ -368,17 +380,40 @@ mod tests {
         for _ in 0..3 {
             throw(2, MISS);
         }
-        // 121, 61, 1, then too much
+        // 121, 61, then 1: too little for a double
         throw(1, T20);
-        throw(1, T20);
-        assert_eq!(left(&darts), [1, 301]);
+        assert_eq!(left(&darts), [61, 301]);
         darts.throw(1, 0.0, 0.6, now);
         assert_eq!(left(&darts), [121, 301]);
         assert!(darts.is_bust && darts.view().turn == Some(2));
         // They stay in the board until the next one
-        assert_eq!(darts.thrown.len(), 3);
+        assert_eq!(darts.thrown.len(), 2);
         darts.throw(2, 0.0, 0.6, now);
         assert_eq!((darts.thrown.len(), darts.is_bust), (1, false));
+    }
+
+    #[test]
+    fn games_end_on_a_double_or_the_bullseye() {
+        let after = |left, (x, y): (f32, f32)| {
+            let (mut darts, now) = game(2);
+            darts.players[0].left = left;
+            darts.players[0].left_before_turn = left;
+            darts.throw(1, x, y, now);
+            (darts.players[0].left, darts.is_bust, darts.winner)
+        };
+        let (d20, single_20, bull, outer_bull) = ((0.0, 0.95), (0.0, 0.3), (0.0, 0.0), (0.08, 0.0));
+        assert_eq!(after(40, d20), (0, false, Some(1)));
+        assert_eq!(after(50, bull), (0, false, Some(1)));
+        for (left, at) in [
+            (20, single_20),
+            (60, T20),
+            (25, outer_bull),
+            (21, single_20),
+            (39, d20),
+        ] {
+            assert_eq!(after(left, at), (left, true, None));
+        }
+        assert_eq!(after(22, single_20), (2, false, None));
     }
 
     #[test]

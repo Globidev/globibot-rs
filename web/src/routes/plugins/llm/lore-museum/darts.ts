@@ -28,6 +28,7 @@ export type DartsGame = {
 /** Same limits in the llm plugin */
 export const MAX_PLAYERS = 4;
 export const SKIP_AFTER_MS = 20_000;
+export const DARTS_RULE = 'End on a double or the bullseye';
 
 // Clockwise from the top, and where the rings end. Same in the llm plugin
 const SECTORS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
@@ -352,6 +353,8 @@ function drawScores(
     context.font = '500 38px system-ui, sans-serif';
     context.fillText('Click the board to play', 256, 280);
     context.fillText('Alone, or up to four', 256, 340);
+    context.fillStyle = YELLOW;
+    context.fillText(DARTS_RULE, 256, 440, 460);
     return;
   }
   game.players.forEach(({ id, member, left }, i) => {
@@ -364,9 +367,10 @@ function drawScores(
   context.fillStyle = CHALK;
   context.font = '500 40px system-ui, sans-serif';
   context.fillText(game.thrown.map(({ field }) => field).join('   '), 256, 470);
-  context.fillStyle = YELLOW;
-  context.font = '700 40px system-ui, sans-serif';
-  context.fillText(callOf(game) ?? '', 256, 540, 460);
+  const call = callOf(game);
+  context.fillStyle = call ? YELLOW : '#a3b5ab';
+  context.font = `${call ? '700 40px' : '400 30px'} system-ui, sans-serif`;
+  context.fillText(call ?? DARTS_RULE, 256, 540, 460);
 }
 
 function drawRecords(

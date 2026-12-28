@@ -3164,11 +3164,16 @@ mod tests {
         let thrown = parse(&messages.try_recv().unwrap());
         assert_eq!(thrown["darts"]["thrown"][0]["field"], "T20");
         assert_eq!(thrown["darts"]["players"][0]["left"], 241);
-        // 301 is 5 times T20, then 1
-        for y in [0.6, 0.6, 0.6, 0.6] {
-            send(json!({ "type": "throw_dart", "x": 0.0, "y": y }));
+        // 301 is 4 times T20, 25, then D18
+        for (x, y) in [
+            (0.0, 0.6),
+            (0.0, 0.6),
+            (0.0, 0.6),
+            (0.08, 0.0),
+            (0.558, 0.769),
+        ] {
+            send(json!({ "type": "throw_dart", "x": x, "y": y }));
         }
-        send(json!({ "type": "throw_dart", "x": 0.1, "y": 0.3 }));
         museum.changed_darts_records().await;
         assert_eq!(parse(&museum.join(3).0)["darts"]["records"][0]["best"], 6);
 

@@ -70,7 +70,7 @@
   import TablePanel from './TablePanel.svelte';
   import WhiteboardPanel from './WhiteboardPanel.svelte';
   import { WIDTHS, type Pen } from './whiteboard';
-  import { callOf, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
+  import { callOf, DARTS_RULE, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { createVoices } from './voice.svelte';
   import ClipQueue from './ClipQueue.svelte';
   import JukeboxPanel from './JukeboxPanel.svelte';
@@ -3122,6 +3122,10 @@
                 </li>
               {/each}
             </ul>
+            <!-- Close enough to finish: 50 is the most a last dart is worth -->
+            {#if winner === null && (players.find(({ id }) => id === turn)?.left ?? 301) <= 50}
+              <p class="text-gray-300">{DARTS_RULE}</p>
+            {/if}
             <div
               class="pointer-events-auto flex flex-wrap justify-center gap-1.5 *:cursor-pointer *:rounded *:bg-white/10 *:px-2 *:py-1 *:hover:bg-white/20"
             >
