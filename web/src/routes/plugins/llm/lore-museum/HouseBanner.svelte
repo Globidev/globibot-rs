@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { isNewYearSoon } from './newyear';
+  import { isSlopOffSoon, SLOP_OFF_DATE } from './slop-off';
   import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
   type Props = {
@@ -46,6 +47,11 @@
     <span class="mb-2 text-sm font-semibold text-amber-200">
       🎆 New Year's Eve here: a countdown and fireworks for every midnight, from Paris to Los
       Angeles
+    </span>
+  {/if}
+  {#if isSlopOffSoon(Date.now())}
+    <span class="mb-2 text-sm font-semibold text-fuchsia-200">
+      🏆 Slop-Off, our vibe coding competition: {SLOP_OFF_DATE}
     </span>
   {/if}
   <span

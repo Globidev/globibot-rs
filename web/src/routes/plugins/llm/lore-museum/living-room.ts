@@ -33,6 +33,8 @@ import { buildPendant, createLamps, createShell } from './house-shell';
 import { buildStandingMirror } from './bedroom-furniture';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
+import { isSlopOffSoon, SLOP_OFF_DATE } from './slop-off';
+import slopOffPoster from '$lib/assets/slop-off.webp';
 import type { Clip } from './clips';
 import type { OnTv } from './tv';
 import type { Spot } from './geometry';
@@ -91,7 +93,21 @@ export function createLivingRoom() {
   const mirrorSpot = { ...HOUSE_MIRROR, y: 0 };
   const pizzas = mergeBoxes([place(TABLE_SPOT, buildPizzas())]);
   setTarget(pizzas, { type: 'pizza' });
-  const tvs = TVS.map((_, i) => createTv(i));
+  const poster = isSlopOffSoon(Date.now()) ? new THREE.TextureLoader().load(slopOffPoster) : null;
+  if (poster) {
+    poster.colorSpace = THREE.SRGBColorSpace;
+    // Above the other ones, towards the cinema
+    const spot = {
+      x: DIVIDER.x + 0.11,
+      y: 4,
+      z: (DIVIDER.north + DIVIDER.south) / 2,
+      rotationY: Math.PI / 2
+    };
+    const picture = glow(new THREE.PlaneGeometry(5, 2), { map: poster, color: 0xe0e0e0 });
+    picture.position.z = 0.032;
+    group.add(place(spot, [box([5.1, 2.1, 0.06], [0, 0, 0], BLACK), picture]));
+  }
+  const tvs = TVS.map((_, i) => createTv(i, poster));
   const lamps = createLamps();
   group.add(
     shell.group,
@@ -592,10 +608,10 @@ function createScreen(spot: Spot, index: number) {
 }
 
 /** Shows what's on, not the video itself: only whoever sits down gets that, see `watchLayout` */
-function createTv(index: number) {
+function createTv(index: number, poster: THREE.Texture<HTMLImageElement> | null) {
   const { place: spot } = TVS[index];
   const { width, height } = spot;
-  const { screen, show } = createTvPicture(width, height);
+  const { screen, show } = createTvPicture(width, height, poster);
   screen.position.z = 0.002;
   const body = mergeBoxes([
     box([width + 0.08, height + 0.08, 0.1], [0, 0, -0.05], BLACK),
@@ -607,8 +623,12 @@ function createTv(index: number) {
   return { group, show };
 }
 
-/** What a TV shows to who doesn't watch it */
-export function createTvPicture(width: number, height: number) {
+/** What a TV shows to who doesn't watch it. `poster` is for when nothing is on */
+export function createTvPicture(
+  width: number,
+  height: number,
+  poster: THREE.Texture<HTMLImageElement> | null = null
+) {
   const { canvas, context } = newCanvas(1024, 576);
   const texture = canvasTexture(canvas);
   const screen = new THREE.Mesh(
@@ -688,12 +708,19 @@ export function createTvPicture(width: number, height: number) {
         return;
       }
       const party = tv ? null : newYear;
-      const lines = party ? newYearLines(party, isWatching) : tvLines(tv, clips, isWatching);
+      // Once it's loaded
+      const ad = tv || party || clips.length > 0 ? null : poster?.image;
+      const lines = party
+        ? newYearLines(party, isWatching)
+        : ad
+          ? posterLines(isWatching)
+          : tvLines(tv, clips, isWatching);
       const text = JSON.stringify(lines);
       if (text === shown) return;
       shown = text;
       context.fillStyle = tv ? '#4c1d95' : party ? '#1b1440' : '#111115';
       context.fillRect(0, 0, 1024, 576);
+      if (ad) context.drawImage(ad, 0, 0, 1024, (1024 * ad.height) / ad.width);
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       for (const [text, font, color, y] of lines) {
@@ -751,6 +778,17 @@ function tvLines(tv: OnTv | null, clips: Clip[], isWatching: boolean): TvLine[] 
     [tv ? watchHint : hint, '600 38px', tv ? '#fcd34d' : '#a1a1aa', 470]
   ];
 }
+
+/** Under the poster */
+const posterLines = (isWatching: boolean): TvLine[] => [
+  [SLOP_OFF_DATE.toUpperCase(), '800 72px', '#fcd34d', 470],
+  [
+    isWatching ? 'Pick a channel below, or add a clip' : 'Take a seat to pick a channel',
+    '600 34px',
+    '#a1a1aa',
+    538
+  ]
+];
 
 function newYearLines(newYear: NewYear, isWatching: boolean): TvLine[] {
   const { year, next, latest } = newYear;
