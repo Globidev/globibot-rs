@@ -2,6 +2,7 @@ mod arcade;
 mod bedrooms;
 mod billiards;
 mod bowling;
+mod boxing;
 mod butler;
 mod chime_in;
 mod claw;
@@ -367,6 +368,7 @@ async fn main() -> anyhow::Result<()> {
     let races = museum.run_races();
     let clips = museum.run_clips();
     let foosball = museum.run_foosball();
+    let boxing = museum.run_boxing();
     let trivia = {
         let museum = &museum;
         let llm_plugin = Arc::clone(&plugin.inner);
@@ -459,6 +461,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = foosball => {
             tracing::info!("Foosball task has shut down");
+        }
+        _ = boxing => {
+            tracing::info!("Boxing task has shut down");
         },
         _ = save_arcade => {
             tracing::info!("Arcade saving task has shut down");

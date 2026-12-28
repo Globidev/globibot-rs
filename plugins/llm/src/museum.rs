@@ -42,6 +42,7 @@ use crate::{
     bedrooms::{Bedroom, Bedrooms, MAX_BEDROOMS},
     billiards::{self, Billiards},
     bowling,
+    boxing::{self, Boxing},
     butler::{Butler, Situation},
     claw::{self, Claw, Plushie},
     clips::{self, Clips},
@@ -105,6 +106,7 @@ pub struct Museum {
     arcade_changed: Notify,
     claw_changed: Notify,
     foosball_started: Notify,
+    boxing_started: Notify,
     trivia_started: Notify,
     butler_heard: Notify,
     /// It started, or something ended early
@@ -146,6 +148,7 @@ struct People {
     /// By lane
     bowling: [bowling::Lane; bowling::LANES],
     foosball: Foosball,
+    boxing: Boxing,
     claw: Claw,
     karaoke: Karaoke,
     trivia: Option<Trivia>,
@@ -506,6 +509,19 @@ enum FromVisitor {
     },
     NewFoosballGame,
     LeaveFoosball,
+    /// See [`boxing`]
+    JoinBoxing,
+    /// While nobody else comes
+    FightBot,
+    BoxingStance {
+        stance: boxing::Stance,
+    },
+    ThrowPunch {
+        is_heavy: bool,
+    },
+    /// Once for each time they press
+    GetUp,
+    LeaveBoxing,
     /// In meters from the middle of the machine. See [`Claw::drop`] for the rest
     DropClaw {
         x: f32,
@@ -598,6 +614,7 @@ enum ToVisitor<'a> {
         billiards: billiards::View<'a>,
         bowling: Vec<bowling::View<'a>>,
         foosball: foosball::View<'a>,
+        boxing: boxing::View<'a>,
         claw: claw::View<'a>,
         clips: clips::View<'a>,
         music: clips::View<'a>,
@@ -684,6 +701,13 @@ enum ToVisitor<'a> {
         claw: claw::View<'a>,
     },
     /// Many times a second
+    /// Several times per second during a fight
+    BoxingChanged {
+        boxing: boxing::View<'a>,
+    },
+    BoxingMoves {
+        events: Vec<boxing::Event>,
+    },
     FoosballMoved {
         moment: foosball::Moment,
     },
@@ -787,6 +811,7 @@ impl Museum {
                 billiards: Billiards::default(),
                 bowling: Default::default(),
                 foosball: Foosball::default(),
+                boxing: Boxing::default(),
                 claw: Claw::new(claw),
                 karaoke: Karaoke::default(),
                 trivia: None,
@@ -807,6 +832,7 @@ impl Museum {
             arcade_changed: Notify::new(),
             claw_changed: Notify::new(),
             foosball_started: Notify::new(),
+            boxing_started: Notify::new(),
             trivia_started: Notify::new(),
             butler_heard: Notify::new(),
             race_changed: Notify::new(),
@@ -986,6 +1012,10 @@ impl Museum {
                 .any(bowling::Lane::is_playing)
                 .then(|| "People are bowling, in the arena".to_string()),
             people
+                .boxing
+                .names()
+                .map(|[a, b]| format!("{a} and {b} are boxing, in the arena")),
+            people
                 .trivia
                 .is_some()
                 .then(|| "The lore trivia is being played".to_string()),
@@ -1072,6 +1102,70 @@ impl Museum {
                     });
                 }
             }
+        }
+    }
+
+    /// Goes on for as long as a fight is on. Never returns
+    pub async fn run_boxing(&self) {
+        loop {
+            self.boxing_started.notified().await;
+            let step = Duration::from_secs(1) / boxing::STEPS_PER_SECOND;
+            let mut interval = tokio::time::interval(step);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            for i in 0_u32.. {
+                interval.tick().await;
+                let People {
+                    boxing, visitors, ..
+                } = &mut *self.people.lock();
+                if !boxing.is_running() {
+                    break;
+                }
+                let events = boxing.step(|id| {
+                    let pose = &visitors.get(&id)?.pose;
+                    pose.place.is_none().then_some([pose.x, pose.z])
+                });
+                if !events.is_empty() {
+                    self.send(ToVisitor::BoxingMoves { events });
+                }
+                if i.is_multiple_of(boxing::SENT_EVERY) || !boxing.is_running() {
+                    self.send(ToVisitor::BoxingChanged {
+                        boxing: boxing.view(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn fight(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let is_visitor = people.visitors.contains_key(&id);
+        let People { boxing, bot, .. } = people;
+        let has_changed = match message {
+            FromVisitor::JoinBoxing => is_visitor && boxing.join(id, member),
+            FromVisitor::FightBot => boxing.fight_bot(id, bot),
+            FromVisitor::BoxingStance { stance } => {
+                boxing.stand(id, *stance);
+                false
+            }
+            FromVisitor::ThrowPunch { is_heavy } => {
+                if let Some(event) = boxing.punch(id, *is_heavy) {
+                    self.send(ToVisitor::BoxingMoves {
+                        events: vec![event],
+                    });
+                }
+                false
+            }
+            FromVisitor::GetUp => {
+                boxing.get_up(id);
+                false
+            }
+            FromVisitor::LeaveBoxing | FromVisitor::Leave => boxing.leave(id),
+            _ => false,
+        };
+        if has_changed {
+            self.boxing_started.notify_one();
+            self.send(ToVisitor::BoxingChanged {
+                boxing: boxing.view(),
+            });
         }
     }
 
@@ -1521,6 +1615,7 @@ impl Museum {
             billiards: people.billiards.view(),
             bowling: people.bowling.iter().map(bowling::Lane::view).collect(),
             foosball: people.foosball.view(),
+            boxing: people.boxing.view(),
             claw: people.claw.view(),
             clips: people.screens[0].clips.view(now),
             music: people.music.view(now),
@@ -1544,6 +1639,7 @@ impl Museum {
         self.sing(id, member, &message, &mut people);
         self.show_clips(id, member, &message, &mut people);
         self.play_music(id, member, &message, &mut people);
+        self.fight(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
@@ -1749,6 +1845,12 @@ impl Museum {
             | FromVisitor::PlayFoosball { .. }
             | FromVisitor::NewFoosballGame
             | FromVisitor::LeaveFoosball
+            | FromVisitor::JoinBoxing
+            | FromVisitor::FightBot
+            | FromVisitor::BoxingStance { .. }
+            | FromVisitor::ThrowPunch { .. }
+            | FromVisitor::GetUp
+            | FromVisitor::LeaveBoxing
             | FromVisitor::QueueKaraoke { .. }
             | FromVisitor::PlayKaraoke { .. }
             | FromVisitor::SkipKaraoke
@@ -2425,6 +2527,37 @@ mod tests {
         assert_eq!(everyone["billiards"]["players"], json!([]));
         assert_eq!(everyone["bowling"][3]["players"], json!([]));
         assert_eq!(everyone["foosball"]["players"], json!([null, null]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_bot_boxes_with_whoever_is_alone() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        send(json!({ "type": "join_boxing" }));
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "move", "pose": pose(0.0) }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "join_boxing" }));
+        let boxing = parse(&messages.try_recv().unwrap())["boxing"].clone();
+        assert_eq!(boxing["phase"], "waiting");
+        send(json!({ "type": "boxing_stance", "stance": "guard" }));
+        send(json!({ "type": "throw_punch", "is_heavy": true }));
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "fight_bot" }));
+        let boxing = parse(&messages.try_recv().unwrap())["boxing"].clone();
+        assert_eq!(boxing["phase"], "ready");
+        assert_eq!(boxing["boxers"][0]["stance"], "open");
+        assert!(boxing["boxers"][1]["id"].is_null());
+        tokio::select! {
+            _ = museum.run_boxing() => {},
+            changed = messages.recv() => {
+                assert_eq!(parse(&changed.unwrap())["type"], "boxing_changed");
+            }
+        }
+        send(json!({ "type": "leave" }));
+        let everyone = parse(&museum.join(3).0);
+        assert_eq!(everyone["boxing"]["boxers"], json!([null, null]));
     }
 
     #[tokio::test(start_paused = true)]
