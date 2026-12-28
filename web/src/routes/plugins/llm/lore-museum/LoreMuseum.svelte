@@ -10,6 +10,7 @@
     toggleAccessory
   } from './accessories';
   import { saveVisit, wasLongAway } from './last-visit';
+  import type { LookMode } from './mouse-look';
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
   import { authStore } from '../../../../lib/stores/auth.svelte';
@@ -181,8 +182,9 @@
       'With an instrument',
       "A to ' and the row above are its notes, Z and X lower and higher. The arrows still walk, Escape puts it down"
     ],
-    ['Drag', 'Look around'],
-    ['Click', 'Point there, or use what you click']
+    ['Mouse', 'Look around. Without free look: drag'],
+    ['Click', "Use what's at the dot, or point there. Without free look: what you click"],
+    ['Tab', 'Free the mouse, for the buttons. Click the house to look around again']
   ];
 
   let selectedKey = $state<string | null>(null);
@@ -711,6 +713,14 @@
     return untrack(() => {
       try {
         const callbacks: Parameters<typeof createLoreMuseum>[1] = {
+          onlook: (isLocked, isLost) => {
+            isLooking = isLocked;
+            if (isLocked) isMouseFree = false;
+            if (!isLost) return;
+            isMouseFree = true;
+            lookLostAt = performance.now();
+          },
+          onaim: (hasTarget) => (isAiming = hasTarget),
           onselect: (target) => {
             if (target.type === 'shop') {
               if (visitors.orders) isOrdering = !isOrdering;
@@ -1206,6 +1216,11 @@
 
   /** Goes back one step. The house is only left from the menu */
   function goBack() {
+    // Some browsers also tell us about the Escape that frees the mouse
+    if (isLooking || performance.now() - lookLostAt < 300) {
+      isMouseFree = true;
+      return;
+    }
     if (wheel) closeWheel();
     else if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
@@ -1237,6 +1252,44 @@
     !isPickingSong &&
     !selected &&
     !isWriting;
+
+  // The mouse looks around, unless something here has to be clicked, or aimed at
+  const hasMouse = window.matchMedia('(pointer: fine)').matches;
+  // It does, as far as the browser lets it
+  let isLooking = $state(false);
+  // With something in the middle of the view to click on
+  let isAiming = $state(false);
+  // Until the next click on the house
+  let isMouseFree = $state(false);
+  let lookLostAt = -Infinity;
+  let needsMouse = $derived(
+    !areKeysForMuseum() ||
+      wheel !== null ||
+      isWatching ||
+      isDecorating ||
+      isTryingOn ||
+      isPickingMusic ||
+      hasRemote ||
+      isDrawing ||
+      isPlayingDarts ||
+      playedCabinet !== null ||
+      playedTable !== null ||
+      // Not while he cooks
+      (isOrdering && !visitors.orders?.queue.some(({ customer }) => customer === visitors.ownId)) ||
+      // Someone has to start, or to leave
+      (isRacing && visitors.race?.phase === 'ready') ||
+      (boxingSide !== null && ['waiting', 'over'].includes(visitors.boxing?.phase ?? ''))
+  );
+  let lookMode = $derived.by((): LookMode => {
+    if (!settings.hasFreeLook || !hasMouse || needsMouse) return 'off';
+    return isMouseFree ? 'ready' : 'on';
+  });
+  $effect(() => museum?.setMouseLook(lookMode));
+  $effect(() => {
+    // It looks around again once that's closed
+    if (needsMouse) isMouseFree = false;
+  });
+
   // The keyboard would be left with a closed form otherwise
   $effect(() => {
     if (areKeysForMuseum()) museumDialog.focus();
@@ -1259,6 +1312,12 @@
     if (event.code === 'Escape' && !event.isComposing) {
       event.preventDefault();
       if (!event.repeat) goBack();
+      return;
+    }
+    // Otherwise it goes from button to button
+    if (event.key === 'Tab' && isLooking) {
+      event.preventDefault();
+      isMouseFree = true;
       return;
     }
     // Typing a channel
@@ -1523,6 +1582,15 @@
     class="block size-full touch-none"
   ></canvas>
 
+  {#if isLooking}
+    <span
+      class="pointer-events-none absolute inset-0 m-auto rounded-full shadow-[0_0_3px_#000] {isAiming
+        ? 'size-3 border-2 border-amber-300'
+        : 'size-1.5 bg-white/80'}"
+      aria-hidden="true"
+    ></span>
+  {/if}
+
   {#if sceneError}
     <p class="absolute inset-0 m-auto h-fit w-fit p-4 text-sm text-red-400">
       ⚠ This browser can't show the museum (it needs WebGL 2). The lore book has the same lore.
@@ -1545,7 +1613,13 @@
         : ''}"
     >
       <span class="pointer-coarse:hidden">
-        WASD to walk · drag to look around · click to point, or to open doors
+        {#if isLooking}
+          WASD to walk · click to use what's at the dot · Tab to free the mouse
+        {:else if lookMode !== 'off'}
+          Click the house to look around with the mouse
+        {:else}
+          WASD to walk · drag to look around · click to point, or to open doors
+        {/if}
       </span>
       <span class="hidden pointer-coarse:inline">
         Tap the floor to walk · drag to look around · hold to point · tap doors to open them
@@ -2782,6 +2856,16 @@
                   step="0.05"
                   bind:value={settings.lookSpeed}
                   class="accent-amber-400"
+                />
+              </label>
+              <label
+                class="flex cursor-pointer items-center justify-between gap-3 pointer-coarse:hidden"
+              >
+                Free look: no need to drag
+                <input
+                  type="checkbox"
+                  bind:checked={settings.hasFreeLook}
+                  class="size-4 accent-amber-400"
                 />
               </label>
               <label class="flex flex-col gap-1">

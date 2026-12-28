@@ -4,6 +4,8 @@ export type Settings = {
   fov: number;
   // Times the normal speed
   lookSpeed: number;
+  // The mouse looks around without dragging, see `mouse-look.ts`
+  hasFreeLook: boolean;
   // Dragging pulls the view along, instead of turning towards where it goes like in most games
   isLookInverted: boolean;
   // Bits, see `ACCESSORIES`
@@ -43,6 +45,7 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   fov: 65,
   lookSpeed: 1,
+  hasFreeLook: true,
   isLookInverted: false,
   hasClipQueue: false,
   accessories: 0,
