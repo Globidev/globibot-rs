@@ -31,6 +31,7 @@
   import { loadStarboard, type StarboardPost } from './starboard';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+  import { canShareScreen, shareScreen, type SharedScreen } from './stream';
   import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
   import { GAMES } from './arcade-games';
   import { DROP_MS, triesLeft } from './claw';
@@ -93,9 +94,21 @@
     writing: Snippet<[string, () => void]>;
     onenter: (userId: string) => void;
     onclose: () => void;
+    // Can end the stream of anyone
+    isAdmin: boolean;
   };
-  const { content, visitors, startAt, drafts, errors, panel, writing, onenter, onclose }: Props =
-    $props();
+  const {
+    isAdmin,
+    content,
+    visitors,
+    startAt,
+    drafts,
+    errors,
+    panel,
+    writing,
+    onenter,
+    onclose
+  }: Props = $props();
 
   // The digit to press for each emote
   const CONTROLS_IDLE_MS = 3000;
@@ -172,6 +185,36 @@
   let screen = $derived(visitors.screens[watchedTv]);
   // A member streams on it
   let isStream = $derived(screen?.onTv?.site === 'house');
+  // Ours, on the TV of the cinema. It goes on while we do something else
+  let ownScreen = $state.raw<SharedScreen | null>(null);
+  let screenStatus = $state<'idle' | 'starting' | `error:${string}`>('idle');
+  let isGone = false;
+  async function startSharing() {
+    if (ownScreen || screenStatus === 'starting') return;
+    screenStatus = 'starting';
+    try {
+      const shared = await shareScreen(() => (ownScreen = null));
+      // We left while the browser asked
+      if (isGone) return shared?.stop();
+      ownScreen = shared;
+      screenStatus = 'idle';
+    } catch (err) {
+      screenStatus = `error:${(err as Error).message}`;
+    }
+  }
+  $effect(() => () => {
+    isGone = true;
+    untrack(() => ownScreen)?.stop();
+  });
+  // Ended by the admin: the browser only notices after a while
+  let isOwnScreenLive = $derived(ownScreen !== null && visitors.screens[0]?.onTv?.site === 'house');
+  $effect(() => {
+    if (isOwnScreenLive) return () => untrack(() => ownScreen)?.stop();
+  });
+  function stopStream() {
+    if (ownScreen) return ownScreen.stop();
+    fetch('/plugin-api/llm/stream/stop', { method: 'POST' }).catch((err) => console.warn(err));
+  }
   // Who decides what's on it, null when we can: only in the bedrooms of others we can't
   let host = $derived.by(() => {
     const member = visitors.bedrooms[watchedTv - FIRST_BEDROOM_TV]?.member;
@@ -694,6 +737,7 @@
           bot: visitors.bot,
           newYear: getNewYear,
           screens: () => visitors.screens,
+          ownScreen: () => ownScreen?.stream ?? null,
           music: () => visitors.music?.playing?.clip.title ?? null,
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
@@ -1198,6 +1242,18 @@
           {:else}
             🎆 Happy {newYear.year}!
           {/if}
+        </span>
+      {/if}
+      {#if ownScreen}
+        <span class="flex items-center gap-2 rounded bg-black/60 py-1 pr-1 pl-3">
+          <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
+          Your screen is on the TV
+          <button
+            onclick={houseButton(stopStream)}
+            class="cursor-pointer rounded bg-red-700 px-2 py-1 hover:bg-red-600"
+          >
+            Stop
+          </button>
         </span>
       {/if}
       {#if photoTimer && photoSeconds !== null}
@@ -1766,6 +1822,31 @@
         >
           Clips{screen?.clips.queue.length > 0 ? ` (${screen?.clips.queue.length})` : ''}
         </button>
+      {/if}
+      {#if isStream && !ownScreen && (isAdmin || screen?.onTv?.member.user_id === ownUserId)}
+        <button
+          onclick={houseButton(stopStream)}
+          title="End the stream for everyone"
+          class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
+        >
+          Stop the stream
+        </button>
+      {/if}
+      {#if watchedTv === 0 && !isStream && !ownScreen && visitors.hasScreenSharing && canShareScreen()}
+        <button
+          onclick={houseButton(startSharing)}
+          disabled={screenStatus === 'starting'}
+          title="Live on this TV, for everyone in the house"
+          class="flex shrink-0 cursor-pointer items-center gap-1.5 rounded bg-black/60 px-3 hover:bg-black/80 disabled:opacity-50"
+        >
+          <span class="icon-[mdi--monitor-share] size-4" aria-hidden="true"></span>
+          Share your screen
+        </button>
+        {#if screenStatus.startsWith('error')}
+          <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">
+            {screenStatus.slice(6)}
+          </p>
+        {/if}
       {/if}
       {#if screen?.onTv && !isStream && host === null}
         <button

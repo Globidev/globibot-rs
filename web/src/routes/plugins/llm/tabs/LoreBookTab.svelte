@@ -717,6 +717,7 @@
     </p>
   {:then { default: LoreMuseum }}
     <LoreMuseum
+      {isAdmin}
       content={museumContent(data, visit.lastRoomId)}
       {visitors}
       startAt={visit.startAt}

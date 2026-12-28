@@ -148,6 +148,7 @@ type ServerMessage =
       /** By TV, see `TVS` */
       screens?: { tv: Tv | null; clips: Clips | null }[];
       stream?: DiscordMember | null;
+      can_share_screen?: boolean;
       /** Only the first TV. Same for `clips` */
       tv?: Tv | null;
       bedrooms?: Bedrooms;
@@ -309,6 +310,7 @@ export function connectVisitors(onlorechange: () => void) {
   let hasButler = $state(false);
   // Whether the plugin knows about it
   let hasWhiteboard = $state(false);
+  let hasScreenSharing = $state(false);
   // It's big: only once we're in the house
   let wantsWhiteboard = false;
   let strokes: Stroke[] = [];
@@ -395,6 +397,7 @@ export function connectVisitors(onlorechange: () => void) {
         screenNow(sent.tv, sent.clips && { ...sent.clips, receivedAt: performance.now() })
       );
       stream = message.stream ?? null;
+      hasScreenSharing = message.can_share_screen ?? false;
       bedrooms = message.bedrooms ?? {};
       outfits = message.outfits ?? null;
       photos = message.photos ? photosNow(message.photos) : null;
@@ -822,6 +825,9 @@ export function connectVisitors(onlorechange: () => void) {
     pet(pet: number) {
       // Older plugins close the connection for messages they don't know
       if (pets) send({ type: 'pet', pet });
+    },
+    get hasScreenSharing() {
+      return hasScreenSharing;
     },
     get hasWhiteboard() {
       return hasWhiteboard;

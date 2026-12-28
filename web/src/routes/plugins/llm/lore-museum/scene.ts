@@ -339,6 +339,8 @@ type Callbacks = {
   newYear: () => NewYear | null;
   /** By TV */
   screens: () => ScreenNow[];
+  /** The one we share on the first TV */
+  ownScreen: () => MediaStream | null;
   /** What the jukebox plays */
   music: () => string | null;
   takenSeats: () => Set<number>;
@@ -440,7 +442,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.38.0';
+const MUSEUM_VERSION = '1.39.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -3039,7 +3041,9 @@ export function createLoreMuseum(
     const { place: mainTv } = TVS[0];
     const isInHouse = floorAt(visitor.position) === 'house' && insideId === null;
     stream.update(
-      isInHouse && onMainTv?.site === 'house' ? onMainTv.member.user_id : null,
+      isInHouse && onMainTv?.site === 'house'
+        ? (callbacks.ownScreen() ?? onMainTv.member.user_id)
+        : null,
       isWatching && watchedTv === 0
         ? 0
         : Math.hypot(visitor.position.x - mainTv.x, visitor.position.z - mainTv.z),

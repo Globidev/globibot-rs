@@ -19,6 +19,35 @@ export function fitOnTv(width: number, height: number) {
   return ratio > 1 ? { x: 1, y: 1 / ratio } : { x: ratio, y: 1 };
 }
 
+/** Browsers send and play music in mono, unless both sides ask for more */
+export const inStereo = (sdp: string) => {
+  const opus = /a=rtpmap:(\d+) opus\//i.exec(sdp)?.[1];
+  return sdp.replace(
+    new RegExp(`^a=fmtp:${opus} .*`, 'm'),
+    (line) => `${line.trimEnd()};stereo=1;sprop-stereo=1;maxaveragebitrate=160000`
+  );
+};
+
+/** Throws what's wrong, for people to read. `signal` gives up */
+async function shakeHands(connection: RTCPeerConnection, url: string, signal?: AbortSignal) {
+  const gathered = new Promise<void>((resolve) => {
+    connection.addEventListener('icecandidate', ({ candidate }) => candidate ?? resolve());
+    setTimeout(resolve, GATHERING_MS);
+  });
+  const offer = await connection.createOffer();
+  await connection.setLocalDescription({ type: 'offer', sdp: inStereo(offer.sdp!) });
+  await gathered;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/sdp' },
+    body: connection.localDescription!.sdp,
+    signal
+  });
+  if (!response.ok) throw new Error((await response.text()) || `Error ${response.status}`);
+  const answer = inStereo(await response.text());
+  await connection.setRemoteDescription({ type: 'answer', sdp: answer });
+}
+
 /** Until it's over, or until we don't want it anymore */
 async function connect(userId: string, video: HTMLVideoElement, signal: AbortSignal) {
   const connection = new RTCPeerConnection();
@@ -34,22 +63,10 @@ async function connect(userId: string, video: HTMLVideoElement, signal: AbortSig
     for (const kind of ['video', 'audio']) {
       connection.addTransceiver(kind, { direction: 'recvonly' });
     }
-    const gathered = new Promise<void>((resolve) => {
-      connection.addEventListener('icecandidate', ({ candidate }) => candidate ?? resolve());
-      setTimeout(resolve, GATHERING_MS);
-    });
-    await connection.setLocalDescription();
-    await gathered;
-    const response = await fetch(`/plugin-api/llm/stream/whep?user_id=${userId}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/sdp' },
-      body: connection.localDescription!.sdp,
-      signal
-    });
-    if (!response.ok) throw new Error(`${response.status}`);
-    await connection.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+    await shakeHands(connection, `/plugin-api/llm/stream/whep?user_id=${userId}`, signal);
     signal.throwIfAborted();
     video.srcObject = stream;
+    video.muted = false;
     // Only with sound after a click somewhere in the page, which "Come in" is. Not awaited: it waits
     // for the first picture, which may never come
     video.play().catch(() => {
@@ -61,6 +78,99 @@ async function connect(userId: string, video: HTMLVideoElement, signal: AbortSig
   } finally {
     connection.close();
     if (video.srcObject === stream) video.srcObject = null;
+  }
+}
+
+const MAX_BITRATE = 6_000_000;
+
+export const canShareScreen = () => 'getDisplayMedia' in (navigator.mediaDevices ?? {});
+
+export type SharedScreen = { stream: MediaStream; stop: () => void };
+
+/**
+ * Sends our screen to the TV of the cinema, until `stop`, the button of the browser, or a problem:
+ * `onend` is called for all of them. Null when we changed our mind in the dialog of the browser.
+ * Throws what's wrong, for people to read
+ */
+export async function shareScreen(onend: () => void): Promise<SharedScreen | null> {
+  // The newer ones aren't in the types yet, and browsers leave out what they don't know
+  const options = {
+    video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } },
+    // As it is: it isn't a voice. Without the house itself, which would echo
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      restrictOwnAudio: true
+    },
+    selfBrowserSurface: 'exclude',
+    surfaceSwitching: 'include',
+    systemAudio: 'include',
+    windowAudio: 'window'
+  };
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia(options);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'NotAllowedError') return null;
+    throw err;
+  }
+  const connection = new RTCPeerConnection();
+  let isOver = false;
+  const stop = () => {
+    if (isOver) return;
+    isOver = true;
+    connection.close();
+    for (const track of stream.getTracks()) track.stop();
+    onend();
+  };
+  try {
+    const [picture] = stream.getVideoTracks();
+    // The button of the browser
+    picture.addEventListener('ended', stop);
+    await firstPicture(picture);
+    if (isOver) return null;
+    // Rather smooth than sharp when there isn't room for both
+    picture.contentHint = 'motion';
+    // As the browser prefers, VP8 in Chrome: H.264 took it 4 s to start next to the house, too late
+    // for MediaMTX (see `firstPicture`)
+    connection.addTransceiver(picture, {
+      direction: 'sendonly',
+      sendEncodings: [{ maxBitrate: MAX_BITRATE }]
+    });
+    for (const track of stream.getAudioTracks()) {
+      connection.addTransceiver(track, { direction: 'sendonly' });
+    }
+    await shakeHands(connection, '/plugin-api/llm/stream/share');
+    // Not when it's only "disconnected": it often comes back
+    connection.addEventListener('connectionstatechange', () => {
+      if (connection.connectionState === 'failed') stop();
+    });
+  } catch (err) {
+    stop();
+    throw err;
+  }
+  return isOver ? null : { stream, stop };
+}
+
+/**
+ * MediaMTX only keeps what comes in the first seconds: without a picture by then, there's never one.
+ * None comes when the computer doesn't let the browser see the screen
+ */
+async function firstPicture(picture: MediaStreamTrack) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.srcObject = new MediaStream([picture]);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.addEventListener('loadeddata', () => resolve());
+      picture.addEventListener('ended', () => resolve());
+      video.play().catch(() => {});
+      const problem = 'No picture: is your browser allowed to record the screen?';
+      setTimeout(() => reject(new Error(problem)), 10_000);
+    });
+  } finally {
+    video.srcObject = null;
   }
 }
 
@@ -89,7 +199,7 @@ export function createStream() {
   group.add(black, picture);
   group.visible = false;
 
-  let watched: string | null = null;
+  let watched: string | MediaStream | null = null;
   let leaving = new AbortController();
 
   async function watch(userId: string, signal: AbortSignal) {
@@ -102,24 +212,36 @@ export function createStream() {
     }
   }
 
-  function tune(userId: string | null) {
-    if (userId === watched) return;
-    watched = userId;
+  function tune(source: string | MediaStream | null) {
+    if (source === watched) return;
+    watched = source;
     leaving.abort();
     leaving = new AbortController();
-    if (userId !== null) watch(userId, leaving.signal);
+    video.srcObject = null;
+    if (typeof source === 'string') watch(source, leaving.signal);
+    if (source instanceof MediaStream) {
+      // We hear it already
+      video.muted = true;
+      video.srcObject = source;
+      video.play().catch(() => {});
+    }
   }
 
   return {
     group,
     /**
-     * `userId` is who streams, null when nobody does or when we're somewhere else. `distance` is from
-     * the TV, and `volume` from 0 to 1. `isHidden` when something else is on the TV
+     * `source` is the user id of who streams, or our own screen. Null when nobody streams or when we're
+     * somewhere else. `distance` is from the TV, and `volume` from 0 to 1. `isHidden` when something else is on the TV
      */
-    update(userId: string | null, distance: number, volume: number, isHidden: boolean) {
-      tune(userId);
+    update(
+      source: string | MediaStream | null,
+      distance: number,
+      volume: number,
+      isHidden: boolean
+    ) {
+      tune(source);
       const hasPicture = video.readyState >= video.HAVE_CURRENT_DATA;
-      group.visible = userId !== null && hasPicture && !isHidden;
+      group.visible = source !== null && hasPicture && !isHidden;
       if (hasPicture) {
         const { x, y } = fitOnTv(video.videoWidth || 16, video.videoHeight || 9);
         picture.scale.set(x, y, 1);
