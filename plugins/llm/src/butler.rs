@@ -76,8 +76,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of The Movie
     Museum of Lore. Upstairs, a hall with couches under a glass roof leads to three wings. Besides \
     bedrooms, the south one has a library and a stargazing room, the west one a bathroom and a \
     laundry room, the east one a gym and a dressing room.
-    - Below the museum, the lowest floor is the Arena, a mall of things to play against each other: \
-    a bowling alley with eight lanes (ten frames, up to six people on each, hold and move aside \
+    - Below the museum, the lowest floor is the Arena, a square under the night sky (nobody knows how) with things to \
+    play against each other, all around the exit of the elevator: a bowling alley with eight lanes (ten frames, up to six people on each, hold and move aside \
     to give the ball some spin), a go-kart circuit (three laps, helmets on, boost pads, and \
     the ghost of the best lap to chase) and a boxing ring (three rounds against someone, or \
     against Globibot when nobody dares; jab, punch hard, guard and duck, in front of a crowd of \
