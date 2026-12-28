@@ -203,6 +203,19 @@ export const TRIPODS: Tripod[] = [
   // With the pools behind, and the fireworks. The slide is just out of the picture
   { name: 'on the terrace', x: -4.5, z: 17.5, yaw: Math.PI + 0.55 }
 ];
+/** Until the Epiphany. `now` is in milliseconds, on the clock of each visitor */
+export function isChristmas(now: number): boolean {
+  const date = new Date(now);
+  return date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() <= 6);
+}
+/** Only at Christmas, west of the dance floor. Its train goes around it */
+export const TREE = { x: -6, z: 4.2, radius: 1.15 };
+/** Only at Christmas, on the terrace */
+export const SNOWMAN = { x: 8.5, z: 16.9, yaw: Math.PI + 0.5 };
+export const CHRISTMAS_FURNITURE: Rect[] = [
+  around(TREE, 2 * TREE.radius, 2 * TREE.radius),
+  around(SNOWMAN, 0.9, 0.9)
+];
 /** Of the parrot */
 export const PERCH_SPOT = { x: -6, z: 13.6 };
 /** They're one below the bridge */
@@ -281,7 +294,8 @@ export const HOUSE_FURNITURE: Rect[] = [
     0.2,
     DIVIDER.south - DIVIDER.north
   ),
-  ...POOL_FURNITURE
+  ...POOL_FURNITURE,
+  ...(isChristmas(Date.now()) ? CHRISTMAS_FURNITURE : [])
 ];
 
 /**

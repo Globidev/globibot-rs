@@ -4,11 +4,11 @@
  */
 import * as THREE from 'three';
 import { madeOf } from './surfaces';
-import { DONER, SECOND_DONER, mesh } from './accessories';
+import { buildSantaHat, DONER, SECOND_DONER, mesh } from './accessories';
 import { createCharacter } from './character';
 import { HURRY, type Doing } from './orders';
 import { createRound, type RoutePoint } from './rounds';
-import { SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
+import { isChristmas, SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { cylinder, glow, place, type Moving } from './living-room';
 
@@ -97,10 +97,14 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
   const { head, body, leftArm } = character.parts;
   body.add(mergeBoxes(buildApron()));
   head.add(
-    mergeBoxes([
-      box([0.47, 0.1, 0.47], [0, 0.26, 0], 0xf8f8f5),
-      box([0.475, 0.025, 0.475], [0, 0.235, 0], 0xdc2626)
-    ])
+    mergeBoxes(
+      isChristmas(Date.now())
+        ? buildSantaHat()
+        : [
+            box([0.47, 0.1, 0.47], [0, 0.26, 0], 0xf8f8f5),
+            box([0.475, 0.025, 0.475], [0, 0.235, 0], 0xdc2626)
+          ]
+    )
   );
   const tongs = buildTongs();
   leftArm.add(tongs.group);

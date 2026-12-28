@@ -9,7 +9,8 @@ import { cabinAt, CABINS, inFrontOfCabin, RIDES } from './floors';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { createRound, type RoutePoint } from './rounds';
 import { cylinder } from './living-room';
-import { mesh } from './accessories';
+import { buildSantaHat, mesh } from './accessories';
+import { isChristmas } from './house';
 
 const WALK_SPEED = 1.3;
 /** On New Year's Eve he stays on the terrace, next to the way out of the house */
@@ -178,6 +179,14 @@ const ADVICE = [
   'Eating a whole doner makes one run about like a startled horse. Kindly finish it outside.'
 ];
 
+const CHRISTMAS_LINES = [
+  'I was asked to wear the hat. I was not asked twice.',
+  'The presents under the tree are empty. So are most promises.',
+  'I have counted the lights on the ceiling. It was that, or conversation.',
+  'There is a snowman on the terrace. He is the quietest guest we have ever had.',
+  'The train around the tree is punctual. I find that deeply moving.'
+];
+
 /** What goes on in the house: he has something to say about it. Names, null for nothing */
 export type News = {
   channel: string | null;
@@ -212,7 +221,7 @@ type Person = { id: number | null; x: number; z: number; username: string };
 export function createButler() {
   const character = createCharacter('0', 'Sir Globington', buildFace());
   const { head, body, leftArm, rightArm } = character.parts;
-  head.add(mergeBoxes(buildHair()));
+  head.add(mergeBoxes([...buildHair(), ...(isChristmas(Date.now()) ? buildSantaHat() : [])]));
   body.add(mergeBoxes(buildTails()));
   const tray = mergeBoxes(buildTray());
   // At the end of the arm, which he holds in front of him
@@ -285,7 +294,8 @@ export function createButler() {
           character.say(greeting(newcomer.username, now.getHours(), round + greeted.size));
         } else if (lines && stop !== spokeAt) {
           // Every other time about what goes on
-          const said = (round + stop!) % 2 === 0 ? newsLines(news) : [];
+          const decorated = isChristmas(now.getTime()) ? CHRISTMAS_LINES : [];
+          const said = (round + stop!) % 2 === 0 ? [...newsLines(news), ...decorated] : [];
           const options = said.length > 0 ? said : lines;
           character.say(options[round % options.length]);
           spokeAt = stop;

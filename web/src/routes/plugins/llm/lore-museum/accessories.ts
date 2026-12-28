@@ -268,7 +268,8 @@ export const ACCESSORIES: Accessory[] = [
         })
       )
     ]
-  }
+  },
+  { name: 'Santa hat', place: 'hat', on: 'head', build: () => buildSantaHat() }
 ];
 
 /** From the bossman's shop, or the menu */
@@ -430,6 +431,23 @@ export function putOn(worn: number, parts: Parts): THREE.Group[] {
       return accessory;
     });
   });
+}
+
+/** On a head, its tip falls to the side */
+export function buildSantaHat(): THREE.Object3D[] {
+  const RED = 0xb91c2c;
+  const lower = mesh(new THREE.CylinderGeometry(0.15, 0.235, 0.2, 20), RED, [0, 0.35, 0.01]);
+  const upper = mesh(new THREE.CylinderGeometry(0.085, 0.15, 0.17, 16), RED, [0.05, 0.5, 0.02]);
+  upper.rotation.z = -0.5;
+  const tip = mesh(new THREE.CylinderGeometry(0.03, 0.085, 0.2, 14), RED, [0.17, 0.555, 0.03]);
+  tip.rotation.z = -1.55;
+  return [
+    box([0.49, 0.1, 0.49], [0, 0.25, 0], 0xf5f5f0),
+    lower,
+    upper,
+    tip,
+    mesh(new THREE.SphereGeometry(0.06, 14, 10), 0xf5f5f0, [0.29, 0.54, 0.03])
+  ];
 }
 
 /** Around the body */

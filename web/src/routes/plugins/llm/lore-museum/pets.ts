@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { buildBubble, buildEmote } from './character';
 import { box, mergeBoxes, setTarget } from './furniture';
-import { FIRE_SPOT, PERCH_SPOT } from './house';
+import { FIRE_SPOT, isChristmas, PERCH_SPOT } from './house';
 import { createRound, type RoutePoint } from './rounds';
 import { createWalker, findWay } from './way';
 
@@ -355,6 +355,20 @@ type Animal = {
   wag: number;
 };
 
+/** With the nose that goes with them. He agreed to it for a sausage */
+const buildAntlers = () => [
+  box([0.065, 0.055, 0.035], [0, 0.03, -0.285], 0xef2b2b),
+  ...[-1, 1].flatMap((side) => {
+    const parts = [
+      box([0.03, 0.3, 0.03], [side * 0.08, 0.3, 0], 0x8b5e34),
+      box([0.025, 0.14, 0.025], [side * 0.15, 0.36, 0], 0x8b5e34),
+      box([0.025, 0.11, 0.025], [side * 0.05, 0.42, -0.02], 0x8b5e34)
+    ];
+    parts.forEach((part, i) => (part.rotation.z = -side * [0.3, 0.95, -0.35][i]));
+    return parts;
+  })
+];
+
 function buildDog() {
   const [FUR, DARK] = [0xb98a55, 0x2f2620];
   return buildAnimal({
@@ -376,7 +390,8 @@ function buildDog() {
       ...[-1, 1].flatMap((side) => [
         box([0.07, 0.15, 0.05], [side * 0.09, 0.2, 0.03], DARK),
         box([0.035, 0.035, 0.02], [side * 0.07, 0.07, -0.12], 0x111111)
-      ])
+      ]),
+      ...(isChristmas(Date.now()) ? buildAntlers() : [])
     ],
     tail: [box([0.06, 0.06, 0.28], [0, 0, 0.13], DARK)],
     tailLift: 0.7,

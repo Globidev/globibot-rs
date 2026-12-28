@@ -62,7 +62,8 @@ import {
   type TvPlace,
   TERRACE,
   type HouseZone,
-  TRIPODS
+  TRIPODS,
+  isChristmas
 } from './house';
 import {
   buildDoner,
@@ -197,6 +198,7 @@ import {
   type Pen
 } from './whiteboard';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
+import { createChristmas } from './christmas';
 import { createFireworks } from './fireworks';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildGallery } from './gallery';
@@ -436,7 +438,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.35.0';
+const MUSEUM_VERSION = '1.36.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -745,6 +747,8 @@ export function createLoreMuseum(
   scene.add(level);
   const house = createLivingRoom();
   scene.add(house.group);
+  const christmas = isChristmas(Date.now()) ? createChristmas() : null;
+  if (christmas) house.group.add(christmas.group);
   let gallery = new THREE.Group();
   const shop = createShop();
   house.group.add(shop.group);
@@ -3644,6 +3648,7 @@ export function createLoreMuseum(
     updateReflections(seconds);
     updateMapBoard();
     house.update(reducedMotion.matches ? 0 : now, positions());
+    christmas?.update(reducedMotion.matches ? 0 : now / 1000, []);
     museumHub.update(reducedMotion.matches ? 0 : now / 1000, []);
     arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
     updatePointing(seconds);
