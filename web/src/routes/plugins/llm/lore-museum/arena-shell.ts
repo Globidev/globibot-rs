@@ -23,6 +23,7 @@ import {
   PADDOCK_BENCHES,
   PARKED_KARTS,
   POPCORN_STANDS,
+  RANGE,
   RING,
   RING_BENCHES,
   RING_MASTS,
@@ -145,7 +146,9 @@ export function createArenaShell(skyline: THREE.Object3D) {
     buildWindows(),
     ...buildSigns(),
     ...buildDirections(),
-    ...UNITS.map((unit) => buildUnit(unit))
+    ...UNITS.map((unit) => buildUnit(unit)),
+    // What's under it is in `shooting-gallery.ts`
+    place(local(RANGE), buildSign(ACTIVITIES[1].name, ACTIVITIES[1].color))
   );
   const city = skyline.clone();
   // Those are next to the terrace
@@ -785,15 +788,21 @@ function buildUnit({ name, emoji, color, at }: Unit): THREE.Group {
     context.fillText('Opening soon', 850, 240, 480);
   });
   shutter.position.set(0, 2, 0.02);
-  const neon = buildNeon(name.toUpperCase(), 9, color, '#ffffff');
-  neon.position.set(0, UNIT.height - 0.7, 0.12);
   const { width, depth, height } = UNIT;
   const building = mergeBoxes([
     box([width + 0.6, height, depth], [0, height / 2, -depth / 2], DARK),
     box([width + 1, 0.25, depth + 0.6], [0, height, -depth / 2], 0x17181c),
     ...[-1, 1].map((side) => box([0.3, 4.2, 0.3], [side * (width / 2 + 0.1), 2.1, 0.05], 0x17181c))
   ]);
+  return place(local(at), [building, shutter, ...buildSign(name, color)]);
+}
+
+/** Over the front of what's turned towards the elevator */
+function buildSign(name: string, color: string): THREE.Object3D[] {
+  const { width, height } = UNIT;
+  const neon = buildNeon(name.toUpperCase(), 9, color, '#ffffff');
+  neon.position.set(0, height - 0.6, 0.12);
   const edge = glow(new THREE.BoxGeometry(width + 1, 0.08, 0.06), { color });
   edge.position.set(0, height, 0.32);
-  return place(local(at), [building, shutter, neon, edge]);
+  return [neon, edge];
 }

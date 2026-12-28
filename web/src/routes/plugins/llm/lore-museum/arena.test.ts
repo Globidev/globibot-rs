@@ -6,10 +6,14 @@ import {
   directionOf,
   EXIT,
   fromExit,
+  fromRange,
+  isInFrontOfRange,
   isInUnit,
   RING,
   SHARE,
   UNIT,
+  STAND_COUNT,
+  standAt,
   UNITS
 } from './arena';
 import { canStandInHall } from './city';
@@ -32,6 +36,11 @@ it('has each activity in its share of what is seen from the elevator', () => {
 it('can be walked to, straight from the elevator', () => {
   expect(isFree(inFrontOfCabin('arena'))).toBe(true);
   for (const zone of ARENA_ZONES) expect([zone.name, isFree(zone)]).toEqual([zone.name, true]);
+  for (let stand = 0; stand < STAND_COUNT; stand++) {
+    const { x, z } = standAt(stand);
+    const at = fromRange(x, z);
+    expect(isFree(at) && isInFrontOfRange(at.x, at.z)).toBe(true);
+  }
   ACTIVITIES.forEach((_, i) => {
     for (let far = 3; far < 20; far++) expect(isFree(fromExit(directionOf(i), far))).toBe(true);
   });

@@ -18,7 +18,11 @@
     ['icon-[mdi--bed]', 'Upstairs', 'Bedrooms: claim yours and decorate it'],
     ['icon-[mdi--sofa]', 'The house', 'Watch streams together, LAN hall, arcade, doners, pool'],
     ['icon-[mdi--bank]', 'The basement', 'The Museum of Lore: a room for each of us'],
-    ['icon-[mdi--bowling]', 'The Arena', 'Bowling, boxing and go-karts, under the night sky']
+    [
+      'icon-[mdi--bowling]',
+      'The Arena',
+      'Bowling, boxing, go-karts and a shooting range, under the night sky'
+    ]
   ];
 </script>
 

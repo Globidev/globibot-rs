@@ -18,6 +18,7 @@
     GROUNDS,
     LANE_SPOTS,
     LANES,
+    RANGE,
     RINGSIDE_MAT,
     UNIT,
     UNITS
@@ -237,6 +238,14 @@
         {#each ARENA_FURNITURE as furniture, i (i)}
           {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
         {/each}
+        <rect
+          x={-UNIT.width / 2}
+          y={-UNIT.depth}
+          width={UNIT.width}
+          height={UNIT.depth}
+          fill="#0e5a6b"
+          transform="translate({RANGE.x} {RANGE.z}) rotate({(-RANGE.rotationY * 180) / Math.PI})"
+        />
         {#each UNITS as { name, at } (name)}
           <rect
             x={-UNIT.width / 2}

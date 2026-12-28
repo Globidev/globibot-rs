@@ -147,6 +147,7 @@ const ADVICE = [
   'Mind what you write near the parrot. It has no discretion whatsoever.',
   'One orders at the counter of the bossman, and he brings it wherever one is. Do not run. He will find you.',
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',
+  'The shooting range is open, in the Arena. Ducks, not pigeons. The pigeons have a lawyer.',
   'There is a boxing ring in the Arena. Keep your hands up. If nobody dares to fight you, Globibot always does.',
   'One may bowl in the Arena, on the lowest floor. The shoes are rented. The shame is yours to keep.',
   'The Arena is below the basement, and under the stars. I have asked the architect. He has moved abroad.',

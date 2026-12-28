@@ -59,6 +59,7 @@
   import { followSong, playerUrl } from './karaoke';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { FIRST_BEDROOM_TV } from './house';
+  import { STAND_COUNT } from './arena';
   import { sideOf } from './boxing';
   import BoxingPanel from './BoxingPanel.svelte';
   import { KART, VEHICLES } from './vehicles';
@@ -97,7 +98,8 @@
     billiards: 'icon-[mdi--billiards]',
     foosball: 'icon-[mdi--soccer]',
     claw: 'icon-[mdi--teddy-bear]',
-    bowling: 'icon-[mdi--bowling]'
+    bowling: 'icon-[mdi--bowling]',
+    shooting: 'icon-[mdi--target]'
   };
 
   const CONTROLS = [
@@ -126,6 +128,7 @@
       'Hold, then release',
       'At the darts, billiards and bowling: throw, or shoot. Bowling: A and D step aside, moving the mouse while holding gives the ball spin'
     ],
+    ['At the shooting range', 'Click or Space: shoot. R: reload. Leave the pigeons alone'],
     [
       'In the boxing ring',
       'Click or J: jab. Right click or K: a heavy punch. Hold Space to guard, C to duck. Press again and again to get up'
@@ -243,7 +246,13 @@
     // Everyone has the claw for themselves
     claw: visitors.claw ? 1 : 0,
     // The plugin knows which lanes are full
-    bowling: visitors.bowling ? 1 : 0
+    bowling: visitors.bowling ? 1 : 0,
+    shooting:
+      visitors.shooting &&
+      visitors.shooting.phase !== 'shooting' &&
+      visitors.shooting.shooters.length < STAND_COUNT
+        ? 1
+        : 0
   });
   let isAtClaw = $state(false);
   let clawTries = $derived(
@@ -261,11 +270,13 @@
     else if (table === 'bowling') {
       const lane = museum?.closestLane() ?? null;
       if (lane !== null) visitors.joinBowling(lane);
-    } else visitors.joinTable(table);
+    } else if (table === 'shooting') visitors.joinShooting();
+    else visitors.joinTable(table);
   }
   function leaveTable(table: TableName) {
     if (table === 'claw') isAtClaw = false;
     else if (table === 'bowling') visitors.leaveBowling();
+    else if (table === 'shooting') visitors.leaveShooting();
     else visitors.leaveTable(table);
   }
   let playedTable = $derived.by((): TableName | null => {
@@ -273,6 +284,7 @@
     if (visitors.billiards?.players.some(isUs)) return 'billiards';
     if (visitors.foosball?.players.some(isUs)) return 'foosball';
     if (visitors.bowling?.some(({ players }) => players.some(isUs))) return 'bowling';
+    if (visitors.shooting?.shooters.some(isUs)) return 'shooting';
     return isAtClaw && visitors.claw ? 'claw' : null;
   });
   // Null when we don't hear it
@@ -615,6 +627,9 @@
           billiards: () => ({ game: visitors.billiards, shot: visitors.billiardsShot }),
           bowling: () => ({ games: visitors.bowling, throws: visitors.bowlingThrows }),
           onbowl: visitors.throwBowling,
+          shooting: () => visitors.shooting,
+          takeShots: visitors.takeShots,
+          onblast: visitors.shoot,
           boxing: () => visitors.boxing,
           takeBoxingMoves: visitors.takeBoxingMoves,
           onpunch: visitors.throwPunch,
@@ -1338,9 +1353,11 @@
             ? 'Play the claw machine'
             : table === 'bowling'
               ? 'Bowl on this lane'
-              : freePlaces[table] === 2
-                ? `Play ${table}`
-                : `Join the ${table}`,
+              : table === 'shooting'
+                ? 'Pick up a blaster'
+                : freePlaces[table] === 2
+                  ? `Play ${table}`
+                  : `Join the ${table}`,
           () => {
             joinTable(table);
             museumDialog.focus();

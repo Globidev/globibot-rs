@@ -129,6 +129,22 @@
   // From before we came
   const firstDrop = untrack(() => visitors.clawDrop);
 
+  let range = $derived(table === 'shooting' ? visitors.shooting : null);
+  let shooter = $derived(range?.shooters.find(({ id }) => id === visitors.ownId));
+  let now = $state(performance.now());
+  $effect(() => {
+    if (table !== 'shooting') return;
+    const interval = setInterval(() => (now = performance.now()), 200);
+    return () => clearInterval(interval);
+  });
+  let rangeLeft = $derived(Math.max(Math.ceil(((range?.until ?? 0) - now) / 1000), 0));
+  let hasWonRange = $derived(
+    range?.phase === 'over' && range.shooters.length > 1 && range.shooters[0].id === visitors.ownId
+  );
+  $effect(() => {
+    if (hasWonRange) untrack(() => visitors.emote(EMOTES.indexOf('🎉')));
+  });
+
   let isOver = $derived(
     table === 'billiards'
       ? billiards?.is_over
@@ -247,6 +263,33 @@
         </tbody>
       </table>
     </div>
+  {:else if table === 'shooting'}
+    {#if range && shooter}
+      <p role="status" class="text-center text-sm font-semibold text-amber-200">
+        {#if range.phase === 'ready'}
+          Ducks and bullseyes: yes. The golden doner: please. Pigeons: never
+        {:else if range.phase === 'over'}
+          {range.shooters.length > 1 ? `🏆 ${range.shooters[0].member.username} wins` : 'Time!'} ·
+          {shooter.hits}/{shooter.shots} hit
+          {#if shooter.reaction_ms !== null}· fastest: {shooter.reaction_ms} ms{/if}
+        {:else}
+          {shooter.streak > 1 ? `${shooter.streak} in a row!` : 'The faster, the more points'}
+        {/if}
+      </p>
+      <ul class="flex flex-wrap justify-center gap-1.5">
+        <li class="rounded bg-white/10 px-2 py-1 font-bold tabular-nums">⏱ {rangeLeft} s</li>
+        {#each range.shooters as { id, member, score } (id)}
+          <li
+            class="flex items-center gap-1.5 rounded px-2 py-1 {id === visitors.ownId
+              ? 'bg-amber-400 text-amber-950'
+              : 'bg-white/10'}"
+          >
+            <span class="max-w-24 truncate">{member.username}</span>
+            <span class="text-sm font-bold tabular-nums">{score}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {:else if foosball}
     <p role="status" class="text-center text-sm font-semibold text-amber-200">
       {#if foosball.winner !== null}
@@ -296,7 +339,12 @@
         Skip their turn
       </button>
     {/if}
-    {#if table !== 'claw'}
+    {#if range?.phase === 'ready' && rangeLeft > 3}
+      <button onclick={act(visitors.startShooting)} class="font-semibold">Start now</button>
+    {:else if range?.phase === 'over'}
+      <button onclick={act(visitors.joinShooting)} class="font-semibold">Another round</button>
+    {/if}
+    {#if table !== 'claw' && table !== 'shooting'}
       <button
         onclick={act(
           {

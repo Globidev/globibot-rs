@@ -125,13 +125,32 @@ const unit = (index: number, emoji: string): Unit => {
     at: { ...fromExit(direction, 36), y: 0, rotationY: direction + Math.PI }
   };
 };
-export const UNITS: Unit[] = [unit(1, '🎯'), unit(3, '🎰')];
+export const UNITS: Unit[] = [unit(3, '🎰')];
+
+/** The shooting range: the middle of its counter, which people shoot over. Nobody walks behind it */
+export const RANGE: Spot = unit(1, '🎯').at;
+/** From the middle of the counter, with the targets towards -z */
+export const fromRange = (x: number, z: number) => {
+  const [cos, sin] = [Math.cos(RANGE.rotationY), Math.sin(RANGE.rotationY)];
+  return { x: RANGE.x + x * cos + z * sin, z: RANGE.z - x * sin + z * cos };
+};
+/** Of who shoots, from there. There are as many in the plugin */
+export const STAND_COUNT = 6;
+export const standAt = (stand: number) => ({ x: (stand - (STAND_COUNT - 1) / 2) * 2.1, z: 2 });
+export const isInFrontOfRange = (x: number, z: number) => {
+  const { across, along } = seenFrom(RANGE, x, z);
+  return Math.abs(across) < UNIT.width / 2 && along > 0 && along < 3.5;
+};
+
+function seenFrom(at: Spot, x: number, z: number) {
+  const [dx, dz] = [x - at.x, z - at.z];
+  const [cos, sin] = [Math.cos(at.rotationY), Math.sin(at.rotationY)];
+  return { across: dx * cos - dz * sin, along: dx * sin + dz * cos };
+}
 /** They're turned, unlike the rest of the furniture */
 export const isInUnit = (x: number, z: number, margin = 0) =>
-  UNITS.some(({ at }) => {
-    const [dx, dz] = [x - at.x, z - at.z];
-    const [cos, sin] = [Math.cos(at.rotationY), Math.sin(at.rotationY)];
-    const [across, along] = [dx * cos - dz * sin, dx * sin + dz * cos];
+  [RANGE, ...UNITS.map(({ at }) => at)].some((at) => {
+    const { across, along } = seenFrom(at, x, z);
     return (
       Math.abs(across) < UNIT.width / 2 + 0.3 + margin &&
       along < 0.3 + margin &&
@@ -142,6 +161,7 @@ export const isInUnit = (x: number, z: number, margin = 0) =>
 /** For the map, like the ones of the house */
 export const ARENA_ZONES: HouseZone[] = [
   { name: 'Bowling', x: ALLEY.left + 5.2, z: ALLEY_MIDDLE, yaw: Math.PI / 2 },
+  { name: 'Shooting range', ...fromRange(0, 2.4), yaw: RANGE.rotationY },
   { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
   { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI }
 ];

@@ -29,7 +29,7 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
-import { ARENA_Z, CIRCUIT, GROUNDS, LANES, RING } from './arena';
+import { ARENA_Z, CIRCUIT, GROUNDS, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
 import {
@@ -184,6 +184,7 @@ import {
 } from './boxing';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
+import { createShooting, type RangeNow, type SentShot, type Shot } from './shooting';
 import type { TableName } from './table-game';
 import {
   createPenLine,
@@ -282,6 +283,10 @@ type Callbacks = {
   /** By lane */
   bowling: () => { games: BowlingGame[] | null; throws: (BowlingThrow | null)[] };
   onbowl: (aim: BowlingAim) => void;
+  shooting: () => RangeNow | null;
+  /** Everyone's, since the last time */
+  takeShots: () => Shot[];
+  onblast: (shot: SentShot) => void;
   boxing: () => BoxingNow | null;
   /** Since the last time */
   takeBoxingMoves: () => BoxingMove[];
@@ -426,7 +431,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.32.1';
+const MUSEUM_VERSION = '1.33.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1318,6 +1323,7 @@ export function createLoreMuseum(
       [null, museumHub.group],
       [null, upstairs.group],
       [null, elevator.group],
+      [null, arena],
       [null, butler.group],
       [null, pets.group]
     ];
@@ -1624,7 +1630,21 @@ export function createLoreMuseum(
     else boxing.punch(isHeavy);
   }
 
-  const tables = { billiards, foosball, claw, bowling };
+  const shooting = createShooting({
+    ownId: callbacks.ownId,
+    bodyOf: (id) => characters.get(id) ?? null,
+    onshoot: callbacks.onblast,
+    hasSound: () => settings.hasArcadeSounds,
+    loudness: () => {
+      const { x, z } = visitor.position;
+      return Math.max(0, 1 - Math.hypot(x - RANGE.x, z - RANGE.z) / 26);
+    }
+  });
+  arena.add(shooting.group);
+  setLayer(shooting.ownGun, OWN_LAYER);
+  camera.add(shooting.ownGun);
+
+  const tables = { billiards, foosball, claw, bowling, shooting };
   const tableNames = Object.keys(tables) as TableName[];
   house.group.add(billiards.group, foosball.group, claw.group);
   const stage = createStage();
@@ -2094,6 +2114,7 @@ export function createLoreMuseum(
     claw.show(callbacks.claw().drop);
     const { games, throws } = callbacks.bowling();
     bowling.show(games, throws);
+    shooting.show(callbacks.shooting(), callbacks.takeShots());
 
     const { position } = visitor;
     const played = playedTable();
@@ -2182,7 +2203,7 @@ export function createLoreMuseum(
     if (table) {
       aimAtTable(table, event);
       // Fingers only aim the cue and the claw: there's a button for the rest
-      const isPress = table === 'foosball' || event.pointerType === 'mouse';
+      const isPress = table === 'foosball' || table === 'shooting' || event.pointerType === 'mouse';
       if (event.button === 0 && isPress) tables[table].press();
       return;
     }
@@ -3779,6 +3800,10 @@ export function createLoreMuseum(
       }
       const table = playedTable();
       if (table) {
+        if (table === 'shooting' && code === 'KeyR') {
+          shooting.reload();
+          return true;
+        }
         if (code !== 'Space' && !(code in MOVE_KEYS)) return false;
         if (code === 'Space' && !pressedKeys.has(code)) tables[table].press();
         pressedKeys.add(code);
@@ -3861,6 +3886,7 @@ export function createLoreMuseum(
       fireworks.dispose();
       audience.dispose();
       boxing.dispose();
+      shooting.dispose();
       cinema.dispose();
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const picture of pictures) picture.dispose();
