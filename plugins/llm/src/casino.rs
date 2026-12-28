@@ -646,6 +646,8 @@ impl Casino {
         for seat in seats {
             if let Some(gone) = seat.as_mut().filter(|seat| seat.player.id == id) {
                 if gone.is_playing() {
+                    // Nobody's: their page would think they still sit there
+                    gone.player.id = 0;
                     gone.has_left = true;
                 } else {
                     self.purses.give(gone.player.member.user_id, gone.chips);
@@ -972,6 +974,8 @@ mod tests {
         assert_eq!(chips_of(&casino, 3), 100);
 
         assert!(act(&mut casino, 2, Action::Leave, now));
+        let view = serde_json::to_value(casino.view(now)).unwrap();
+        assert_eq!(view["blackjack"]["seats"][1]["id"], 0);
         now = casino.until().unwrap();
         casino.next(now);
         assert_eq!(casino.until(), None);
