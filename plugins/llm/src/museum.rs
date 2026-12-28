@@ -41,6 +41,7 @@ use crate::{
     arcade::{Arcade, HighScores},
     bedrooms::{Bedroom, Bedrooms, MAX_BEDROOMS},
     billiards::{self, Billiards},
+    bowling,
     butler::{Butler, Situation},
     claw::{self, Claw, Plushie},
     clips::{self, Clips},
@@ -142,6 +143,8 @@ struct People {
     darts: Darts,
     arcade: Arcade,
     billiards: Billiards,
+    /// By lane
+    bowling: [bowling::Lane; bowling::LANES],
     foosball: Foosball,
     claw: Claw,
     karaoke: Karaoke,
@@ -482,6 +485,19 @@ enum FromVisitor {
     SkipBilliardsTurn,
     NewBilliardsGame,
     LeaveBilliards,
+    JoinBowling {
+        lane: usize,
+    },
+    /// On the lane they play on. See [`bowling::Aim`]
+    ThrowBowling {
+        from: f64,
+        to: f64,
+        power: f64,
+        spin: f64,
+    },
+    SkipBowlingTurn,
+    NewBowlingGame,
+    LeaveBowling,
     JoinFoosball,
     /// Where their rods are, from -1 to 1
     PlayFoosball {
@@ -523,7 +539,6 @@ enum FromVisitor {
         ms: u32,
         /// See [`grand_prix`]
         path: Vec<i16>,
-        has_bonus: bool,
     },
     LeaveRace,
     /// One of the house, by index in the website's list
@@ -581,6 +596,7 @@ enum ToVisitor<'a> {
         darts: darts::View<'a>,
         arcade: HighScores<'a>,
         billiards: billiards::View<'a>,
+        bowling: Vec<bowling::View<'a>>,
         foosball: foosball::View<'a>,
         claw: claw::View<'a>,
         clips: clips::View<'a>,
@@ -648,6 +664,12 @@ enum ToVisitor<'a> {
     BilliardsChanged {
         shot: Option<billiards::Shot>,
         billiards: billiards::View<'a>,
+    },
+    /// `game` is for after the throw, if there's one
+    BowlingChanged {
+        lane: usize,
+        throw: Option<bowling::Throw>,
+        game: bowling::View<'a>,
     },
     FoosballChanged {
         foosball: foosball::View<'a>,
@@ -763,6 +785,7 @@ impl Museum {
                 darts: Darts::new(darts),
                 arcade,
                 billiards: Billiards::default(),
+                bowling: Default::default(),
                 foosball: Foosball::default(),
                 claw: Claw::new(claw),
                 karaoke: Karaoke::default(),
@@ -956,7 +979,12 @@ impl Museum {
                 .karaoke
                 .singer_name()
                 .map(|name| format!("{name} is on the karaoke stage")),
-            race.map(|_| "A Grand Prix race goes through the house".to_string()),
+            race.map(|_| "A go-kart race is on, in the arena".to_string()),
+            people
+                .bowling
+                .iter()
+                .any(bowling::Lane::is_playing)
+                .then(|| "People are bowling, in the arena".to_string()),
             people
                 .trivia
                 .is_some()
@@ -1058,6 +1086,7 @@ impl Museum {
         let is_visitor = people.visitors.contains_key(&id);
         let People {
             billiards,
+            bowling,
             foosball,
             ..
         } = people;
@@ -1080,6 +1109,45 @@ impl Museum {
                 shot,
                 billiards: billiards.view(),
             });
+        }
+
+        let own_lane = bowling.iter().position(|lane| lane.has(id));
+        let lane = match message {
+            // One at a time
+            FromVisitor::JoinBowling { lane } if own_lane.is_none() => Some(*lane),
+            _ => own_lane,
+        };
+        if let Some((index, lane)) = lane.and_then(|i| Some((i, bowling.get_mut(i)?))) {
+            let mut throw = None;
+            let has_changed = match message {
+                FromVisitor::JoinBowling { .. } => is_visitor && lane.join(id, member, now),
+                FromVisitor::ThrowBowling {
+                    from,
+                    to,
+                    power,
+                    spin,
+                } => {
+                    let aim = bowling::Aim {
+                        from: *from,
+                        to: *to,
+                        power: *power,
+                        spin: *spin,
+                    };
+                    throw = lane.throw(id, aim, now);
+                    throw.is_some()
+                }
+                FromVisitor::SkipBowlingTurn => lane.skip(id, now),
+                FromVisitor::NewBowlingGame => lane.new_game(id, now),
+                FromVisitor::LeaveBowling | FromVisitor::Leave => lane.leave(id, now),
+                _ => false,
+            };
+            if has_changed {
+                self.send(ToVisitor::BowlingChanged {
+                    lane: index,
+                    throw,
+                    game: lane.view(),
+                });
+            }
         }
 
         let has_changed = match message {
@@ -1123,12 +1191,8 @@ impl Museum {
             }
             FromVisitor::StartRace => race.start(id, now),
             FromVisitor::PassGate { gates } => race.pass_gate(id, *gates, now),
-            FromVisitor::FinishLap {
-                ms,
-                path,
-                has_bonus,
-            } => {
-                let is_best = race.finish_lap(id, (*ms, path), *has_bonus, best_laps, now);
+            FromVisitor::FinishLap { ms, path } => {
+                let is_best = race.finish_lap(id, (*ms, path), best_laps, now);
                 if is_best == Some(true) {
                     self.best_laps_changed.notify_one();
                     self.send(ToVisitor::BestLapsChanged {
@@ -1455,6 +1519,7 @@ impl Museum {
             darts: people.darts.view(),
             arcade: people.arcade.high_scores(),
             billiards: people.billiards.view(),
+            bowling: people.bowling.iter().map(bowling::Lane::view).collect(),
             foosball: people.foosball.view(),
             claw: people.claw.view(),
             clips: people.screens[0].clips.view(now),
@@ -1675,6 +1740,11 @@ impl Museum {
             | FromVisitor::SkipBilliardsTurn
             | FromVisitor::NewBilliardsGame
             | FromVisitor::LeaveBilliards
+            | FromVisitor::JoinBowling { .. }
+            | FromVisitor::ThrowBowling { .. }
+            | FromVisitor::SkipBowlingTurn
+            | FromVisitor::NewBowlingGame
+            | FromVisitor::LeaveBowling
             | FromVisitor::JoinFoosball
             | FromVisitor::PlayFoosball { .. }
             | FromVisitor::NewFoosballGame
@@ -2322,6 +2392,20 @@ mod tests {
         assert_eq!(shot["type"], "billiards_changed");
         assert_eq!(shot["shot"]["frames"][0][0], 0);
 
+        send(json!({ "type": "join_bowling", "lane": 8 }));
+        assert!(messages.try_recv().is_err());
+        send(json!({ "type": "join_bowling", "lane": 3 }));
+        send(json!({ "type": "join_bowling", "lane": 4 }));
+        send(json!({ "type": "throw_bowling", "from": 0, "to": 0, "power": 1, "spin": 0 }));
+        let joined = parse(&messages.try_recv().unwrap());
+        assert_eq!(
+            (&joined["lane"], &joined["game"]["turn"]),
+            (&json!(3), &json!(2))
+        );
+        let thrown = parse(&messages.try_recv().unwrap());
+        assert_eq!(thrown["type"], "bowling_changed");
+        assert_eq!(thrown["throw"]["frames"][0][0], 0);
+
         send(json!({ "type": "join_foosball" }));
         assert_eq!(
             parse(&messages.try_recv().unwrap())["type"],
@@ -2339,6 +2423,7 @@ mod tests {
         send(json!({ "type": "leave" }));
         let everyone = parse(&museum.join(3).0);
         assert_eq!(everyone["billiards"]["players"], json!([]));
+        assert_eq!(everyone["bowling"][3]["players"], json!([]));
         assert_eq!(everyone["foosball"]["players"], json!([null, null]));
     }
 

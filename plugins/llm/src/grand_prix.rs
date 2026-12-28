@@ -1,5 +1,5 @@
-//! The Grand Prix of the gaming house: a few laps through the house and around its terrace, all on
-//! the same vehicle. The website drives and times, this has the race and the best laps.
+//! The go-kart races of the arena: a few laps of its circuit, all on the same vehicle. The website
+//! drives and times, this has the race and the best laps.
 // ponytail: laps are whatever the website says, within reason. It's among friends
 
 use std::{
@@ -18,13 +18,11 @@ use serde::{Deserialize, Serialize};
 const LAPS: usize = 3;
 /// More than there are on the website
 const MAX_VEHICLES: u8 = 16;
-/// The course is about 200 m long, and the fastest vehicle does 18 m/s
+/// The circuit is 287 m long, and karts do 21 m/s, more after a boost pad
 const LAP_MS: std::ops::RangeInclusive<u32> = 9_000..=600_000;
-/// Off the time of whoever drives all the way around the fire pit, once per race
-const BONUS_MS: u32 = 8_000;
-/// x and z of each point of a lap, in centimeters
+/// x and z of each point of a lap, in centimeters from the middle of the circuit
 const PATH_LEN: usize = 128;
-const MAX_CENTIMETERS: u16 = 3_000;
+const MAX_CENTIMETERS: u16 = 5_000;
 const SHOWN_LAPS: usize = 5;
 
 const GATHER_FOR: Duration = Duration::from_secs(30);
@@ -135,8 +133,7 @@ struct Racer {
     gates: u16,
     #[serde(skip)]
     last_gate_at: Instant,
-    has_bonus: bool,
-    /// Once they're there, with the bonus
+    /// Once they're there
     total_ms: Option<u32>,
 }
 
@@ -205,7 +202,6 @@ impl Race {
             laps_ms: Vec::new(),
             gates: 0,
             last_gate_at: now,
-            has_bonus: false,
             total_ms: None,
         });
         true
@@ -243,7 +239,6 @@ impl Race {
         &mut self,
         id: u64,
         (ms, path): (u32, &[i16]),
-        has_bonus: bool,
         best_laps: &mut BestLaps,
         now: Instant,
     ) -> Option<bool> {
@@ -259,15 +254,13 @@ impl Race {
             return None;
         }
         racer.laps_ms.push(ms);
-        racer.has_bonus |= has_bonus;
         let lap = Lap {
             member: racer.member.clone(),
             ms,
             path: path.to_vec(),
         };
         if racer.laps_ms.len() == LAPS {
-            let bonus = if racer.has_bonus { BONUS_MS } else { 0 };
-            racer.total_ms = Some(raced_ms.saturating_sub(bonus));
+            racer.total_ms = Some(raced_ms);
             self.until = self.until.min(now + FINISH_FOR);
             self.end_if_all_there(now);
         }
@@ -334,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fastest_wins_and_the_fire_pit_helps() {
+    fn the_fastest_wins() {
         let start = Instant::now();
         let at = |seconds: u64| start + Duration::from_secs(seconds);
         let mut best = BestLaps::default();
@@ -354,22 +347,20 @@ mod tests {
         assert!(!race.pass_gate(1, 3, at(13)));
         assert_eq!(order(&race), [2, 1, 3]);
 
-        let mut lap = |race: &mut Race, id, ms, has_bonus, now| {
-            race.finish_lap(id, (ms, &PATH), has_bonus, &mut best, now)
-        };
+        let mut lap =
+            |race: &mut Race, id, ms, now| race.finish_lap(id, (ms, &PATH), &mut best, now);
         // Too fast, or longer than they've been racing
-        assert_eq!(lap(&mut race, 1, 5_000, false, at(40)), None);
-        assert_eq!(lap(&mut race, 1, 40_000, false, at(40)), None);
-        assert_eq!(lap(&mut race, 1, 20_000, false, at(30)), Some(true));
-        assert_eq!(lap(&mut race, 1, 21_000, false, at(51)), Some(false));
-        assert_eq!(lap(&mut race, 2, 22_000, true, at(32)), Some(true));
-        assert_eq!(lap(&mut race, 2, 22_000, false, at(54)), Some(false));
-        assert_eq!(lap(&mut race, 1, 20_000, false, at(71)), Some(false));
-        assert_eq!(lap(&mut race, 1, 20_000, false, at(90)), None);
+        assert_eq!(lap(&mut race, 1, 5_000, at(40)), None);
+        assert_eq!(lap(&mut race, 1, 40_000, at(40)), None);
+        assert_eq!(lap(&mut race, 1, 20_000, at(30)), Some(true));
+        assert_eq!(lap(&mut race, 1, 21_000, at(51)), Some(false));
+        assert_eq!(lap(&mut race, 2, 22_000, at(32)), Some(true));
+        assert_eq!(lap(&mut race, 2, 22_000, at(54)), Some(false));
+        assert_eq!(lap(&mut race, 1, 20_000, at(71)), Some(false));
+        assert_eq!(lap(&mut race, 1, 20_000, at(90)), None);
         assert_eq!(race.until(), at(71) + FINISH_FOR);
-        assert_eq!(lap(&mut race, 2, 22_000, false, at(76)), Some(false));
-        // 58 s instead of 66
-        assert_eq!(order(&race), [2, 1, 3]);
+        assert_eq!(lap(&mut race, 2, 22_000, at(76)), Some(false));
+        assert_eq!(order(&race), [1, 2, 3]);
         assert!(!race.leave(2, at(77)));
 
         // The last one gives up

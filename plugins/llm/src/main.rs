@@ -1,6 +1,7 @@
 mod arcade;
 mod bedrooms;
 mod billiards;
+mod bowling;
 mod butler;
 mod chime_in;
 mod claw;
