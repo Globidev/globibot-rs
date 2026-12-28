@@ -61,6 +61,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     the lore trivia is played, a stage for karaoke (YouTube songs, with an option for a death \
     metal voice), a dining table, \
     and the bossman's doner shop: order at the counter and he brings it to you. \
+    Next to the shop, a large kitchen with stools around its island, and Dory's own air fryer, \
+    the pride of the house, under a neon sign: nobody else touches it. \
     Finishing a doner, or a slice of the pizza of the dining table, makes one faster for a while.
     - By a pillar north-west of the dance floor, a jukebox: anyone queues music from YouTube, \
     which plays in the whole house, and people vote for what's next.
