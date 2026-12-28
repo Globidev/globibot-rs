@@ -424,6 +424,34 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let emojis = {
+        let museum = &museum;
+        let rpc = plugin.rpc.clone();
+        async move {
+            loop {
+                match rpc
+                    .list_guild_emojis(rpc::context::current(), guild_id)
+                    .await
+                {
+                    Ok(Ok(emojis)) => museum.set_emojis(
+                        emojis
+                            .into_iter()
+                            // Not anymore when the server lost some boosts
+                            .filter(|emoji| emoji.available)
+                            .map(|emoji| {
+                                let (id, is_animated) = (emoji.id, emoji.animated);
+                                (emoji.name, museum::Emoji { id, is_animated })
+                            })
+                            .collect(),
+                    ),
+                    Ok(Err(err)) => tracing::error!("Failed to list the emojis: {err}"),
+                    Err(err) => tracing::error!("Failed to ask for the emojis: {err}"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+            }
+        }
+    };
+
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
     tokio::select! {
@@ -444,6 +472,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = butler => {
             tracing::info!("Butler task has shut down");
+        },
+        _ = emojis => {
+            tracing::info!("Emoji task has shut down");
         },
         _ = new_year => {
             tracing::info!("New year task has shut down");
@@ -2253,7 +2284,8 @@ impl LlmPlugin {
                 avatar_url: Some(message.author.face()),
             },
         };
-        self.museum.discord_said(message.id, member, &text);
+        let emojis = museum::discord_emojis(&message.content);
+        self.museum.discord_said(message.id, member, &text, &emojis);
     }
 
     /// Our own message, posted in the lounge's channel
@@ -2279,7 +2311,8 @@ impl LlmPlugin {
         let profile = member
             .as_ref()
             .map_or_else(|| self.bot_profile.clone(), profile_from_member);
-        self.museum.bot_said(message.id, profile, &text);
+        let emojis = museum::discord_emojis(&message.content);
+        self.museum.bot_said(message.id, profile, &text, &emojis);
         Ok(())
     }
 

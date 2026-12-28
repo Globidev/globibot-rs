@@ -6,8 +6,8 @@ use globibot_core::rpc::{
     RegisterWebApiError, TypingKey,
 };
 use globibot_core::serenity::all::{
-    ChannelType, CommandId, CreateAttachment, CreateMessage, EditMessage, Guild, GuildChannel,
-    InteractionId, Member, Permissions, RoleId, Typing, UserId,
+    ChannelType, CommandId, CreateAttachment, CreateMessage, EditMessage, Emoji, Guild,
+    GuildChannel, InteractionId, Member, Permissions, RoleId, Typing, UserId,
 };
 use globibot_core::serenity::model::prelude::{Channel as DiscordChannel, User};
 use globibot_core::serenity::{
@@ -462,6 +462,14 @@ impl Protocol for Server {
             .edit_member_me(guild_id, &map, None)
             .await?;
         Ok(())
+    }
+
+    async fn list_guild_emojis(
+        self,
+        _ctx: Context,
+        guild_id: GuildId,
+    ) -> DiscordApiResult<Vec<Emoji>> {
+        Ok(self.discord_http.get_emojis(guild_id).await?)
     }
 
     async fn list_guild_members(

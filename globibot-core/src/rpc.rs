@@ -9,6 +9,7 @@ use serenity::{
     model::{
         application::Command,
         channel::{Message, ReactionType},
+        guild::Emoji,
         id::{ChannelId, GuildId, MessageId},
         prelude::{Channel, CurrentUser, User},
     },
@@ -116,6 +117,9 @@ pub trait Protocol {
         channel_id: ChannelId,
         user_id: UserId,
     ) -> DiscordApiResult<bool>;
+
+    /// The custom emojis of the guild
+    async fn list_guild_emojis(guild_id: GuildId) -> DiscordApiResult<Vec<Emoji>>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

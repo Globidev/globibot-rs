@@ -7,6 +7,7 @@
 
 use std::{
     collections::BTreeMap,
+    num::NonZeroU64,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -24,7 +25,7 @@ use axum::{
     response::Response,
 };
 use globibot_core::{
-    serenity::all::{MessageId, UserId},
+    serenity::all::{EmojiId, MessageId, UserId},
     storage::DiscordProfile,
 };
 use itertools::Itertools;
@@ -129,8 +130,19 @@ struct Voice {
     packet: Bytes,
 }
 
+/// The custom emojis of Discord by name, for the website to show `:name:` as a picture
+pub type Emojis = BTreeMap<String, Emoji>;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Emoji {
+    pub id: EmojiId,
+    pub is_animated: bool,
+}
+
 #[derive(Debug)]
 struct People {
+    /// Of our server
+    emojis: Emojis,
     /// Has its own character there, which the website moves around
     bot: DiscordProfile,
     /// By connection: someone can visit in two tabs
@@ -613,6 +625,7 @@ enum ToVisitor<'a> {
     Everyone {
         your_id: u64,
         bot: &'a DiscordProfile,
+        emojis: &'a Emojis,
         visitors: Vec<&'a Visitor>,
         lounge: Vec<&'a Lounger>,
         screens: Vec<ScreenView<'a>>,
@@ -782,12 +795,15 @@ enum ToVisitor<'a> {
         message_id: MessageId,
         lounger: &'a Lounger,
         text: &'a str,
+        /// The ones in the text, which can be from other servers
+        emojis: &'a Emojis,
     },
     /// The bot did, in the same channel
     BotSaid {
         message_id: MessageId,
         member: &'a DiscordProfile,
         text: &'a str,
+        emojis: &'a Emojis,
     },
     DiscordDeleted {
         message_id: MessageId,
@@ -818,6 +834,7 @@ impl Museum {
     ) -> Self {
         Self {
             people: Mutex::new(People {
+                emojis: Emojis::new(),
                 bot,
                 visitors: BTreeMap::new(),
                 lounge: Vec::new(),
@@ -1643,24 +1660,43 @@ impl Museum {
         self.send(ToVisitor::LoreChanged);
     }
 
-    /// `text` is what [`discord_text`] makes of the message
-    pub fn discord_said(&self, message_id: MessageId, member: DiscordProfile, text: &str) {
+    /// Pages get them when they connect
+    pub fn set_emojis(&self, emojis: Emojis) {
+        self.people.lock().emojis = emojis;
+    }
+
+    /// `text` is what [`discord_text`] makes of the message, `emojis` what [`discord_emojis`] does
+    pub fn discord_said(
+        &self,
+        message_id: MessageId,
+        member: DiscordProfile,
+        text: &str,
+        emojis: &Emojis,
+    ) {
         let mut people = self.people.lock();
         self.send(ToVisitor::DiscordSaid {
             message_id,
             lounger: people.lounge(member, Instant::now()),
             text,
+            emojis,
         });
     }
 
     /// `bot` is how it looks now: its name and avatar change with its personality
-    pub fn bot_said(&self, message_id: MessageId, bot: DiscordProfile, text: &str) {
+    pub fn bot_said(
+        &self,
+        message_id: MessageId,
+        bot: DiscordProfile,
+        text: &str,
+        emojis: &Emojis,
+    ) {
         let mut people = self.people.lock();
         people.bot = bot;
         self.send(ToVisitor::BotSaid {
             message_id,
             member: &people.bot,
             text,
+            emojis,
         });
     }
 
@@ -1680,6 +1716,7 @@ impl Museum {
         let everyone = ToVisitor::Everyone {
             your_id: id,
             bot: &people.bot,
+            emojis: &people.emojis,
             visitors: people.visitors.values().collect(),
             lounge: people.lounge.iter().filter(|l| l.until > now).collect(),
             screens: people
@@ -2139,6 +2176,7 @@ pub fn discord_text(content: &str) -> Option<String> {
         .join("");
 
     let text = name_custom_emojis(&without_spoilers)
+        .0
         .split_whitespace()
         .join(" ");
     if text.chars().count() <= MAX_CHAT_CHARS {
@@ -2148,8 +2186,14 @@ pub fn discord_text(content: &str) -> Option<String> {
     Some(format!("{start}…"))
 }
 
-/// `<:name:123>` and `<a:name:123>` become `:name:`
-fn name_custom_emojis(text: &str) -> String {
+/// The custom emojis of a Discord message
+pub fn discord_emojis(content: &str) -> Emojis {
+    name_custom_emojis(content).1
+}
+
+/// `<:name:123>` and `<a:name:123>` become `:name:`. Also gives which ones they are
+fn name_custom_emojis(text: &str) -> (String, Emojis) {
+    let mut emojis = Emojis::new();
     let mut named = String::new();
     let mut rest = text;
     while let Some(start) = rest.find('<') {
@@ -2158,12 +2202,14 @@ fn name_custom_emojis(text: &str) -> String {
         let emoji = rest.find('>').and_then(|end| {
             let (kind, name_and_id) = rest[1..end].split_once(':')?;
             let (name, id) = name_and_id.split_once(':')?;
-            let is_emoji = matches!(kind, "" | "a") && id.parse::<u64>().is_ok();
-            is_emoji.then_some((name, end))
+            let id = id.parse::<NonZeroU64>().ok()?;
+            matches!(kind, "" | "a").then_some((name, id, kind == "a", end))
         });
         match emoji {
-            Some((name, end)) => {
+            Some((name, id, is_animated, end)) => {
                 named.push_str(&format!(":{name}:"));
+                let id = EmojiId::from(id);
+                emojis.insert(name.to_string(), Emoji { id, is_animated });
                 rest = &rest[end + 1..];
             }
             None => {
@@ -2172,7 +2218,7 @@ fn name_custom_emojis(text: &str) -> String {
             }
         }
     }
-    named + rest
+    (named + rest, emojis)
 }
 
 /// Other websites can't connect as our users: browsers leave the `SameSite=Lax` session cookie out
@@ -2257,8 +2303,13 @@ mod tests {
     fn discord_messages_come_with_who_posted_and_go_when_deleted() {
         let museum = museum();
         let (_, mut messages) = museum.join(1);
-        museum.discord_said(MessageId::new(5), member(), "hi");
+        let emojis = discord_emojis("hi <a:dance:4>");
+        museum.discord_said(MessageId::new(5), member(), "hi :dance:", &emojis);
         let said = parse(&messages.try_recv().unwrap());
+        let dance = json!({ "dance": { "id": "4", "is_animated": true } });
+        assert_eq!(said["emojis"], dance);
+        museum.set_emojis(emojis);
+        assert_eq!(parse(&museum.join(9).0)["emojis"], dance);
         assert_eq!(said["type"], "discord_said");
         assert_eq!(said["message_id"], "5");
         assert_eq!(said["lounger"]["member"]["user_id"], "7");
@@ -2286,7 +2337,7 @@ mod tests {
             username: "Bossman".to_string(),
             ..bot()
         };
-        museum.bot_said(MessageId::new(6), bossman, "next!");
+        museum.bot_said(MessageId::new(6), bossman, "next!", &Emojis::new());
         let said = parse(&messages.try_recv().unwrap());
         assert_eq!(said["type"], "bot_said");
         assert_eq!(said["message_id"], "6");
