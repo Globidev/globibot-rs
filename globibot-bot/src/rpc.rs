@@ -6,8 +6,8 @@ use globibot_core::rpc::{
     RegisterWebApiError, TypingKey,
 };
 use globibot_core::serenity::all::{
-    ChannelType, CommandId, CreateAttachment, CreateMessage, EditMessage, Emoji, Guild,
-    GuildChannel, InteractionId, Member, Permissions, RoleId, Typing, UserId,
+    ChannelType, CommandId, CreateAttachment, CreateMessage, EditMessage, Emoji, GetMessages,
+    Guild, GuildChannel, InteractionId, Member, Permissions, RoleId, Typing, UserId,
 };
 use globibot_core::serenity::model::prelude::{Channel as DiscordChannel, User};
 use globibot_core::serenity::{
@@ -206,6 +206,19 @@ impl Protocol for Server {
         Ok(chan_id
             .delete_message(self.discord_http, message_id)
             .await?)
+    }
+
+    async fn list_messages(
+        self,
+        _ctx: Context,
+        chan_id: ChannelId,
+        before: Option<MessageId>,
+    ) -> DiscordApiResult<Vec<Message>> {
+        let mut page = GetMessages::new().limit(100);
+        if let Some(before) = before {
+            page = page.before(before);
+        }
+        Ok(chan_id.messages(self.discord_http, page).await?)
     }
 
     async fn edit_message(
