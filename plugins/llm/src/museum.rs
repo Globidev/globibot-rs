@@ -51,7 +51,7 @@ use crate::{
     clips::{self, Clips},
     darts::{self, Darts},
     foosball::{self, Foosball},
-    grand_prix::{self, BestLaps, Race},
+    grand_prix::{self, BestLaps, ItemKind, Race},
     house_trivia::{self, Trivia},
     instruments::{Instruments, Note},
     karaoke::{self, Karaoke},
@@ -642,6 +642,21 @@ enum FromVisitor {
         ms: u32,
         /// See [`grand_prix`]
         path: Vec<i16>,
+    },
+    /// From where they are, in centimeters from the middle of the circuit
+    ThrowItem {
+        kind: ItemKind,
+        x: i16,
+        z: i16,
+    },
+    /// They drove over a banana, or a shell got them
+    HitItem {
+        item: u32,
+    },
+    /// The shell they threw got a banana
+    StopShell {
+        shell: u32,
+        banana: u32,
     },
     LeaveRace,
     /// One of the house, by index in the website's list
@@ -1759,6 +1774,9 @@ impl Museum {
                 }
                 is_best.is_some()
             }
+            FromVisitor::ThrowItem { kind, x, z } => race.throw(id, *kind, (*x, *z), now),
+            FromVisitor::HitItem { item } => race.hit(id, *item, now),
+            FromVisitor::StopShell { shell, banana } => race.stop_shell(id, *shell, *banana),
             FromVisitor::LeaveRace | FromVisitor::Leave => race.leave(id, now),
             _ => false,
         };
@@ -2485,6 +2503,9 @@ impl Museum {
             | FromVisitor::StartRace
             | FromVisitor::PassGate { .. }
             | FromVisitor::FinishLap { .. }
+            | FromVisitor::ThrowItem { .. }
+            | FromVisitor::HitItem { .. }
+            | FromVisitor::StopShell { .. }
             | FromVisitor::LeaveRace
             | FromVisitor::OrderFood { .. }
             | FromVisitor::TakeOrder

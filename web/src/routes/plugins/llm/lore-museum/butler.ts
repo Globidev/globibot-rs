@@ -196,6 +196,7 @@ const ADVICE = [
   'There is a cookbook on the island of the kitchen. It is mostly photographs. I have yet to find a vegetable.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   "One may put one's own screen on the television of the cinema. Do close the embarrassing windows first.",
+  'The go-karts now come with a banana and a shell, one of each per lap. Keep the banana for when you hear beeping behind you. I have said too much.',
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',
   'One may swim in the pool now. There is a slide, a diving board, and a bridge to dive under. I shall hold the towels.',
   'A proper cannonball starts from the diving board. Curl up in the air with the C key, then apologise to everyone.',

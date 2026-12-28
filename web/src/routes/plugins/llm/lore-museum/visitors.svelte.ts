@@ -14,6 +14,7 @@ import type { PhotoTimer } from './photos';
 import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { Radio } from './radio';
+import type { ItemKind } from './kart-items';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Orders, OrdersNow } from './orders';
 import type { Follow, Following } from './pets';
@@ -765,10 +766,16 @@ export function connectVisitors(onlorechange: () => void) {
     if (!sent) return null;
     const now = performance.now();
     // Always the same for a race: our times start there
-    const startedAt =
-      sent.phase === 'racing' && race?.phase === 'racing' ? race.startedAt : now - sent.elapsed_ms;
-    return { ...sent, until: now + sent.left_ms, startedAt };
+    const startedAt = isSameRace(sent) && race ? race.startedAt : now - sent.elapsed_ms;
+    const items = sent.items?.map((item) => {
+      // Always the same, or shells would jump
+      const known = race?.items?.find(({ id }) => id === item.id && isSameRace(sent));
+      return { ...item, thrownAt: known?.thrownAt ?? now - item.age_ms };
+    });
+    const hitAt = now - (sent.last_hit?.age_ms ?? 0);
+    return { ...sent, until: now + sent.left_ms, startedAt, items, hitAt };
   }
+  const isSameRace = (sent: Race) => sent.phase === 'racing' && race?.phase === 'racing';
 
   function sit({ member, seat, seconds_left }: SentLounger) {
     // Our clock can be late: whoever had the seat is gone
@@ -1144,6 +1151,10 @@ export function connectVisitors(onlorechange: () => void) {
       send({ type: 'pass_gate', gates });
       if (lap) send({ type: 'finish_lap', ...lap });
     },
+    throwItem: (item: { kind: ItemKind; x: number; z: number }) =>
+      send({ type: 'throw_item', ...item }),
+    hitItem: (item: number) => send({ type: 'hit_item', item }),
+    stopShell: (shell: number, banana: number) => send({ type: 'stop_shell', shell, banana }),
     startTrivia: () => send({ type: 'start_trivia' }),
     get karaoke() {
       return karaoke;

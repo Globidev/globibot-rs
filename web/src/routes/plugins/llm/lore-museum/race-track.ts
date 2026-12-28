@@ -5,6 +5,7 @@ import { BARRIER_WIDTH, BOOST_PADS, HALF_WIDTH, PIT_GATE, START, TRACK } from '.
 import { box, canvasTexture, mergeBoxes, newCanvas, repeated, setTarget } from './furniture';
 import { formatTime, ghostAt, gridSpot, type BestLaps, type RaceNow } from './grand-prix';
 import { glow } from './living-room';
+import { ITEM_BOXES, itemAt, type Item, type ItemKind } from './kart-items';
 import { buildVehicle, KART } from './vehicles';
 
 const HEIGHT = 4.2;
@@ -53,6 +54,10 @@ export function createRaceTrack() {
   setTarget(arch, { type: 'race' });
   group.add(arch, board, boardBack, createTrack(), ...createKerbs(), createBarriers());
   group.add(createLine(), createGrid(), createPads());
+  const boxes = createItemBoxes();
+  group.add(boxes);
+  const thrown = new Map<number, THREE.Object3D>();
+  const models: Record<ItemKind, THREE.Object3D> = { banana: buildPeel(), shell: buildShell() };
 
   let shown = '';
   let ghost: ReturnType<typeof buildVehicle> | null = null;
@@ -115,6 +120,30 @@ export function createRaceTrack() {
   return {
     group,
     show: drawBanner,
+    /** `hasItems` when there's something to get from the boxes */
+    showItems(items: Item[], hasItems: boolean, now: number) {
+      boxes.visible = hasItems;
+      for (const box of boxes.children) box.rotation.y = now / 700;
+      const places = new Map(items.map((item) => [item.id, itemAt(item, now)]));
+      for (const [id, model] of thrown) {
+        if (places.get(id)) continue;
+        // Their geometry is shared
+        group.remove(model);
+        thrown.delete(id);
+      }
+      for (const { id, kind } of items) {
+        const at = places.get(id);
+        if (!at) continue;
+        let model = thrown.get(id);
+        if (!model) {
+          model = models[kind].clone();
+          thrown.set(id, model);
+          group.add(model);
+        }
+        model.position.set(at.x, 0.03, at.z);
+        model.rotation.y = kind === 'shell' ? now / 60 : id;
+      }
+    },
     /** The ghost is `share` of the way through its lap */
     update(ghostLap: { path: number[]; share: number } | null) {
       const at = ghostLap && ghostAt(ghostLap.path, ghostLap.share);
@@ -282,6 +311,83 @@ function createGrid(): THREE.Mesh {
   const grid = mergeBoxes(white);
   grid.raycast = () => {};
   return grid;
+}
+
+/** Across the track, like a gate. Everyone gets one of each there, whichever way they go through */
+function createItemBoxes(): THREE.Group {
+  const { canvas, context } = newCanvas(128, 128);
+  const rainbow = context.createLinearGradient(0, 0, 128, 128);
+  ['#f472b6', '#facc15', '#4ade80', '#38bdf8'].forEach((color, i) =>
+    rainbow.addColorStop(i / 3, color)
+  );
+  context.fillStyle = rainbow;
+  context.fillRect(0, 0, 128, 128);
+  context.strokeStyle = '#ffffff';
+  context.lineWidth = 10;
+  context.strokeRect(5, 5, 118, 118);
+  context.fillStyle = '#ffffff';
+  context.font = '900 92px system-ui, sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText('?', 64, 70);
+  const map = canvasTexture(canvas);
+  const boxes = new THREE.Group();
+  for (const aside of [-3, -1, 1, 3]) {
+    const size = 0.75;
+    const item = glow(new THREE.BoxGeometry(size, size, size), {
+      map,
+      transparent: true,
+      opacity: 0.8
+    });
+    const { x, z, heading } = ITEM_BOXES;
+    item.position.set(x + Math.cos(heading) * aside, 0.75, z - Math.sin(heading) * aside);
+    boxes.add(item);
+  }
+  return boxes;
+}
+
+/** A banana that someone ate: its skin, on all fours */
+function buildPeel(): THREE.Object3D {
+  const YELLOW = 0xfde047;
+  const flaps = [0, 1, 2, 3].map((i) => {
+    const flap = part(new THREE.SphereGeometry(0.3, 10, 6), YELLOW);
+    const angle = (i * Math.PI) / 2;
+    // Long and flat, down to the ground
+    flap.scale.set(0.5, 0.2, 1.15);
+    flap.rotation.set(0.45, angle, 0, 'YXZ');
+    flap.position.set(Math.sin(angle) * 0.3, 0.16, Math.cos(angle) * 0.3);
+    return flap;
+  });
+  const top = part(new THREE.ConeGeometry(0.2, 0.5, 10), YELLOW, 0.46);
+  const stem = part(new THREE.CylinderGeometry(0.045, 0.06, 0.16, 8), 0x713f12, 0.7);
+  return new THREE.Group().add(...flaps, top, stem);
+}
+
+function buildShell(): THREE.Object3D {
+  const top = new THREE.SphereGeometry(0.42, 16, 8, 0, 2 * Math.PI, 0, Math.PI / 2);
+  const rim = new THREE.TorusGeometry(0.42, 0.08, 8, 20).rotateX(Math.PI / 2);
+  // For its spinning to be seen
+  const spots = [0, 1, 2, 3].map((i) => {
+    const spot = part(new THREE.SphereGeometry(0.12, 8, 6), 0x86efac, 0.42);
+    const angle = (i * Math.PI) / 2;
+    spot.position.x = Math.sin(angle) * 0.3;
+    spot.position.z = Math.cos(angle) * 0.3;
+    return spot;
+  });
+  return new THREE.Group().add(
+    part(top, 0x16a34a, 0.2),
+    part(rim, 0xf4f4f5, 0.2),
+    part(new THREE.CylinderGeometry(0.36, 0.28, 0.16, 16), 0xfde68a, 0.1),
+    ...spots
+  );
+}
+
+/** Of an item. The pointer goes through it */
+function part(geometry: THREE.BufferGeometry, color: number, y = 0): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.35 }));
+  mesh.position.y = y;
+  mesh.raycast = () => {};
+  return mesh;
 }
 
 function createPads(): THREE.Group {

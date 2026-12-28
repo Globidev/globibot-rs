@@ -156,6 +156,16 @@ import {
   type LapEvent,
   type RaceNow
 } from './grand-prix';
+import {
+  bananaInTheWay,
+  isShellBehind,
+  itemThatHits,
+  SAFE_MS,
+  SPIN_SECONDS,
+  SPIN_SLOWDOWN,
+  throwFrom,
+  type ItemKind
+} from './kart-items';
 import { createRaceTrack } from './race-track';
 import { createPets, PETS, type Following } from './pets';
 import { createMouseLook, MAX_PITCH, turnView } from './mouse-look';
@@ -258,7 +268,7 @@ import { butlerLine, isCelebrating, type NewYear } from './newyear';
 import { buildArts, type Art } from './art';
 import { buildGallery } from './gallery';
 import { pictureUrl, type StarboardPost } from './starboard';
-import { buildVehicle, VEHICLES } from './vehicles';
+import { buildVehicle, KART, VEHICLES } from './vehicles';
 import {
   isAsleep,
   type Bot,
@@ -355,6 +365,12 @@ type Callbacks = {
   onracegate: (event: LapEvent) => void;
   /** Without our vehicle there's no race for us */
   onleaverace: () => void;
+  /** Where it was thrown from, in centimeters from the middle of the circuit */
+  onthrowitem: (item: { kind: ItemKind; x: number; z: number }) => void;
+  /** We're the one it got */
+  onhititem: (item: number) => void;
+  onstopshell: (shell: number, banana: number) => void;
+  onshellbehind: (isBehind: boolean) => void;
   /** See `Shoot` in the plugin */
   onshoot: (direction: [number, number], power: number) => void;
   billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
@@ -523,6 +539,7 @@ export type Use =
   | 'stage'
   | 'instrument'
   | 'race'
+  | 'shell'
   | 'trivia'
   | 'takeChair'
   | 'counter'
@@ -546,7 +563,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.55.1';
+const MUSEUM_VERSION = '1.56.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2287,6 +2304,7 @@ export function createLoreMuseum(
   /** What E does here, first come first served. Food and drinks are on R, so they're left out */
   function useAction(): Use {
     const { x, z } = visitor.position;
+    if (heldItem('shell')) return 'shell';
     if (freeInstrument() !== null) return 'instrument';
     if (ownChair) return 'leaveChair';
     if (inReach.tuck !== null) return 'tuck';
@@ -2325,7 +2343,8 @@ export function createLoreMuseum(
 
   function doUse(use: Use) {
     if (attraction) return;
-    if (use === 'leaveChair') leaveChair();
+    if (use === 'shell') throwItem('shell');
+    else if (use === 'leaveChair') leaveChair();
     else if (use === 'tuck') touch('tuck_in');
     else if (use === 'thing') secrets.act();
     else if (use === 'bed') lieDown();
@@ -2367,6 +2386,7 @@ export function createLoreMuseum(
       const hit = Math.exp(-shove.age * 5);
       camera.rotation.set(visitor.pitch, visitor.yaw + 0.5 * hit, 0.3 * hit);
     }
+    if (!reducedMotion.matches) camera.rotation.y += spin();
   }
 
   const raceTrack = createRaceTrack();
@@ -2426,6 +2446,7 @@ export function createLoreMuseum(
     }
     if (!isIn) hasLeftRace = false;
 
+    updateItems(race, at, now);
     const event = ownDrive?.update(at, now) ?? null;
     if (event) {
       playRaceSound(event.lap ? [660, 1320, 0.3] : [990, 990, 0.05]);
@@ -2439,6 +2460,71 @@ export function createLoreMuseum(
     );
   }
   let hasLeftRace = false;
+
+  // By the clock of the page
+  let spunAt = -Infinity;
+  let wasThere = { x: 0, z: 0, now: 0 };
+  let hadShell = false;
+  let warnedAt = -Infinity;
+  let isWarned = false;
+  // What we hit, until the plugin has removed it
+  const goneItems = new Set<number>();
+
+  /** How far we're turned by a hit: once around */
+  function spin() {
+    const age = (performance.now() - spunAt) / 1000;
+    return age < SPIN_SECONDS ? 2 * Math.PI * THREE.MathUtils.smoothstep(age, 0, SPIN_SECONDS) : 0;
+  }
+
+  const ownRacer = () => callbacks.race().race?.racers.find(({ id }) => id === callbacks.ownId());
+  const heldItem = (kind: ItemKind) => ownDrive !== null && ownRacer()?.[kind] === true;
+
+  function throwItem(kind: ItemKind) {
+    if (!ride || !heldItem(kind) || spin() > 0) return;
+    callbacks.onthrowitem(throwFrom(kind, toCircuit(visitor.position), ride.heading));
+    playRaceSound(kind === 'shell' ? [250, 1100, 0.2] : [500, 250, 0.15]);
+  }
+
+  function updateItems(race: RaceNow | null, at: { x: number; z: number }, now: number) {
+    if (race?.phase !== 'racing') goneItems.clear();
+    const items = (race?.items ?? []).filter(({ id }) => !goneItems.has(id));
+    raceTrack.showItems(items, race?.items !== undefined && race.phase !== 'over', now);
+
+    const ownId = callbacks.ownId();
+    for (const shell of items) {
+      if (shell.kind !== 'shell' || shell.by !== ownId) continue;
+      const banana = bananaInTheWay(items, shell, wasThere.now, now);
+      if (!banana) continue;
+      goneItems.add(shell.id).add(banana.id);
+      callbacks.onstopshell(shell.id, banana.id);
+    }
+
+    const isSafe = now - spunAt < SAFE_MS;
+    const way = { from: wasThere, to: at };
+    const hit = ownDrive && !isSafe ? itemThatHits(items, ownId, way, now) : undefined;
+    wasThere = { ...at, now };
+    if (hit) {
+      goneItems.add(hit.id);
+      spunAt = now;
+      boostLeft = 0;
+      if (ride) ride.speed *= SPIN_SLOWDOWN;
+      playRaceSound([600, 80, 0.5]);
+      callbacks.onhititem(hit.id);
+    }
+
+    const isBehind = ownDrive !== null && !isSafe && isShellBehind(items, ownId, at, now);
+    if (isBehind !== isWarned) callbacks.onshellbehind(isBehind);
+    isWarned = isBehind;
+    if (isBehind && now - warnedAt > 200) {
+      warnedAt = now;
+      playRaceSound([1500, 1500, 0.06]);
+    }
+
+    const hasShell = heldItem('shell');
+    if (hasShell && !hadShell) playRaceSound([700, 1400, 0.2]);
+    hadShell = hasShell;
+  }
+
   const playRaceSound = (sound: [number, number, number]) => {
     if (settings.hasArcadeSounds) beep(sound, 0.03);
   };
@@ -2845,6 +2931,7 @@ export function createLoreMuseum(
   /** With the keys: `right` steers, `forward` speeds up, brakes and backs up */
   function drive(right: number, forward: number, seconds: number) {
     if (!ride) return;
+    if (spin() > 0) right = forward = 0;
     const { speed: topSpeed, acceleration, turnSpeed } = VEHICLES[ride.index];
     if (isInCircuitHall(visitor.position) && isOnBoostPad(toCircuit(visitor.position))) {
       if (boostLeft <= 0) playRaceSound([300, 900, 0.25]);
@@ -2888,7 +2975,7 @@ export function createLoreMuseum(
     }
     const { group } = ride.vehicle;
     group.position.set(x, jump.height, z);
-    group.rotation.y = ride.heading;
+    group.rotation.y = ride.heading + spin();
     const isBackwards = ride.speed < 0;
     const moved = before.distanceTo(visitor.position);
     // Not when it traveled
@@ -3566,7 +3653,7 @@ export function createLoreMuseum(
     character.ride(ride?.index ?? null, surroundings?.texture ?? null);
     const lift = ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height;
     character.group.position.copy(visitor.position).setY(lift);
-    character.group.rotation.y = ride?.heading ?? bodyYaw();
+    character.group.rotation.y = ride ? ride.heading + spin() : bodyYaw();
     character.speak(callbacks.isTalking());
     character.update(seconds, {
       speed,
@@ -3852,7 +3939,8 @@ export function createLoreMuseum(
       yaw: round(
         isAtDesk
           ? DESK_SPOT.rotationY
-          : (ownBed?.yaw ?? ride?.heading ?? bodyYaw()) - (doorGroup?.rotation.y ?? 0)
+          : (ownBed?.yaw ?? (ride ? ride.heading + spin() : bodyYaw())) -
+              (doorGroup?.rotation.y ?? 0)
       ),
       pitch: round(visitor.pitch),
       door: ownDoorId,
@@ -4366,6 +4454,10 @@ export function createLoreMuseum(
     foundStar: secrets.foundStar,
     isHeardByButler: () => insideId === null && isNearButler(HEARING_DISTANCE),
     pet: petIt,
+    throwItem,
+    /** Of our kart, in meters per second. Null on foot and on other vehicles */
+    kartSpeed: () =>
+      ride?.index === KART ? { speed: ride.speed, isBoosted: boostLeft > 0 } : null,
     lieDown,
     getUp,
     playInstrument,

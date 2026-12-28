@@ -101,6 +101,7 @@
   } from './chat-mentions';
   import { sideOf } from './boxing';
   import BoxingPanel from './BoxingPanel.svelte';
+  import Speedometer from './Speedometer.svelte';
   import { KART, VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
   import TouchWheel from './TouchWheel.svelte';
@@ -166,6 +167,7 @@
     ['Space', 'Jump'],
     ['C', 'Crouch. In the pool: dive, or make a cannonball while in the air'],
     ['V', 'Get on or off your vehicle'],
+    ['E, R', 'In a go-kart race: launch your shell, drop your banana. You get one of each per lap'],
     [
       'E',
       'Do what the button showing E says: sit down, play a game, pet a pet, draw on the whiteboard, change clothes at a mirror, claim or decorate a bedroom, lie down, tuck someone in... Otherwise, use the nearest door'
@@ -590,6 +592,12 @@
   });
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
+  let ownRacer = $derived(
+    visitors.race?.phase === 'racing'
+      ? visitors.race.racers.find(({ id, total_ms }) => id === visitors.ownId && total_ms === null)
+      : undefined
+  );
+  let isShellBehind = $state(false);
   let canJoinRace = $derived(
     visitors.bestLaps !== null &&
       !(isRacing && visitors.race?.phase !== 'over') &&
@@ -1119,6 +1127,10 @@
           onnearstart: (isNear) => (isNearStart = isNear),
           onracegate: visitors.passGate,
           onleaverace: visitors.leaveRace,
+          onthrowitem: visitors.throwItem,
+          onhititem: visitors.hitItem,
+          onstopshell: visitors.stopShell,
+          onshellbehind: (isBehind) => (isShellBehind = isBehind),
           onstage: (place) => {
             stagePlace = place;
             if (!place.isNear) isPickingSong = false;
@@ -1569,6 +1581,20 @@
           run: houseButton(() => travel({ zone: freePlaceInPhoto(tripod, othersInHouse()) }))
         });
       }
+    }
+    if (ownRacer?.shell) {
+      add({
+        use: 'shell',
+        name: '🐢 Launch the shell',
+        run: houseButton(() => museum?.throwItem('shell'))
+      });
+    }
+    if (ownRacer?.banana) {
+      add({
+        name: '🍌 Drop the banana',
+        run: houseButton(() => museum?.throwItem('banana')),
+        own: 'R'
+      });
     }
     if (insideId && !isWriting) {
       add({
@@ -2588,9 +2614,14 @@
     />
   {/if}
 
+  {#if isRiding && !isPhoneShown}
+    <Speedometer read={() => museum?.kartSpeed() ?? null} />
+  {/if}
+
   {#if visitors.race && (isRacing || isNearStart) && !isWatching}
     <GrandPrixPanel
       race={visitors.race}
+      {isShellBehind}
       bestLaps={visitors.bestLaps ?? {}}
       ownId={visitors.ownId}
       onstart={houseButton(visitors.startRace)}

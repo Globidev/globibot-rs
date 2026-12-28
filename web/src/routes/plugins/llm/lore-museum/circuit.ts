@@ -92,6 +92,42 @@ export function nearestOnTrack(at: Point): Point & { distance: number } {
   return { ...nearest, distance: distance(nearest, at) };
 }
 
+/** How far each point is from the first one, in meters along the track, then the whole lap */
+const ALONG = TRACK.reduce<number[]>(
+  (along, point, i) => [...along, along[i] + distance(point, TRACK[(i + 1) % TRACK.length])],
+  [0]
+);
+export const TRACK_LENGTH = ALONG[TRACK.length];
+
+/** Meters along the track, not from the line, and to the right of its middle */
+type TrackPlace = { along: number; aside: number };
+
+export function placeOnTrack(at: Point): TrackPlace {
+  const { x, z } = nearestOnTrack(at);
+  const index = TRACK.findIndex((point) => point.x === x && point.z === z);
+  const heading = headingAt(index);
+  const [dx, dz] = [at.x - x, at.z - z];
+  return {
+    along: ALONG[index] - Math.sin(heading) * dx - Math.cos(heading) * dz,
+    aside: Math.cos(heading) * dx - Math.sin(heading) * dz
+  };
+}
+
+const headingAt = (index: number) => {
+  const [from, to] = [TRACK[index], TRACK[(index + 1) % TRACK.length]];
+  return Math.atan2(from.x - to.x, from.z - to.z);
+};
+
+/** The opposite. `along` can be more than a lap */
+export function alongTrack({ along, aside }: TrackPlace): Point & { heading: number } {
+  const left = ((along % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH;
+  const index = Math.max(ALONG.findIndex((meters) => meters > left) - 1, 0);
+  const share = (left - ALONG[index]) / (ALONG[index + 1] - ALONG[index]);
+  const heading = headingAt(index);
+  const { x, z } = between(TRACK[index], TRACK[(index + 1) % TRACK.length], share);
+  return { x: x + Math.cos(heading) * aside, z: z - Math.sin(heading) * aside, heading };
+}
+
 /** Of the middle of a kart, or of who walks behind the barrier */
 const INSIDE = HALF_WIDTH - 0.6;
 const OUTSIDE = HALF_WIDTH + BARRIER_WIDTH + 0.35;

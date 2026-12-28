@@ -6,10 +6,11 @@
     race: RaceNow;
     bestLaps: BestLaps;
     ownId: number | null;
+    isShellBehind: boolean;
     onstart: () => void;
     onleave: () => void;
   };
-  const { race, bestLaps, ownId, onstart, onleave }: Props = $props();
+  const { race, bestLaps, ownId, isShellBehind, onstart, onleave }: Props = $props();
 
   let now = $state(performance.now());
   $effect(() => {
@@ -19,6 +20,16 @@
   let own = $derived(race.racers.find(({ id }) => id === ownId));
   let left = $derived(Math.max(Math.ceil((race.until - now) / 1000), 0));
   const sum = (times: number[]) => times.reduce((total, ms) => total + ms, 0);
+  const HIT_SHOWN_MS = 4000;
+  let news = $derived.by(() => {
+    const hit = race.last_hit;
+    if (!hit || now - race.hitAt > HIT_SHOWN_MS) return null;
+    const nameOf = (id: number) =>
+      race.racers.find((racer) => racer.id === id)?.member.username ?? 'Someone';
+    const [by, racer] = [nameOf(hit.by), nameOf(hit.racer)];
+    if (hit.kind === 'shell') return `🐢 ${by} hit ${racer}`;
+    return `🍌 ${racer} slipped on ${hit.by === hit.racer ? 'their own banana' : `${by}'s banana`}`;
+  });
   let best = $derived(bestLaps[race.vehicle]?.best[0]);
 </script>
 
@@ -33,6 +44,13 @@
     class="pointer-events-none absolute inset-x-0 top-1/4 text-center text-8xl font-black text-green-400 drop-shadow-lg"
   >
     GO!
+  </p>
+{/if}
+{#if own && isShellBehind}
+  <p
+    class="pointer-events-none absolute inset-x-0 top-1/4 text-center text-3xl font-black text-red-400 drop-shadow-lg"
+  >
+    🐢 Shell behind you!
   </p>
 {/if}
 
@@ -73,6 +91,9 @@
     {/each}
   </ol>
 
+  {#if news}
+    <p class="font-semibold text-amber-200">{news}</p>
+  {/if}
   {#if best}
     <p class="text-gray-300">
       Best lap: <span class="tabular-nums">{formatTime(best.ms)}</span>
@@ -82,6 +103,10 @@
   {#if own && race.phase === 'ready'}
     <p class="text-gray-300">
       Brake before the tight corners. The blue pads make you faster for a while.
+      {#if race.items}
+        The boxes give everyone one banana and one shell per lap: use them before the next ones. A
+        banana also stops a shell.
+      {/if}
     </p>
   {/if}
   {#if own && race.phase !== 'over' && own.total_ms === null}

@@ -101,7 +101,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     laundry room, the east one a gym and a dressing room.
     - Below the museum, the lowest floor is the Arena, a square under the night sky (nobody knows how) with things to \
     play against each other, all around the exit of the elevator: a bowling alley with eight lanes (ten frames, up to six people on each, hold and move aside \
-    to give the ball some spin), a go-kart circuit (three laps, helmets on, boost pads, and \
+    to give the ball some spin), a go-kart circuit (three laps, helmets on, boost pads, \
+    a banana to drop and a shell to launch for everyone each lap, and \
     the ghost of the best lap to chase) and a boxing ring (three rounds against someone, or \
     against Globibot when nobody dares; jab, punch hard, guard and duck, in front of a crowd of \
     pigeons), a shooting range (45 seconds, up to six people at the same targets, the first to hit \

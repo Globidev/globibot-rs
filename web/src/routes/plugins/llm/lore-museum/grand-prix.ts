@@ -1,6 +1,7 @@
 // The go-kart races of the arena, and what each racer's page keeps track of: the llm plugin only has
 // the race. Positions are in meters from the middle of the circuit
 import { onTrack, START } from './circuit';
+import type { Item, SentHit, SentItem } from './kart-items';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
 /** Same as `View` in `grand_prix.rs` of the llm plugin */
@@ -12,6 +13,9 @@ export type Race = {
   laps: number;
   // The first one first. On the grid, in the order they came
   racers: Racer[];
+  // Not from an older plugin, which has nothing to throw
+  items?: SentItem[];
+  last_hit?: SentHit | null;
 };
 export type Racer = {
   id: number;
@@ -19,9 +23,18 @@ export type Racer = {
   laps_ms: number[];
   gates: number;
   total_ms: number | null;
+  // Whether they still have theirs
+  banana?: boolean;
+  shell?: boolean;
 };
 /** By the clock of the page */
-export type RaceNow = Race & { until: number; startedAt: number };
+export type RaceNow = Omit<Race, 'items'> & {
+  until: number;
+  startedAt: number;
+  items?: Item[];
+  /** When `last_hit` was */
+  hitAt: number;
+};
 /** By vehicle. `ghost` is the path of the best one */
 export type BestLaps = Record<
   number,

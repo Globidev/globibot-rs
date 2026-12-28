@@ -35,6 +35,14 @@ const OVER_FOR: Duration = Duration::from_secs(15);
 /// Between the clock of the website and ours
 const TOLERANCE: Duration = Duration::from_secs(2);
 
+/// Same as on the website, with the line
+const GATES_PER_LAP: u16 = 14;
+/// Where everyone gets a banana and a shell, each lap: the same for the first and the last one, and
+/// what wasn't thrown doesn't add up
+const ITEM_GATE: u16 = 2;
+/// On the website, `SHELL_MS`
+const SHELL_FOR: Duration = Duration::from_secs(3);
+
 pub const BEST_LAPS_KEY: &str = "latest";
 
 /// Everyone's, by index in the website's list of vehicles
@@ -121,6 +129,55 @@ pub struct Race {
     started_at: Instant,
     /// In the order they came to the grid
     racers: Vec<Racer>,
+    /// On the track. Every page moves the shells by itself
+    items: Vec<Item>,
+    next_item: u32,
+    last_hit: Option<(Hit, Instant)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    /// Stays where it's dropped
+    Banana,
+    /// Goes along the track, for a while
+    Shell,
+}
+
+#[derive(Debug)]
+struct Item {
+    id: u32,
+    kind: ItemKind,
+    /// Of the connection of who threw it
+    by: u64,
+    /// In centimeters from the middle of the circuit
+    x: i16,
+    z: i16,
+    thrown_at: Instant,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct Hit {
+    kind: ItemKind,
+    by: u64,
+    racer: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct ItemView {
+    id: u32,
+    kind: ItemKind,
+    by: u64,
+    x: i16,
+    z: i16,
+    age_ms: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct HitView {
+    #[serde(flatten)]
+    hit: Hit,
+    age_ms: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -135,6 +192,9 @@ struct Racer {
     last_gate_at: Instant,
     /// Once they're there
     total_ms: Option<u32>,
+    /// Whether they still have theirs
+    banana: bool,
+    shell: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,6 +208,8 @@ pub struct View<'a> {
     laps: usize,
     /// The first one first. On the grid, in the order they came
     racers: Vec<&'a Racer>,
+    items: Vec<ItemView>,
+    last_hit: Option<HitView>,
 }
 
 impl Race {
@@ -158,6 +220,9 @@ impl Race {
             until: now + GATHER_FOR,
             started_at: now,
             racers: Vec::new(),
+            items: Vec::new(),
+            next_item: 0,
+            last_hit: None,
         })
     }
 
@@ -174,11 +239,12 @@ impl Race {
     }
 
     pub fn view(&self, now: Instant) -> View<'_> {
+        let age_ms = |since| now.saturating_duration_since(since).as_millis() as u64;
         View {
             vehicle: self.vehicle,
             phase: self.phase,
             left_ms: self.until.saturating_duration_since(now).as_millis() as u64,
-            elapsed_ms: now.saturating_duration_since(self.started_at).as_millis() as u64,
+            elapsed_ms: age_ms(self.started_at),
             laps: LAPS,
             racers: self
                 .racers
@@ -188,6 +254,23 @@ impl Race {
                     (total, Reverse(racer.gates), racer.last_gate_at)
                 })
                 .collect(),
+            items: self
+                .items
+                .iter()
+                .filter(|item| !item.is_gone(now))
+                .map(|item| ItemView {
+                    id: item.id,
+                    kind: item.kind,
+                    by: item.by,
+                    x: item.x,
+                    z: item.z,
+                    age_ms: age_ms(item.thrown_at),
+                })
+                .collect(),
+            last_hit: self.last_hit.map(|(hit, at)| HitView {
+                hit,
+                age_ms: age_ms(at),
+            }),
         }
     }
 
@@ -203,6 +286,8 @@ impl Race {
             gates: 0,
             last_gate_at: now,
             total_ms: None,
+            banana: false,
+            shell: false,
         });
         true
     }
@@ -230,8 +315,80 @@ impl Race {
         next.map(|racer| {
             racer.gates = gates;
             racer.last_gate_at = now;
+            if gates % GATES_PER_LAP == ITEM_GATE {
+                racer.banana = true;
+                racer.shell = true;
+            }
         })
         .is_some()
+    }
+
+    /// From where they are, in centimeters
+    pub fn throw(&mut self, id: u64, kind: ItemKind, (x, z): (i16, i16), now: Instant) -> bool {
+        let is_place = [x, z].iter().all(|at| at.unsigned_abs() <= MAX_CENTIMETERS);
+        let Some(racer) = self.racing(id).filter(|_| is_place) else {
+            return false;
+        };
+        let held = match kind {
+            ItemKind::Banana => &mut racer.banana,
+            ItemKind::Shell => &mut racer.shell,
+        };
+        if !std::mem::take(held) {
+            return false;
+        }
+        // One banana each on the track, or it would be full of them in the last lap
+        let is_replaced = |item: &Item| item.by == id && item.kind == kind;
+        self.items
+            .retain(|item| !item.is_gone(now) && !is_replaced(item));
+        self.items.push(Item {
+            id: self.next_item,
+            kind,
+            by: id,
+            x,
+            z,
+            thrown_at: now,
+        });
+        self.next_item += 1;
+        true
+    }
+
+    /// Whoever is hit says so: only their page knows where they really are
+    pub fn hit(&mut self, id: u64, item: u32, now: Instant) -> bool {
+        if self.racing(id).is_none() {
+            return false;
+        }
+        let is_it = |other: &Item| {
+            let is_own_shell = other.kind == ItemKind::Shell && other.by == id;
+            other.id == item && !other.is_gone(now) && !is_own_shell
+        };
+        let Some(index) = self.items.iter().position(is_it) else {
+            return false;
+        };
+        let Item { kind, by, .. } = self.items.remove(index);
+        let hit = Hit {
+            kind,
+            by,
+            racer: id,
+        };
+        self.last_hit = Some((hit, now));
+        true
+    }
+
+    /// A banana was in the way of a shell, says who threw it: both are gone
+    pub fn stop_shell(&mut self, id: u64, shell: u32, banana: u32) -> bool {
+        let is_there = |id: u32, kind| move |item: &Item| item.id == id && item.kind == kind;
+        let is_shell = is_there(shell, ItemKind::Shell);
+        let is_banana = is_there(banana, ItemKind::Banana);
+        let can_stop = self
+            .items
+            .iter()
+            .any(|item| is_shell(item) && item.by == id)
+            && self.items.iter().any(is_banana);
+        if can_stop {
+            self.items
+                .retain(|item| !is_shell(item) && !is_banana(item));
+        }
+        can_stop
     }
 
     /// `None` if it can't be, otherwise whether it's their best one
@@ -298,12 +455,22 @@ impl Race {
             }
             Phase::Racing => {
                 self.phase = Phase::Over;
+                self.items.clear();
+                self.last_hit = None;
                 OVER_FOR
             }
             Phase::Over => return false,
         };
         self.until = now + duration;
         true
+    }
+}
+
+impl Item {
+    fn is_gone(&self, now: Instant) -> bool {
+        // A bit more: who it hits may only say so now
+        let shell_until = self.thrown_at + SHELL_FOR + TOLERANCE;
+        self.kind == ItemKind::Shell && now > shell_until
     }
 }
 
@@ -373,6 +540,53 @@ mod tests {
         let times = view[&1].best.iter().map(|lap| lap.ms).collect_vec();
         assert_eq!(times, [20_000, 22_000]);
         assert_eq!(view[&1].ghost, PATH);
+    }
+
+    #[test]
+    fn everyone_gets_one_of_each_per_lap() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut race = Race::new(4, start).unwrap();
+        for id in [1, 2] {
+            race.join(id, &member(id), start);
+        }
+        race.next(start);
+        let (banana, shell) = (ItemKind::Banana, ItemKind::Shell);
+        let mut gates = [0; 2];
+        let mut pass_gates = |race: &mut Race, id: u64, count: u16| {
+            for _ in 0..count {
+                gates[id as usize - 1] += 1;
+                assert!(race.pass_gate(id, gates[id as usize - 1], start));
+            }
+        };
+        // Not before the boxes
+        pass_gates(&mut race, 1, 1);
+        assert!(!race.throw(1, shell, (0, 0), at(3)));
+        pass_gates(&mut race, 1, 1);
+        assert!(!race.throw(1, shell, (0, 9_000), at(3)));
+        assert!(race.throw(1, shell, (0, 0), at(3)) && !race.throw(1, shell, (0, 0), at(3)));
+        assert!(race.throw(1, banana, (100, 0), at(3)));
+
+        // Not by our own shell, and only once
+        assert!(!race.hit(1, 0, at(4)) && race.hit(2, 0, at(4)) && !race.hit(2, 0, at(4)));
+        let view = serde_json::to_value(race.view(at(5))).unwrap();
+        assert_eq!(
+            view["last_hit"],
+            serde_json::json!({ "kind": "shell", "by": 1, "racer": 2, "age_ms": 1000 })
+        );
+        assert_eq!(view["items"].as_array().unwrap().len(), 1);
+
+        // One banana each on the track, the shells of others don't stop for us
+        pass_gates(&mut race, 1, GATES_PER_LAP);
+        assert!(race.throw(1, banana, (0, 100), at(20)) && !race.hit(2, 1, at(20)));
+        pass_gates(&mut race, 2, 2);
+        assert!(race.throw(2, shell, (0, 0), at(21)));
+        assert!(!race.stop_shell(1, 3, 2) && !race.stop_shell(2, 2, 3));
+        assert!(race.stop_shell(2, 3, 2) && race.items.is_empty());
+
+        // Gone by itself
+        assert!(race.throw(1, shell, (0, 0), at(30)) && !race.hit(2, 4, at(36)));
+        assert!(race.view(at(36)).items.is_empty());
     }
 
     #[test]
