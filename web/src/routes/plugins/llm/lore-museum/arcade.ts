@@ -21,7 +21,9 @@ const PAUSE_SECONDS = 0.9;
 /** The one within reach, null when there's none. The last one is out of order */
 export function closestCabinet(x: number, z: number): number | null {
   const index = ARCADE_SPOTS.findIndex((spot) => Math.abs(spot.z - z) < 0.7);
-  return x < ARCADE_SPOTS[0].x + 2.6 && index in GAMES ? index : null;
+  // Not from the music room, behind them
+  const distance = x - ARCADE_SPOTS[0].x;
+  return distance > 0 && distance < 2.6 && index in GAMES ? index : null;
 }
 
 export const playerSpot = (cabinet: number) => ({

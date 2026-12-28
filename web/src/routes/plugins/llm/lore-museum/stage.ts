@@ -1,4 +1,4 @@
-// The karaoke stage, next to the dance floor: who sings, who's next, and how much people like it
+// The karaoke stage, in the music room: who sings, who's next, and how much people like it
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
@@ -34,9 +34,9 @@ export function createStage() {
       })
     ]),
     // The microphone
-    cylinder(0.14, 0.16, 0.02, [0, 0.06, 2.5], METAL),
-    cylinder(0.012, 0.012, 1.35, [0, 0.74, 2.5], METAL),
-    mesh(new THREE.SphereGeometry(0.045, 12, 8), 0x3f3f46, [0, 1.45, 2.48])
+    cylinder(0.14, 0.16, 0.02, [0, 0.06, STAGE.microphone], METAL),
+    cylinder(0.012, 0.012, 1.35, [0, 0.74, STAGE.microphone], METAL),
+    mesh(new THREE.SphereGeometry(0.045, 12, 8), 0x3f3f46, [0, 1.45, STAGE.microphone - 0.02])
   ];
   const edges = glow(new THREE.BoxGeometry(width, 0.03, 0.03), { color: 0xff4fa3 });
   edges.position.set(0, 0.06, depth);

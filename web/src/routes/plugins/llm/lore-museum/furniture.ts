@@ -77,6 +77,8 @@ export type Target =
   | { type: 'trivia' }
   // To sing
   | { type: 'stage' }
+  // By index in `INSTRUMENTS`
+  | { type: 'instrument'; instrument: number }
   // To pick music
   | { type: 'jukebox' }
   // Of the TV of the cinema

@@ -20,6 +20,7 @@ mod grand_prix;
 mod house_trivia;
 mod image_generation;
 mod images;
+mod instruments;
 mod karaoke;
 mod lore_emojis;
 mod message_search;

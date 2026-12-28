@@ -9,7 +9,7 @@ import type { Rect } from './city';
 import { createCityLife } from './city-life';
 import { box, canvasTexture, disposeGroup, mergeBoxes, newCanvas, repeated } from './furniture';
 import type { Floor } from './floors';
-import { HOUSE, PUB, STUDIO, TERRACE } from './house';
+import { HOUSE, MUSIC_ROOM, PUB, STUDIO, TERRACE } from './house';
 import { cylinder, glow, place } from './living-room';
 import { isSlopOffSoon } from './slop-off';
 
@@ -28,7 +28,7 @@ const TOWER_HEIGHTS = [34, 47, 60, 73];
 export type Block = { x: number; z: number };
 
 /** What the house stands on */
-const PALACE: Rect[] = [TERRACE, { ...HOUSE, right: STUDIO.right }, PUB];
+const PALACE: Rect[] = [TERRACE, { ...HOUSE, right: STUDIO.right }, MUSIC_ROOM, PUB];
 
 /** Looks random, but it's the same for everyone. From 0 to 1 */
 const pick = (n: number) => {

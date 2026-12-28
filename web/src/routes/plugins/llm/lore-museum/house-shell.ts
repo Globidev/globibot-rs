@@ -13,6 +13,8 @@ import {
   HOUSE_HEIGHT,
   KITCHEN,
   KITCHEN_DOOR,
+  MUSIC_DOOR,
+  MUSIC_ROOM,
   PILLAR_SPOTS,
   DECKS,
   POOL_FURNITURE,
@@ -24,6 +26,7 @@ import {
 import { cylinder, glow } from './living-room';
 
 const WALL = 0x2c3a45;
+const MUSIC_WALL = 0x4a2433;
 const WOOD = 0x6e4a2e;
 const DARK_WOOD = 0x3a2519;
 const FRAME = 0x17181c;
@@ -42,7 +45,9 @@ export function createShell() {
   const shaded = HOUSE_FURNITURE.filter((rect) => !POOL_FURNITURE.includes(rect));
   const walls: Rect[] = [
     { ...HOUSE, south: HOUSE.north },
-    { ...HOUSE, right: HOUSE.left },
+    { ...HOUSE, right: HOUSE.left, south: MUSIC_DOOR.north },
+    { ...MUSIC_ROOM, south: MUSIC_ROOM.north },
+    { ...MUSIC_ROOM, right: MUSIC_ROOM.left },
     { ...HOUSE, left: HOUSE.right, south: KITCHEN_DOOR.north },
     { ...KITCHEN, south: KITCHEN.north },
     { ...KITCHEN, left: KITCHEN.right },
@@ -50,7 +55,7 @@ export function createShell() {
     { ...STUDIO, left: STUDIO.right }
   ];
   group.add(buildShadows([...shaded, ...walls]));
-  group.add(solid, buildFloor([HOUSE, STUDIO, PUB]), buildDeck(), buildPanes());
+  group.add(solid, buildFloor([HOUSE, STUDIO, MUSIC_ROOM, PUB]), buildDeck(), buildPanes());
   const ledStrips = [
     // Right under the ceiling, along the north and the west
     [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
@@ -117,7 +122,7 @@ function buildWalls(): THREE.Object3D[] {
   const dividerZ = (DIVIDER.south + DIVIDER.north) / 2;
   return [
     box([WIDTH + 0.4, HOUSE_HEIGHT, 0.2], [0, HALF, north - 0.1], WALL),
-    box([0.2, HOUSE_HEIGHT, DEPTH], [left - 0.1, HALF, 0], WALL),
+    ...buildMusicRoomWalls(),
     ...wallPieces(eastDepth, HOUSE_HEIGHT, [
       {
         from: KITCHEN_DOOR.north - north,
@@ -152,10 +157,42 @@ function buildWalls(): THREE.Object3D[] {
     box([0.04, 0.14, studioDepth], [STUDIO.right - 0.02, 0.07, studioZ], DARK_WOOD),
     // Skirting
     box([WIDTH, 0.14, 0.04], [0, 0.07, north + 0.08], DARK_WOOD),
-    box([0.04, 0.14, DEPTH], [left + 0.02, 0.07, 0], DARK_WOOD),
+    box(
+      [0.04, 0.14, MUSIC_DOOR.north - north],
+      [left + 0.02, 0.07, (MUSIC_DOOR.north + north) / 2],
+      DARK_WOOD
+    ),
     ...slats,
     ...beams,
     ...pillars
+  ];
+}
+
+/** The wall between it and the house too, which goes on along the arcade and the LAN hall */
+function buildMusicRoomWalls(): THREE.Object3D[] {
+  const { left, right, north, south } = MUSIC_ROOM;
+  const [width, depth] = [right - left, south - north];
+  const [x, z] = [(left + right) / 2, (north + south) / 2];
+  const wallDepth = MUSIC_DOOR.north - HOUSE.north;
+  return [
+    box([0.2, HOUSE_HEIGHT, wallDepth], [right - 0.1, HALF, HOUSE.north + wallDepth / 2], WALL),
+    box([0.26, HOUSE_HEIGHT, 0.12], [right - 0.1, HALF, MUSIC_DOOR.north], WOOD),
+    // Its own color on this side
+    box(
+      [0.02, HOUSE_HEIGHT, MUSIC_DOOR.north - north - 0.06],
+      [right - 0.21, HALF, (MUSIC_DOOR.north + north) / 2 - 0.03],
+      MUSIC_WALL
+    ),
+    box([width, HOUSE_HEIGHT, 0.2], [x, HALF, north - 0.1], MUSIC_WALL),
+    box([0.2, HOUSE_HEIGHT, depth + 0.2], [left - 0.1, HALF, z - 0.1], MUSIC_WALL),
+    // Up to the roof of the house
+    box([width, 0.3, depth + 1.6], [x - 0.8, HOUSE_HEIGHT + 0.15, z], DARK_WOOD),
+    // The last one is where the wall of the house was
+    ...[4, 8, 11].map((at) =>
+      box([0.26, 0.3, depth], [left + at, HOUSE_HEIGHT - 0.15, z], DARK_WOOD)
+    ),
+    box([width, 0.14, 0.04], [x, 0.07, north + 0.02], DARK_WOOD),
+    box([0.04, 0.14, depth], [left + 0.02, 0.07, z], DARK_WOOD)
   ];
 }
 
@@ -204,6 +241,7 @@ function buildKitchenWalls(): THREE.Object3D[] {
 
 /** Where glass is: from one point to another, along x or z */
 const GLASS: { from: [number, number]; to: [number, number] }[] = [
+  { from: [MUSIC_ROOM.left, MUSIC_ROOM.south], to: [MUSIC_ROOM.right, MUSIC_ROOM.south] },
   { from: [HOUSE.left, HOUSE.south], to: [TERRACE_DOOR.left, HOUSE.south] },
   { from: [TERRACE_DOOR.right, HOUSE.south], to: [HOUSE.right, HOUSE.south] },
   { from: [STUDIO.left, STUDIO.south], to: [STUDIO.right, STUDIO.south] }
@@ -345,12 +383,23 @@ export function createLamps(): THREE.PointLight[] {
 }
 
 /**
- * The lamp of the pub, the last one, goes to the kitchen for who is in the east of the house: nobody
- * sees both, and one more lamp would make everything slower to draw
+ * The lamp of the pub, the last one, goes to the kitchen for who is in the east of the house, and to
+ * the music room in the west: nobody sees them at once, and one more lamp would make everything
+ * slower to draw
  */
-export function lightKitchen(lamp: THREE.PointLight, { x, z }: { x: number; z: number }) {
-  if (z > HOUSE.south || x < 3) return;
-  // Off at 9, so that nobody sees it move
+export function moveLamp(lamp: THREE.PointLight, { x, z }: { x: number; z: number }) {
+  if (z > HOUSE.south) return;
+  if (x < -3) {
+    // Off at -8, so that nobody sees it move
+    lamp.intensity *= Math.min(Math.abs(x + 8) / 5, 1);
+    if (x > -8) return;
+    lamp.color.set(0xffc9a0);
+    lamp.position.set(-29, 4.2, 8.6);
+    lamp.intensity *= 2.2;
+    return;
+  }
+  if (x < 3) return;
+  // Off at 9
   lamp.intensity *= Math.min(Math.abs(x - 9) / 6, 1);
   if (x < 9) return;
   lamp.color.set(0xffdfb8);

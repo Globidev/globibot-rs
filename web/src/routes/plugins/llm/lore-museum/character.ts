@@ -22,6 +22,7 @@ import {
   setLayer
 } from './furniture';
 import { SEAT_HEIGHT } from './house';
+import { buildHeld, HOLDS } from './instrument-models';
 import {
   buildClothes,
   buildPrint,
@@ -46,6 +47,7 @@ const EMOTE_SECONDS = 2.5;
 const GESTURE_SECONDS = 1.8;
 const SLAP_SECONDS = 0.5;
 const TOUCH_SECONDS = 1.3;
+const NOTE_SECONDS = 0.18;
 const MAX_BUBBLE_ZOOM = 1.8;
 const BUBBLE_TIP = { width: 0.095, height: 0.057 };
 /** How high they jump under the TV, when everyone cheers */
@@ -213,6 +215,11 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let hatHeight = 0;
   let riding: { index: number; vehicle: BuiltVehicle } | null = null;
   let helmet: THREE.Group | null = null;
+  // By index in `INSTRUMENTS`, with what's in their hands
+  let instrument: { index: number; held: THREE.Group | null } | null = null;
+  // Since their last note, which one arm after the other plays
+  let noteAge = Infinity;
+  let isLeftNote = false;
   let stride = 0;
   // From 0 to 1, how far the arm is towards what they point at
   let raised = 0;
@@ -398,6 +405,25 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       helmet = wanted === KART ? buildHelmet(shirt) : null;
       if (helmet) head.add(helmet);
     },
+    /** By index in `INSTRUMENTS`. The drums and the piano stay where they are */
+    hold(index: number | null) {
+      if (index === (instrument?.index ?? null)) return;
+      if (instrument?.held) {
+        upper.remove(instrument.held);
+        disposeGroup(instrument.held, new Set());
+      }
+      const hold = HOLDS[index ?? -1];
+      const held = hold ? buildHeld(index!) : null;
+      instrument = index === null ? null : { index, held };
+      if (!held) return;
+      held.position.set(...hold.position);
+      held.rotation.set(...hold.rotation);
+      upper.add(held);
+    },
+    playNote() {
+      noteAge = 0;
+      isLeftNote = !isLeftNote;
+    },
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);
       emote = { emoji, sprite: buildEmote(emoji), age: 0 };
@@ -482,6 +508,18 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         head.rotation.x = -0.45;
       }
 
+      noteAge += seconds;
+      if (instrument) {
+        const hold = HOLDS[instrument.index];
+        const move = noteAge < NOTE_SECONDS ? Math.sin((noteAge / NOTE_SECONDS) * Math.PI) : 0;
+        if (hold) {
+          rightArm.rotation.set(hold.rightArm.x - 0.3 * move, 0, hold.rightArm.z);
+          leftArm.rotation.x = hold.leftArm.x;
+        } else {
+          rightArm.rotation.set(1.1 + (isLeftNote ? 0 : 0.35 * move), 0, -0.15);
+          leftArm.rotation.x = 1.1 + (isLeftNote ? 0.35 * move : 0);
+        }
+      }
       if (emote && GESTURES[emote.emoji] && emote.age < GESTURE_SECONDS) {
         const { arms, swing } = GESTURES[emote.emoji];
         const share = Math.min(emote.age / 0.2, 1, (GESTURE_SECONDS - emote.age) / 0.3);
@@ -489,7 +527,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         if (arms[0]) raise(leftArm, arms[0] * share, inwards);
         else leftArm.rotation.z = 0;
         raise(rightArm, arms[1] * share, inwards);
-      } else leftArm.rotation.z = 0;
+      } else leftArm.rotation.z = HOLDS[instrument?.index ?? -1]?.leftArm.z ?? 0;
       habitAge += seconds;
       if (habitAge > habit.seconds) {
         habit = nextHabit(habit, state.isTvOn ?? false);

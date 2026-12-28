@@ -16,6 +16,7 @@ import type { Karaoke, KaraokeNow } from './karaoke';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Orders, OrdersNow } from './orders';
 import type { Follow, Following } from './pets';
+import type { Note, Players } from './instruments';
 import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
@@ -178,6 +179,7 @@ type ServerMessage =
       pets?: Follow[];
       /** The post it's open at. Undefined from older versions */
       cookbook?: string | null;
+      instruments?: Players;
       has_butler?: boolean;
       has_whiteboard?: boolean;
     }
@@ -188,6 +190,8 @@ type ServerMessage =
   | { type: 'butler_said'; text: string }
   | { type: 'cookbook_opened'; post: string }
   | { type: 'petted'; pet: number; id: number }
+  | { type: 'instruments_changed'; instruments: Players }
+  | { type: 'notes_played'; id: number; notes: Note[] }
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'clips_changed'; screen?: number; clips: Clips }
@@ -245,6 +249,9 @@ export const MAX_CHAT_CHARS = 200;
 const MAX_KEPT_MESSAGES = 50;
 
 const RECONNECT_MS = 3000;
+// Of an instrument. The plugin takes a bit more in one message, and not that many messages
+const NOTES_MS = 80;
+const MAX_NOTES = 20;
 // Before they leave the couch: that's 15 minutes after they last posted
 const ASLEEP_MS = 15 * 60_000;
 
@@ -336,6 +343,18 @@ export function connectVisitors(onlorechange: () => void) {
   let pets: Map<number, Following> | null = null;
   // The post the cookbook lies open at, null at its cover. Undefined when the plugin doesn't know
   let cookbook = $state.raw<string | null | undefined>(undefined);
+  // Who plays which one. Null when the plugin doesn't know about them
+  let instruments = $state.raw<Players | null>(null);
+  let onnotes: ((id: number, notes: Note[]) => void) | null = null;
+  // Sent a few at a time
+  let ownNotes: Note[] = [];
+  let notesTimeout: ReturnType<typeof setTimeout> | undefined;
+  function sendNotes() {
+    clearTimeout(notesTimeout);
+    notesTimeout = undefined;
+    if (instruments && ownNotes.length > 0) send({ type: 'play_notes', notes: ownNotes });
+    ownNotes = [];
+  }
   // Null when the plugin doesn't take orders
   let orders = $state.raw<OrdersNow | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
@@ -392,6 +411,7 @@ export function connectVisitors(onlorechange: () => void) {
       orders = null;
       pets = null;
       cookbook = undefined;
+      instruments = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
   }
@@ -439,6 +459,7 @@ export function connectVisitors(onlorechange: () => void) {
           )
         : null;
       cookbook = message.cookbook;
+      instruments = message.instruments ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
         visitors.set(visitor.id, { ...visitor, emote: null, said: null });
@@ -506,6 +527,10 @@ export function connectVisitors(onlorechange: () => void) {
       askForWhiteboard();
     } else if (message.type === 'petted') {
       pets?.set(message.pet, { id: message.id, petted: performance.now() });
+    } else if (message.type === 'instruments_changed') {
+      instruments = message.instruments;
+    } else if (message.type === 'notes_played') {
+      if (message.id !== ownId) onnotes?.(message.id, message.notes);
     } else if (message.type === 'cookbook_opened') {
       cookbook = message.post;
     } else if (message.type === 'orders_changed') {
@@ -851,6 +876,30 @@ export function connectVisitors(onlorechange: () => void) {
     pet(pet: number) {
       // Older plugins close the connection for messages they don't know
       if (pets) send({ type: 'pet', pet });
+    },
+    get instruments() {
+      return instruments;
+    },
+    takeInstrument(instrument: number) {
+      if (instruments) send({ type: 'take_instrument', instrument });
+    },
+    putDownInstrument() {
+      const own = ownId === null ? -1 : (instruments?.indexOf(ownId) ?? -1);
+      if (!instruments || own === -1) return;
+      // The end of the last notes
+      sendNotes();
+      send({ type: 'put_down_instrument' });
+      // Not again before the plugin answers
+      instruments = instruments.with(own, null);
+    },
+    playNote(pitch: number, isOn: boolean) {
+      ownNotes.push([pitch, Math.round(performance.now()), isOn]);
+      if (ownNotes.length >= MAX_NOTES) sendNotes();
+      else notesTimeout ??= setTimeout(sendNotes, NOTES_MS);
+    },
+    /** What others play, as it comes */
+    listenToNotes(listener: typeof onnotes) {
+      onnotes = listener;
     },
     get cookbook() {
       return cookbook;

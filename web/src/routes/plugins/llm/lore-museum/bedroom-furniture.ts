@@ -226,7 +226,7 @@ function buildGuitar(color: number): THREE.Object3D[] {
   ];
 }
 
-function buildPiano(): THREE.Object3D[] {
+export function buildPiano(): THREE.Object3D[] {
   return [
     box([1.45, 1.15, 0.32], [0, 0.575, 0.18], BLACK),
     box([1.45, 0.1, 0.34], [0, 0.68, 0.48], BLACK),

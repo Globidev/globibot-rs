@@ -20,6 +20,7 @@ import {
   DECKCHAIR_SPOTS,
   FIRST_BEDROOM_TV,
   FLOATS,
+  INSTRUMENT_SPOTS,
   ISLAND_STOOLS,
   loungeSeat,
   POUF_HEIGHT,
@@ -59,7 +60,14 @@ function from(spot: Spot, x: number, z: number, yaw: number, height: number): Ch
   return { ...inFrontOf(spot, x, z), yaw: spot.rotationY + yaw, height };
 }
 
+/** To play the drums and the piano. Same order as `INSTRUMENTS`, the others are held */
+export const INSTRUMENT_CHAIRS: Chair[] = [
+  from(INSTRUMENT_SPOTS[0], 0, -0.85, Math.PI, 0.5),
+  from(INSTRUMENT_SPOTS[1], 0, 0.98, 0, 0.52)
+];
+
 export const CHAIRS: Chair[] = [
+  ...INSTRUMENT_CHAIRS,
   ...BEANBAG_SPOTS.map((spot) => from(spot, 0, 0, 0, 0.42)),
   ...DECKCHAIR_SPOTS.map((spot) => from(spot, 0, -0.05, Math.PI, 0.33)),
   ...FLOATS.map(({ x, z, yaw }) => ({ x, z, yaw, height: 0.2 })),

@@ -11,6 +11,7 @@ import {
   PILLAR_SPOTS,
   SNOWMAN,
   STAGE_SPOT,
+  MUSIC_ROOM,
   STUDIO,
   TERRACE,
   TERRACE_DOOR,
@@ -71,6 +72,8 @@ const swag = (from: At, to: At, sag: number) =>
 // Between the beams of the ceiling, which are 4 m apart, from west to east
 const HOUSE_ROWS = [-9.5, -3.4, 2.6, 7.6, 12.6];
 const STUDIO_ROWS = [2, 7, 12];
+// Not above the stage
+const MUSIC_ROWS = [4.4, 8.2, 14.5];
 const UNDER_BEAMS = HOUSE_HEIGHT - 0.34;
 
 function garlands(): THREE.Curve<At>[] {
@@ -90,6 +93,7 @@ function garlands(): THREE.Curve<At>[] {
   );
   const windowZ = HOUSE.south - 0.14;
   const windows = [
+    ...range(4, (i) => [MUSIC_ROOM.left + i * 2.75, MUSIC_ROOM.left + (i + 1) * 2.75]),
     ...range(7, (i) => [HOUSE.left + i * 3, HOUSE.left + i * 3 + 3]),
     [TERRACE_DOOR.left, 0],
     [0, TERRACE_DOOR.right],
@@ -99,6 +103,10 @@ function garlands(): THREE.Curve<At>[] {
     ...HOUSE_ROWS.flatMap((z) => spans(z, -20, 10)),
     ...HOUSE_ROWS.map((z) => swag(at(HOUSE.left, UNDER_BEAMS, z), at(-20, UNDER_BEAMS, z), 0.38)),
     ...STUDIO_ROWS.flatMap((z) => spans(z, STUDIO.left, 4)),
+    ...MUSIC_ROWS.flatMap((z) => spans(z, MUSIC_ROOM.left, 2)),
+    ...MUSIC_ROWS.map((z) =>
+      swag(at(MUSIC_ROOM.left + 8, UNDER_BEAMS, z), at(MUSIC_ROOM.right, UNDER_BEAMS, z), 0.3)
+    ),
     ...pillars,
     ...windows.map(([from, to]) => swag(at(from, 3.45, windowZ), at(to, 3.45, windowZ), 0.2))
   ];
@@ -122,7 +130,8 @@ function hangingSpots(): At[] {
       range(12, (i) => -22 + i * 4),
       [-12.5, -6.5, -0.4, 5.1, 10.1]
     ),
-    ...grid([26, 30, 34, 38], [4.5, 9.5, 13.6])
+    ...grid([26, 30, 34, 38], [4.5, 9.5, 13.6]),
+    ...grid([-30, -26.5], [6, 9.5, 13])
   ]
     .flatMap((spot, i) =>
       [0, 1].map((k) =>

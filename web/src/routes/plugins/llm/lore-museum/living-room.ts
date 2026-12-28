@@ -23,6 +23,8 @@ import {
   SEAT_HEIGHT,
   SEAT_WIDTH,
   SEATS_PER_COUCH,
+  MUSIC_ROOM,
+  PUB,
   STUDIO,
   TABLE_SPOT,
   POOLS,
@@ -63,7 +65,7 @@ export function createLivingRoom() {
       [-7.9, -5.6],
       [-9.2, -14.4],
       [6.6, -14.4],
-      [-23.3, 14.3],
+      [MUSIC_ROOM.left + 0.7, 14.4],
       [23.3, -0.9],
       [STUDIO.right - 0.7, 14.3],
       [STUDIO.right - 0.7, -0.8],
@@ -133,6 +135,10 @@ export function createLivingRoom() {
     ]),
     place({ x: HOUSE.left + 0.05, y: 3.3, z: 3.5, rotationY: Math.PI / 2 }, [
       buildNeon('INSERT COIN', 3.6, '#22d3ee', '#e0fbff')
+    ]),
+    // Seen from the music room, whose windows are right behind it
+    place({ x: (PUB.left + PUB.right) / 2 - 1.5, y: 2.2, z: PUB.north - 0.3, rotationY: Math.PI }, [
+      buildNeon('THE PUB', 3.6, '#fbbf24', '#fff7dd')
     ]),
     place({ x: -16.8, y: 3.4, z: HOUSE.north + 0.05, rotationY: 0 }, [
       buildNeon('LAN PARTY', 4, '#8b5cf6', '#ede6ff')

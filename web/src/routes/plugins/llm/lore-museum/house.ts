@@ -3,7 +3,8 @@
  * middle of the house at x = 0 and z = 0, and the north towards -z.
  *
  * From west to east: the LAN hall and the arcade, the cinema, the bossman's shop and the dining
- * table, the kitchen and the studio. In the south, behind the windows, is the terrace.
+ * table, the kitchen and the studio. In the south, behind the windows, is the terrace. West of the
+ * arcade is the music room.
  */
 import { around, BODY, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
@@ -36,6 +37,10 @@ export const KITCHEN: Rect = {
 };
 /** Next to the bossman's shop, always open */
 export const KITCHEN_DOOR = { north: -5.2, south: KITCHEN.south, height: 3.2 };
+/** Behind the arcade: the karaoke stage and the instruments */
+export const MUSIC_ROOM: Rect = { left: -35, right: HOUSE.left, north: 3, south: HOUSE.south };
+/** Next to the claw machine, always open, up to the ceiling */
+export const MUSIC_DOOR = { north: 8.6, south: MUSIC_ROOM.south };
 /** Between the LAN hall and the cinema */
 export const DIVIDER = { x: -8.5, north: -15, south: -5 };
 
@@ -48,6 +53,8 @@ export const HOUSE_AREAS: Rect[] = [
   { ...TERRACE_DOOR, north: HOUSE.south - 2, south: TERRACE.north + 2 },
   KITCHEN,
   { ...KITCHEN_DOOR, left: KITCHEN.left - 2, right: KITCHEN.left + 2 },
+  MUSIC_ROOM,
+  { ...MUSIC_DOOR, left: HOUSE.left - 2, right: HOUSE.left + 2 },
   PUB,
   { ...PUB_DOOR, left: PUB.right - 2, right: PUB.right + 2 }
 ];
@@ -64,7 +71,8 @@ export const HOUSE_ZONES = [
   { name: 'Claw machine', x: -21.6, z: 7.3, yaw: Math.PI / 2 },
   { name: 'Billiards', x: -17.6, z: 11.3, yaw: 0 },
   { name: 'Foosball', x: -12, z: 7.5, yaw: 0 },
-  { name: 'Karaoke', x: 6.6, z: 6, yaw: -Math.PI / 2 },
+  { name: 'Karaoke', x: -29, z: 11.5, yaw: Math.PI / 2 },
+  { name: 'Instruments', x: -30.4, z: 8.4, yaw: 0 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
   { name: 'Jukebox', x: -8.5, z: 2.8, yaw: 0 },
   { name: 'Doner', x: 18, z: -8.6, yaw: -Math.PI / 2 },
@@ -166,11 +174,30 @@ export const ARCADE_SPOTS: Spot[] = [1.4, 2.8, 4.2, 5.6].map((z) => ({
   z,
   rotationY: Math.PI / 2
 }));
-/** With its back to the dining table, open towards the dance floor */
-export const STAGE_SPOT: Spot = { x: 11.8, y: 0, z: 6, rotationY: -Math.PI / 2 };
-export const STAGE = { width: 5.2, depth: 3.4 };
-/** At the microphone, looking at the audience */
-export const MICROPHONE = { name: 'The microphone', x: 9.75, z: 6, yaw: Math.PI / 2 };
+/** Against the west wall of the music room, seen from the house through its door */
+export const STAGE_SPOT: Spot = { x: MUSIC_ROOM.left, y: 0, z: 11.5, rotationY: Math.PI / 2 };
+/** `microphone` is how far its stand is from the wall */
+export const STAGE = { width: 5.2, depth: 3.4, microphone: 2.5 };
+/** Behind it, looking at the audience */
+export const MICROPHONE = {
+  name: 'The microphone',
+  x: STAGE_SPOT.x + 2.05,
+  z: STAGE_SPOT.z,
+  yaw: -Math.PI / 2
+};
+/** Where the instruments are while nobody plays them. By index in `INSTRUMENTS` */
+export const INSTRUMENT_SPOTS: Spot[] = [
+  // The drums, in the corner. Who plays them is behind, looking at the room
+  { x: -32.9, y: 0, z: 5.3, rotationY: Math.PI / 4 },
+  { x: -28.6, y: 0, z: MUSIC_ROOM.north, rotationY: 0 },
+  // On their stands, with their back to the arcade
+  ...[4.4, 5.7, 7].map((z) => ({
+    x: MUSIC_ROOM.right - 0.2,
+    y: 0,
+    z,
+    rotationY: -Math.PI / 2
+  }))
+];
 /** Next to the arcade */
 export const CLAW_SPOT: Spot = { x: HOUSE.left, y: 0, z: 7.3, rotationY: Math.PI / 2 };
 /** The middle of the board, between the LAN hall and the arcade */
@@ -293,7 +320,10 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...DECKCHAIR_SPOTS.map((spot) => around(spot, 0.7, 1.9)),
   // Only the wall of the stage and its speakers: people walk on it
   footprint(STAGE_SPOT, STAGE.width, 0.7),
-  around({ x: 9.3, z: 6 }, 0.2, 0.2),
+  around({ x: STAGE_SPOT.x + STAGE.microphone, z: STAGE_SPOT.z }, 0.2, 0.2),
+  around(INSTRUMENT_SPOTS[0], 1.3, 1.3),
+  footprint(INSTRUMENT_SPOTS[1], 1.45, 0.65),
+  ...INSTRUMENT_SPOTS.slice(2).map((spot) => footprint(spot, 0.6, 0.6)),
   footprint(CLAW_SPOT, 1.1, 1.05),
   footprint(SHOP_SPOT, SHOP_WIDTH, SHOP_DEPTH),
   { ...KITCHEN, left: WORKTOPS.west, south: KITCHEN.north + WORKTOPS.depth + BODY },

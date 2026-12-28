@@ -52,6 +52,7 @@ use crate::{
     foosball::{self, Foosball},
     grand_prix::{self, BestLaps, Race},
     house_trivia::{self, Trivia},
+    instruments::{Instruments, Note},
     karaoke::{self, Karaoke},
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
@@ -71,7 +72,6 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The website sends 10 poses a second
 const MAX_MESSAGES_PER_SECOND: u32 = 40;
 const MAX_MESSAGE_BYTES: usize = 1024;
-/// Same limit on the website
 /// A bit more than on the website: people move meanwhile
 const TOUCH_DISTANCE: f32 = 4.0;
 const TOUCH_EVERY: Duration = Duration::from_millis(700);
@@ -185,6 +185,7 @@ struct People {
     /// The post the cookbook of the kitchen lies open at, see [`food`](crate::food)
     // ponytail: not saved, it's at its cover after a restart
     cookbook: Option<MessageId>,
+    instruments: Instruments,
     butler: Butler,
     whiteboard: Whiteboard,
 }
@@ -648,6 +649,15 @@ enum FromVisitor {
         by: Option<UserId>,
     },
     BringBackDrawing,
+    /// Of the music room, by index in the website's list
+    TakeInstrument {
+        instrument: u8,
+    },
+    PutDownInstrument,
+    /// What they played since the last time
+    PlayNotes {
+        notes: Vec<Note>,
+    },
     Leave,
 }
 
@@ -702,6 +712,15 @@ enum ToVisitor<'a> {
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
         cookbook: Option<MessageId>,
+        instruments: &'a Instruments,
+    },
+    InstrumentsChanged {
+        instruments: &'a Instruments,
+    },
+    // ponytail: to everyone, the website leaves out who is too far. Like voices if that's too much
+    NotesPlayed {
+        id: u64,
+        notes: &'a [Note],
     },
     CookbookOpened {
         post: MessageId,
@@ -923,6 +942,7 @@ impl Museum {
                 orders: Orders::new(Instant::now()),
                 pets: Pets::default(),
                 cookbook: None,
+                instruments: Instruments::default(),
                 butler: Butler::default(),
                 whiteboard,
             }),
@@ -1575,7 +1595,7 @@ impl Museum {
         } = people;
         let now = Instant::now();
         let is_visitor = visitors.contains_key(&id);
-        // One show at a time: they're next to each other
+        // One show at a time
         let is_trivia_on = trivia.is_some() || *is_trivia_wanted;
         if matches!(message, FromVisitor::StartTrivia)
             && is_visitor
@@ -1892,6 +1912,7 @@ impl Museum {
             has_whiteboard: true,
             pets: people.pets.view(now),
             cookbook: people.cookbook,
+            instruments: &people.instruments,
         };
         (everyone.to_json(), self.messages.subscribe())
     }
@@ -1919,6 +1940,7 @@ impl Museum {
             claw,
             pets,
             cookbook,
+            instruments,
             butler,
             ..
         } = &mut *people;
@@ -2194,7 +2216,25 @@ impl Museum {
                     self.send(ToVisitor::CookbookOpened { post });
                 }
             }
+            FromVisitor::TakeInstrument { instrument } => {
+                if visitors.contains_key(&id) && instruments.take(id, instrument) {
+                    self.send(ToVisitor::InstrumentsChanged { instruments });
+                }
+            }
+            FromVisitor::PutDownInstrument => {
+                if instruments.put_down(id) {
+                    self.send(ToVisitor::InstrumentsChanged { instruments });
+                }
+            }
+            FromVisitor::PlayNotes { notes } => {
+                if instruments.can_play(id, &notes) {
+                    self.send(ToVisitor::NotesPlayed { id, notes: &notes });
+                }
+            }
             FromVisitor::Leave => {
+                if instruments.put_down(id) {
+                    self.send(ToVisitor::InstrumentsChanged { instruments });
+                }
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
                 }
@@ -3369,6 +3409,43 @@ mod tests {
         // For who comes later
         let everyone: Value = serde_json::from_str(&museum.join(2).0).unwrap();
         assert_eq!(everyone["cookbook"], "20");
+    }
+
+    #[test]
+    fn instruments_are_heard_until_who_plays_leaves() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        let everyone: Value = serde_json::from_str(&everyone).unwrap();
+        assert_eq!(
+            everyone["instruments"],
+            json!([null, null, null, null, null])
+        );
+        let take = json!({ "type": "take_instrument", "instrument": 2 });
+        let play = json!({ "type": "play_notes", "notes": [[52, 1200, true], [52, 1310, false]] });
+        for sent in [
+            json!({ "type": "move", "pose": pose(1.0) }),
+            // Nothing in their hands yet
+            play.clone(),
+            take,
+            play,
+        ] {
+            museum.receive(1, &member(), message(sent));
+        }
+        museum.receive(1, &member(), FromVisitor::Leave);
+        let received = std::iter::from_fn(|| messages.try_recv().ok())
+            .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+            .collect_vec();
+        let changed =
+            |players: Value| json!({ "type": "instruments_changed", "instruments": players });
+        assert_eq!(
+            received[1..],
+            [
+                changed(json!([null, null, 1, null, null])),
+                json!({ "type": "notes_played", "id": 1, "notes": [[52, 1200, true], [52, 1310, false]] }),
+                changed(json!([null, null, null, null, null])),
+                json!({ "type": "left", "id": 1 }),
+            ]
+        );
     }
 
     #[test]

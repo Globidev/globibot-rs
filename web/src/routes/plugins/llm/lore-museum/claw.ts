@@ -393,7 +393,7 @@ export function createClaw(callbacks: {
       const at = origin.addScaledVector(direction, (FLOOR + PLUSHIE - origin.y) / direction.y);
       return { x: at.x, z: at.z - MIDDLE };
     },
-    isNear: (x, z) => x < CLAW_SPOT.x + 3 && Math.abs(z - CLAW_SPOT.z) < 0.9
+    isNear: (x, z) => x > CLAW_SPOT.x && x < CLAW_SPOT.x + 3 && Math.abs(z - CLAW_SPOT.z) < 0.9
   };
   return table;
 }

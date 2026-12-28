@@ -52,9 +52,11 @@ import {
   DARTS_SPOT,
   HOUSE,
   HOUSE_MIRROR,
+  INSTRUMENT_SPOTS,
   KITCHEN,
   loungeSeat,
   MICROPHONE,
+  MUSIC_ROOM,
   PUB,
   STUDIO,
   SEAT_HEIGHT,
@@ -142,7 +144,9 @@ import {
 } from './grand-prix';
 import { createRaceTrack } from './race-track';
 import { createPets, PETS, type Following } from './pets';
-import { bedroomChairs, chairAt, chairNear, CHAIRS, type Chair } from './chairs';
+import { bedroomChairs, chairAt, chairNear, CHAIRS, INSTRUMENT_CHAIRS, type Chair } from './chairs';
+import { buildHeld, createInstruments, HOLDS } from './instrument-models';
+import { SAXOPHONE, type Players } from './instruments';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
 import { beep, createElevatorMusic, playShutter, playSlap, playSplash } from './sounds';
@@ -164,7 +168,7 @@ import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
 import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
-import { lightKitchen } from './house-shell';
+import { moveLamp } from './house-shell';
 import { createSkyline } from './skyline';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
@@ -257,13 +261,17 @@ type Callbacks = {
   /** Whether we're close enough to the darts to play */
   onneardarts: (isNear: boolean) => void;
   /** Ours, with where it lands: see `Dart` */
+  /** Null when the plugin doesn't know about them */
+  instruments: () => Players | null;
+  /** We do something else now */
+  onputdown: () => void;
   onthrow: (x: number, y: number) => void;
   darts: () => DartsGame | null;
   /** The table we could play at, null when there's none in front of us */
   onneartable: (table: TableName | null) => void;
   karaoke: () => Karaoke | null;
   /** Whether we hear the stage, and whether we're close enough to sing */
-  onstage: (place: { isNear: boolean; isOnDanceFloor: boolean } | null) => void;
+  onstage: (place: StagePlace) => void;
   trivia: () => TriviaNow | null;
   /** Who the pets follow, null when they can't be petted */
   pets: () => ReadonlyMap<number, Following> | null;
@@ -384,6 +392,14 @@ const PET_SOUNDS: [number, number, number][] = [
   [70, 60, 0.5]
 ];
 
+/** Where we are around the stage of the karaoke, and the dance floor where the trivia is */
+export type StagePlace = {
+  isNear: boolean;
+  isInAudience: boolean;
+  isOnDanceFloor: boolean;
+  seesTrivia: boolean;
+};
+
 /** The names of who we can slap and tuck in, and whether we can lie down */
 export type Reach = {
   slap: string | null;
@@ -415,6 +431,8 @@ export type Reach = {
   /** Next to the boxing ring, not in it */
   ring: boolean;
   mirror: boolean;
+  /** A free one of the music room, to play. By index in `INSTRUMENTS` */
+  instrument: number | null;
   /** The camera we're at */
   tripod: number | null;
   tv: boolean;
@@ -443,6 +461,7 @@ export type Use =
   | 'doorbell'
   | 'darts'
   | 'stage'
+  | 'instrument'
   | 'race'
   | 'trivia'
   | 'takeChair'
@@ -466,7 +485,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.46.0';
+const MUSEUM_VERSION = '1.47.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -486,6 +505,7 @@ const FALL_SECONDS = 1.3;
 const GRAVITY = 12;
 // Slapping and tucking in. The plugin accepts a bit more
 const TOUCH_DISTANCE = 2.6;
+const INSTRUMENT_REACH = 2;
 const TOUCH_SECONDS = 1;
 // Whoever is slapped goes back a meter
 const SHOVE_SECONDS = 0.3;
@@ -644,7 +664,7 @@ export function createLoreMuseum(
       lamp.intensity = intensity;
       lamp.distance = distance;
     });
-    lightKitchen(house.lamps.at(-1)!, eye);
+    moveLamp(house.lamps.at(-1)!, eye);
   }
 
   const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, NEAR, 300);
@@ -1066,6 +1086,7 @@ export function createLoreMuseum(
       HOUSE,
       STUDIO,
       KITCHEN,
+      MUSIC_ROOM,
       TERRACE,
       PUB,
       GROUNDS,
@@ -1720,7 +1741,7 @@ export function createLoreMuseum(
   house.group.add(billiards.group, foosball.group, claw.group);
   const stage = createStage();
   house.group.add(stage.group);
-  let stagePlace = '';
+  let shownStagePlace = '';
   let isNearStage = false;
   function updateStage(seconds: number, now: number) {
     const hears = ({ x, z }: { x: number; z: number }) =>
@@ -1728,13 +1749,89 @@ export function createLoreMuseum(
     const { x, z } = visitor.position;
     const isNear = insideId === null && Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < 3.4;
     const isOnDanceFloor = laneAt(x, z) !== null;
-    const place = insideId === null && hears(visitor.position) ? { isNear, isOnDanceFloor } : null;
+    const place: StagePlace = {
+      isNear,
+      isInAudience: insideId === null && hears(visitor.position),
+      isOnDanceFloor,
+      seesTrivia:
+        insideId === null &&
+        Math.hypot(x - DANCE_FLOOR.x, z - DANCE_FLOOR.z) < STAGE_HEARING_DISTANCE
+    };
     isNearStage = isNear && !isPlaying();
     const json = JSON.stringify(place);
-    if (json !== stagePlace) callbacks.onstage(place);
-    stagePlace = json;
+    if (json !== shownStagePlace) callbacks.onstage(place);
+    shownStagePlace = json;
     const audience = positions().filter(hears).length - 1;
     stage.update(seconds, reducedMotion.matches ? 0 : now / 1000, callbacks.karaoke(), audience);
+  }
+
+  const instruments = createInstruments();
+  house.group.add(instruments.group);
+  // In our own hands: seen like the doners
+  const ownHeld = new Map(
+    Object.keys(HOLDS).map((index) => {
+      const held = buildHeld(Number(index));
+      setLayer(held, OWN_LAYER);
+      return [Number(index), held] as const;
+    })
+  );
+  camera.add(...ownHeld.values());
+  let playedNoteAgo = Infinity;
+
+  const ownInstrument = (): number | null => {
+    const id = callbacks.ownId();
+    const index = id === null ? -1 : (callbacks.instruments()?.indexOf(id) ?? -1);
+    return index === -1 ? null : index;
+  };
+
+  /** The one in front of us, or whose seat we're on */
+  function freeInstrument(): number | null {
+    const players = callbacks.instruments();
+    if (!players || insideId !== null || ownInstrument() !== null || ride) return null;
+    const { x, z } = visitor.position;
+    const near = INSTRUMENT_SPOTS.map((spot, index) => {
+      const at = INSTRUMENT_CHAIRS[index] ?? spot;
+      return { index, distance: Math.hypot(at.x - x, at.z - z) };
+    })
+      .filter(({ index, distance }) => players[index] === null && distance < INSTRUMENT_REACH)
+      .toSorted((a, b) => a.distance - b.distance)[0];
+    if (!near) return null;
+    const chair: Chair | undefined = INSTRUMENT_CHAIRS[near.index];
+    // Someone else can sit there without playing
+    const isSeatFree = !chair || ownChair?.chair === chair || freeChair(chair) === chair;
+    return isSeatFree && (!ownChair || ownChair.chair === chair) ? near.index : null;
+  }
+
+  function playInstrument() {
+    const instrument = freeInstrument();
+    if (instrument === null) return;
+    const chair = INSTRUMENT_CHAIRS[instrument];
+    if (chair) takeChair(chair);
+    path = [];
+    pressedKeys.clear();
+    callbacks.onselect({ type: 'instrument', instrument });
+  }
+
+  /** Puts ours down when we do something else */
+  function updateInstruments(seconds: number) {
+    const players = callbacks.instruments();
+    instruments.show(players);
+    const own = ownInstrument();
+    const chair = INSTRUMENT_CHAIRS[own ?? -1];
+    const isBusy = isPlaying() || isWatching || isWriting || isSwimming || ride || ownBed;
+    if (own !== null && (isBusy || attraction || (chair && ownChair?.chair !== chair)))
+      callbacks.onputdown();
+    playedNoteAgo += seconds;
+    const move = Math.exp(-playedNoteAgo * 12) * (reducedMotion.matches ? 0 : 1);
+    for (const [index, held] of ownHeld) {
+      held.visible = index === own;
+      const isSaxophone = index === SAXOPHONE;
+      // Next to its keys on the page
+      const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+      held.position.set(Math.min(0.55, halfWidth * 0.6), isSaxophone ? -0.3 : -0.27, -0.8);
+      held.rotation.set(isSaxophone ? 0.3 : 0.5, isSaxophone ? 0.5 : 0, isSaxophone ? 0 : -0.45);
+      held.position.y -= 0.012 * move;
+    }
   }
 
   // The place in a bed we're in. We're next to it, for when we get up
@@ -1986,6 +2083,7 @@ export function createLoreMuseum(
       stream: stream.isHeard(),
       ring: isFree && isNearRing(visitor.position),
       mirror: isFree && isAtMirror(),
+      instrument: isFree ? freeInstrument() : null,
       tripod: isFree ? nearTripod() : null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
       energy: Math.ceil(energy),
@@ -2019,6 +2117,7 @@ export function createLoreMuseum(
   /** What E does here, first come first served. Food and drinks are on R, so they're left out */
   function useAction(): Use {
     const { x, z } = visitor.position;
+    if (freeInstrument() !== null) return 'instrument';
     if (ownChair) return 'leaveChair';
     if (inReach.tuck !== null) return 'tuck';
     if (inReach.bed) return 'bed';
@@ -2070,6 +2169,7 @@ export function createLoreMuseum(
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
+    else if (use === 'instrument') playInstrument();
     else if (use === 'race') callbacks.onselect({ type: 'race' });
     else if (use === 'trivia') callbacks.onselect({ type: 'trivia' });
     else if (use === 'attraction') climb();
@@ -2410,7 +2510,9 @@ export function createLoreMuseum(
     else if (hit?.target?.type === 'butler') butler.ask();
     else if (hit?.target?.type === 'pump') orderDrink(hit.target.drink);
     else if (hit?.target?.type === 'pizza') takeSlice();
-    else if (hit?.target?.type === 'pet') {
+    else if (hit?.target?.type === 'instrument') {
+      if (hit.target.instrument === freeInstrument()) playInstrument();
+    } else if (hit?.target?.type === 'pet') {
       // Not from across the room
       if (hit.target.pet === nearPet) petIt();
     }
@@ -2904,6 +3006,8 @@ export function createLoreMuseum(
       const { group } = character;
       dress(character, member.user_id);
       character.wear(pose.accessories | donerOf(member.user_id));
+      const instrument = callbacks.instruments()?.indexOf(id) ?? -1;
+      character.hold(instrument === -1 ? null : instrument);
       character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
       const isBeside = watchesWithUs(pose.seat);
       if (visitor.emote === VANISH && target) {
@@ -3190,6 +3294,7 @@ export function createLoreMuseum(
   function poseOwnCharacter(own: DiscordMember, seconds: number, eye: THREE.Vector3) {
     const character = getOwnCharacter(own);
     character.wear(settings.accessories);
+    character.hold(ownInstrument());
     character.ride(ride?.index ?? null, surroundings?.texture ?? null);
     const lift = ownChair ? ownChair.chair.height - SEAT_HEIGHT : jump.height;
     character.group.position.copy(visitor.position).setY(lift);
@@ -3746,6 +3851,7 @@ export function createLoreMuseum(
     updateTables(seconds);
     updateBoxing(seconds);
     updateStage(seconds, now);
+    updateInstruments(seconds);
     updateWhiteboard(now);
     updateChair();
     updateRace(now);
@@ -3904,6 +4010,12 @@ export function createLoreMuseum(
     pet: petIt,
     lieDown,
     getUp,
+    playInstrument,
+    /** Someone's arms move, or ours when it's null */
+    showNote(id: number | null) {
+      if (id === null) playedNoteAgo = 0;
+      (id === null ? ownCharacter : characters.get(id))?.playNote();
+    },
     /** The button for touch screens */
     holdTable(isHeld: boolean) {
       const table = playedTable();
@@ -4046,6 +4158,7 @@ export function createLoreMuseum(
       city.dispose();
       stream.dispose();
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
+      for (const held of ownHeld.values()) disposeGroup(held, new Set());
       for (const picture of pictures) picture.dispose();
       floorMirror.dispose();
       wallMirror.dispose();

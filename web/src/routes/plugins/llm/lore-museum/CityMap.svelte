@@ -35,7 +35,7 @@
     HOUSE_FURNITURE,
     HOUSE_ZONES,
     POOLS,
-    PUB,
+    MUSIC_ROOM,
     STUDIO,
     TERRACE
   } from './house';
@@ -65,7 +65,12 @@
   let bounds = $derived(
     {
       museum: city.bounds,
-      house: { left: PUB.left, right: STUDIO.right, north: HOUSE.north, south: TERRACE.south },
+      house: {
+        left: MUSIC_ROOM.left,
+        right: STUDIO.right,
+        north: HOUSE.north,
+        south: TERRACE.south
+      },
       bedrooms: upstairs,
       arena: { ...GROUNDS, left: LANES.left }
     }[floor]

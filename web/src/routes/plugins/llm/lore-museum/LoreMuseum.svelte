@@ -25,6 +25,7 @@
     type Destination,
     type MuseumContent,
     type Reach,
+    type StagePlace,
     type Use
   } from './scene';
   import { loadArts, type Art } from './art';
@@ -43,6 +44,9 @@
   import { DROP_MS, triesLeft } from './claw';
   import type { TableName } from './table-game';
   import KaraokePanel from './KaraokePanel.svelte';
+  import InstrumentPanel from './InstrumentPanel.svelte';
+  import { createBand } from './instrument-sounds';
+  import { createRhythm, INSTRUMENTS } from './instruments';
   import { MICROPHONE, TRIPODS } from './house';
   import GrandPrixPanel from './GrandPrixPanel.svelte';
   import TriviaPanel from './TriviaPanel.svelte';
@@ -170,6 +174,10 @@
     [
       'In the boxing ring',
       'Click or J: jab. Right click or K: a heavy punch. Hold Space to guard, C to duck. Press again and again to get up'
+    ],
+    [
+      'With an instrument',
+      "A to ' and the row above are its notes, Z and X lower and higher. The arrows still walk, Escape puts it down"
     ],
     ['Drag', 'Look around'],
     ['Click', 'Point there, or use what you click']
@@ -415,7 +423,7 @@
     return isAtClaw && visitors.claw ? 'claw' : null;
   });
   // Null when we don't hear it
-  let stagePlace = $state.raw<{ isNear: boolean; isOnDanceFloor: boolean } | null>(null);
+  let stagePlace = $state.raw<StagePlace | null>(null);
   // One show at a time
   let canStartTrivia = $derived(
     visitors.hasTrivia &&
@@ -444,13 +452,16 @@
     stream: false,
     ring: false,
     mirror: false,
+    instrument: null,
     tripod: null,
     tv: false,
     energy: 0,
     use: null
   });
   /** E when it does this, else the action's own key */
-  const keyFor = (use: Use, own: string | null = null) => (reach.use === use ? 'E' : own);
+  const keyFor = (use: Use, own: string | null = null) =>
+    // These play notes
+    ownInstrument !== null ? null : reach.use === use ? 'E' : own;
   let isNearStart = $state(false);
   let isRacing = $derived(visitors.race?.racers.some(({ id }) => id === visitors.ownId) ?? false);
   let canJoinRace = $derived(
@@ -476,7 +487,9 @@
         settings.accessories = toggleAccessory(settings.accessories, doner);
     });
   }
-  let isTriviaShown = $derived(visitors.trivia !== null && stagePlace !== null && !isWatching);
+  let isTriviaShown = $derived(
+    visitors.trivia !== null && (stagePlace?.seesTrivia ?? false) && !isWatching
+  );
   let isPickingSong = $state(false);
   let isSongQueued = $derived(
     visitors.karaoke?.songs.some(({ singer }) => singer === visitors.ownId) ?? false
@@ -487,12 +500,41 @@
     visitors.karaoke !== null &&
       !visitors.trivia &&
       !isWatching &&
-      (isPickingSong || isSongQueued || (stagePlace !== null && visitors.karaoke.songs.length > 0))
+      (isPickingSong ||
+        isSongQueued ||
+        (stagePlace?.isInAudience && visitors.karaoke.songs.length > 0))
   );
   function pickSong() {
     if (!visitors.karaoke || visitors.trivia || isSongQueued) return;
     museum?.stopWalking();
     isPickingSong = true;
+  }
+
+  const band = createBand();
+  $effect(() => band.setVolume(settings.instrumentVolume));
+  $effect(() => band.show(visitors.instruments ?? [], visitors.ownId));
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing shows it
+  const rhythms = new Map<number, ReturnType<typeof createRhythm>>();
+  visitors.listenToNotes((id, notes) => {
+    const instrument = visitors.instruments?.indexOf(id) ?? -1;
+    if (instrument === -1 || !museum) return;
+    const rhythm = rhythms.get(id) ?? createRhythm();
+    rhythms.set(id, rhythm);
+    for (const [pitch, at, isOn] of notes) {
+      const now = performance.now();
+      const delay = rhythm(at, now) - now;
+      band.play(id, instrument, pitch, isOn, delay);
+      if (isOn) setTimeout(() => museum?.showNote(id), delay);
+    }
+  });
+  let ownInstrument = $derived.by(() => {
+    const index = visitors.ownId === null ? -1 : visitors.instruments?.indexOf(visitors.ownId);
+    return index === undefined || index === -1 ? null : index;
+  });
+  let instrumentPanel = $state<ReturnType<typeof InstrumentPanel>>();
+  function putDownInstrument() {
+    visitors.putDownInstrument();
+    museum?.leaveChair();
   }
 
   // With the TV or the karaoke there's enough to listen to
@@ -709,6 +751,10 @@
               if (canStartTrivia) visitors.startTrivia();
               return;
             }
+            if (target.type === 'instrument') {
+              visitors.takeInstrument(target.instrument);
+              return;
+            }
             if (target.type === 'stage') {
               pickSong();
               return;
@@ -751,6 +797,8 @@
           takeDrawn: visitors.takeDrawn,
           ondraw: visitors.draw,
           onneardarts: (isNear) => (isNearDarts = isNear),
+          instruments: () => visitors.instruments,
+          onputdown: visitors.putDownInstrument,
           onthrow: visitors.throwDart,
           darts: () => visitors.darts,
           onneartable: (table) => (nearTable = table),
@@ -797,7 +845,7 @@
           onleaverace: visitors.leaveRace,
           onstage: (place) => {
             stagePlace = place;
-            if (!place?.isNear) isPickingSong = false;
+            if (!place.isNear) isPickingSong = false;
           },
           onshoot: visitors.shootBilliards,
           billiards: () => ({ game: visitors.billiards, shot: visitors.billiardsShot }),
@@ -841,7 +889,10 @@
           takenSeats: visitors.takenSeats,
           isHeard: voices.isHeard,
           isTalking: () => voices.isTalking,
-          onhear: (ear, people) => voices.place(ear, people, singer),
+          onhear: (ear, people) => {
+            voices.place(ear, people, singer);
+            band.place(ear, people);
+          },
           onwatch: (tv) => {
             isWatching = tv !== null;
             if (tv !== null) watchedTv = tv;
@@ -859,7 +910,9 @@
         return () => {
           clearTimeout(idleTimeout);
           visitors.listen(null);
+          visitors.listenToNotes(null);
           voices.close();
+          band.close();
           visitors.leave();
           created.dispose();
         };
@@ -1125,6 +1178,7 @@
     else if (isTryingOn) wantsOutfit = null;
     else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
+    else if (ownInstrument !== null) putDownInstrument();
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
     else if (playedTable) leaveTable(playedTable);
@@ -1173,6 +1227,11 @@
       return;
     }
     if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
+    // Its keys are all over the keyboard: only the arrows still walk
+    if (instrumentPanel?.keyDown(event)) {
+      event.preventDefault();
+      return;
+    }
     const isOnButton = event.target instanceof HTMLButtonElement;
     if (event.code === 'KeyT' || (event.key === 'Enter' && !isOnButton && playedCabinet === null)) {
       event.preventDefault();
@@ -1373,6 +1432,7 @@
   onkeyup={(event) => {
     // Here for the same reason: we would walk forever
     museum?.keyUp(event.code);
+    instrumentPanel?.keyUp(event.code);
     if (event.code === 'KeyF') voices.stopTalking();
     if (event.code === 'KeyG') releaseTouchKey();
     // Jumping isn't pressing the button that was clicked last
@@ -1382,6 +1442,7 @@
     closeWheel();
     museum?.stopWalking();
     voices.stopTalking();
+    instrumentPanel?.releaseAll();
   }}
 />
 
@@ -1743,6 +1804,15 @@
           keyFor('tripod')
         )}
       {/if}
+      {#if reach.instrument !== null}
+        {@const { name, emoji, isHeld } = INSTRUMENTS[reach.instrument]}
+        {@render mainButton(
+          'icon-[mdi--music-clef-treble]',
+          `${isHeld ? 'Pick up' : 'Play'} the ${name} ${emoji}`,
+          houseButton(() => museum?.playInstrument()),
+          keyFor('instrument')
+        )}
+      {/if}
       {#if reach.mirror && !isTryingOn}
         {@render mainButton(
           'icon-[mdi--hanger]',
@@ -1904,7 +1974,9 @@
       bind:isOn={settings.hasMusic}
       bind:isSmall={settings.isMusicSmall}
       isSomeoneTalking={() =>
-        voices.isTalking || visitors.others().some(({ id }) => voices.isHeard(id))}
+        voices.isTalking ||
+        band.isHeard() ||
+        visitors.others().some(({ id }) => voices.isHeard(id))}
       hasSidePanel={isDecorating || isTryingOn || hasRemote}
       onaction={() => museumDialog.focus()}
     />
@@ -2273,6 +2345,21 @@
           onleave={() => visitors.gamble({ do: 'leave' })}
           onaction={() => museumDialog.focus()}
         />
+      {:else if ownInstrument !== null}
+        {@const instrument = ownInstrument}
+        {#key instrument}
+          <InstrumentPanel
+            bind:this={instrumentPanel}
+            {instrument}
+            onnote={(pitch, isOn) => {
+              band.play(null, instrument, pitch, isOn);
+              visitors.playNote(pitch, isOn);
+              if (isOn) museum?.showNote(null);
+            }}
+            onputdown={putDownInstrument}
+            onaction={() => museumDialog.focus()}
+          />
+        {/key}
       {:else if playedTable}
         <TablePanel
           table={playedTable}
@@ -2668,6 +2755,22 @@
                   max="1"
                   step="0.05"
                   bind:value={settings.streamVolume}
+                  class="accent-amber-400"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="flex justify-between">
+                  Instruments
+                  <span class="text-gray-400 tabular-nums"
+                    >{Math.round(settings.instrumentVolume * 100)}%</span
+                  >
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  bind:value={settings.instrumentVolume}
                   class="accent-amber-400"
                 />
               </label>

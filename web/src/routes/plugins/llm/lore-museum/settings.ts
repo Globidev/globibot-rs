@@ -26,6 +26,8 @@ export type Settings = {
   musicVolume: number;
   // Of the live streams of members, also from 0 to 1
   streamVolume: number;
+  // Of what others and ourselves play in the music room, also from 0 to 1
+  instrumentVolume: number;
   hasMusic: boolean;
   // Its player as small as YouTube allows
   isMusicSmall: boolean;
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceVolume: 1,
   musicVolume: 0.3,
   streamVolume: 0.8,
+  instrumentVolume: 0.7,
   // Its player has to be visible: it would hide a third of a phone
   isMusicSmall: false,
   hasMusic: !window.matchMedia('(pointer: coarse)').matches,

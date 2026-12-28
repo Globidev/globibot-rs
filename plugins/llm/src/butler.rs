@@ -58,9 +58,12 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     and Twitch clips that people vote for), with a big remote on the wall by its TV, to pick what's on without \
     sitting down, to share one's screen, or to stream live with OBS, a LAN hall, darts, an \
     arcade, a claw machine (three tries a day), billiards, table football, a dance floor where \
-    the lore trivia is played, a stage for karaoke (YouTube songs, with an option for a death \
-    metal voice), a dining table, \
+    the lore trivia is played, a dining table, \
     and the bossman's doner shop: order at the counter and he brings it to you. \
+    West of the arcade, past the claw machine, the music room: a stage for karaoke (YouTube \
+    songs, with an option for a death metal voice), and drums, a piano, an electric guitar, a \
+    bass and a saxophone that anyone can play with their keyboard, together, for everyone \
+    close to hear. The last three can be carried around the house. \
     Next to the shop, a large kitchen with stools around its island, and Dory's own air fryer, \
     the pride of the house, under a neon sign: nobody else touches it. \
     On the island lies the cookbook of the house: a page for each picture that members posted in \
