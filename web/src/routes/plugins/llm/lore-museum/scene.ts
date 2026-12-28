@@ -201,6 +201,7 @@ import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './
 import { createChristmas } from './christmas';
 import { createFireworks } from './fireworks';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
+import { buildArts, type Art } from './art';
 import { buildGallery } from './gallery';
 import { pictureUrl, type StarboardPost } from './starboard';
 import { buildVehicle, VEHICLES } from './vehicles';
@@ -438,7 +439,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.36.0';
+const MUSEUM_VERSION = '1.37.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -750,6 +751,14 @@ export function createLoreMuseum(
   const christmas = isChristmas(Date.now()) ? createChristmas() : null;
   if (christmas) house.group.add(christmas.group);
   let gallery = new THREE.Group();
+  // Of the walls of the museum, until someone goes there: they're large
+  let artsToHang: Art[] = [];
+  let memberNames = new Map<string, string>();
+  function hangArts() {
+    if (artsToHang.length === 0) return;
+    scene.add(buildArts(artsToHang, memberNames, loadTexture));
+    artsToHang = [];
+  }
   const shop = createShop();
   house.group.add(shop.group);
   const puffs = createPuffs();
@@ -1080,6 +1089,7 @@ export function createLoreMuseum(
       group.add(built.group);
     });
     const names = doors.map(({ member }) => member.username);
+    memberNames = new Map(doors.map(({ userId, member }) => [userId, member.username]));
     const faces = doors.map(({ member }) => loadTexture(member.avatar_url));
     const welcomes = [
       { title: 'The Movie Night Gaming House', x: ARRIVAL.x, z: ARRIVAL.z - 5 },
@@ -3466,6 +3476,7 @@ export function createLoreMuseum(
     // Before the cinema dims them
     const floor = floorAt(visitor.position) ?? 'museum';
     light(floor, visitor.position);
+    if (floor === 'museum') hangArts();
     if (floor === 'bedrooms') {
       upstairs.update(reducedMotion.matches ? 0 : performance.now() / 1000, visitor.position);
     }
@@ -3711,6 +3722,10 @@ export function createLoreMuseum(
   return {
     show,
     takePhoto,
+    /** Once */
+    showArts(arts: Art[]) {
+      artsToHang = arts;
+    },
     showStarboard(posts: StarboardPost[]) {
       starboardPosts = new Map(posts.map((post) => [post.id, post]));
       house.group.remove(gallery);

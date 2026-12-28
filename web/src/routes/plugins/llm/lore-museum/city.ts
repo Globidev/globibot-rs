@@ -328,13 +328,33 @@ export const BENCH_SPOTS: Spot[] = [
 ].map(([x, z]) => ({ x, y: 0, z: MUSEUM_Z + z, rotationY: Math.atan2(-x, -z) }));
 /** In the middle of the hub */
 export const FOUNTAIN_RADIUS = 1.6;
-/** On the south wall of the hub */
+/** On the north wall of the hub, next to the elevator */
 export const PORTRAIT_SPOT: Spot = {
-  x: 7.4,
+  x: 5.5,
   y: 0,
-  z: MUSEUM_Z + HUB_SIZE / 2,
-  rotationY: Math.PI
+  z: MUSEUM_Z - HUB_SIZE / 2,
+  rotationY: 0
 };
+/**
+ * The drawings of members on the walls of the hub, in the order of the plugin (`ARTS`): the middle
+ * of each, and how wide it can be. Between the ways out and the trees in the corners
+ */
+export const ART_SPOTS: (Spot & { width: number })[] = [
+  // North and south, then west and east. The second and third drawings are the narrow ones
+  { x: -6.8, side: -1 },
+  { x: 5.45, side: 1, width: 2.35 },
+  { x: 8.35, side: 1, width: 2.35 },
+  { x: -6.8, side: 1 },
+  { z: -6.8, side: -1 },
+  { z: 6.8, side: -1 },
+  { z: -6.2, side: 1 },
+  { z: 6.8, side: 1 }
+].map(({ x, z = 0, side, width = 3.6 }) => {
+  const wall = (side * HUB_SIZE) / 2;
+  return x === undefined
+    ? { x: wall, y: 2.45, z: MUSEUM_Z + z, rotationY: (-side * Math.PI) / 2, width }
+    : { x, y: 2.45, z: MUSEUM_Z + wall, rotationY: side === 1 ? Math.PI : 0, width };
+});
 
 // From the middle of someone to what they bump into
 export const BODY = 0.28;

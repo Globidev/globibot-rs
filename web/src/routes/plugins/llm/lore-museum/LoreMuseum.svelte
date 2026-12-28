@@ -27,6 +27,7 @@
     type Reach,
     type Use
   } from './scene';
+  import { loadArts, type Art } from './art';
   import { loadStarboard, type StarboardPost } from './starboard';
   import StarredView from './StarredView.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
@@ -739,6 +740,9 @@
   }
 
   $effect(() => museum?.showStarboard(starboard));
+  let arts = $state.raw<Art[]>([]);
+  loadArts().then((loaded) => (arts = loaded));
+  $effect(() => museum?.showArts(arts));
   $effect(() => museum?.showBedrooms(visitors.bedrooms));
   $effect(() => museum?.showPlushies(visitors.claw ?? {}));
   $effect(() => museum?.setSettings({ ...settings }));
