@@ -1,3 +1,4 @@
+pub mod art;
 pub mod imageops;
 
 pub use anyhow;

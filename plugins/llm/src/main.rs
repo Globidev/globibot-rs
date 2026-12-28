@@ -1,4 +1,5 @@
 mod arcade;
+mod art;
 mod bedrooms;
 mod billiards;
 mod bowling;
@@ -645,6 +646,8 @@ impl WebServer {
             .route("/lore/outdated", axum::routing::post(llm_lore_outdated))
             .route("/starboard", axum::routing::get(starboard::web_list))
             .route("/starboard/image", axum::routing::get(starboard::web_image))
+            .route("/art", axum::routing::get(art::web_list))
+            .route("/art/image", axum::routing::get(art::web_image))
             .route("/museum", axum::routing::any(museum::web_connect))
             .route(
                 "/museum/photo",
@@ -1057,6 +1060,8 @@ struct LlmPlugin {
     starboard_channel_id: Option<ChannelId>,
     /// What's posted there, for the website
     starboard: Starboard,
+    /// For the walls of the museum. Empty without `ART_IMG_PATH`
+    arts: Vec<art::Art>,
     /// Where Starboard comments are posted, instead of replying in the Starboard channel
     starboard_comment_channel_id: Option<ChannelId>,
     /// Where lore is suggested every night, from that channel's messages
@@ -1765,6 +1770,9 @@ impl LlmPlugin {
         let lounge_channel_id = optional_env("LLM_LOUNGE_CHANNEL_ID")?;
         let images_role_id: Option<RoleId> = optional_env("LLM_IMAGES_ROLE_ID")?;
         let bot_role_id: Option<RoleId> = optional_env("LLM_BOT_ROLE_ID")?;
+        let arts = optional_env::<std::path::PathBuf>("ART_IMG_PATH")?
+            .map(|directory| art::load(&directory))
+            .unwrap_or_default();
 
         // Consent can be withdrawn by dropping the role: forget what it covered
         let role_holders = members
@@ -1858,6 +1866,7 @@ impl LlmPlugin {
             bot_role_id,
             starboard_channel_id,
             starboard: Starboard::default(),
+            arts,
             starboard_comment_channel_id,
             nightly_lore_channel_id,
             personality_announce_channel_id,
