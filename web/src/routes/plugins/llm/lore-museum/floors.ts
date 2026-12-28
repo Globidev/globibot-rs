@@ -1,5 +1,13 @@
 // The floors of the house, and the elevator between them. See `MUSEUM_Z` for why they're far apart
-import { ARENA_AREAS, ARENA_FURNITURE, ARENA_Z, CIRCUIT, CIRCUIT_HALL, CONCOURSE } from './arena';
+import {
+  ARENA_AREAS,
+  ARENA_FURNITURE,
+  ARENA_Z,
+  CIRCUIT,
+  CIRCUIT_HALL,
+  GROUNDS,
+  isInUnit
+} from './arena';
 import { BEDROOMS_Z } from './bedrooms';
 import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } from './city';
 import { isBarrierAt } from './circuit';
@@ -26,7 +34,7 @@ export const CABINS: Record<Floor, Point> = {
   bedrooms: { x: 0, z: BEDROOMS_Z + 1.65 },
   house: { x: 9.3, z: -13.35 },
   museum: { x: 8.6, z: MUSEUM_Z - 10.35 },
-  arena: { x: 0, z: CONCOURSE.north + 1.65 }
+  arena: { x: 0, z: GROUNDS.north + 1.65 }
 };
 /**
  * Where people are while they ride. Whoever rides together sees and hears each other there: each
@@ -116,6 +124,7 @@ export const isFurnitureAt = (x: number, z: number, margin = 0) =>
     ({ left, right, north, south }) =>
       x > left - margin && x < right + margin && z > north - margin && z < south + margin
   ) ||
+  (floorAt({ x, z }) === 'arena' && isInUnit(x, z, margin)) ||
   (isInCircuitHall({ x, z }) && isBarrierAt(toCircuit({ x, z })));
 
 export const isInCircuitHall = ({ z }: Point) => z > CIRCUIT_HALL.north && z < CIRCUIT_HALL.south;

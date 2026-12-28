@@ -29,7 +29,7 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
-import { ALLEY, ARENA_Z, BOXING_HALL, CIRCUIT, CONCOURSE, RING } from './arena';
+import { ARENA_Z, CIRCUIT, GROUNDS, LANES, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
 import {
@@ -426,7 +426,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.31.0';
+const MUSEUM_VERSION = '1.32.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -545,7 +545,7 @@ const LIGHTS = {
   house: { sky: [0xffe2cc, 0x4a3840, 1.5], sun: [0x93a8ff, 0.45] },
   bedrooms: { sky: [0xffe2cc, 0x4a3840, 1.1], sun: [0x93a8ff, 0.35] },
   museum: { sky: [0xfff1dd, 0x4a3328, 2.1], sun: [0xffe2b8, 1.1] },
-  arena: { sky: [0xf3ecff, 0x4b4258, 1.5], sun: [0xfff0dc, 0.5] }
+  arena: { sky: [0x9fb0ff, 0x2a2440, 0.9], sun: [0x93a8ff, 0.5] }
 } as const;
 
 /**
@@ -755,7 +755,7 @@ export function createLoreMuseum(
   scene.add(upstairs.group);
   // What's in it is where it is in the scene
   const arena = new THREE.Group();
-  const arenaShell = createArenaShell();
+  const arenaShell = createArenaShell(house.skyline);
   arena.add(arenaShell.group);
   scene.add(arena);
   light('house', new THREE.Vector3());
@@ -1005,10 +1005,9 @@ export function createLoreMuseum(
       STUDIO,
       TERRACE,
       PUB,
-      CONCOURSE,
-      // With the lanes
-      { ...ALLEY, left: ALLEY.left - 18 },
-      BOXING_HALL,
+      GROUNDS,
+      // The rest of the lanes
+      { ...LANES, right: GROUNDS.left },
       LANDING,
       ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets)

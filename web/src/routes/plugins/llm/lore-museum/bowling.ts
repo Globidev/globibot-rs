@@ -463,7 +463,7 @@ function createMonitor(lane: number) {
 }
 
 /** Standing on the ground, white with red stripes */
-function buildPin(): THREE.BufferGeometry {
+export function buildPin(): THREE.BufferGeometry {
   const outline = [
     [0.001, 0],
     [0.026, 0],

@@ -317,6 +317,7 @@ function buildSkyline(): THREE.Group {
       return tree;
     })
   );
+  hills.name = 'trees';
   const skyline = place({ x: 0, y: 0, z: 0, rotationY: 0 }, [sky, ground, ...towers, hills]);
   skyline.traverse((part) => (part.raycast = () => {}));
   return skyline;

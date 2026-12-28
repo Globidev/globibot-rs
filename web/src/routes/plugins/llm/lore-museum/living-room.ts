@@ -972,7 +972,7 @@ function createDanceFloor(): Moving & { showTrivia: (trivia: Trivia | null) => v
 }
 
 /** They hang a bit lower in their middle */
-function createStringLights(ends: { from: THREE.Vector3; to: THREE.Vector3 }[]): Moving {
+export function createStringLights(ends: { from: THREE.Vector3; to: THREE.Vector3 }[]): Moving {
   const strings = ends.map(({ from, to }) => {
     const middle = from.clone().lerp(to, 0.5);
     middle.y = Math.min(from.y, to.y) - 0.8;

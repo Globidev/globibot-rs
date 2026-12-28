@@ -12,14 +12,14 @@
   } from './bedrooms';
   import {
     ALLEY,
-    BOXING_HALL,
-    ARENA_AREAS,
     ARENA_FURNITURE,
     ARENA_ZONES,
     CIRCUIT,
-    CIRCUIT_HALL,
-    CONCOURSE,
+    GROUNDS,
     LANE_SPOTS,
+    LANES,
+    RINGSIDE_MAT,
+    UNIT,
     UNITS
   } from './arena';
   import { layoutCity, type Rect } from './city';
@@ -65,7 +65,7 @@
       museum: city.bounds,
       house: { left: PUB.left, right: STUDIO.right, north: HOUSE.north, south: TERRACE.south },
       bedrooms: upstairs,
-      arena: { ...CIRCUIT_HALL, north: CONCOURSE.north }
+      arena: { ...GROUNDS, left: LANES.left }
     }[floor]
   );
   // In a part of the map 50 m wide, for both floors to have markers of the same size
@@ -221,38 +221,48 @@
           </text>
         {/each}
       {:else if floor === 'arena'}
-        {#each ARENA_AREAS as area, i (i)}
-          {@render rect(
-            area,
-            area === ALLEY ? '#3b2370' : area === BOXING_HALL ? '#5c2329' : '#5a5f6e'
-          )}
-        {/each}
+        {@render rect(GROUNDS, '#2b3047')}
+        {@render rect({ ...ALLEY, left: LANES.left }, '#3b2370')}
+        {@render rect(RINGSIDE_MAT, '#5c2329')}
         {#each LANE_SPOTS as { x, z }, i (i)}
           {@render rect({ left: x - 19, right: x, north: z - 0.6, south: z + 0.6 }, '#cf9c5b')}
         {/each}
         <polygon
           points={TRACK.map(({ x, z }) => `${CIRCUIT.x + x},${CIRCUIT.z + z}`).join(' ')}
           fill="none"
-          stroke="#23262f"
+          stroke="#11131b"
           stroke-width={2 * HALF_WIDTH}
           stroke-linejoin="round"
         />
         {#each ARENA_FURNITURE as furniture, i (i)}
           {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
         {/each}
-        {#each UNITS as { name, wall, z } (name)}
-          {@const x = wall * 28}
-          {@render rect({ left: x - 17, right: x + 17, north: z - 9, south: z + 9 }, '#232a3f')}
-          <text {x} y={z} text-anchor="middle" font-size="2.6" fill="#8b93ab" aria-hidden="true">
+        {#each UNITS as { name, at } (name)}
+          <rect
+            x={-UNIT.width / 2}
+            y={-UNIT.depth}
+            width={UNIT.width}
+            height={UNIT.depth}
+            fill="#161b2e"
+            transform="translate({at.x} {at.z}) rotate({(-at.rotationY * 180) / Math.PI})"
+          />
+          <text
+            x={at.x}
+            y={at.z + 4}
+            text-anchor="middle"
+            font-size="2.4"
+            fill="#8b93ab"
+            aria-hidden="true"
+          >
             {name}
-            <tspan {x} dy="3" font-size="2">Opening soon</tspan>
+            <tspan x={at.x} dy="2.6" font-size="1.8">Opening soon</tspan>
           </text>
         {/each}
         {#each ARENA_ZONES as zone (zone.name)}
           <!-- The way there without a pointer is to walk -->
           <text
             onclick={() => ontravel({ zone })}
-            x={{ Bowling: -26, Boxing: 27 }[zone.name] ?? zone.x}
+            x={{ Bowling: -45, Boxing: 27 }[zone.name] ?? zone.x}
             y={zone.z}
             text-anchor="middle"
             font-size="3.4"

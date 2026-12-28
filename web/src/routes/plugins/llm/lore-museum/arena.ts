@@ -1,15 +1,14 @@
 /**
- * The Arena, the lowest floor of the house: a mall of things to play against each other. A long
- * concourse, with the bowling alley in the west, the boxing ring in the east, the go-kart circuit in
- * the south, and room for what comes next behind shutters. Far from the other floors on the same ground, like the museum.
+ * The Arena, the lowest floor of the house: a square under the night sky, with things to play
+ * against each other. They're all in front of the elevator, each in its own share of what's seen
+ * from there: from west to east the bowling alley, the shooting range, the go-kart circuit, the
+ * casino and the boxing ring. Far from the other floors on the same ground, like the museum.
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
 import type { HouseZone } from './house';
 
-/** The middle of the concourse */
 export const ARENA_Z = -2500;
-export const ARENA_HEIGHT = 9;
 
 const rect = (left: number, right: number, north: number, south: number): Rect => ({
   left,
@@ -24,21 +23,44 @@ const spot = (x: number, z: number, rotationY = 0): Spot => ({
   rotationY
 });
 
-export const CONCOURSE = rect(-10, 10, -34, 30);
-/** Where bowlers walk, up to the foul line. The lanes go on towards the west */
-export const ALLEY = rect(-21, -10, -30, -8);
-export const ALLEY_DOOR = rect(-12, -8, -27, -11);
-export const CIRCUIT_HALL = rect(-46, 46, 30, 92);
-export const CIRCUIT_DOOR = rect(-8, 8, 28, 32);
-/** The middle of the circuit: everything about it is seen from there */
-export const CIRCUIT = { x: 0, z: ARENA_Z + 62 };
+/** All of it: nothing but what's on it is in the way */
+export const GROUNDS = rect(-46, 46, -34, 82);
 
-export const BOXING_HALL = rect(10, 42, -33, -5);
-export const BOXING_DOOR = rect(8, 12, -26.5, -11.5);
+/** Where people come out of the elevator, which is in the middle of the northern side */
+export const EXIT = { x: 0, z: ARENA_Z - 30.85 };
+/** Of the 180° in front of it, for each activity */
+export const SHARE = (32 * Math.PI) / 180;
+/** From west to east */
+export const ACTIVITIES = [
+  { name: 'Bowling', color: '#ff3d9a' },
+  { name: 'Shooting range', color: '#22d3ee' },
+  { name: 'Go-karts', color: '#a3e635' },
+  { name: 'Casino', color: '#facc15' },
+  { name: 'Boxing', color: '#ff4d4d' }
+];
+/** To the middle of the share of an activity: 0 is straight ahead, the east is positive */
+export const directionOf = (index: number) => (index - (ACTIVITIES.length - 1) / 2) * SHARE;
+export const fromExit = (direction: number, distance: number) => ({
+  x: EXIT.x + distance * Math.sin(direction),
+  z: EXIT.z + distance * Math.cos(direction)
+});
+
+/** Where bowlers walk, up to the foul line. The lanes go on towards the west */
+export const ALLEY = rect(-39, -28, -27, -5);
+export const ALLEY_MIDDLE = ARENA_Z - 16;
+/** What's behind the foul line, with its pins */
+export const LANES: Rect = { ...ALLEY, left: ALLEY.left - 20, right: ALLEY.left };
+
+export const CIRCUIT_HALL = rect(-46, 46, 20, 82);
+/** The middle of the circuit: everything about it is seen from there */
+export const CIRCUIT = { x: 0, z: ARENA_Z + 52 };
+
 /** The middle of the ring, and how it is. Same as `RING` and `HALF_RING` in the llm plugin */
 export const RING = { x: 27, z: ARENA_Z - 19, height: 1, size: 8.4 };
 export const HALF_RING = 2.9;
 const RINGSIDE = 6.8;
+/** The ground around the ring, up to the stands */
+export const RINGSIDE_MAT = rect(17.6, 37.4, -28.4, -9.6);
 /** Around the ring, to watch the fight */
 export const RING_BENCHES: Spot[] = [
   ...[-4.6, -1.6, 1.6, 4.6].flatMap((x) => [
@@ -47,81 +69,97 @@ export const RING_BENCHES: Spot[] = [
   ]),
   ...[-3, 0, 3].map((z) => spot(RING.x + RINGSIDE, -19 + z, -Math.PI / 2))
 ];
-/** With the crowd, higher and higher. Nobody walks there */
+/** With the crowd, higher and higher. Nobody walks there, and it's open towards the elevator */
 export const STANDS: Rect[] = [
-  rect(16, 37.4, -33, -28.4),
-  rect(16, 37.4, -9.6, -5),
+  rect(24, 37.4, -33, -28.4),
+  rect(24, 37.4, -9.6, -5),
   rect(37.4, 42, -33, -5)
 ];
+/** What holds the lamps and the screens over the ring */
+export const RING_MASTS = [-1, 1].flatMap((x) =>
+  [-1, 1].map((z) => ({ x: RING.x + x * 5.9, z: RING.z + z * 5.9 }))
+);
 
-/** Where people walk: they overlap in the openings */
-export const ARENA_AREAS: Rect[] = [
-  CONCOURSE,
-  ALLEY,
-  ALLEY_DOOR,
-  BOXING_HALL,
-  BOXING_DOOR,
-  CIRCUIT_HALL,
-  CIRCUIT_DOOR
-];
+/** Where people walk */
+export const ARENA_AREAS: Rect[] = [GROUNDS];
 
 export const LANE_COUNT = 8;
 export const LANE_EVERY = 2.3;
 /** Of the foul line of each lane, with the pins towards -z. The first one is on the left */
-export const LANE_SPOTS: Spot[] = Array.from({ length: LANE_COUNT }, (_, lane) =>
-  spot(ALLEY.left, -19 + ((LANE_COUNT - 1) / 2 - lane) * LANE_EVERY, Math.PI / 2)
-);
+export const LANE_SPOTS: Spot[] = Array.from({ length: LANE_COUNT }, (_, lane) => ({
+  x: ALLEY.left,
+  y: 0,
+  z: ALLEY_MIDDLE + ((LANE_COUNT - 1) / 2 - lane) * LANE_EVERY,
+  rotationY: Math.PI / 2
+}));
 /** The balls come back between two lanes */
 export const BALL_RETURNS: Spot[] = [0, 2, 4, 6].map((lane) =>
-  spot(-18.6, LANE_SPOTS[lane].z - ARENA_Z - LANE_EVERY / 2)
+  spot(ALLEY.left + 2.4, LANE_SPOTS[lane].z - ARENA_Z - LANE_EVERY / 2)
 );
 export const BALL_RETURN = { length: 2, width: 0.6 };
 export const ALLEY_COUCHES: Spot[] = BALL_RETURNS.map(({ z }) =>
-  spot(-13.4, z - ARENA_Z, -Math.PI / 2)
+  spot(ALLEY.left + 7.6, z - ARENA_Z, -Math.PI / 2)
 );
 /** With the shoes to rent */
-export const SHOE_COUNTER = { ...spot(-14, -9.4), width: 5, depth: 0.7 };
+export const SHOE_COUNTER = { ...spot(ALLEY.left + 7, -6.4), width: 5, depth: 0.7 };
 
-/** Palm trees, with a bench on both of their long sides */
-export const GARDENS: Spot[] = [-19, -3, 13].map((z) => spot(0, z));
-export const GARDEN = { width: 3, depth: 7 };
-export const GARDEN_BENCHES: Spot[] = GARDENS.flatMap(({ z }) =>
-  [-1, 1].flatMap((side) =>
-    [-1.7, 1.7].map((along) =>
-      spot(side * (GARDEN.width / 2 + 0.35), z - ARENA_Z + along, (side * Math.PI) / 2)
-    )
-  )
-);
+/** Lamp posts on both sides of the way to the circuit, with lights hanging across it */
+export const LAMP_POSTS: Spot[] = [-15, -5, 5, 15].flatMap((z) => [spot(-5.6, z), spot(5.6, z)]);
+export const AVENUE_BENCHES: Spot[] = [-10, 0, 10].flatMap((z) => [
+  spot(-5.4, z, Math.PI / 2),
+  spot(5.4, z, -Math.PI / 2)
+]);
 /** In front of the circuit, to watch the race */
-export const PADDOCK_BENCHES: Spot[] = [-30, -24, 10, 15, 20, 25].map((x) => spot(x, 37.4));
-export const POPCORN_STANDS: Spot[] = [spot(8.6, 24), spot(-9.2, -9)];
-export const PARKED_KARTS: Spot[] = [14, 16.4, 18.8, 21.2, 23.6].map((x) => spot(x, 32.4, Math.PI));
+export const PADDOCK_BENCHES: Spot[] = [-30, -24, 10, 15, 20, 25].map((x) => spot(x, 27.4));
+export const POPCORN_STANDS: Spot[] = [spot(8, 17, -Math.PI / 2), spot(-7.6, 4.5, Math.PI / 2)];
+export const PARKED_KARTS: Spot[] = [14, 16.4, 18.8, 21.2, 23.6].map((x) => spot(x, 22.4, Math.PI));
 
-/** What isn't open yet, by its shutter on the concourse. Each has a hall behind it, 36 m deep */
-export type Unit = { name: string; emoji: string; color: string; wall: -1 | 1; z: number };
-export const UNITS: Unit[] = [
-  { name: 'Shooting range', emoji: '🎯', color: '#22d3ee', wall: 1, z: ARENA_Z + 12 },
-  { name: 'Casino', emoji: '🎰', color: '#facc15', wall: -1, z: ARENA_Z + 12 }
-];
-export const UNIT_WIDTH = 16;
+/** What isn't open yet: its front towards the elevator, with a hall behind it */
+export type Unit = { name: string; emoji: string; color: string; at: Spot };
+export const UNIT = { width: 14, depth: 8, height: 5.6 };
+const unit = (index: number, emoji: string): Unit => {
+  const direction = directionOf(index);
+  return {
+    ...ACTIVITIES[index],
+    emoji,
+    at: { ...fromExit(direction, 36), y: 0, rotationY: direction + Math.PI }
+  };
+};
+export const UNITS: Unit[] = [unit(1, '🎯'), unit(3, '🎰')];
+/** They're turned, unlike the rest of the furniture */
+export const isInUnit = (x: number, z: number, margin = 0) =>
+  UNITS.some(({ at }) => {
+    const [dx, dz] = [x - at.x, z - at.z];
+    const [cos, sin] = [Math.cos(at.rotationY), Math.sin(at.rotationY)];
+    const [across, along] = [dx * cos - dz * sin, dx * sin + dz * cos];
+    return (
+      Math.abs(across) < UNIT.width / 2 + 0.3 + margin &&
+      along < 0.3 + margin &&
+      along > -UNIT.depth - margin
+    );
+  });
 
 /** For the map, like the ones of the house */
 export const ARENA_ZONES: HouseZone[] = [
-  { name: 'Bowling', x: -15.8, z: ARENA_Z - 19, yaw: Math.PI / 2 },
+  { name: 'Bowling', x: ALLEY.left + 5.2, z: ALLEY_MIDDLE, yaw: Math.PI / 2 },
   { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
-  { name: 'Go-karts', x: -4.5, z: ARENA_Z + 36, yaw: Math.PI }
+  { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI }
 ];
 
 export const ARENA_FURNITURE: Rect[] = [
+  // The bowling alley is open towards the east
+  { ...LANES, right: LANES.right - 0.2 },
+  { ...LANES, right: ALLEY.right, north: ALLEY.north - 0.3, south: ALLEY.north },
+  { ...LANES, right: ALLEY.right, north: ALLEY.south, south: ALLEY.south + 0.3 },
   ...BALL_RETURNS.map((at) => around(at, BALL_RETURN.length, BALL_RETURN.width)),
   ...ALLEY_COUCHES.map((at) => footprint(at, 3, 0.9)),
   around(SHOE_COUNTER, SHOE_COUNTER.width, SHOE_COUNTER.depth),
-  ...GARDENS.map((at) => around(at, GARDEN.width, GARDEN.depth)),
-  ...GARDEN_BENCHES.map((at) => footprint({ ...at, x: at.x - Math.sign(at.x) * 0.3 }, 1.7, 0.6)),
+  ...LAMP_POSTS.map((at) => around(at, 0.4, 0.4)),
+  ...[...AVENUE_BENCHES, ...RING_BENCHES].map((at) => footprint(at, 1.7, 0.6)),
   ...PADDOCK_BENCHES.map((at) => around(at, 1.7, 0.6)),
-  ...POPCORN_STANDS.map((at) => around(at, 0.75, 0.6)),
+  ...POPCORN_STANDS.map((at) => footprint(at, 0.75, 0.6)),
   ...PARKED_KARTS.map((at) => around(at, 1.4, 2)),
   around(RING, RING.size, RING.size),
-  ...RING_BENCHES.map((at) => footprint(at, 1.7, 0.6)),
+  ...RING_MASTS.map((at) => around(at, 0.5, 0.5)),
   ...STANDS
 ];
