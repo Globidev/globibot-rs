@@ -52,7 +52,19 @@ const ROUTE: (RoutePoint & { lines?: string[] })[] = [
     ]
   },
   { x: 19.3, z: 9.4 },
-  { x: 19.3, z: -0.6 },
+  { x: 19.3, z: -3.4 },
+  // The kitchen
+  {
+    x: 28,
+    z: -3.6,
+    seconds: 10,
+    lines: [
+      'We have a full kitchen now. I look forward to nobody using it.',
+      "The air fryer is Dory's. The rest of us may look at it.",
+      'Someone has labelled the leftovers "lore". I shall not open them.'
+    ]
+  },
+  { x: 19.3, z: -3.4 },
   { x: 9.3, z: -1.2 },
   { x: 9.3, z: -10.4 },
   // Upstairs
@@ -170,6 +182,7 @@ const ADVICE = [
   'A television in a bedroom works. Its owner has the remote, and the guests have opinions.',
   'There is a second television in the studio, for those who cannot agree on the first one.',
   'Do sit down in the cinema. Whoever holds the remote holds the power.',
+  'There is a kitchen now, next to the bossman. He calls it unfair competition. Ask before touching the air fryer.',
   'Billiards and table football are by the arcade. I am undefeated, as I have never been asked.',
   "One may put one's own screen on the television of the cinema. Do close the embarrassing windows first.",
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',

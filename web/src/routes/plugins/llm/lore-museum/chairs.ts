@@ -20,6 +20,7 @@ import {
   DECKCHAIR_SPOTS,
   FIRST_BEDROOM_TV,
   FLOATS,
+  ISLAND_STOOLS,
   loungeSeat,
   POUF_HEIGHT,
   POUF_SPOTS,
@@ -81,6 +82,7 @@ export const CHAIRS: Chair[] = [
       };
     })
   ),
+  ...ISLAND_STOOLS.map(({ x, z }) => ({ x, z, yaw: 0, height: 0.66 })),
   // Two on each bench
   ...[...BENCH_SPOTS, ...AVENUE_BENCHES, ...PADDOCK_BENCHES, ...RING_BENCHES].flatMap((spot) =>
     [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))

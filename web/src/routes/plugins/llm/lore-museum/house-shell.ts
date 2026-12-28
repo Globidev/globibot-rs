@@ -4,12 +4,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { setSurface, surfaceMaterial, turnSurface } from './surfaces';
 import { mesh } from './accessories';
 import type { Rect } from './city';
+import { wallPieces } from './geometry';
 import { box, canvasTexture, flatGeometry, mergeBoxes, newCanvas, repeated } from './furniture';
 import {
   DIVIDER,
   HOUSE,
   HOUSE_FURNITURE,
   HOUSE_HEIGHT,
+  KITCHEN,
+  KITCHEN_DOOR,
   PILLAR_SPOTS,
   DECKS,
   POOL_FURNITURE,
@@ -41,7 +44,9 @@ export function createShell() {
   const walls: Rect[] = [
     { ...HOUSE, south: HOUSE.north },
     { ...HOUSE, right: HOUSE.left },
-    { ...HOUSE, left: HOUSE.right, south: STUDIO.north },
+    { ...HOUSE, left: HOUSE.right, south: KITCHEN_DOOR.north },
+    { ...KITCHEN, south: KITCHEN.north },
+    { ...KITCHEN, left: KITCHEN.right },
     { ...STUDIO, south: STUDIO.north },
     { ...STUDIO, left: STUDIO.right }
   ];
@@ -114,7 +119,21 @@ function buildWalls(): THREE.Object3D[] {
   return [
     box([WIDTH + 0.4, HOUSE_HEIGHT, 0.2], [0, HALF, north - 0.1], WALL),
     box([0.2, HOUSE_HEIGHT, DEPTH], [left - 0.1, HALF, 0], WALL),
-    box([0.2, HOUSE_HEIGHT, eastDepth], [right + 0.1, HALF, north + eastDepth / 2], WALL),
+    ...wallPieces(eastDepth, HOUSE_HEIGHT, [
+      {
+        from: KITCHEN_DOOR.north - north,
+        to: KITCHEN_DOOR.south - north,
+        bottom: 0,
+        top: KITCHEN_DOOR.height
+      }
+    ]).map(({ from, to, bottom, top }) =>
+      box(
+        [0.2, top - bottom, to - from],
+        [right + 0.1, (bottom + top) / 2, north + (from + to) / 2],
+        WALL
+      )
+    ),
+    ...buildKitchenWalls(),
     box([0.2, HOUSE_HEIGHT, dividerDepth], [DIVIDER.x, HALF, dividerZ], WALL),
     box([0.26, HOUSE_HEIGHT, 0.12], [DIVIDER.x, HALF, DIVIDER.south], WOOD),
     box([WIDTH + 1.6, 0.3, DEPTH + 1.6], [0, HOUSE_HEIGHT + 0.15, 0], DARK_WOOD),
@@ -138,6 +157,49 @@ function buildWalls(): THREE.Object3D[] {
     ...slats,
     ...beams,
     ...pillars
+  ];
+}
+
+/** Above the sink */
+const KITCHEN_WINDOW = { left: 28.6, right: 31.4, bottom: 1.5, top: 2.9 };
+
+function buildKitchenWalls(): THREE.Object3D[] {
+  const { left, right, north, south } = KITCHEN;
+  const [depth, z] = [south - north, (north + south) / 2];
+  // Where the north wall of the house ends
+  const start = left + 0.2;
+  const { bottom, top, ...sides } = KITCHEN_WINDOW;
+  const [x, width] = [(sides.left + sides.right) / 2, sides.right - sides.left];
+  const opening = { from: sides.left - start, to: sides.right - start, bottom, top };
+  return [
+    ...wallPieces(right - left, HOUSE_HEIGHT, [opening]).map((piece) =>
+      box(
+        [piece.to - piece.from, piece.top - piece.bottom, 0.2],
+        [start + (piece.from + piece.to) / 2, (piece.bottom + piece.top) / 2, north - 0.1],
+        WALL
+      )
+    ),
+    ...[bottom, (bottom + top) / 2, top].map((y) =>
+      box([width + 0.1, 0.07, 0.24], [x, y, north - 0.1], WOOD)
+    ),
+    ...[sides.left, x, sides.right].map((at) =>
+      box([0.07, top - bottom, 0.24], [at, (bottom + top) / 2, north - 0.1], WOOD)
+    ),
+    box([0.2, HOUSE_HEIGHT, depth], [right + 0.1, HALF, z], WALL),
+    // Between the roofs of the house and of the studio
+    box([12, 0.3, 13.5], [left + 6.8, HOUSE_HEIGHT + 0.15, -9.05], DARK_WOOD),
+    ...[28, 32].map((at) => box([0.26, 0.3, depth], [at, HOUSE_HEIGHT - 0.15, z], DARK_WOOD)),
+    // Around the door
+    box(
+      [0.26, KITCHEN_DOOR.height, 0.12],
+      [left + 0.1, KITCHEN_DOOR.height / 2, KITCHEN_DOOR.north],
+      WOOD
+    ),
+    box(
+      [0.26, 0.12, KITCHEN_DOOR.south - KITCHEN_DOOR.north],
+      [left + 0.1, KITCHEN_DOOR.height, (KITCHEN_DOOR.north + KITCHEN_DOOR.south) / 2],
+      WOOD
+    )
   ];
 }
 
@@ -377,7 +439,7 @@ function windowsTexture(): THREE.Texture {
 export function createLamps(): THREE.PointLight[] {
   return (
     [
-      // The cinema, the LAN hall, the arcade, the kitchen, the dining table, the studio
+      // The cinema, the LAN hall, the arcade, the bossman's shop, the dining table, the studio
       [0xffa765, 34, [0, 4, -6]],
       [0x8f6bff, 60, [-16.5, 4.2, -8]],
       [0xff5fae, 40, [-17, 4, 6]],
@@ -395,6 +457,20 @@ export function createLamps(): THREE.PointLight[] {
     lamp.position.fromArray([...position]);
     return lamp;
   });
+}
+
+/**
+ * The lamp of the pub, the last one, goes to the kitchen for who is in the east of the house: nobody
+ * sees both, and one more lamp would make everything slower to draw
+ */
+export function lightKitchen(lamp: THREE.PointLight, { x, z }: { x: number; z: number }) {
+  if (z > HOUSE.south || x < 3) return;
+  // Off at 9, so that nobody sees it move
+  lamp.intensity *= Math.min(Math.abs(x - 9) / 6, 1);
+  if (x < 9) return;
+  lamp.color.set(0xffdfb8);
+  lamp.position.set(30, 4.2, -7.5);
+  lamp.intensity *= 1.6;
 }
 
 /** Hangs from the ceiling, above a table */

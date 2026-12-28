@@ -2,10 +2,10 @@
  * The ground floor of the Movie House, where everyone arrives. In meters, with the
  * middle of the house at x = 0 and z = 0, and the north towards -z.
  *
- * From west to east: the LAN hall and the arcade, the cinema, the bossman's kitchen and the dining
- * table, the studio. In the south, behind the windows, is the terrace.
+ * From west to east: the LAN hall and the arcade, the cinema, the bossman's shop and the dining
+ * table, the kitchen and the studio. In the south, behind the windows, is the terrace.
  */
-import { around, footprint, type Rect } from './city';
+import { around, BODY, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
 import type { Mirror } from './mirrors';
 
@@ -27,6 +27,15 @@ export const PUB_TABLES = [
 ];
 /** East of the dining table, without a wall in between */
 export const STUDIO: Rect = { left: HOUSE.right, right: 40, north: -1.5, south: HOUSE.south };
+/** Behind the wall of the TV of the studio */
+export const KITCHEN: Rect = {
+  left: HOUSE.right,
+  right: 36,
+  north: HOUSE.north,
+  south: STUDIO.north - 0.2
+};
+/** Next to the bossman's shop, always open */
+export const KITCHEN_DOOR = { north: -5.2, south: KITCHEN.south, height: 3.2 };
 /** Between the LAN hall and the cinema */
 export const DIVIDER = { x: -8.5, north: -15, south: -5 };
 
@@ -37,6 +46,8 @@ export const HOUSE_AREAS: Rect[] = [
   STUDIO,
   { ...STUDIO, left: STUDIO.left - 2, right: STUDIO.left + 2 },
   { ...TERRACE_DOOR, north: HOUSE.south - 2, south: TERRACE.north + 2 },
+  KITCHEN,
+  { ...KITCHEN_DOOR, left: KITCHEN.left - 2, right: KITCHEN.left + 2 },
   PUB,
   { ...PUB_DOOR, left: PUB.right - 2, right: PUB.right + 2 }
 ];
@@ -56,7 +67,8 @@ export const HOUSE_ZONES = [
   { name: 'Karaoke', x: 6.6, z: 6, yaw: -Math.PI / 2 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
   { name: 'Jukebox', x: -8.5, z: 2.8, yaw: 0 },
-  { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
+  { name: 'Doner', x: 18, z: -8.6, yaw: -Math.PI / 2 },
+  { name: 'Kitchen', x: 29, z: -5, yaw: -0.6 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
   { name: 'Studio TV', x: 28.5, z: 4.2, yaw: 0 },
   { name: 'Whiteboard', x: 34.6, z: 6.75, yaw: -Math.PI / 2 },
@@ -164,9 +176,20 @@ export const CLAW_SPOT: Spot = { x: HOUSE.left, y: 0, z: 7.3, rotationY: Math.PI
 /** The middle of the board, between the LAN hall and the arcade */
 export const DARTS_SPOT: Spot = { x: HOUSE.left, y: 0, z: -1.7, rotationY: Math.PI / 2 };
 /** The bossman's, against the east wall */
-export const SHOP_SPOT: Spot = { x: HOUSE.right, y: 0, z: -6, rotationY: -Math.PI / 2 };
+export const SHOP_SPOT: Spot = { x: HOUSE.right, y: 0, z: -8.6, rotationY: -Math.PI / 2 };
 export const SHOP_WIDTH = 6.4;
 export const SHOP_DEPTH = 2.5;
+/** Of the kitchen, with stools along its south */
+export const ISLAND = { x: 30, z: -9.6, width: 4.2, depth: 1.4 };
+export const ISLAND_STOOLS = [-1.5, -0.5, 0.5, 1.5].map((x) => ({
+  x: ISLAND.x + x,
+  z: ISLAND.z + ISLAND.depth / 2 + 0.35
+}));
+/** Along the north and the east walls of the kitchen, and the shelves behind the bossman's shop */
+export const WORKTOPS = { depth: 0.66, west: 26.2, south: -6 };
+export const PANTRY = { left: KITCHEN.left + 0.2, depth: 0.5, north: -13.6, south: -6.6 };
+/** Seen from the house through the door of the kitchen */
+export const AIR_FRYER_SPOT: Spot = { x: KITCHEN.right, y: 0, z: -3.6, rotationY: -Math.PI / 2 };
 export const TABLE_SPOT: Spot = { x: 17, y: 0, z: 5.4, rotationY: 0 };
 export const DANCE_FLOOR = { x: 0, z: 4, columns: 8, rows: 5, tile: 0.9 };
 export const BEANBAG_SPOTS: Spot[] = [
@@ -271,6 +294,11 @@ export const HOUSE_FURNITURE: Rect[] = [
   around({ x: 9.3, z: 6 }, 0.2, 0.2),
   footprint(CLAW_SPOT, 1.1, 1.05),
   footprint(SHOP_SPOT, SHOP_WIDTH, SHOP_DEPTH),
+  { ...KITCHEN, left: WORKTOPS.west, south: KITCHEN.north + WORKTOPS.depth + BODY },
+  { ...KITCHEN, left: KITCHEN.right - WORKTOPS.depth - BODY, south: WORKTOPS.south },
+  { ...PANTRY, right: PANTRY.left + PANTRY.depth + BODY },
+  around(ISLAND, ISLAND.width, ISLAND.depth),
+  footprint(AIR_FRYER_SPOT, 1.6, WORKTOPS.depth),
   around(FIRE_SPOT, 1.2, 1.2),
   around(FOOSBALL_SPOT, 1.44, 0.8),
   around(BILLIARDS_SPOT, 2.8, 1.6),

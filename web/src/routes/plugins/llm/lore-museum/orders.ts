@@ -51,10 +51,10 @@ type Point = { x: number; z: number };
 export const HURRY = 5;
 const REACH = 1.9;
 /** Behind the counter, and the way out of there: it counts as furniture */
-const COUNTER: Point = { x: 22.9, z: -6 };
-const COUNTER_END: Point = { x: 22.9, z: -3.6 };
-export const SHOP_EXIT: Point = { x: 20.2, z: -3.3 };
-const isBehindCounter = ({ x, z }: Point) => x > 21.4 && z > -9.3 && z < -2.7;
+const COUNTER: Point = { x: 22.9, z: -8.6 };
+const COUNTER_END: Point = { x: 22.9, z: -6.2 };
+export const SHOP_EXIT: Point = { x: 20.2, z: -5.9 };
+const isBehindCounter = ({ x, z }: Point) => x > 21.4 && z > -11.9 && z < -5.3;
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 

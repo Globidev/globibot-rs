@@ -69,7 +69,7 @@ const DOG_STOPS: Stop[] = [
   // On duty in front of the elevator
   { x: 7.5, z: -10, yaw: Math.PI, seconds: 10, rest: 'sitting' },
   // Hopes that the bossman drops something
-  { x: 19.5, z: -5.5, yaw: -Math.PI / 2, seconds: 14, rest: 'sitting' },
+  { x: 19.5, z: -8.1, yaw: -Math.PI / 2, seconds: 14, rest: 'sitting' },
   // Under the table, nearly
   { x: 14.5, z: 6.5, yaw: -Math.PI / 2, seconds: 10, rest: 'sitting' },
   // Who comes in

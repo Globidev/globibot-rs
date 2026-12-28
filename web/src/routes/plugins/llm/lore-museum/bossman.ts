@@ -32,9 +32,9 @@ const DELIVERY_SHOUTS = [
 
 const ROUTE: RoutePoint[] = [
   // Behind the counter
-  { x: 22.9, z: -6, seconds: 24 },
-  { x: 22.9, z: -3.6 },
-  { x: 20.2, z: -3.3 },
+  { x: 22.9, z: -8.6, seconds: 24 },
+  { x: 22.9, z: -6.2 },
+  { x: 20.2, z: -5.9 },
   { x: 14, z: -1.4 },
   // The couches
   { x: 6.7, z: -4.2, seconds: 9 },
@@ -59,8 +59,8 @@ const ROUTE: RoutePoint[] = [
   { x: 6.2, z: 9.6 },
   { x: 6.2, z: -1 },
   { x: 13, z: -0.6 },
-  { x: 20.2, z: -3.3 },
-  { x: 22.9, z: -3.6 }
+  { x: 20.2, z: -5.9 },
+  { x: 22.9, z: -6.2 }
 ];
 export const { roundSeconds: ROUND_SECONDS, at: bossmanAt } = createRound(ROUTE, WALK_SPEED);
 

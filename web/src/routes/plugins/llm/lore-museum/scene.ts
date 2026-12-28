@@ -49,6 +49,7 @@ import {
   DARTS_SPOT,
   HOUSE,
   HOUSE_MIRROR,
+  KITCHEN,
   loungeSeat,
   MICROPHONE,
   PUB,
@@ -158,6 +159,8 @@ import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { createJukebox, isNearJukebox } from './jukebox';
+import { createKitchen } from './kitchen';
+import { lightKitchen } from './house-shell';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { closestMirror, TRY_ON_DISTANCE } from './mirrors';
@@ -447,7 +450,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.41.2';
+const MUSEUM_VERSION = '1.42.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -622,6 +625,7 @@ export function createLoreMuseum(
       lamp.intensity = intensity;
       lamp.distance = distance;
     });
+    lightKitchen(house.lamps.at(-1)!, eye);
   }
 
   const camera = new THREE.PerspectiveCamera(DEFAULT_SETTINGS.fov, 1, NEAR, 300);
@@ -770,7 +774,7 @@ export function createLoreMuseum(
     artsToHang = [];
   }
   const shop = createShop();
-  house.group.add(shop.group);
+  house.group.add(shop.group, createKitchen());
   const puffs = createPuffs();
   scene.add(puffs.group);
   // By visitor, for how long they're still gone
@@ -1036,6 +1040,7 @@ export function createLoreMuseum(
     floorMirror.cover([
       HOUSE,
       STUDIO,
+      KITCHEN,
       TERRACE,
       PUB,
       GROUNDS,

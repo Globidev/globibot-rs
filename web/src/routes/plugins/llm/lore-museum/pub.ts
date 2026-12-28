@@ -365,7 +365,7 @@ function cylinderAlong(length: number, position: [number, number, number]) {
   return rail;
 }
 
-function stool(x: number, z: number, height = 0.72): THREE.Object3D[] {
+export function stool(x: number, z: number, height = 0.72): THREE.Object3D[] {
   return [
     cylinder(0.19, 0.19, 0.08, [x, height, z], LEATHER),
     cylinder(0.03, 0.03, height, [x, height / 2, z], BRASS),
