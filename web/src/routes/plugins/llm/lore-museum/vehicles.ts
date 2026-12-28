@@ -144,8 +144,51 @@ export const VEHICLES: Vehicle[] = [
         legs: []
       };
     }
+  },
+  {
+    name: 'Go-kart',
+    emoji: '🏎️',
+    speed: 21,
+    acceleration: 13,
+    turnSpeed: 2.2,
+    eyeHeight: 1.02,
+    hipHeight: 0.22,
+    posture: 'sitting',
+    isShiny: true,
+    build: buildKart
   }
 ];
+/** What races on the circuit are driven with */
+export const KART = VEHICLES.length - 1;
+
+function buildKart(color: number): ReturnType<Vehicle['build']> {
+  const seat = box([0.46, 0.55, 0.08], [0, 0.42, 0.34], BLACK);
+  seat.rotation.x = 0.25;
+  const nose = box([0.7, 0.08, 0.5], [0, 0.3, -0.86], color);
+  nose.rotation.x = -0.3;
+  return {
+    body: [
+      box([0.62, 0.05, 1.75], [0, 0.13, 0], BLACK),
+      box([1.1, 0.14, 0.14], [0, 0.17, -1.06], color),
+      nose,
+      ...[-0.56, 0.56].map((x) => box([0.2, 0.2, 0.72], [x, 0.2, 0], color)),
+      box([1.1, 0.07, 0.08], [0, 0.24, 0.96], METAL),
+      seat,
+      // The engine, and its exhaust
+      box([0.32, 0.26, 0.34], [0.32, 0.32, 0.66], METAL),
+      box([0.26, 0.1, 0.28], [0.32, 0.5, 0.66], BLACK),
+      box([0.07, 0.07, 0.5], [-0.3, 0.3, 0.76], METAL),
+      steeringWheel(0.62, -0.36),
+      box([0.05, 0.4, 0.05], [0, 0.42, -0.45], BLACK),
+      // What its driver sees of it, with its number in front
+      box([0.62, 0.24, 0.22], [0, 0.44, -0.98], color),
+      box([0.14, 0.012, 0.22], [0, 0.566, -0.98], 0xffffff),
+      box([0.3, 0.18, 0.02], [0, 0.44, -1.1], 0xffffff)
+    ],
+    wheels: fourWheels(0.15, 0.58, 0.66, 0.22),
+    legs: []
+  };
+}
 
 /** Like the ones for children: their seat and steering wheel come out of the roof */
 function buildTesla(): ReturnType<Vehicle['build']> {

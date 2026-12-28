@@ -1,8 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { ballsLeft, shotMs, SKIP_AFTER_MS } from './billiards';
+  import { FRAME_COUNT, marksOf, praise, SKIP_TURN_AFTER_MS, throwMs } from './bowling';
   import { DROP_MS, type ClawDrop } from './claw';
-  import type { VisitorConnection } from './visitors.svelte';
+  import { EMOTES, type VisitorConnection } from './visitors.svelte';
   import type { TableName } from './table-game';
 
   let {
@@ -49,12 +50,56 @@
     return () => clearTimeout(timeout);
   });
 
+  // Same for the pins
+  let ownLane = $derived(
+    visitors.bowling?.findIndex(({ players }) => players.some(({ id }) => id === visitors.ownId)) ??
+      -1
+  );
+  let bowling = $state.raw(untrack(() => visitors.bowling?.[ownLane] ?? null));
+  let lastThrower = $state<number | null>(null);
+  let pinsUntil = 0;
+  let isBallRolling = $state(false);
+  let seenThrow = untrack(() => visitors.bowlingThrows[ownLane]);
+  $effect(() => {
+    const [game, thrown] = [visitors.bowling?.[ownLane] ?? null, visitors.bowlingThrows[ownLane]];
+    if (thrown && thrown !== seenThrow) {
+      pinsUntil = performance.now() + throwMs(thrown);
+      lastThrower = untrack(() => bowling?.turn ?? null);
+    }
+    seenThrow = thrown;
+    isBallRolling = performance.now() < pinsUntil;
+    const show = () => {
+      bowling = game;
+      isBallRolling = false;
+    };
+    if (!isBallRolling) return show();
+    const timeout = setTimeout(show, pinsUntil - performance.now());
+    return () => clearTimeout(timeout);
+  });
+  let cheer = $derived.by(() => {
+    const player = bowling?.players.find(({ id }) => id === lastThrower);
+    const words = player && praise(player);
+    return words ? `${player.member.username}: ${words}` : null;
+  });
+  // For everyone to see
+  $effect(() => {
+    if (cheer && lastThrower === untrack(() => visitors.ownId) && /rike|Turkey/.test(cheer))
+      untrack(() => visitors.emote(EMOTES.indexOf('🎉')));
+  });
+  let bowlingWinner = $derived(
+    bowling && bowling.turn === null
+      ? bowling.players.toSorted((a, b) => (b.totals.at(-1) ?? 0) - (a.totals.at(-1) ?? 0))[0]
+      : null
+  );
+
   // They do nothing: we can go on without them
   let canSkip = $state(false);
   $effect(() => {
     canSkip = false;
-    if (!billiards || billiards.is_over || billiards.turn === visitors.ownId) return;
-    const timeout = setTimeout(() => (canSkip = true), SKIP_AFTER_MS + 500);
+    const turn = table === 'bowling' ? bowling?.turn : billiards?.is_over ? null : billiards?.turn;
+    if (turn == null || turn === visitors.ownId) return;
+    const wait = table === 'bowling' ? SKIP_TURN_AFTER_MS : SKIP_AFTER_MS;
+    const timeout = setTimeout(() => (canSkip = true), wait + 500);
     return () => clearTimeout(timeout);
   });
 
@@ -84,7 +129,13 @@
   // From before we came
   const firstDrop = untrack(() => visitors.clawDrop);
 
-  let isOver = $derived(table === 'billiards' ? billiards?.is_over : foosball?.winner !== null);
+  let isOver = $derived(
+    table === 'billiards'
+      ? billiards?.is_over
+      : table === 'bowling'
+        ? bowling?.turn === null
+        : foosball?.winner !== null
+  );
 
   const act = (action: () => void) => () => {
     action();
@@ -146,6 +197,56 @@
         <li class="px-2 py-1 text-gray-300">Someone else can join</li>
       {/if}
     </ul>
+  {:else if table === 'bowling' && bowling}
+    {@const { players, turn } = bowling}
+    <p role="status" class="text-center text-sm font-semibold text-amber-200">
+      {#if isBallRolling}
+        …
+      {:else if bowlingWinner}
+        🏆 {bowlingWinner.member.username}
+        {players.length > 1 ? 'wins with' : 'made'}
+        {bowlingWinner.totals.at(-1) ?? 0}
+      {:else}
+        {#if cheer}<span class="text-white">{cheer}</span>{/if}
+        {#if turn === visitors.ownId}
+          <span class="pointer-coarse:hidden">Aim, hold for power, move aside for spin</span>
+          <span class="hidden pointer-coarse:inline">Your turn: drag to aim</span>
+        {:else}
+          {players.find(({ id }) => id === turn)?.member.username}'s turn
+        {/if}
+      {/if}
+    </p>
+    <div class="max-w-full overflow-x-auto">
+      <table class="border-separate border-spacing-0.5 text-center tabular-nums">
+        <thead class="sr-only">
+          <tr>
+            <th>Player</th>
+            {#each { length: FRAME_COUNT }, frame (frame)}<th>{frame + 1}</th>{/each}
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each players as { id, member, frames, totals } (id)}
+            <tr aria-current={id === turn}>
+              <th
+                class="max-w-24 truncate rounded px-2 text-left font-semibold {id === turn
+                  ? 'bg-amber-400 text-amber-950'
+                  : 'bg-white/10'}"
+              >
+                {member.username}
+              </th>
+              {#each { length: FRAME_COUNT }, frame (frame)}
+                <td class="h-8 min-w-8 rounded bg-white/10 px-1 leading-tight">
+                  <span class="block">{marksOf(frames[frame] ?? []).join(' ')}</span>
+                  <span class="block text-cyan-300">{totals[frame] ?? ''}</span>
+                </td>
+              {/each}
+              <td class="rounded bg-white/10 px-2 text-sm font-bold">{totals.at(-1) ?? 0}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {:else if foosball}
     <p role="status" class="text-center text-sm font-semibold text-amber-200">
       {#if foosball.winner !== null}
@@ -167,7 +268,7 @@
   <div
     class="pointer-events-auto flex flex-wrap justify-center gap-1.5 *:cursor-pointer *:rounded *:bg-white/10 *:px-2 *:py-1 *:hover:bg-white/20"
   >
-    {#if table === 'billiards' && !isOver && !isRolling && billiards?.turn === visitors.ownId}
+    {#if (table === 'billiards' && !isOver && !isRolling && billiards?.turn === visitors.ownId) || (table === 'bowling' && !isBallRolling && bowling?.turn === visitors.ownId)}
       <button
         onpointerdown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -180,7 +281,7 @@
         oncontextmenu={(event) => event.preventDefault()}
         class="hidden touch-none font-semibold select-none pointer-coarse:block"
       >
-        Hold, then release to shoot
+        Hold, then release to {table === 'bowling' ? 'throw' : 'shoot'}
       </button>
     {/if}
     {#if table === 'claw' && !isClawBusy && clawTries > 0}
@@ -188,12 +289,22 @@
         Drop the claw
       </button>
     {/if}
-    {#if table === 'billiards' && canSkip}
-      <button onclick={act(visitors.skipBilliardsTurn)}>Skip their turn</button>
+    {#if canSkip}
+      <button
+        onclick={act(table === 'bowling' ? visitors.skipBowlingTurn : visitors.skipBilliardsTurn)}
+      >
+        Skip their turn
+      </button>
     {/if}
     {#if table !== 'claw'}
       <button
-        onclick={act(table === 'billiards' ? visitors.newBilliardsGame : visitors.newFoosballGame)}
+        onclick={act(
+          {
+            billiards: visitors.newBilliardsGame,
+            bowling: visitors.newBowlingGame,
+            foosball: visitors.newFoosballGame
+          }[table]
+        )}
       >
         {isOver ? 'Play again' : 'Start over'}
       </button>

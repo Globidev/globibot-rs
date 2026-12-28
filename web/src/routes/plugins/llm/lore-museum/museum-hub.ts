@@ -21,7 +21,7 @@ export function createMuseumHub(): Moving & { water: THREE.Mesh[] } {
   return fountain;
 }
 
-function buildBench(): THREE.Object3D[] {
+export function buildBench(): THREE.Object3D[] {
   return [
     ...[-0.18, 0, 0.18].map((z) => box([1.7, 0.05, 0.15], [0, 0.46, z], WOOD)),
     ...[0.62, 0.8].map((y) => box([1.7, 0.13, 0.04], [0, y, -0.28], WOOD)),

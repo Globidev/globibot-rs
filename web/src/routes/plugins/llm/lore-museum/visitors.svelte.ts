@@ -5,6 +5,7 @@ import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
+import type { BowlingAim, BowlingGame, BowlingThrow } from './bowling';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
 import type { Outfit, Outfits } from './outfits';
@@ -21,7 +22,7 @@ import { addTo, type Drawn, type Line, type Stroke, type Whiteboard } from './wh
 import type { TableName } from './table-game';
 
 /** The plugin knows who plays at these */
-type SharedTable = Exclude<TableName, 'claw'>;
+type SharedTable = Exclude<TableName, 'claw' | 'bowling'>;
 
 /** Where a visitor is and what they do. Same as `Pose` in the llm plugin */
 export type Pose = {
@@ -138,6 +139,7 @@ type ServerMessage =
       darts?: DartsGame;
       arcade?: HighScores;
       billiards?: BilliardsGame;
+      bowling?: BowlingGame[];
       foosball?: FoosballGame;
       claw?: ClawPlayers;
       clips?: Clips;
@@ -170,6 +172,7 @@ type ServerMessage =
   | { type: 'best_laps_changed'; best_laps: BestLaps }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
+  | { type: 'bowling_changed'; lane: number; game: BowlingGame; throw: BowlingThrow | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
   | { type: 'foosball_moved'; moment: FoosballMoment }
   | { type: 'arcade_changed'; arcade: HighScores }
@@ -241,6 +244,10 @@ export function connectVisitors(onlorechange: () => void) {
   let billiards = $state.raw<BilliardsGame | null>(null);
   // The last one we saw
   let billiardsShot = $state.raw<BilliardsShot | null>(null);
+  // By lane. Null when the plugin doesn't know about it
+  let bowling = $state.raw<BowlingGame[] | null>(null);
+  // The latest one of each
+  let bowlingThrows = $state.raw<(BowlingThrow | null)[]>([]);
   // Same
   let foosball = $state.raw<FoosballGame | null>(null);
   // Same
@@ -310,6 +317,7 @@ export function connectVisitors(onlorechange: () => void) {
       // We aren't one of the players when we come back
       darts = null;
       billiards = null;
+      bowling = null;
       foosball = null;
       claw = null;
       karaoke = null;
@@ -340,6 +348,7 @@ export function connectVisitors(onlorechange: () => void) {
       darts = message.darts ?? null;
       arcade = message.arcade ?? null;
       billiards = message.billiards ?? null;
+      bowling = message.bowling ?? null;
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
@@ -391,6 +400,14 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'billiards_changed') {
       billiards = message.billiards;
       billiardsShot = message.shot ?? billiardsShot;
+    } else if (message.type === 'bowling_changed') {
+      const { lane, game, throw: thrown } = message;
+      bowling = (bowling ?? []).with(lane, game);
+      if (thrown) {
+        bowlingThrows = Array.from({ length: bowling.length }, (_, i) =>
+          i === lane ? thrown : (bowlingThrows[i] ?? null)
+        );
+      }
     } else if (message.type === 'foosball_changed') {
       foosball = message.foosball;
     } else if (message.type === 'butler_said') {
@@ -672,6 +689,12 @@ export function connectVisitors(onlorechange: () => void) {
     get billiards() {
       return billiards;
     },
+    get bowling() {
+      return bowling;
+    },
+    get bowlingThrows() {
+      return bowlingThrows;
+    },
     get billiardsShot() {
       return billiardsShot;
     },
@@ -733,9 +756,7 @@ export function connectVisitors(onlorechange: () => void) {
     leaveRace: () => send({ type: 'leave_race' }),
     passGate({ gates, lap }: LapEvent) {
       send({ type: 'pass_gate', gates });
-      if (lap) {
-        send({ type: 'finish_lap', ms: lap.ms, path: lap.path, has_bonus: lap.hasBonus });
-      }
+      if (lap) send({ type: 'finish_lap', ...lap });
     },
     startTrivia: () => send({ type: 'start_trivia' }),
     get karaoke() {
@@ -760,6 +781,11 @@ export function connectVisitors(onlorechange: () => void) {
     /** With a power from 0 to 1 */
     shootBilliards: (direction: [number, number], power: number) =>
       send({ type: 'shoot_billiards', direction, power }),
+    joinBowling: (lane: number) => send({ type: 'join_bowling', lane }),
+    throwBowling: (aim: BowlingAim) => send({ type: 'throw_bowling', ...aim }),
+    skipBowlingTurn: () => send({ type: 'skip_bowling_turn' }),
+    newBowlingGame: () => send({ type: 'new_bowling_game' }),
+    leaveBowling: () => send({ type: 'leave_bowling' }),
     skipBilliardsTurn: () => send({ type: 'skip_billiards_turn' }),
     newBilliardsGame: () => send({ type: 'new_billiards_game' }),
     /** Where our rods are, from -1 to 1 */

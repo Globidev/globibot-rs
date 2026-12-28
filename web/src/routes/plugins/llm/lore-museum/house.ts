@@ -56,7 +56,6 @@ export const HOUSE_ZONES = [
   { name: 'Karaoke', x: 6.6, z: 6, yaw: -Math.PI / 2 },
   { name: 'Dance floor', x: 0, z: 4.4, yaw: 0 },
   { name: 'Jukebox', x: -8.5, z: 2.8, yaw: 0 },
-  { name: 'Grand Prix', x: 3.6, z: 11.2, yaw: -Math.PI / 2 },
   { name: 'Doner', x: 18, z: -6, yaw: -Math.PI / 2 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
   { name: 'Studio TV', x: 28.5, z: 4.2, yaw: 0 },
@@ -210,7 +209,7 @@ export const POOLS: Rect[] = [
   { left: 5, right: 16.5, north: 19.4, south: 25.4 },
   { left: -6, right: 18, north: 28.8, south: 41 }
 ];
-/** Between them, for the Grand Prix to go around the first one. People swim below it */
+/** Between them. People swim below it */
 export const BRIDGE: Rect = { left: 5, right: 16.5, north: 25.4, south: 28.8 };
 /** What's left of the terrace around the pools */
 export const DECKS: Rect[] = [

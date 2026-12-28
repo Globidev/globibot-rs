@@ -37,11 +37,11 @@
 {/if}
 
 <section
-  aria-label="Grand Prix"
+  aria-label="Go-kart race"
   class="pointer-events-none absolute top-26 right-3 flex w-56 flex-col gap-2 rounded-lg bg-black/75 p-3 text-xs md:top-16"
 >
   <p class="flex justify-between font-semibold text-amber-200">
-    <span>{VEHICLES[race.vehicle]?.emoji} Grand Prix</span>
+    <span>{VEHICLES[race.vehicle]?.emoji} Go-karts</span>
     {#if race.phase === 'ready'}
       <span class="tabular-nums">Starts in {left} s</span>
     {:else if own && race.phase === 'racing' && own.total_ms === null}
@@ -56,15 +56,10 @@
   {/if}
 
   <ol class="flex flex-col gap-1">
-    {#each race.racers as { id, member, laps_ms, total_ms, has_bonus }, i (id)}
+    {#each race.racers as { id, member, laps_ms, total_ms }, i (id)}
       <li class="flex items-center gap-1.5 {id === ownId ? 'font-bold text-amber-200' : ''}">
         <span class="w-4 text-gray-400">{i + 1}</span>
         <span class="min-w-0 flex-1 truncate">{member.username}</span>
-        {#if has_bonus}
-          <span title="Drove around the fire pit: 8 seconds less" aria-label="8 seconds less">
-            🔥
-          </span>
-        {/if}
         <span class="tabular-nums">
           {#if total_ms !== null}
             {i === 0 ? '🏆 ' : ''}{formatTime(total_ms)}
@@ -86,7 +81,7 @@
   {/if}
   {#if own && race.phase === 'ready'}
     <p class="text-gray-300">
-      Follow the arrows. A full circle around the fire pit takes 8 seconds off.
+      Brake before the tight corners. The blue pads make you faster for a while.
     </p>
   {/if}
   {#if own && race.phase !== 'over' && own.total_ms === null}

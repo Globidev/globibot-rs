@@ -10,7 +10,19 @@
     SHARED_WIDTH,
     type Bedrooms
   } from './bedrooms';
+  import {
+    ALLEY,
+    ARENA_AREAS,
+    ARENA_FURNITURE,
+    ARENA_ZONES,
+    CIRCUIT,
+    CIRCUIT_HALL,
+    CONCOURSE,
+    LANE_SPOTS,
+    UNITS
+  } from './arena';
   import { layoutCity, type Rect } from './city';
+  import { HALF_WIDTH, TRACK } from './circuit';
   import { FLOOR_NAMES, floorAt, FLOORS, type Floor } from './floors';
   import { DEFAULT_AVATAR } from './preview';
   import type { Door } from './furniture';
@@ -51,7 +63,8 @@
     {
       museum: city.bounds,
       house: { left: PUB.left, right: STUDIO.right, north: HOUSE.north, south: TERRACE.south },
-      bedrooms: upstairs
+      bedrooms: upstairs,
+      arena: { ...CIRCUIT_HALL, north: CONCOURSE.north }
     }[floor]
   );
   // In a part of the map 50 m wide, for both floors to have markers of the same size
@@ -200,6 +213,49 @@
             text-anchor="middle"
             font-size="1.5"
             font-weight="600"
+            aria-hidden="true"
+            class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
+          >
+            {zone.name}
+          </text>
+        {/each}
+      {:else if floor === 'arena'}
+        {#each ARENA_AREAS as area, i (i)}
+          {@render rect(area, area === ALLEY ? '#3b2370' : '#5a5f6e')}
+        {/each}
+        {#each LANE_SPOTS as { x, z }, i (i)}
+          {@render rect({ left: x - 19, right: x, north: z - 0.6, south: z + 0.6 }, '#cf9c5b')}
+        {/each}
+        <polygon
+          points={TRACK.map(({ x, z }) => `${CIRCUIT.x + x},${CIRCUIT.z + z}`).join(' ')}
+          fill="none"
+          stroke="#23262f"
+          stroke-width={2 * HALF_WIDTH}
+          stroke-linejoin="round"
+        />
+        {#each ARENA_FURNITURE as furniture, i (i)}
+          {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
+        {/each}
+        {#each UNITS as { name, wall, z } (name)}
+          {@const x = wall * 28}
+          {@render rect({ left: x - 17, right: x + 17, north: z - 9, south: z + 9 }, '#232a3f')}
+          <text {x} y={z} text-anchor="middle" font-size="2.6" fill="#8b93ab" aria-hidden="true">
+            {name}
+            <tspan {x} dy="3" font-size="2">Opening soon</tspan>
+          </text>
+        {/each}
+        {#each ARENA_ZONES as zone (zone.name)}
+          <!-- The way there without a pointer is to walk -->
+          <text
+            onclick={() => ontravel({ zone })}
+            x={zone.name === 'Bowling' ? -26 : zone.x}
+            y={zone.z}
+            text-anchor="middle"
+            font-size="3.4"
+            font-weight="600"
+            stroke="#141a2c"
+            stroke-width="0.8"
+            paint-order="stroke"
             aria-hidden="true"
             class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
           >

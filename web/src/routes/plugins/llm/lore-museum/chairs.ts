@@ -10,6 +10,7 @@ import {
   type Bedroom,
   type Bedrooms
 } from './bedrooms';
+import { ALLEY_COUCHES, GARDEN_BENCHES, PADDOCK_BENCHES } from './arena';
 import { BENCH_SPOTS } from './city';
 import type { Spot } from './geometry';
 import { SHARED_SEATS } from './shared-rooms';
@@ -26,6 +27,7 @@ import {
   PUB_TABLES,
   RIG_SPOTS,
   SEAT_HEIGHT,
+  SEAT_WIDTH,
   SEATS_PER_TV,
   seatsOf,
   TABLE_SPOT,
@@ -80,7 +82,12 @@ export const CHAIRS: Chair[] = [
     })
   ),
   // Two on each bench
-  ...BENCH_SPOTS.flatMap((spot) => [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))),
+  ...[...BENCH_SPOTS, ...GARDEN_BENCHES, ...PADDOCK_BENCHES].flatMap((spot) =>
+    [-0.42, 0.42].map((x) => from(spot, x, 0, Math.PI, 0.485))
+  ),
+  ...ALLEY_COUCHES.flatMap((spot) =>
+    [-1, 0, 1].map((seat) => from(spot, seat * SEAT_WIDTH, 0.45, Math.PI, SEAT_HEIGHT))
+  ),
   ...POUF_SPOTS.map((spot) => from(spot, 0, 0, 0, POUF_HEIGHT)),
   // Upstairs, for everyone
   ...SHARED_SEATS,

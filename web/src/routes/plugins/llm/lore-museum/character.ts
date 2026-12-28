@@ -31,7 +31,7 @@ import {
   type Print
 } from './clothes';
 import { emojisIn, type Outfit } from './outfits';
-import { buildVehicle, VEHICLES, type BuiltVehicle } from './vehicles';
+import { buildVehicle, KART, VEHICLES, type BuiltVehicle } from './vehicles';
 import type { TouchName } from './touches';
 import type { Rest } from './visitors.svelte';
 
@@ -79,6 +79,22 @@ export function colorsOf(userId: string) {
     skin: color(0.4, 0.75),
     shoes: 0x4b5563
   };
+}
+
+/** Around a head, open where the face is */
+function buildHelmet(color: number): THREE.Group {
+  const outer = HEAD_SIZE + 0.1;
+  const visor = box([outer + 0.02, 0.05, 0.12], [0, 0.2, -HEAD_SIZE / 2 - 0.05], 0x18181b);
+  return new THREE.Group().add(
+    box([outer, 0.09, outer], [0, HEAD_SIZE / 2 + 0.03, 0], color),
+    box([0.12, 0.012, outer + 0.01], [0, HEAD_SIZE / 2 + 0.08, 0], 0xffffff),
+    ...[-1, 1].map((side) =>
+      box([0.06, HEAD_SIZE + 0.04, outer], [side * (HEAD_SIZE / 2 + 0.035), 0, 0], color)
+    ),
+    box([outer, HEAD_SIZE + 0.04, 0.06], [0, 0, HEAD_SIZE / 2 + 0.035], color),
+    box([outer, 0.12, 0.08], [0, -HEAD_SIZE / 2 + 0.02, -HEAD_SIZE / 2 - 0.05], color),
+    visor
+  );
 }
 
 /** A line from a hand to what it points at, with a dot at the end. Only the dot without `from` */
@@ -198,6 +214,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let worn = 0;
   let hatHeight = 0;
   let riding: { index: number; vehicle: BuiltVehicle } | null = null;
+  let helmet: THREE.Group | null = null;
   let stride = 0;
   // From 0 to 1, how far the arm is towards what they point at
   let raised = 0;
@@ -376,6 +393,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
           ? null
           : { index: wanted, vehicle: buildVehicle(wanted, shirt, surroundings) };
       if (riding) group.add(riding.vehicle.group);
+      if (helmet) {
+        head.remove(helmet);
+        disposeGroup(helmet, new Set());
+      }
+      helmet = wanted === KART ? buildHelmet(shirt) : null;
+      if (helmet) head.add(helmet);
     },
     showEmote(emoji: string) {
       removeSprite(emote?.sprite);

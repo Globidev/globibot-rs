@@ -1,17 +1,20 @@
 // The floors of the house, and the elevator between them. See `MUSEUM_Z` for why they're far apart
+import { ARENA_AREAS, ARENA_FURNITURE, ARENA_Z, CIRCUIT, CIRCUIT_HALL, CONCOURSE } from './arena';
 import { BEDROOMS_Z } from './bedrooms';
 import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } from './city';
+import { isBarrierAt } from './circuit';
 import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
 import { SHARED_FURNITURE } from './shared-rooms';
 
 /** From top to bottom, sent as indexes */
-export const FLOORS = ['bedrooms', 'house', 'museum'] as const;
+export const FLOORS = ['bedrooms', 'house', 'museum', 'arena'] as const;
 export type Floor = (typeof FLOORS)[number];
 export const FLOOR_NAMES: Record<Floor, string> = {
   bedrooms: 'Bedrooms',
   house: 'The house',
-  museum: 'Museum of Lore'
+  museum: 'Museum of Lore',
+  arena: 'The Arena'
 };
 
 /** Inside. It opens towards +z on every floor: whoever rides it stays where they are in it */
@@ -22,22 +25,36 @@ type Point = { x: number; z: number };
 export const CABINS: Record<Floor, Point> = {
   bedrooms: { x: 0, z: BEDROOMS_Z + 1.65 },
   house: { x: 9.3, z: -13.35 },
-  museum: { x: 8.6, z: MUSEUM_Z - 10.35 }
+  museum: { x: 8.6, z: MUSEUM_Z - 10.35 },
+  arena: { x: 0, z: CONCOURSE.north + 1.65 }
 };
 /**
  * Where people are while they ride. Whoever rides together sees and hears each other there: each
- * way to go has its own place
+ * way to go has its own place. The ones of the arena come last: older pages don't know it
  */
 export const RIDES = FLOORS.flatMap((from) =>
   FLOORS.filter((to) => to !== from).map((to) => ({ from, to }))
-).map((ride, i) => ({ ...ride, x: 500, z: i * 100 }));
+)
+  .toSorted((a, b) => Number(isToArena(a)) - Number(isToArena(b)))
+  .map((ride, i) => ({ ...ride, x: 500, z: i * 100 }));
+function isToArena({ from, to }: { from: Floor; to: Floor }) {
+  return from === 'arena' || to === 'arena';
+}
 
 // How far from the middle people can stand in it
 const REACH = CABIN.width / 2 - BODY;
 
 /** Null in the elevator while it moves */
 export const floorAt = ({ x, z }: Point): Floor | null =>
-  x > 400 ? null : z < MUSEUM_Z / 2 ? 'museum' : z > BEDROOMS_Z / 2 ? 'bedrooms' : 'house';
+  x > 400
+    ? null
+    : z < (ARENA_Z + MUSEUM_Z) / 2
+      ? 'arena'
+      : z < MUSEUM_Z / 2
+        ? 'museum'
+        : z > BEDROOMS_Z / 2
+          ? 'bedrooms'
+          : 'house';
 
 const isAround = (middle: Point, { x, z }: Point) =>
   Math.abs(x - middle.x) <= REACH + 0.05 && Math.abs(z - middle.z) <= REACH + 0.05;
@@ -58,6 +75,7 @@ const RIDE_AREAS = RIDES.map(({ x, z }): Rect => {
 export const canStandOnFloors = (areas: Rect[], x: number, z: number) =>
   canStandInHall(areas, x, z) ||
   canStandInHall(HOUSE_AREAS, x, z) ||
+  canStandInHall(ARENA_AREAS, x, z) ||
   canStandInHall(RIDE_AREAS, x, z);
 
 const CABIN_WALLS = FLOORS.flatMap((floor) => {
@@ -76,6 +94,7 @@ const ALL_FURNITURE = [
   ...HOUSE_FURNITURE,
   ...MUSEUM_FURNITURE,
   ...SHARED_FURNITURE,
+  ...ARENA_FURNITURE,
   ...CABIN_WALLS
 ];
 // Only what's on the same floor is looked at: finding a way asks thousands of times
@@ -84,7 +103,8 @@ const furnitureOf = (floor: Floor) =>
 const FURNITURE: Record<Floor, Rect[]> = {
   bedrooms: furnitureOf('bedrooms'),
   house: furnitureOf('house'),
-  museum: furnitureOf('museum')
+  museum: furnitureOf('museum'),
+  arena: furnitureOf('arena')
 };
 
 /**
@@ -95,7 +115,11 @@ export const isFurnitureAt = (x: number, z: number, margin = 0) =>
   FURNITURE[floorAt({ x, z }) ?? 'house'].some(
     ({ left, right, north, south }) =>
       x > left - margin && x < right + margin && z > north - margin && z < south + margin
-  );
+  ) ||
+  (isInCircuitHall({ x, z }) && isBarrierAt(toCircuit({ x, z })));
+
+export const isInCircuitHall = ({ z }: Point) => z > CIRCUIT_HALL.north && z < CIRCUIT_HALL.south;
+export const toCircuit = ({ x, z }: Point): Point => ({ x: x - CIRCUIT.x, z: z - CIRCUIT.z });
 
 /** In front of the elevator, coming out of it */
 export const inFrontOfCabin = (floor: Floor): Point => {

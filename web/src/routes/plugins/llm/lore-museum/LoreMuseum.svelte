@@ -59,7 +59,7 @@
   import { followSong, playerUrl } from './karaoke';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { FIRST_BEDROOM_TV } from './house';
-  import { VEHICLES } from './vehicles';
+  import { KART, VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
   import TouchWheel from './TouchWheel.svelte';
   import { TOUCHES, WHEEL, WHEEL_RADIUS, type TouchName } from './touches';
@@ -94,7 +94,8 @@
   const TABLE_ICONS: Record<TableName, string> = {
     billiards: 'icon-[mdi--billiards]',
     foosball: 'icon-[mdi--soccer]',
-    claw: 'icon-[mdi--teddy-bear]'
+    claw: 'icon-[mdi--teddy-bear]',
+    bowling: 'icon-[mdi--bowling]'
   };
 
   const CONTROLS = [
@@ -119,7 +120,10 @@
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
     ['T, Enter', 'Chat with everyone here'],
     ['Hold F', 'Talk to the people near you'],
-    ['Hold, then release', 'At the darts and billiards: throw, or shoot'],
+    [
+      'Hold, then release',
+      'At the darts, billiards and bowling: throw, or shoot. Bowling: A and D step aside, moving the mouse while holding gives the ball spin'
+    ],
     ['Drag', 'Look around'],
     ['Click', 'Point there, or use what you click']
   ];
@@ -231,7 +235,9 @@
     billiards: visitors.billiards ? 2 - visitors.billiards.players.length : 0,
     foosball: visitors.foosball?.players.filter((player) => !player).length ?? 0,
     // Everyone has the claw for themselves
-    claw: visitors.claw ? 1 : 0
+    claw: visitors.claw ? 1 : 0,
+    // The plugin knows which lanes are full
+    bowling: visitors.bowling ? 1 : 0
   });
   let isAtClaw = $state(false);
   let clawTries = $derived(
@@ -246,16 +252,21 @@
   });
   function joinTable(table: TableName) {
     if (table === 'claw') isAtClaw = true;
-    else visitors.joinTable(table);
+    else if (table === 'bowling') {
+      const lane = museum?.closestLane() ?? null;
+      if (lane !== null) visitors.joinBowling(lane);
+    } else visitors.joinTable(table);
   }
   function leaveTable(table: TableName) {
     if (table === 'claw') isAtClaw = false;
+    else if (table === 'bowling') visitors.leaveBowling();
     else visitors.leaveTable(table);
   }
   let playedTable = $derived.by((): TableName | null => {
     const isUs = (player: { id: number } | null) => player?.id === visitors.ownId;
     if (visitors.billiards?.players.some(isUs)) return 'billiards';
     if (visitors.foosball?.players.some(isUs)) return 'foosball';
+    if (visitors.bowling?.some(({ players }) => players.some(isUs))) return 'bowling';
     return isAtClaw && visitors.claw ? 'claw' : null;
   });
   // Null when we don't hear it
@@ -297,7 +308,7 @@
       visitors.race?.phase !== 'racing'
   );
   function joinRace() {
-    if (canJoinRace) visitors.joinRace(settings.vehicle);
+    if (canJoinRace) visitors.joinRace(KART);
   }
   let isOrdering = $state(false);
   let heldDoners = $derived(
@@ -586,6 +597,8 @@
           },
           onshoot: visitors.shootBilliards,
           billiards: () => ({ game: visitors.billiards, shot: visitors.billiardsShot }),
+          bowling: () => ({ games: visitors.bowling, throws: visitors.bowlingThrows }),
+          onbowl: visitors.throwBowling,
           onfoosball: visitors.playFoosball,
           foosball: () => ({ game: visitors.foosball, moment: visitors.foosballMoment() }),
           claw: () => ({
@@ -1302,9 +1315,11 @@
           TABLE_ICONS[table],
           table === 'claw'
             ? 'Play the claw machine'
-            : freePlaces[table] === 2
-              ? `Play ${table}`
-              : `Join the ${table}`,
+            : table === 'bowling'
+              ? 'Bowl on this lane'
+              : freePlaces[table] === 2
+                ? `Play ${table}`
+                : `Join the ${table}`,
           () => {
             joinTable(table);
             museumDialog.focus();
@@ -1362,7 +1377,7 @@
       {#if isNearStart && canJoinRace && !isPickingSong}
         {@render mainButton(
           'icon-[mdi--flag-checkered]',
-          'Race',
+          'Race go-karts',
           houseButton(joinRace),
           keyFor('race')
         )}

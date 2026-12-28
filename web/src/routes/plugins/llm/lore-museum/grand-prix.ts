@@ -1,8 +1,7 @@
-// The course of the Grand Prix, and what each racer's page keeps track of: the llm plugin only has
-// the race. Through the house, around the terrace, and back: there's one doorway between them, so
-// racers cross each other in it
+// The go-kart races of the arena, and what each racer's page keeps track of: the llm plugin only has
+// the race. Positions are in meters from the middle of the circuit
+import { onTrack, START } from './circuit';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { FIRE_SPOT } from './house';
 
 /** Same as `View` in `grand_prix.rs` of the llm plugin */
 export type Race = {
@@ -19,7 +18,6 @@ export type Racer = {
   member: DiscordMember;
   laps_ms: number[];
   gates: number;
-  has_bonus: boolean;
   total_ms: number | null;
 };
 /** By the clock of the page */
@@ -32,48 +30,25 @@ export type BestLaps = Record<
 
 type Point = { x: number; z: number };
 
-/** The arch, towards the east. Everything between the stage and the windows */
-export const START = { x: 6.5, z: 10.8, north: 8.8, south: 14.4 };
-
 /** Racers go through all of them, in this order, then over the line */
-export const GATES: Point[] = [
-  { x: 18.5, z: 10.6 },
-  { x: 20, z: 2 },
-  { x: 12, z: -1 },
-  { x: 0, z: -0.4 },
-  { x: -10.6, z: -1.2 },
-  { x: -10.7, z: -8.5 },
-  { x: -12.4, z: -11.5 },
-  { x: -20.6, z: -11.4 },
-  { x: -20.8, z: 0 },
-  { x: -20.9, z: 11.9 },
-  { x: -10, z: 12.2 },
-  { x: 1.2, z: 13.2 },
-  { x: 2, z: 17.3 },
-  { x: 17.9, z: 17.3 },
-  { x: 18.2, z: 26.7 },
-  { x: 3, z: 26.9 },
-  { x: -5.9, z: 22.5 },
-  { x: -16.5, z: 21.5 },
-  { x: -15, z: 17.2 },
-  { x: -1.5, z: 17 },
-  { x: 0.4, z: 13.3 }
-];
-const GATE_RADIUS = 3;
+export const GATES: Point[] = Array.from({ length: 13 }, (_, i) => onTrack((i + 1) / 14));
+// The track is 9 m wide
+const GATE_RADIUS = 6;
 export const GATES_PER_LAP = GATES.length + 1;
 
 /** Behind the line, two by two */
 export function gridSpot(index: number): Point {
-  const row = Math.floor(index / 2) % 5;
-  return { x: 4.2 - row * 2.4, z: index % 2 === 0 ? 10.3 : 12.3 };
+  const row = Math.floor(index / 2) % 6;
+  return { x: START.x - 2 - row * 2.8, z: START.z + (index % 2 === 0 ? -1.8 : 1.8) };
 }
 
-export const isNearStart = (x: number, z: number) => x > 1 && x < 8 && z > 9.4 && z < 14.6;
+/** In the paddock, or on the grid */
+export const isNearStart = ({ x, z }: Point) => Math.abs(x) < 14 && z > -32 && z < START.z + 5;
 
 const hasPassed = (gate: number, { x, z }: Point) =>
   gate < GATES.length
     ? Math.hypot(x - GATES[gate].x, z - GATES[gate].z) < GATE_RADIUS
-    : x >= START.x && x < START.x + 5 && z > START.north && z < START.south + 0.6;
+    : x >= START.x && x < START.x + 8 && Math.abs(z - START.z) < 5;
 
 // Same as in the llm plugin: x and z of each point of a lap, in centimeters
 const PATH_POINTS = 64;
@@ -81,7 +56,7 @@ const PATH_POINTS = 64;
 export type LapEvent = {
   // Over the whole race
   gates: number;
-  lap: { ms: number; path: number[]; hasBonus: boolean } | null;
+  lap: { ms: number; path: number[] } | null;
 };
 
 /** One race of ours. Times are by the clock of the page, in milliseconds */
@@ -89,8 +64,6 @@ export function createDrive(startedAt: number) {
   let gates = 0;
   let lapStartedAt = startedAt;
   let trail: (Point & { at: number })[] = [];
-  const circle = createCircle();
-  let hasBonus = false;
   return {
     /** The one they go to now, `GATES.length` for the line */
     get next() {
@@ -99,42 +72,17 @@ export function createDrive(startedAt: number) {
     get lapStartedAt() {
       return lapStartedAt;
     },
-    get hasBonus() {
-      return hasBonus;
-    },
     /** With every frame. Null when nothing happened */
     update({ x, z }: Point, now: number): LapEvent | null {
       trail.push({ x, z, at: now });
-      hasBonus ||= circle(x, z);
       if (!hasPassed(gates % GATES_PER_LAP, { x, z })) return null;
       gates++;
       if (gates % GATES_PER_LAP !== 0) return { gates, lap: null };
-      const lap = { ms: Math.round(now - lapStartedAt), path: toPath(trail), hasBonus };
+      const lap = { ms: Math.round(now - lapStartedAt), path: toPath(trail) };
       lapStartedAt = now;
       trail = [{ x, z, at: now }];
       return { gates, lap };
     }
-  };
-}
-
-/** Whether someone went all the way around the fire pit, in one go. Asked with every frame */
-function createCircle() {
-  let angle: number | null = null;
-  let turned = 0;
-  return (x: number, z: number): boolean => {
-    const [dx, dz] = [x - FIRE_SPOT.x, z - FIRE_SPOT.z];
-    if (Math.hypot(dx, dz) > 4.2) {
-      angle = null;
-      turned = 0;
-      return false;
-    }
-    const newAngle = Math.atan2(dz, dx);
-    if (angle !== null) {
-      const change = newAngle - angle;
-      turned += Math.atan2(Math.sin(change), Math.cos(change));
-    }
-    angle = newAngle;
-    return Math.abs(turned) >= 2 * Math.PI;
   };
 }
 

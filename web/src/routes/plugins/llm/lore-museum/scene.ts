@@ -29,6 +29,9 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
+import { ALLEY, ARENA_Z, CIRCUIT, CONCOURSE } from './arena';
+import { ARENA_LAMPS, ARENA_LAMP_REACH, createArenaShell } from './arena-shell';
+import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
 import {
   cabinAt,
   canStandOnFloors,
@@ -36,6 +39,8 @@ import {
   FLOORS,
   inFrontOfCabin,
   isFurnitureAt,
+  isInCircuitHall,
+  toCircuit,
   type Floor
 } from './floors';
 import {
@@ -168,6 +173,7 @@ import { createUpstairs } from './upstairs';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
+import { createBowling, type BowlingAim, type BowlingGame, type BowlingThrow } from './bowling';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
@@ -265,6 +271,9 @@ type Callbacks = {
   /** See `Shoot` in the plugin */
   onshoot: (direction: [number, number], power: number) => void;
   billiards: () => { game: BilliardsGame | null; shot: BilliardsShot | null };
+  /** By lane */
+  bowling: () => { games: BowlingGame[] | null; throws: (BowlingThrow | null)[] };
+  onbowl: (aim: BowlingAim) => void;
   onfoosball: (at: number, kicks: boolean) => void;
   foosball: () => { game: FoosballGame | null; moment: FoosballMoment | null };
   claw: () => { isPlaying: boolean; triesLeft: number; drop: ClawDrop | null };
@@ -399,7 +408,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.29.3';
+const MUSEUM_VERSION = '1.30.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -443,6 +452,8 @@ const DOOR_SECONDS = 0.7;
 // How far from closed (0) to open (1) a door lets visitors through
 const OPEN_ENOUGH = 0.7;
 const REVERSE_SPEED = 4;
+// Of the top speed, after a boost pad
+const BOOST = 1.35;
 const BRAKING = 28;
 // Slowing down without braking, in meters per second each second
 const COASTING = 7;
@@ -515,7 +526,8 @@ const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
 const LIGHTS = {
   house: { sky: [0xffe2cc, 0x4a3840, 1.5], sun: [0x93a8ff, 0.45] },
   bedrooms: { sky: [0xffe2cc, 0x4a3840, 1.1], sun: [0x93a8ff, 0.35] },
-  museum: { sky: [0xfff1dd, 0x4a3328, 2.1], sun: [0xffe2b8, 1.1] }
+  museum: { sky: [0xfff1dd, 0x4a3328, 2.1], sun: [0xffe2b8, 1.1] },
+  arena: { sky: [0xf3ecff, 0x4b4258, 1.5], sun: [0xfff0dc, 0.5] }
 } as const;
 
 /**
@@ -551,7 +563,18 @@ export function createLoreMuseum(
     sun.color.set(LIGHTS[floor].sun[0]);
     sun.intensity = LIGHTS[floor].sun[1];
     upstairs.group.visible = floor === 'bedrooms';
+    arena.visible = floor === 'arena';
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
+    if (floor === 'arena') {
+      house.lamps.forEach((lamp, i) => {
+        const [color, intensity, x, y, z] = ARENA_LAMPS[i];
+        lamp.position.set(x, y, ARENA_Z + z);
+        lamp.color.set(color);
+        lamp.intensity = intensity;
+        lamp.distance = ARENA_LAMP_REACH;
+      });
+      return;
+    }
     house.lamps.forEach((lamp, i) => {
       const { position, color, intensity, distance } = houseLamps[i];
       lamp.position.copy(position);
@@ -711,6 +734,11 @@ export function createLoreMuseum(
   const houseLamps = house.lamps.map((lamp) => lamp.clone());
   const upstairs = createUpstairs(house.skyline, loadTexture);
   scene.add(upstairs.group);
+  // What's in it is where it is in the scene
+  const arena = new THREE.Group();
+  const arenaShell = createArenaShell();
+  arena.add(arenaShell.group);
+  scene.add(arena);
   light('house', new THREE.Vector3());
   const elevator = createElevator();
   scene.add(elevator.group);
@@ -783,6 +811,7 @@ export function createLoreMuseum(
       surroundings = captureSurroundings(renderer, scene, SURROUNDINGS_FROM);
       for (const water of [...museumHub.water, pool.water])
         makeShiny(water, surroundings.texture, 0.7);
+      arenaShell.shine(surroundings.texture);
       shineWindows();
     }
     // Rooms have a wooden floor
@@ -916,7 +945,12 @@ export function createLoreMuseum(
     // Out of the elevator, looking at the fountain or down the corridor
     const { x, z } = floor === 'house' ? ARRIVAL : inFrontOfCabin(floor);
     visitor.position.set(x, EYE_HEIGHT, z);
-    visitor.yaw = { house: 0, museum: Math.atan2(x, z - MUSEUM_Z), bedrooms: Math.PI }[floor];
+    visitor.yaw = {
+      house: 0,
+      museum: Math.atan2(x, z - MUSEUM_Z),
+      bedrooms: Math.PI,
+      arena: Math.PI
+    }[floor];
     visitor.pitch = 0;
   }
 
@@ -952,6 +986,9 @@ export function createLoreMuseum(
       STUDIO,
       TERRACE,
       PUB,
+      CONCOURSE,
+      // With the lanes
+      { ...ALLEY, left: ALLEY.left - 18 },
       LANDING,
       ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets)
@@ -1492,7 +1529,15 @@ export function createLoreMuseum(
     ondrop: callbacks.ondropclaw,
     hasSound: () => settings.hasArcadeSounds
   });
-  const tables = { billiards, foosball, claw };
+  const bowling = createBowling({
+    ownId: callbacks.ownId,
+    onthrow: callbacks.onbowl,
+    hasSound: () => settings.hasArcadeSounds,
+    loudness: ({ x, z }) =>
+      Math.max(0, 1 - Math.hypot(x - visitor.position.x, z - visitor.position.z) / 25)
+  });
+  arena.add(bowling.group);
+  const tables = { billiards, foosball, claw, bowling };
   const tableNames = Object.keys(tables) as TableName[];
   house.group.add(billiards.group, foosball.group, claw.group);
   const stage = createStage();
@@ -1841,7 +1886,8 @@ export function createLoreMuseum(
   }
 
   const raceTrack = createRaceTrack();
-  house.group.add(raceTrack.group);
+  raceTrack.group.position.set(CIRCUIT.x, 0, CIRCUIT.z);
+  arena.add(raceTrack.group);
   let wasNearStart = false;
   // Ours, from the green light to the end
   let ownDrive: ReturnType<typeof createDrive> | null = null;
@@ -1852,8 +1898,8 @@ export function createLoreMuseum(
   function updateRace(now: number) {
     const { race, bestLaps } = callbacks.race();
     raceTrack.show(race, bestLaps);
-    const { x, z } = visitor.position;
-    const isNear = insideId === null && isNearStart(x, z) && !isPlaying();
+    const at = toCircuit(visitor.position);
+    const isNear = floorAt(visitor.position) === 'arena' && isNearStart(at) && !isPlaying();
     if (isNear !== wasNearStart) callbacks.onnearstart(isNear);
     wasNearStart = isNear;
 
@@ -1874,12 +1920,14 @@ export function createLoreMuseum(
       if (!isOnGrid) {
         getOff();
         getOn(race.vehicle);
+        visitor.yaw = -Math.PI / 2;
+        visitor.pitch = 0;
       }
       isOnGrid = true;
       path = [];
       const spot = gridSpot(index);
-      visitor.position.x = spot.x;
-      visitor.position.z = spot.z;
+      visitor.position.x = CIRCUIT.x + spot.x;
+      visitor.position.z = CIRCUIT.z + spot.z;
       if (ride) {
         ride.heading = -Math.PI / 2;
         ride.speed = 0;
@@ -1894,21 +1942,15 @@ export function createLoreMuseum(
     }
     if (!isIn) hasLeftRace = false;
 
-    const event = ownDrive?.update({ x, z }, now) ?? null;
+    const event = ownDrive?.update(at, now) ?? null;
     if (event) {
       playRaceSound(event.lap ? [660, 1320, 0.3] : [990, 990, 0.05]);
       callbacks.onracegate(event);
     }
     const best = race && bestLaps[race.vehicle];
     raceTrack.update(
-      reducedMotion.matches ? 0 : now / 1000,
-      ownDrive?.next ?? null,
       ownDrive && race && best?.best[0]
-        ? {
-            vehicle: race.vehicle,
-            path: best.ghost,
-            share: (now - ownDrive.lapStartedAt) / best.best[0].ms
-          }
+        ? { path: best.ghost, share: (now - ownDrive.lapStartedAt) / best.best[0].ms }
         : null
     );
   }
@@ -1960,6 +2002,8 @@ export function createLoreMuseum(
     foosball.show(foosballGame);
     if (moment) foosball.move(moment);
     claw.show(callbacks.claw().drop);
+    const { games, throws } = callbacks.bowling();
+    bowling.show(games, throws);
 
     const { position } = visitor;
     const played = playedTable();
@@ -2206,6 +2250,12 @@ export function createLoreMuseum(
     (isFurnitureAt(x, z) && (ride !== null || !isInPool({ x, z }))) ||
     bedroomThings.some((r) => x > r.left && x < r.right && z > r.north && z < r.south);
 
+  /** Of the barriers of the circuit */
+  function stayOnSide(from: THREE.Vector3, to: { x: number; z: number }) {
+    const { x, z } = alongBarrier(toCircuit(from), toCircuit(to));
+    return { x: CIRCUIT.x + x, z: CIRCUIT.z + z };
+  }
+
   function moveBy(x: number, z: number): boolean {
     const { position } = visitor;
     const isShutIn = elevatorRide.isShut(position);
@@ -2216,7 +2266,8 @@ export function createLoreMuseum(
       [0, z]
     ]) {
       if (dx === 0 && dz === 0) continue;
-      const to = goAroundFountain(position, dx, dz);
+      const around = goAroundFountain(position, dx, dz);
+      const to = isInCircuitHall(around) ? stayOnSide(position, around) : around;
       if (!canStand(to.x, to.z)) continue;
       if (isShutIn && !elevatorRide.isShut(to)) continue;
       // Whoever is in it already can get out
@@ -2254,10 +2305,17 @@ export function createLoreMuseum(
     callbacks.onride(false);
   }
 
+  let boostLeft = 0;
   /** With the keys: `right` steers, `forward` speeds up, brakes and backs up */
   function drive(right: number, forward: number, seconds: number) {
     if (!ride) return;
-    const { speed: maxSpeed, acceleration, turnSpeed } = VEHICLES[ride.index];
+    const { speed: topSpeed, acceleration, turnSpeed } = VEHICLES[ride.index];
+    if (isInCircuitHall(visitor.position) && isOnBoostPad(toCircuit(visitor.position))) {
+      if (boostLeft <= 0) playRaceSound([300, 900, 0.25]);
+      boostLeft = BOOST_SECONDS;
+    }
+    boostLeft -= seconds;
+    const maxSpeed = topSpeed * (boostLeft > 0 ? BOOST : 1);
     // A bit even when it stands still, to get away from walls
     const grip = 0.35 + 0.65 * Math.min(Math.abs(ride.speed) / 5, 1);
     const turn = -Math.sign(right) * turnSpeed * grip * seconds * (ride.speed < -0.1 ? -1 : 1);
@@ -2266,7 +2324,11 @@ export function createLoreMuseum(
 
     const wanted = forward > 0 ? maxSpeed : forward < 0 ? -REVERSE_SPEED : 0;
     const isBraking = wanted * ride.speed < 0;
-    const rate = isBraking ? BRAKING : forward === 0 ? COASTING : acceleration;
+    const rate = isBraking
+      ? BRAKING
+      : forward === 0
+        ? COASTING
+        : acceleration * (boostLeft > 0 ? 2 : 1);
     const change = THREE.MathUtils.clamp(wanted - ride.speed, -rate * seconds, rate * seconds);
     ride.speed += change;
     if (Math.abs(ride.speed) < 0.01) return;
@@ -3444,6 +3506,7 @@ export function createLoreMuseum(
     updateMapBoard();
     house.update(reducedMotion.matches ? 0 : now, positions());
     museumHub.update(reducedMotion.matches ? 0 : now / 1000, []);
+    arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
     updatePointing(seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateElevator(seconds, now);
@@ -3528,6 +3591,8 @@ export function createLoreMuseum(
       // The end of the corridor went away with us in it
       if (floorAt(visitor.position) === 'bedrooms' && !canStand(x, z)) arrive('bedrooms');
     },
+    /** Of the bowling, in front of us */
+    closestLane: () => bowling.laneAt(visitor.position.x, visitor.position.z),
     /** In the elevator */
     goTo: (floor: Floor) => elevatorRide.press(visitor.position, floor),
     setSettings(newSettings: Settings) {
@@ -3676,7 +3741,6 @@ export function createLoreMuseum(
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       if (ride) disposeGroup(ride.vehicle.group, new Set());
-      raceTrack.dispose();
       if (ownPointer) disposeGroup(ownPointer.group, new Set());
       for (const { group } of characters.values()) removeCharacter(group);
       for (const { group } of seated.values()) removeCharacter(group);
@@ -3693,7 +3757,8 @@ export function createLoreMuseum(
       surroundings?.dispose();
       upstairs.dispose();
       for (const screen of house.screens) screen.dispose();
-      for (const { group } of [house, museumHub, elevator]) disposeGroup(group, new Set());
+      for (const { group } of [house, museumHub, elevator, { group: arena }])
+        disposeGroup(group, new Set());
       disposeGroup(level, new Set());
       for (const texture of textures.values()) texture.dispose();
       renderer.dispose();
