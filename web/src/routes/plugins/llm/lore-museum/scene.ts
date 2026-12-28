@@ -29,8 +29,8 @@ import {
   type Bedrooms
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
-import { ALLEY, ARENA_Z, CIRCUIT, CONCOURSE } from './arena';
-import { ARENA_LAMPS, ARENA_LAMP_REACH, createArenaShell } from './arena-shell';
+import { ALLEY, ARENA_Z, BOXING_HALL, CIRCUIT, CONCOURSE, RING } from './arena';
+import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
 import {
   cabinAt,
@@ -174,6 +174,14 @@ import { closestCabinet, createArcade, playerSpot, type HighScores } from './arc
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
 import { createBowling, type BowlingAim, type BowlingGame, type BowlingThrow } from './bowling';
+import {
+  cornerOf,
+  createBoxing,
+  isNearRing,
+  type BoxingMove,
+  type BoxingNow,
+  type Stance
+} from './boxing';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import type { TableName } from './table-game';
@@ -274,6 +282,13 @@ type Callbacks = {
   /** By lane */
   bowling: () => { games: BowlingGame[] | null; throws: (BowlingThrow | null)[] };
   onbowl: (aim: BowlingAim) => void;
+  boxing: () => BoxingNow | null;
+  /** Since the last time */
+  takeBoxingMoves: () => BoxingMove[];
+  onpunch: (isHeavy: boolean) => void;
+  onstance: (stance: Stance) => void;
+  /** Each time we press, once we're down */
+  ongetup: () => void;
   onfoosball: (at: number, kicks: boolean) => void;
   foosball: () => { game: FoosballGame | null; moment: FoosballMoment | null };
   claw: () => { isPlaying: boolean; triesLeft: number; drop: ClawDrop | null };
@@ -360,6 +375,8 @@ export type Reach = {
   attraction: Attraction | null;
   pizza: boolean;
   jukebox: boolean;
+  /** Next to the boxing ring, not in it */
+  ring: boolean;
   mirror: boolean;
   /** The camera we're at */
   tripod: number | null;
@@ -381,6 +398,7 @@ export type Use =
   | 'table'
   | 'mirror'
   | 'tripod'
+  | 'boxing'
   | 'whiteboard'
   | 'jukebox'
   | 'darts'
@@ -408,7 +426,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.30.1';
+const MUSEUM_VERSION = '1.31.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -566,8 +584,9 @@ export function createLoreMuseum(
     arena.visible = floor === 'arena';
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
     if (floor === 'arena') {
+      const lamps = arenaLamps(eye.z - ARENA_Z);
       house.lamps.forEach((lamp, i) => {
-        const [color, intensity, x, y, z] = ARENA_LAMPS[i];
+        const [color, intensity, x, y, z] = lamps[i];
         lamp.position.set(x, y, ARENA_Z + z);
         lamp.color.set(color);
         lamp.intensity = intensity;
@@ -989,6 +1008,7 @@ export function createLoreMuseum(
       CONCOURSE,
       // With the lanes
       { ...ALLEY, left: ALLEY.left - 18 },
+      BOXING_HALL,
       LANDING,
       ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets)
@@ -1372,7 +1392,7 @@ export function createLoreMuseum(
 
   /** Something that keeps us in place, and has the pointer and the keys */
   const isPlaying = () =>
-    dartsPlayer() !== null || arcade.playing !== null || playedTable() !== null;
+    dartsPlayer() !== null || arcade.playing !== null || playedTable() !== null || isInRing();
 
   function moveKeys(): [number, number] {
     let [right, forward] = [0, 0];
@@ -1537,6 +1557,74 @@ export function createLoreMuseum(
       Math.max(0, 1 - Math.hypot(x - visitor.position.x, z - visitor.position.z) / 25)
   });
   arena.add(bowling.group);
+  const boxing = createBoxing({
+    ownId: callbacks.ownId,
+    bodyOf: (id) => characters.get(id) ?? null,
+    loadAvatar: ({ avatar_url }) => loadTexture(avatar_url ?? DEFAULT_AVATAR),
+    onpunch: callbacks.onpunch,
+    onstance: callbacks.onstance,
+    isStill: () => reducedMotion.matches,
+    loudness: () => {
+      const { x, z } = visitor.position;
+      if (!settings.hasArcadeSounds) return 0;
+      return Math.max(0, 1 - Math.hypot(x - RING.x, z - RING.z) / 26);
+    }
+  });
+  arena.add(boxing.group);
+  camera.add(boxing.ownGloves);
+  const isInRing = () => boxing.side() !== null;
+  let wasInRing = false;
+
+  /** Where we are in the ring, and what we do there */
+  function updateBoxing(seconds: number) {
+    const now = callbacks.boxing();
+    boxing.show(now, callbacks.takeBoxingMoves());
+    const side = boxing.side();
+    if (side === null) {
+      if (!wasInRing) return;
+      wasInRing = false;
+      // Out of it, where nobody sits
+      if (floorAt(visitor.position) !== 'arena') return;
+      visitor.position.set(RING.x, EYE_HEIGHT, RING.z + 5.1);
+      visitor.yaw = visitor.pitch = 0;
+      jump = { height: 0, speed: 0 };
+      return;
+    }
+    if (!wasInRing) {
+      getOff();
+      leaveChair();
+      path = [];
+      pressedKeys.clear();
+      pointing = null;
+      visitor.yaw = cornerOf(side).yaw;
+      visitor.pitch = 0;
+    }
+    wasInRing = true;
+    const canFight = now?.phase === 'fighting';
+    const stance: Stance = !canFight
+      ? 'open'
+      : pressedKeys.has('KeyC')
+        ? 'duck'
+        : pressedKeys.has('Space')
+          ? 'guard'
+          : 'open';
+    const { x, z, yaw } = boxing.move(visitor.position, moveKeys(), stance, seconds);
+    visitor.position.x = x;
+    visitor.position.z = z;
+    jump = { height: RING.height, speed: 0 };
+    // They look around while they wait
+    if (now?.phase === 'waiting' || now?.phase === 'over') return;
+    const share = 1 - Math.exp(-14 * seconds);
+    visitor.yaw += angleBetween(visitor.yaw, yaw) * share;
+    visitor.pitch += (-0.06 - visitor.pitch) * share;
+  }
+
+  /** A punch, or one more try to get up */
+  function box(isHeavy: boolean) {
+    if (callbacks.boxing()?.phase === 'down') callbacks.ongetup();
+    else boxing.punch(isHeavy);
+  }
+
   const tables = { billiards, foosball, claw, bowling };
   const tableNames = Object.keys(tables) as TableName[];
   house.group.add(billiards.group, foosball.group, claw.group);
@@ -1801,6 +1889,7 @@ export function createLoreMuseum(
       attraction: isFree ? closeAttraction() : null,
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
+      ring: isFree && isNearRing(visitor.position),
       mirror: isFree && isAtMirror(),
       tripod: isFree ? nearTripod() : null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
@@ -1838,6 +1927,7 @@ export function createLoreMuseum(
     if (isAtJukebox()) return 'jukebox';
     if (isAtMirror()) return 'mirror';
     if (nearTripod() !== null) return 'tripod';
+    if (isNearRing(visitor.position) && callbacks.boxing()) return 'boxing';
     if (wasNearDarts) return 'darts';
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
@@ -1862,6 +1952,7 @@ export function createLoreMuseum(
     else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
     else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
+    else if (use === 'boxing') callbacks.onselect({ type: 'boxing' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -2098,6 +2189,11 @@ export function createLoreMuseum(
     }
     if (isOurThrow()) {
       if (event.button === 0) aim = { event, held: 0 };
+      return;
+    }
+    // Fingers have buttons for it
+    if (isInRing() && event.pointerType === 'mouse' && callbacks.boxing()?.phase !== 'waiting') {
+      if (event.button === 0 || event.button === 2) box(event.button === 2);
       return;
     }
     const pen = callbacks.pen();
@@ -2546,8 +2642,8 @@ export function createLoreMuseum(
   }
 
   function updateHeight(seconds: number) {
-    if (attraction) {
-      // It has its own height
+    if (attraction || isInRing()) {
+      // They have their own height
     } else if (isSwimming) {
       const isInAir = jump.height > WATER_LEVEL;
       if (leap && isInAir) moveBy(leap.x * seconds, leap.z * seconds);
@@ -3216,7 +3312,9 @@ export function createLoreMuseum(
     const rise = reducedMotion.matches ? 1 : 1 - Math.exp(-10 * seconds);
     extraHeight += (eyeHeight - EYE_HEIGHT - extraHeight) * rise;
     camera.position.y += extraHeight + jump.height - crouch * CROUCH_DEPTH;
-    camera.rotation.set(visitor.pitch, visitor.yaw, 0);
+    const knock = boxing.eye();
+    camera.position.y -= knock.drop;
+    camera.rotation.set(visitor.pitch + knock.pitch, visitor.yaw, knock.roll);
     const share = THREE.MathUtils.smoothstep(deskView, 0, 1);
     // The desk is always seen the same: its parchment has to fit above the panel
     const extraFov = camera.aspect < 1 ? PORTRAIT_EXTRA_FOV : 0;
@@ -3492,6 +3590,7 @@ export function createLoreMuseum(
     updateDarts(seconds);
     updateArcade(seconds);
     updateTables(seconds);
+    updateBoxing(seconds);
     updateStage(seconds, now);
     updateWhiteboard(now);
     updateChair();
@@ -3521,6 +3620,7 @@ export function createLoreMuseum(
     updateVanished(seconds);
     leaveAudience();
     updateCharacters(seconds);
+    boxing.update(seconds, now / 1000);
     updateLounge(seconds);
     updateBossman(seconds);
     updateAudience(seconds);
@@ -3591,6 +3691,8 @@ export function createLoreMuseum(
       // The end of the corridor went away with us in it
       if (floorAt(visitor.position) === 'bedrooms' && !canStand(x, z)) arrive('bedrooms');
     },
+    /** In the ring: a punch, or a try to get up */
+    box,
     /** Of the bowling, in front of us */
     closestLane: () => bowling.laneAt(visitor.position.x, visitor.position.z),
     /** In the elevator */
@@ -3683,6 +3785,16 @@ export function createLoreMuseum(
         pressedKeys.add(code);
         return true;
       }
+      if (isInRing()) {
+        const isPunch = code === 'KeyJ' || code === 'KeyK';
+        if (!isPunch && !(code in MOVE_KEYS) && code !== 'KeyC' && code !== 'Space') return false;
+        const isDown = callbacks.boxing()?.phase === 'down';
+        if (!pressedKeys.has(code) && (isPunch || (isDown && code === 'Space'))) {
+          box(code === 'KeyK');
+        }
+        pressedKeys.add(code);
+        return true;
+      }
       // Players only look around
       if (dartsPlayer() !== null) return false;
       if (isWatching) {
@@ -3749,6 +3861,7 @@ export function createLoreMuseum(
       removeCharacter(butler.group);
       fireworks.dispose();
       audience.dispose();
+      boxing.dispose();
       cinema.dispose();
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const picture of pictures) picture.dispose();

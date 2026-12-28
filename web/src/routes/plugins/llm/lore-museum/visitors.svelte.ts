@@ -6,6 +6,7 @@ import type { HighScores } from './arcade';
 import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { BowlingAim, BowlingGame, BowlingThrow } from './bowling';
+import type { BoxingMove, BoxingNow, Stance } from './boxing';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
 import type { Outfit, Outfits } from './outfits';
@@ -140,6 +141,7 @@ type ServerMessage =
       arcade?: HighScores;
       billiards?: BilliardsGame;
       bowling?: BowlingGame[];
+      boxing?: BoxingNow;
       foosball?: FoosballGame;
       claw?: ClawPlayers;
       clips?: Clips;
@@ -174,6 +176,8 @@ type ServerMessage =
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'bowling_changed'; lane: number; game: BowlingGame; throw: BowlingThrow | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
+  | { type: 'boxing_changed'; boxing: BoxingNow }
+  | { type: 'boxing_moves'; events: BoxingMove[] }
   | { type: 'foosball_moved'; moment: FoosballMoment }
   | { type: 'arcade_changed'; arcade: HighScores }
   | { type: 'darts_changed'; darts: DartsGame }
@@ -244,6 +248,9 @@ export function connectVisitors(onlorechange: () => void) {
   let billiards = $state.raw<BilliardsGame | null>(null);
   // The last one we saw
   let billiardsShot = $state.raw<BilliardsShot | null>(null);
+  // Null when the plugin doesn't know about it
+  let boxing = $state.raw<BoxingNow | null>(null);
+  let boxingMoves: BoxingMove[] = [];
   // By lane. Null when the plugin doesn't know about it
   let bowling = $state.raw<BowlingGame[] | null>(null);
   // The latest one of each
@@ -318,6 +325,7 @@ export function connectVisitors(onlorechange: () => void) {
       darts = null;
       billiards = null;
       bowling = null;
+      boxing = null;
       foosball = null;
       claw = null;
       karaoke = null;
@@ -349,6 +357,7 @@ export function connectVisitors(onlorechange: () => void) {
       arcade = message.arcade ?? null;
       billiards = message.billiards ?? null;
       bowling = message.bowling ?? null;
+      boxing = message.boxing ?? null;
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
@@ -448,6 +457,10 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'claw_dropped') {
       claw = message.claw;
       clawDrop = message;
+    } else if (message.type === 'boxing_changed') {
+      boxing = message.boxing;
+    } else if (message.type === 'boxing_moves') {
+      boxingMoves = [...boxingMoves.slice(-20), ...message.events];
     } else if (message.type === 'foosball_moved') {
       foosballMoment = message.moment;
     } else if (message.type === 'darts_changed') {
@@ -692,6 +705,15 @@ export function connectVisitors(onlorechange: () => void) {
     get bowling() {
       return bowling;
     },
+    get boxing() {
+      return boxing;
+    },
+    takeBoxingMoves(): BoxingMove[] {
+      if (boxingMoves.length === 0) return boxingMoves;
+      const taken = boxingMoves;
+      boxingMoves = [];
+      return taken;
+    },
     get bowlingThrows() {
       return bowlingThrows;
     },
@@ -781,6 +803,13 @@ export function connectVisitors(onlorechange: () => void) {
     /** With a power from 0 to 1 */
     shootBilliards: (direction: [number, number], power: number) =>
       send({ type: 'shoot_billiards', direction, power }),
+    joinBoxing: () => send({ type: 'join_boxing' }),
+    fightBot: () => send({ type: 'fight_bot' }),
+    boxingStance: (stance: Stance) => send({ type: 'boxing_stance', stance }),
+    throwPunch: (isHeavy: boolean) => send({ type: 'throw_punch', is_heavy: isHeavy }),
+    /** Again and again */
+    boxingGetUp: () => send({ type: 'get_up' }),
+    leaveBoxing: () => send({ type: 'leave_boxing' }),
     joinBowling: (lane: number) => send({ type: 'join_bowling', lane }),
     throwBowling: (aim: BowlingAim) => send({ type: 'throw_bowling', ...aim }),
     skipBowlingTurn: () => send({ type: 'skip_bowling_turn' }),

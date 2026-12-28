@@ -59,6 +59,8 @@
   import { followSong, playerUrl } from './karaoke';
   import { CONTROLS_BOTTOM, parseChannel, watchLayout, watchOptions } from './tv';
   import { FIRST_BEDROOM_TV } from './house';
+  import { sideOf } from './boxing';
+  import BoxingPanel from './BoxingPanel.svelte';
   import { KART, VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
   import TouchWheel from './TouchWheel.svelte';
@@ -123,6 +125,10 @@
     [
       'Hold, then release',
       'At the darts, billiards and bowling: throw, or shoot. Bowling: A and D step aside, moving the mouse while holding gives the ball spin'
+    ],
+    [
+      'In the boxing ring',
+      'Click or J: jab. Right click or K: a heavy punch. Hold Space to guard, C to duck. Press again and again to get up'
     ],
     ['Drag', 'Look around'],
     ['Click', 'Point there, or use what you click']
@@ -292,6 +298,7 @@
     attraction: null,
     pizza: false,
     jukebox: false,
+    ring: false,
     mirror: false,
     tripod: null,
     tv: false,
@@ -307,6 +314,11 @@
       !(isRacing && visitors.race?.phase !== 'over') &&
       visitors.race?.phase !== 'racing'
   );
+  let boxingSide = $derived(sideOf(visitors.boxing, visitors.ownId));
+  let canBox = $derived(visitors.boxing?.phase === 'waiting' && boxingSide === null);
+  function joinBoxing() {
+    if (canBox) visitors.joinBoxing();
+  }
   function joinRace() {
     if (canJoinRace) visitors.joinRace(KART);
   }
@@ -500,6 +512,10 @@
               if (isNearBoard && visitors.hasWhiteboard) wantsToDraw = !wantsToDraw;
               return;
             }
+            if (target.type === 'boxing') {
+              if (reach.ring) joinBoxing();
+              return;
+            }
             if (target.type === 'race') {
               joinRace();
               return;
@@ -599,6 +615,11 @@
           billiards: () => ({ game: visitors.billiards, shot: visitors.billiardsShot }),
           bowling: () => ({ games: visitors.bowling, throws: visitors.bowlingThrows }),
           onbowl: visitors.throwBowling,
+          boxing: () => visitors.boxing,
+          takeBoxingMoves: visitors.takeBoxingMoves,
+          onpunch: visitors.throwPunch,
+          onstance: visitors.boxingStance,
+          ongetup: visitors.boxingGetUp,
           onfoosball: visitors.playFoosball,
           foosball: () => ({ game: visitors.foosball, moment: visitors.foosballMoment() }),
           claw: () => ({
@@ -1374,6 +1395,14 @@
           keyFor('darts')
         )}
       {/if}
+      {#if reach.ring && canBox}
+        {@render mainButton(
+          'icon-[mdi--boxing-glove]',
+          visitors.boxing?.boxers.some(Boolean) ? 'Accept the fight' : 'Step into the ring',
+          houseButton(joinBoxing),
+          keyFor('boxing')
+        )}
+      {/if}
       {#if isNearStart && canJoinRace && !isPickingSong}
         {@render mainButton(
           'icon-[mdi--flag-checkered]',
@@ -1416,6 +1445,18 @@
       </button>
     </div>
   </div>
+
+  {#if visitors.boxing && boxingSide !== null}
+    <BoxingPanel
+      boxing={visitors.boxing}
+      side={boxingSide}
+      onbot={houseButton(visitors.fightBot)}
+      onleave={houseButton(visitors.leaveBoxing)}
+      onbox={(isHeavy) => museum?.box(isHeavy)}
+      onhold={(code, isHeld) => (isHeld ? museum?.keyDown(code) : museum?.keyUp(code))}
+      onwin={() => visitors.emote(EMOTES.indexOf('🎉'))}
+    />
+  {/if}
 
   {#if visitors.race && (isRacing || isNearStart) && !isWatching}
     <GrandPrixPanel

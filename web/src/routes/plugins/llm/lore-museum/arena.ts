@@ -1,7 +1,7 @@
 /**
  * The Arena, the lowest floor of the house: a mall of things to play against each other. A long
- * concourse, with the bowling alley in the west, the go-kart circuit in the south, and room for
- * what comes next behind shutters. Far from the other floors on the same ground, like the museum.
+ * concourse, with the bowling alley in the west, the boxing ring in the east, the go-kart circuit in
+ * the south, and room for what comes next behind shutters. Far from the other floors on the same ground, like the museum.
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
@@ -33,8 +33,37 @@ export const CIRCUIT_DOOR = rect(-8, 8, 28, 32);
 /** The middle of the circuit: everything about it is seen from there */
 export const CIRCUIT = { x: 0, z: ARENA_Z + 62 };
 
+export const BOXING_HALL = rect(10, 42, -33, -5);
+export const BOXING_DOOR = rect(8, 12, -26.5, -11.5);
+/** The middle of the ring, and how it is. Same as `RING` and `HALF_RING` in the llm plugin */
+export const RING = { x: 27, z: ARENA_Z - 19, height: 1, size: 8.4 };
+export const HALF_RING = 2.9;
+const RINGSIDE = 6.8;
+/** Around the ring, to watch the fight */
+export const RING_BENCHES: Spot[] = [
+  ...[-4.6, -1.6, 1.6, 4.6].flatMap((x) => [
+    spot(RING.x + x, -19 - RINGSIDE),
+    spot(RING.x + x, -19 + RINGSIDE, Math.PI)
+  ]),
+  ...[-3, 0, 3].map((z) => spot(RING.x + RINGSIDE, -19 + z, -Math.PI / 2))
+];
+/** With the crowd, higher and higher. Nobody walks there */
+export const STANDS: Rect[] = [
+  rect(16, 37.4, -33, -28.4),
+  rect(16, 37.4, -9.6, -5),
+  rect(37.4, 42, -33, -5)
+];
+
 /** Where people walk: they overlap in the openings */
-export const ARENA_AREAS: Rect[] = [CONCOURSE, ALLEY, ALLEY_DOOR, CIRCUIT_HALL, CIRCUIT_DOOR];
+export const ARENA_AREAS: Rect[] = [
+  CONCOURSE,
+  ALLEY,
+  ALLEY_DOOR,
+  BOXING_HALL,
+  BOXING_DOOR,
+  CIRCUIT_HALL,
+  CIRCUIT_DOOR
+];
 
 export const LANE_COUNT = 8;
 export const LANE_EVERY = 2.3;
@@ -71,7 +100,6 @@ export const PARKED_KARTS: Spot[] = [14, 16.4, 18.8, 21.2, 23.6].map((x) => spot
 /** What isn't open yet, by its shutter on the concourse. Each has a hall behind it, 36 m deep */
 export type Unit = { name: string; emoji: string; color: string; wall: -1 | 1; z: number };
 export const UNITS: Unit[] = [
-  { name: 'Boxing ring', emoji: '🥊', color: '#ef4444', wall: 1, z: ARENA_Z - 19 },
   { name: 'Shooting range', emoji: '🎯', color: '#22d3ee', wall: 1, z: ARENA_Z + 12 },
   { name: 'Casino', emoji: '🎰', color: '#facc15', wall: -1, z: ARENA_Z + 12 }
 ];
@@ -80,6 +108,7 @@ export const UNIT_WIDTH = 16;
 /** For the map, like the ones of the house */
 export const ARENA_ZONES: HouseZone[] = [
   { name: 'Bowling', x: -15.8, z: ARENA_Z - 19, yaw: Math.PI / 2 },
+  { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
   { name: 'Go-karts', x: -4.5, z: ARENA_Z + 36, yaw: Math.PI }
 ];
 
@@ -91,5 +120,8 @@ export const ARENA_FURNITURE: Rect[] = [
   ...GARDEN_BENCHES.map((at) => footprint({ ...at, x: at.x - Math.sign(at.x) * 0.3 }, 1.7, 0.6)),
   ...PADDOCK_BENCHES.map((at) => around(at, 1.7, 0.6)),
   ...POPCORN_STANDS.map((at) => around(at, 0.75, 0.6)),
-  ...PARKED_KARTS.map((at) => around(at, 1.4, 2))
+  ...PARKED_KARTS.map((at) => around(at, 1.4, 2)),
+  around(RING, RING.size, RING.size),
+  ...RING_BENCHES.map((at) => footprint(at, 1.7, 0.6)),
+  ...STANDS
 ];

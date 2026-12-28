@@ -10,6 +10,8 @@ import {
   ARENA_Z,
   BALL_RETURN,
   BALL_RETURNS,
+  BOXING_DOOR,
+  BOXING_HALL,
   CIRCUIT,
   CIRCUIT_DOOR,
   CIRCUIT_HALL,
@@ -22,6 +24,8 @@ import {
   PADDOCK_BENCHES,
   PARKED_KARTS,
   POPCORN_STANDS,
+  RING,
+  RING_BENCHES,
   SHOE_COUNTER,
   UNIT_WIDTH,
   UNITS,
@@ -78,14 +82,12 @@ const localRect = ({ left, right, north, south }: Rect): Rect => ({
   north: north - ARENA_Z,
   south: south - ARENA_Z
 });
-const [HALL, LOUNGE, MALL] = [CIRCUIT_HALL, ALLEY, CONCOURSE].map(localRect);
+const [HALL, LOUNGE, MALL, GYM] = [CIRCUIT_HALL, ALLEY, CONCOURSE, BOXING_HALL].map(localRect);
+const GYM_HEIGHT = 8.6;
 const LANES: Rect = { ...LOUNGE, left: ALLEY_END, right: LOUNGE.left };
 
-/**
- * Where the lamps of the house go. The bowling, the concourse and the circuit have theirs: none of
- * them moves with who looks
- */
-export const ARENA_LAMPS: [color: number, intensity: number, x: number, y: number, z: number][] = [
+/** Where the lamps of the house go. The bowling, the concourse and the circuit have theirs */
+const ARENA_LAMPS: [color: number, intensity: number, x: number, y: number, z: number][] = [
   [0xb26bff, 110, -16, 3.9, -19],
   [0xff5fae, 90, -27, 3.6, -19],
   [0xfff1d6, 150, -39.7, 2.6, -19],
@@ -96,6 +98,14 @@ export const ARENA_LAMPS: [color: number, intensity: number, x: number, y: numbe
   [0xdbeafe, 900, 26, 11, 66],
   [0xdbeafe, 900, -26, 11, 66]
 ];
+/** Over the ring, instead of two over the far ends of the circuit, which can't be seen from there */
+const RING_LAMPS: typeof ARENA_LAMPS = [
+  [0xfff4e0, 130, RING.x, 7.9, -19],
+  [0xff7a6b, 90, 15, 4.5, -19]
+];
+/** `z` is where who looks is, from the middle of the concourse */
+export const arenaLamps = (z: number) =>
+  z < 8 ? [...ARENA_LAMPS.slice(0, -RING_LAMPS.length), ...RING_LAMPS] : ARENA_LAMPS;
 export const ARENA_LAMP_REACH = 60;
 
 export function createArenaShell() {
@@ -106,8 +116,11 @@ export function createArenaShell() {
       ...buildConcourse(),
       ...buildAlley(),
       ...buildCircuitHall(),
+      ...buildGym(),
       ...GARDENS.map((at) => place(local(at), buildGarden())),
-      ...[...GARDEN_BENCHES, ...PADDOCK_BENCHES].map((at) => place(local(at), buildBench())),
+      ...[...GARDEN_BENCHES, ...PADDOCK_BENCHES, ...RING_BENCHES].map((at) =>
+        place(local(at), buildBench())
+      ),
       ...ALLEY_COUCHES.map((at, i) => place(local(at), buildCouch(i))),
       ...BALL_RETURNS.map((at) => place(local(at), buildBallReturn())),
       ...POPCORN_STANDS.map((at) => place(local(at), buildPopcornMachine())),
@@ -161,6 +174,7 @@ function wallZ(from: number, to: number, x: number, [bottom, top]: [number, numb
 function buildConcourse(): THREE.Object3D[] {
   const { left, right, north, south } = MALL;
   const door = localRect(ALLEY_DOOR);
+  const gym = localRect(BOXING_DOOR);
   const H = ARENA_HEIGHT;
   const sides = [left - 0.15, right + 0.15];
   return [
@@ -168,7 +182,12 @@ function buildConcourse(): THREE.Object3D[] {
     wallZ(north, door.north, sides[0], [0, H]),
     wallZ(door.south, south, sides[0], [0, H]),
     wallZ(door.north, door.south, sides[0], [ALLEY_HEIGHT - 0.4, H]),
-    wallZ(north, south, sides[1], [0, H]),
+    wallZ(north, gym.north, sides[1], [0, H]),
+    wallZ(gym.south, south, sides[1], [0, H]),
+    wallZ(gym.north, gym.south, sides[1], [ALLEY_HEIGHT - 0.4, H]),
+    ...[gym.north, gym.south].map((z) =>
+      box([0.6, ALLEY_HEIGHT - 0.4, 0.35], [sides[1], (ALLEY_HEIGHT - 0.4) / 2, z], 0xb8862f)
+    ),
     wallX(left, CIRCUIT_DOOR.left, south, [0, H]),
     wallX(CIRCUIT_DOOR.right, right, south, [0, H]),
     wallX(CIRCUIT_DOOR.left, CIRCUIT_DOOR.right, south, [DOOR_HEIGHT, H]),
@@ -196,6 +215,24 @@ function buildConcourse(): THREE.Object3D[] {
     // Beams under the sky
     ...Array.from({ length: 5 }, (_, i) =>
       box([right - left, 0.3, 0.35], [0, H - 0.2, north + 8 + i * 12], 0xcfc8ba)
+    )
+  ];
+}
+
+/** Around the boxing ring, see `boxing-ring.ts` for the rest */
+function buildGym(): THREE.Object3D[] {
+  const { left, right, north, south } = GYM;
+  const H: [number, number] = [0, GYM_HEIGHT];
+  const BRICK = 0x4a1f24;
+  return [
+    wallX(left, right, north - 0.15, H, BRICK),
+    wallX(left, right, south + 0.15, H, BRICK),
+    wallZ(north, south, right + 0.15, H, BRICK),
+    // Behind the wall of the concourse, above its door
+    box(
+      [right - left, 0.2, south - north],
+      [(left + right) / 2, GYM_HEIGHT + 0.1, (north + south) / 2],
+      NIGHT
     )
   ];
 }
@@ -372,6 +409,15 @@ function buildFloors(): THREE.Mesh[] {
       c.fillRect(0, at, 512, 4);
     }
   });
+  // Rubber mats
+  const gym = floor([GYM], 2, (c) => {
+    c.fillStyle = '#2a2c33';
+    c.fillRect(0, 0, 512, 512);
+    speckle(c, 900, ['#3f424c', '#1c1d22', '#7f1d1d'], 4);
+    c.strokeStyle = '#17181c';
+    c.lineWidth = 6;
+    c.strokeRect(0, 0, 512, 512);
+  });
   // The carpet every bowling alley has
   const carpet = floor([LOUNGE], 3.2, (c) => {
     c.fillStyle = '#1e1442';
@@ -427,7 +473,7 @@ function buildFloors(): THREE.Mesh[] {
     speckle(c, 5000, ['#3a7d4a', '#276035', '#469157'], 4);
   });
   grass.position.y = 0.006;
-  return [mall, carpet, gutters, lanes, hall, grass];
+  return [mall, gym, carpet, gutters, lanes, hall, grass];
 }
 
 /** It's always early evening down there */
@@ -488,6 +534,14 @@ function buildLights(): THREE.Object3D[] {
     ...[-27, -23, -19, -15, -11].map((z, i) =>
       strip([26, 0.05, 0.12], [-24, ALLEY_HEIGHT - 0.05, z], i % 2 === 0 ? '#a855f7' : PINK)
     ),
+    // Around the hall of the ring, red on one side and blue on the other
+    ...[GYM.north + 0.08, GYM.south - 0.08].map((z, i) =>
+      strip(
+        [GYM.right - GYM.left, 0.08, 0.08],
+        [(GYM.left + GYM.right) / 2, GYM_HEIGHT - 0.5, z],
+        i === 0 ? '#ff4d4d' : '#4d8dff'
+      )
+    ),
     // Over the pins
     strip([0.1, 0.05, 18.4], [MASK_AT - 0.3, 1.3, -19], '#ffffff'),
     // Over the circuit
@@ -520,6 +574,15 @@ const SPONSORS: [name: string, background: string, color: string][] = [
   ['THE JUKEBOX · PLEASE STOP QUEUEING THAT', '#7e22ce', '#fae8ff']
 ];
 
+const POSTERS: [title: string, line: string, color: string][] = [
+  ['GLOBIBOT vs YOU', 'He never sleeps. He never blinks.', '#b91c1c'],
+  ['THE PIGEON TITLE', 'One square metre. One winner.', '#1d4ed8'],
+  ['MAYO vs CHILLI', 'The sauce that settles it', '#15803d'],
+  ['SLAP & TUCK', 'Twelve rounds, then a nap', '#7e22ce'],
+  ['BUTLER vs DUST', 'Undefeated since 1897', '#1f2937'],
+  ['BRING YOUR HANDS', 'We have gloves', '#b45309']
+];
+
 function buildSigns(): THREE.Object3D[] {
   const { left, right, north, south } = HALL;
   const middle = (north + south) / 2;
@@ -544,6 +607,30 @@ function buildSigns(): THREE.Object3D[] {
       ...[-30, 30].map((x) => ({ x, y: 7, z: north + 0.47, rotationY: 0 }))
     ];
     return place(spots[i], [banner]);
+  });
+  const posters = POSTERS.map(([title, line, color], i) => {
+    const poster = picture([4.6, 2.5], [736, 400], (context) => {
+      context.fillStyle = '#f3e6c8';
+      context.fillRect(0, 0, 736, 400);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 736, 70);
+      context.fillRect(0, 330, 736, 70);
+      context.font = '900 92px Georgia, serif';
+      context.fillText(title, 368, 165, 690);
+      context.fillStyle = '#1c1917';
+      context.font = '700 44px Georgia, serif';
+      context.fillText(line, 368, 265, 680);
+      context.fillStyle = '#f3e6c8';
+      context.font = '800 36px system-ui, sans-serif';
+      context.fillText('★ LIVE AT THE ARENA ★', 368, 366);
+    });
+    const [wall, along] = [i % 3, i < 3 ? -7 : 7];
+    const at: Spot[] = [
+      { x: RING.x + along, y: 5.4, z: GYM.north + 0.02, rotationY: 0 },
+      { x: RING.x + along, y: 5.4, z: GYM.south - 0.02, rotationY: Math.PI },
+      { x: GYM.right - 0.02, y: 5.4, z: -19 + along, rotationY: -Math.PI / 2 }
+    ];
+    return place(at[wall], [poster]);
   });
   const mural = picture([18.4, 2.9], [2048, 322], (context) => {
     const gradient = context.createLinearGradient(0, 0, 2048, 0);
@@ -581,6 +668,7 @@ function buildSigns(): THREE.Object3D[] {
     ...[-2, 2].map((x) => box([0.04, 5, 0.04], [x, 6.6, -25.9], 0xb8862f))
   ]);
   return [
+    ...posters,
     ...banners,
     mural,
     board,
@@ -593,6 +681,15 @@ function buildSigns(): THREE.Object3D[] {
         rotationY: Math.PI / 2
       },
       [buildNeon('BOWLING', 9, PINK, '#ffe3f1')]
+    ),
+    place(
+      {
+        x: MALL.right - GALLERY.depth - 0.12,
+        y: GALLERY.y + 0.3,
+        z: -19,
+        rotationY: -Math.PI / 2
+      },
+      [buildNeon('BOXING', 9, '#ff4d4d', '#ffe4e1')]
     ),
     place({ x: 0, y: 6.7, z: gate.north + 1.8, rotationY: Math.PI }, [
       buildNeon('GO-KARTS', 10, CYAN, '#e0fbff')

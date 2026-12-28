@@ -12,6 +12,7 @@
   } from './bedrooms';
   import {
     ALLEY,
+    BOXING_HALL,
     ARENA_AREAS,
     ARENA_FURNITURE,
     ARENA_ZONES,
@@ -221,7 +222,10 @@
         {/each}
       {:else if floor === 'arena'}
         {#each ARENA_AREAS as area, i (i)}
-          {@render rect(area, area === ALLEY ? '#3b2370' : '#5a5f6e')}
+          {@render rect(
+            area,
+            area === ALLEY ? '#3b2370' : area === BOXING_HALL ? '#5c2329' : '#5a5f6e'
+          )}
         {/each}
         {#each LANE_SPOTS as { x, z }, i (i)}
           {@render rect({ left: x - 19, right: x, north: z - 0.6, south: z + 0.6 }, '#cf9c5b')}
@@ -248,7 +252,7 @@
           <!-- The way there without a pointer is to walk -->
           <text
             onclick={() => ontravel({ zone })}
-            x={zone.name === 'Bowling' ? -26 : zone.x}
+            x={{ Bowling: -26, Boxing: 27 }[zone.name] ?? zone.x}
             y={zone.z}
             text-anchor="middle"
             font-size="3.4"

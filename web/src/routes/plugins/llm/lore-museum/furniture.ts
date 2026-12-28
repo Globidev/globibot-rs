@@ -70,6 +70,8 @@ export type Target =
   | { type: 'table'; table: TableName }
   // To join a race on the circuit
   | { type: 'race' }
+  // To step into the ring
+  | { type: 'boxing' }
   // To start the trivia
   | { type: 'trivia' }
   // To sing
