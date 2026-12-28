@@ -11,6 +11,7 @@ import { createRound, type RoutePoint } from './rounds';
 import { cylinder } from './living-room';
 import { buildSantaHat, mesh } from './accessories';
 import { isChristmas } from './house';
+import { cityLines } from './city-life';
 import { isSlopOffSoon, SLOP_OFF_LINES } from './slop-off';
 
 const WALK_SPEED = 1.3;
@@ -313,7 +314,8 @@ export function createButler() {
           const decorated = isChristmas(now.getTime()) ? CHRISTMAS_LINES : [];
           const ads = isSlopOffSoon(now.getTime()) ? SLOP_OFF_LINES : [];
           const said = (round + stop!) % 2 === 0 ? [...newsLines(news), ...ads, ...decorated] : [];
-          const options = said.length > 0 ? said : lines;
+          const denied = cityLines(now.getTime() / 1000);
+          const options = denied.length > 0 ? denied : said.length > 0 ? said : lines;
           character.say(options[round % options.length]);
           spokeAt = stop;
         }

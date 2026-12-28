@@ -165,7 +165,6 @@ export function createLivingRoom() {
     /** Same order as `TVS` */
     tvs,
     showTrivia: danceFloor.showTrivia,
-    skyline: shell.skyline,
     /** `people` are the ones in the house, us included */
     update(now: number, people: { x: number; z: number }[]) {
       const seconds = now / 1000;

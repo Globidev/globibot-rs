@@ -92,17 +92,8 @@ type Room = {
   statue: THREE.Object3D | null;
 };
 
-/** `skyline` is the one around the house: it's the same city */
-export function createUpstairs(
-  skyline: THREE.Object3D,
-  loadTexture: (url: string) => THREE.Texture
-) {
+export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
   const group = new THREE.Group();
-  const city = skyline.clone();
-  city.traverse((part) => (part.raycast = () => {}));
-  // One floor up
-  city.position.y = -4;
-  group.add(city);
 
   let bedrooms: Bedrooms = {};
   let count = 0;
@@ -149,7 +140,6 @@ export function createUpstairs(
       remove(corridor);
       corridor = buildCorridors(count);
       group.add(corridor);
-      city.position.z = LANDING_MIDDLE;
       for (const [number, room] of rooms) {
         if (number < count) continue;
         remove(room.group);

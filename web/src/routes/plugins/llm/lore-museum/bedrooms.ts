@@ -27,7 +27,7 @@ export const LANDING: Rect = {
   south: BEDROOMS_Z + 20
 };
 export const CORRIDOR_WIDTH = 5;
-const LANDING_MIDDLE = (LANDING.north + LANDING.south) / 2;
+export const LANDING_MIDDLE = (LANDING.north + LANDING.south) / 2;
 /** On the other sides of the hall. `spot` is where the corridor starts, it goes towards its +z */
 export const WINGS: { name: string; spot: Spot }[] = [
   { name: 'South wing', spot: { x: 0, y: 0, z: LANDING.south, rotationY: 0 } },

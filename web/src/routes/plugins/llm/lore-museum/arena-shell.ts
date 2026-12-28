@@ -68,8 +68,6 @@ const MASK_AT = ALLEY.left - 17.6;
 const FACADE_HEIGHT = 15;
 const TRUSS_HEIGHT = 8.1;
 const LAMP_HEIGHT = 4.3;
-// The house is this high over the city
-const STREET_BELOW_HOUSE = 42;
 /** How far the names on the ground are from the elevator */
 const NAMES_AT = 8.5;
 
@@ -120,8 +118,7 @@ export const arenaLamps = (z: number) =>
   z < 6 ? [...ARENA_LAMPS.slice(0, -RING_LAMPS.length), ...RING_LAMPS] : ARENA_LAMPS;
 export const ARENA_LAMP_REACH = 60;
 
-/** `skyline` is the one around the house: it's the same city, from the street */
-export function createArenaShell(skyline: THREE.Object3D) {
+export function createArenaShell() {
   const group = new THREE.Group();
   group.position.z = ARENA_Z;
   group.add(
@@ -147,12 +144,6 @@ export function createArenaShell(skyline: THREE.Object3D) {
     // What's under it is in `shooting-gallery.ts`
     place(local(RANGE), buildSign(ACTIVITIES[1].name, ACTIVITIES[1].color))
   );
-  const city = skyline.clone();
-  // Those are next to the terrace
-  city.remove(...city.children.filter(({ name }) => name === 'trees'));
-  // Lower than from up there, for more of the sky
-  city.scale.y = 0.55;
-  city.position.set(0, STREET_BELOW_HOUSE * city.scale.y - 0.3, (GROUND.north + GROUND.south) / 2);
   const posts = LAMP_POSTS.map((at) => {
     const { x, z } = local(at);
     return new THREE.Vector3(x, LAMP_HEIGHT, z);
@@ -165,7 +156,7 @@ export function createArenaShell(skyline: THREE.Object3D) {
       ...(i % 2 === 0 && i + 3 < posts.length ? [{ from, to: posts[i + 3] }] : [])
     ])
   );
-  group.add(city, strings.group);
+  group.add(strings.group);
   const karts = PARKED_KARTS.map((at, i) => {
     const { group: kart } = buildVehicle(KART, KART_COLORS[i % KART_COLORS.length], null);
     const { x, z, rotationY } = local(at);

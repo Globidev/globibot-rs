@@ -163,6 +163,7 @@ import { createJukebox, isNearJukebox } from './jukebox';
 import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
 import { lightKitchen } from './house-shell';
+import { createSkyline } from './skyline';
 import { createLivingRoom, createTvPicture, SCREEN } from './living-room';
 import { createMuseumHub } from './museum-hub';
 import { closestMirror, TRY_ON_DISTANCE } from './mirrors';
@@ -176,6 +177,7 @@ import {
 import { SHARED_MIRRORS } from './shared-rooms';
 import { watchLayout, watchOptions } from './tv';
 import { createUpstairs } from './upstairs';
+import { GAMES } from './arcade-games';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
@@ -454,7 +456,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.44.0';
+const MUSEUM_VERSION = '1.45.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -600,8 +602,11 @@ export function createLoreMuseum(
   const sun = new THREE.DirectionalLight();
   sun.position.set(2, 5, 4);
   scene.add(sun);
+  const city = createSkyline();
+  scene.add(city.group);
   /** `eye` is where the floor is looked at from */
   function light(floor: Floor, eye: THREE.Vector3) {
+    city.showFrom(floor);
     const [color, groundColor, intensity] = LIGHTS[floor].sky;
     sky.color.set(color);
     sky.groundColor.set(groundColor);
@@ -795,11 +800,11 @@ export function createLoreMuseum(
   const museumHub = createMuseumHub();
   scene.add(museumHub.group);
   const houseLamps = house.lamps.map((lamp) => lamp.clone());
-  const upstairs = createUpstairs(house.skyline, loadTexture);
+  const upstairs = createUpstairs(loadTexture);
   scene.add(upstairs.group);
   // What's in it is where it is in the scene
   const arena = new THREE.Group();
-  const arenaShell = createArenaShell(house.skyline);
+  const arenaShell = createArenaShell();
   arena.add(arenaShell.group);
   scene.add(arena);
   light('house', new THREE.Vector3());
@@ -3031,6 +3036,23 @@ export function createLoreMuseum(
     bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
 
+  /** For the blimp over the city */
+  function cityNews(): string[] {
+    const karaoke = callbacks.karaoke();
+    const singer = karaoke?.playing ? karaoke.songs[0]?.member.username : undefined;
+    const channel = onTvAt(0)?.name;
+    const records = Object.entries(callbacks.arcade() ?? {}).flatMap(([game, [best]]) =>
+      best && GAMES[+game]
+        ? [`${best.member.username} holds the record at ${GAMES[+game].name}: ${best.score}`]
+        : []
+    );
+    return [
+      ...(singer ? [`${singer} is singing at the Movie House`] : []),
+      ...(channel ? [`On the big screen: ${channel}`] : []),
+      ...records
+    ];
+  }
+
   const fireworks = createFireworks();
   scene.add(fireworks.points);
 
@@ -3708,6 +3730,7 @@ export function createLoreMuseum(
     christmas?.update(reducedMotion.matches ? 0 : now / 1000, []);
     museumHub.update(reducedMotion.matches ? 0 : now / 1000, []);
     arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
+    city.update(reducedMotion.matches ? 0 : Date.now() / 1000, cityNews());
     updatePointing(seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
     updateElevator(seconds, now);
@@ -3989,6 +4012,7 @@ export function createLoreMuseum(
       boxing.dispose();
       shooting.dispose();
       cinema.dispose();
+      city.dispose();
       stream.dispose();
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const picture of pictures) picture.dispose();

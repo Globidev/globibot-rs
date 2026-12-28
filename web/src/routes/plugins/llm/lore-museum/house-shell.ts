@@ -1,4 +1,4 @@
-// What the house is made of: its walls and windows, its terrace, and the city around it at night
+// What the house is made of: its walls and windows, and its terrace
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { setSurface, surfaceMaterial, turnSurface } from './surfaces';
@@ -21,7 +21,7 @@ import {
   TERRACE,
   TERRACE_DOOR
 } from './house';
-import { cylinder, glow, place } from './living-room';
+import { cylinder, glow } from './living-room';
 
 const WALL = 0x2c3a45;
 const WOOD = 0x6e4a2e;
@@ -38,7 +38,6 @@ const HALF = HOUSE_HEIGHT / 2;
 export function createShell() {
   const group = new THREE.Group();
   const solid = mergeBoxes([...buildWalls(), ...buildWindowFrames(), ...buildTerrace()]);
-  const skyline = buildSkyline();
   // Not around the pools, which shine, nor below the slide
   const shaded = HOUSE_FURNITURE.filter((rect) => !POOL_FURNITURE.includes(rect));
   const walls: Rect[] = [
@@ -51,7 +50,7 @@ export function createShell() {
     { ...STUDIO, left: STUDIO.right }
   ];
   group.add(buildShadows([...shaded, ...walls]));
-  group.add(solid, buildFloor([HOUSE, STUDIO, PUB]), buildDeck(), buildPanes(), skyline);
+  group.add(solid, buildFloor([HOUSE, STUDIO, PUB]), buildDeck(), buildPanes());
   const ledStrips = [
     // Right under the ceiling, along the north and the west
     [WIDTH, 0.05, 0.05, 0, HOUSE.north + 0.1, 0xff4fa3],
@@ -62,7 +61,7 @@ export function createShell() {
     return strip;
   });
   group.add(...ledStrips);
-  return { group, skyline };
+  return { group };
 }
 
 const SHADOW_REACH = 0.45;
@@ -315,121 +314,7 @@ function buildTerrace(): THREE.Object3D[] {
       )
     )
   ]);
-  return [
-    // What the house stands on
-    box([TERRACE.right - TERRACE.left, 6, 0.4], [0, -3.02, TERRACE.south], 0x232228),
-    box([0.4, 6, 46], [HOUSE.right + 0.2, -3.02, 6], 0x232228),
-    box([16.4, 6, 0.4], [STUDIO.left + 8.2, -3.02, STUDIO.south], 0x232228),
-    ...planters
-  ];
-}
-
-const CITY_KINDS = 4;
-const BUILDINGS_PER_KIND = 60;
-
-/** The sky with its moon, and towers all around, further down than the house */
-function buildSkyline(): THREE.Group {
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(240, 32, 16),
-    new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, depthWrite: false })
-  );
-  sky.renderOrder = -3;
-  const matrix = new THREE.Matrix4();
-  const random = THREE.MathUtils.randFloat;
-  const towers = Array.from({ length: CITY_KINDS }, (_, kind) => {
-    const buildings = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshBasicMaterial({ map: windowsTexture() }),
-      BUILDINGS_PER_KIND
-    );
-    // Each kind has its height, for its windows to look right
-    const height = 34 + kind * 13;
-    const color = new THREE.Color();
-    for (let i = 0; i < BUILDINGS_PER_KIND; i++) {
-      const angle = ((i + kind / CITY_KINDS) / BUILDINGS_PER_KIND) * 2 * Math.PI;
-      const distance = random(95, 215);
-      const width = random(9, 17);
-      matrix.makeScale(width, height, width);
-      matrix.setPosition(
-        Math.sin(angle) * distance,
-        height / 2 - 42 + random(-4, 4),
-        Math.cos(angle) * distance
-      );
-      buildings.setMatrixAt(i, matrix);
-      // The further, the more they fade into the night
-      buildings.setColorAt(i, color.setScalar(1.15 - distance / 260));
-    }
-    buildings.frustumCulled = false;
-    return buildings;
-  });
-  const ground = mesh(new THREE.CircleGeometry(235, 32), 0x07080f, [0, -42, 0]);
-  ground.rotation.x = -Math.PI / 2;
-  const hills = mergeBoxes(
-    Array.from({ length: 34 }, (_, i) => {
-      const isSouth = i % 2 === 0;
-      const along = (i / 34) * 80 - 40;
-      const height = 3 + ((i * 7) % 5) * 0.7;
-      const tree = mesh(
-        new THREE.ConeGeometry(height * 0.32, height, 7),
-        [0x12281e, 0x16301f, 0x0f221c][i % 3],
-        isSouth
-          ? [along, height / 2 - 4.4, 49 + ((i * 5) % 9)]
-          : [45 + ((i * 3) % 9), height / 2 - 4.4, along]
-      );
-      return tree;
-    })
-  );
-  hills.name = 'trees';
-  const skyline = place({ x: 0, y: 0, z: 0, rotationY: 0 }, [sky, ground, ...towers, hills]);
-  skyline.traverse((part) => (part.raycast = () => {}));
-  return skyline;
-}
-
-function skyTexture(): THREE.Texture {
-  const { canvas, context } = newCanvas(2048, 1024);
-  const gradient = context.createLinearGradient(0, 0, 0, 1024);
-  gradient.addColorStop(0, '#060818');
-  gradient.addColorStop(0.36, '#131a3d');
-  gradient.addColorStop(0.47, '#3a2a5e');
-  gradient.addColorStop(0.52, '#7a3f6b');
-  gradient.addColorStop(0.56, '#0b0c18');
-  gradient.addColorStop(1, '#05060c');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 2048, 1024);
-  for (let i = 0; i < 700; i++) {
-    const y = Math.random() ** 1.3 * 470;
-    context.fillStyle = `rgba(255, 255, 255, ${0.25 + Math.random() * 0.65})`;
-    const size = Math.random() < 0.1 ? 2.4 : 1.3;
-    context.fillRect(Math.random() * 2048, y, size, size);
-  }
-  // In the south, above the pool
-  const [x, y] = [1370, 330];
-  const halo = context.createRadialGradient(x, y, 20, x, y, 130);
-  halo.addColorStop(0, 'rgba(255, 240, 210, 0.4)');
-  halo.addColorStop(1, 'rgba(255, 240, 210, 0)');
-  context.fillStyle = halo;
-  context.fillRect(x - 130, y - 130, 260, 260);
-  context.fillStyle = '#fff3d6';
-  context.beginPath();
-  context.arc(x, y, 26, 0, 2 * Math.PI);
-  context.fill();
-  return canvasTexture(canvas);
-}
-
-/** Of a tower, some of them lit */
-function windowsTexture(): THREE.Texture {
-  const { canvas, context } = newCanvas(128, 512);
-  context.fillStyle = '#11131f';
-  context.fillRect(0, 0, 128, 512);
-  const lights = ['#ffd58a', '#ffbf6b', '#ffe9c2', '#9fc4ff', '#ff9ecb'];
-  for (let y = 4; y < 508; y += 8) {
-    for (let x = 4; x < 124; x += 7) {
-      const isLit = Math.random() < 0.28;
-      context.fillStyle = isLit ? lights[Math.floor(Math.random() * lights.length)] : '#1a1d2e';
-      context.fillRect(x, y, 4, 4);
-    }
-  }
-  return canvasTexture(canvas);
+  return planters;
 }
 
 /**
