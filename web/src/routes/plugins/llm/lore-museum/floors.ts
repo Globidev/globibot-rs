@@ -14,7 +14,9 @@ import { isBarrierAt } from './circuit';
 import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
 import { JUKEBOX_FURNITURE } from './jukebox-spots';
+import type { Solid } from './ground';
 import { LASER_AREAS, LASER_FURNITURE, LASER_Z } from './laser-hall';
+import { LEVELS_AREAS } from './laser-levels';
 import { MALL_AREAS, MALL_FURNITURE, MALL_Z } from './mall';
 import { SHARED_FURNITURE } from './shared-rooms';
 
@@ -117,6 +119,7 @@ export const canStandOnFloors = (areas: Rect[], x: number, z: number) =>
   canStandInHall(ARENA_AREAS, x, z) ||
   canStandInHall(MALL_AREAS, x, z) ||
   canStandInHall(LASER_AREAS, x, z) ||
+  canStandInHall(LEVELS_AREAS, x, z) ||
   canStandInHall(RIDE_AREAS, x, z);
 
 const CABIN_WALLS = ELEVATOR_FLOORS.flatMap((floor) => {
@@ -172,11 +175,11 @@ export const isFurnitureAt = (x: number, z: number, margin = 0) =>
 
 /** How high all of it is there, for who jumps on it. `Infinity` for what nobody can stand on */
 // ponytail: as wide as what people bump into, so they stand up to 28 cm next to the edge
-export const furnitureTops = (x: number, z: number, furniture?: Rect[]): number[] => [
+export const furnitureTops = (x: number, z: number, furniture?: Rect[]): Solid[] => [
   ...(furniture ?? FURNITURE[floorAt({ x, z }) ?? 'house'])
     .filter(isOnFurniture(x, z, 0))
-    .map(({ top }) => top ?? Infinity),
-  ...(!furniture && isInOther(x, z) ? [Infinity] : [])
+    .map(({ top }) => ({ bottom: 0, top: top ?? Infinity })),
+  ...(!furniture && isInOther(x, z) ? [{ bottom: 0, top: Infinity }] : [])
 ];
 
 export const isInCircuitHall = ({ z }: Point) => z > CIRCUIT_HALL.north && z < CIRCUIT_HALL.south;

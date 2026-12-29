@@ -11,10 +11,18 @@ export const JUMP_SPEED = 4.4;
 /** The highest that people get on from the floor */
 export const MAX_CLIMB = JUMP_SPEED ** 2 / (2 * GRAVITY) + STEP;
 
-/** `tops` are the heights of all that's at one place: infinite for what nobody can stand on */
-export const isInTheWay = (tops: number[], feet: number) => tops.some((top) => top > feet + STEP);
-export const groundOf = (tops: number[], feet: number) =>
-  Math.max(0, ...tops.filter((top) => top <= feet + STEP));
+/** Something at one place, from where to where. Its top is infinite when nobody can stand on it */
+export type Solid = { bottom: number; top: number };
+/** With their hair */
+const TALL = 1.9;
+
+export const isInTheWay = (solids: Solid[], feet: number) =>
+  solids.some(({ bottom, top }) => top > feet + STEP && bottom < feet + TALL);
+export const groundOf = (solids: Solid[], feet: number) =>
+  Math.max(0, ...solids.map(({ top }) => top).filter((top) => top <= feet + STEP));
+/** How high their feet can get in a jump, below what's above them */
+export const roofOf = (solids: Solid[], feet: number) =>
+  Math.min(...solids.map(({ bottom }) => bottom - TALL).filter((most) => most >= feet));
 
 /** In a jump, off an edge, or up and down a step. `most` is how high they can be there */
 export function fall(
@@ -25,7 +33,9 @@ export function fall(
 ): Height {
   if (speed === 0 && height - ground <= STEP) return { height: ground, speed: 0 };
   const next = Math.min(height + speed * seconds, most);
+  // They don't stay up there
+  const upwards = next === most ? Math.min(speed, 0) : speed;
   return next > ground
-    ? { height: next, speed: speed - GRAVITY * seconds }
+    ? { height: next, speed: upwards - GRAVITY * seconds }
     : { height: ground, speed: 0 };
 }

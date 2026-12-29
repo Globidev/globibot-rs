@@ -104,6 +104,7 @@
   import { sideOf } from './boxing';
   import BoxingPanel from './BoxingPanel.svelte';
   import LaserPanel from './LaserPanel.svelte';
+  import { createLaserPractice } from './laser-practice.svelte';
   import { ownPlayer } from './laser-tag';
   import Speedometer from './Speedometer.svelte';
   import { KART, VEHICLES } from './vehicles';
@@ -618,14 +619,23 @@
   function joinBoxing() {
     if (canBox) visitors.joinBoxing();
   }
+  // `?laser` tries its next hall, alone
+  let practice = $state.raw(
+    new URLSearchParams(location.search).has('laser')
+      ? createLaserPractice(() => visitors.ownId)
+      : null
+  );
+  let laserTag = $derived(practice?.laserTag ?? visitors.laserTag);
+  function leaveLaserTag() {
+    if (practice) practice = null;
+    else visitors.leaveLaserTag();
+  }
   // In the hall of the laser tag
-  let laserPlayer = $derived(ownPlayer(visitors.laserTag, visitors.ownId));
+  let laserPlayer = $derived(ownPlayer(laserTag, visitors.ownId));
   // The others are only seen from up close in there: not on maps
   let hiddenFromUs = $derived(
-    laserPlayer && visitors.laserTag?.phase === 'playing'
-      ? visitors.laserTag.players
-          .filter(({ team }) => team !== laserPlayer.team)
-          .map(({ id }) => id)
+    laserPlayer && laserTag?.phase === 'playing'
+      ? laserTag.players.filter(({ team }) => team !== laserPlayer.team).map(({ id }) => id)
       : []
   );
   const shownPositions = () =>
@@ -1204,11 +1214,11 @@
           chip: () => chip,
           oncasino: visitors.gamble,
           boxing: () => visitors.boxing,
-          laserTag: () => visitors.laserTag,
-          takeLaserShots: visitors.takeLaserShots,
-          onlaser: visitors.shootLaser,
+          laserTag: () => laserTag,
+          takeLaserShots: () => (practice ?? visitors).takeLaserShots(),
+          onlaser: (to, target) => (practice ?? visitors).shootLaser(to, target),
           onlaserbase: visitors.takeLaserBase,
-          onleavelaser: visitors.leaveLaserTag,
+          onleavelaser: leaveLaserTag,
           takeBoxingMoves: visitors.takeBoxingMoves,
           onpunch: visitors.throwPunch,
           onstance: visitors.boxingStance,
@@ -1650,7 +1660,7 @@
     const add = (action: Action) => actions.push(action);
     // Nothing else is in there
     if (laserPlayer) {
-      const { phase, left_ms } = visitors.laserTag!;
+      const { phase, left_ms } = laserTag!;
       if (phase === 'ready' && left_ms > 3500) {
         add({
           icon: 'icon-[mdi--play]',
@@ -1667,7 +1677,7 @@
       add({
         icon: 'icon-[mdi--exit-run]',
         name: 'Leave the hall',
-        run: houseButton(visitors.leaveLaserTag),
+        run: houseButton(leaveLaserTag),
         own: 'L'
       });
       return actions;
@@ -1966,11 +1976,11 @@
         run: houseButton(joinBoxing)
       });
     }
-    if (reach.laserDoor && visitors.laserTag) {
+    if (reach.laserDoor && laserTag) {
       add({
         use: 'laserTag',
         icon: 'icon-[mdi--pistol]',
-        name: visitors.laserTag.phase === 'waiting' ? 'Play laser tag' : 'Join the laser tag',
+        name: laserTag.phase === 'waiting' ? 'Play laser tag' : 'Join the laser tag',
         run: houseButton(visitors.joinLaserTag)
       });
     }
@@ -2735,9 +2745,9 @@
     />
   {/if}
 
-  {#if visitors.laserTag && laserPlayer}
+  {#if laserTag && laserPlayer}
     <LaserPanel
-      laser={visitors.laserTag}
+      laser={laserTag}
       ownId={visitors.ownId}
       read={() => museum?.laserGauges()}
       onhold={(code, isHeld) => (isHeld ? museum?.keyDown(code) : museum?.keyUp(code))}

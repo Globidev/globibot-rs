@@ -9,7 +9,7 @@ import {
   BASE_LIGHT,
   BASE_REACH,
   BASE_SECONDS,
-  endOfShot,
+  endOfShot as endOfShotInHall,
   hitBy,
   isInSight,
   LASER_BASES,
@@ -21,11 +21,13 @@ import {
   buildVest,
   createLaserDoor,
   createLaserHall,
+  createLaserLevels,
   LASER_COLORS,
   paintBotFace,
   TEAM_NAMES
 } from './laser-looks';
 import { glow } from './living-room';
+import { endOfShotInLevels, isInLevels } from './laser-levels';
 import { beep } from './sounds';
 
 export type LaserPlayer = {
@@ -58,8 +60,11 @@ export type LaserTag = {
 };
 export type LaserNow = LaserTag & { receivedAt: number };
 export type LaserShot = { by: number; to: [number, number, number]; hit: number | null };
-/** Its id, where it is and how it's turned */
-export type LaserBot = [id: number, x: number, z: number, yaw: number];
+/** Its id, where it is and how it's turned. How high only in practice */
+export type LaserBot = [id: number, x: number, z: number, yaw: number, y?: number];
+
+const endOfShot = (from: Point3, direction: Point3) =>
+  (isInLevels(from) ? endOfShotInLevels : endOfShotInHall)(from, direction);
 
 export const LASER_RUN_SPEED = 6.5;
 const SHOT_EVERY_MS = 240;
@@ -131,6 +136,7 @@ export function createLaserTag(callbacks: {
   help: () => number;
 }) {
   const hall = createLaserHall();
+  const levels = createLaserLevels();
   const door = createLaserDoor();
   door.group.position.set(LASER_DOOR.x, 0, LASER_DOOR.z);
   door.group.rotation.y = LASER_DOOR.rotationY;
@@ -341,10 +347,10 @@ export function createLaserTag(callbacks: {
         bots.set(player.id, bot);
       }
       const { group } = bot.character;
-      const [, x, z, yaw] = bot.at;
+      const [, x, z, yaw, y = 0] = bot.at;
       const before = group.position.clone();
       const share = 1 - Math.exp(-BOT_GLIDE * seconds);
-      group.position.lerp(new THREE.Vector3(x, 0, z), share);
+      group.position.lerp(new THREE.Vector3(x, y, z), share);
       const turn = Math.atan2(Math.sin(yaw - group.rotation.y), Math.cos(yaw - group.rotation.y));
       group.rotation.y += turn * share;
       bot.character.update(seconds, {
@@ -394,6 +400,7 @@ export function createLaserTag(callbacks: {
 
   return {
     hall: hall.group,
+    levels,
     door: door.group,
     shown,
     ownGun,
@@ -510,7 +517,8 @@ export function createLaserTag(callbacks: {
       for (const id of [...bots.keys()]) removeBot(id);
       for (const id of [...vests.keys()]) undress(id);
       botFace.dispose();
-      for (const group of [hall.group, door.group, shown, ownGun]) disposeGroup(group, new Set());
+      for (const group of [hall.group, levels, door.group, shown, ownGun])
+        disposeGroup(group, new Set());
     }
   };
 }

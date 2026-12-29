@@ -201,7 +201,7 @@ import {
 import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
-import { fall, groundOf, isInTheWay, JUMP_SPEED } from './ground';
+import { fall, groundOf, isInTheWay, JUMP_SPEED, roofOf, type Solid } from './ground';
 import { createJukebox } from './jukebox';
 import { isNearJukebox, JUKEBOXES } from './jukebox-spots';
 import { createSpeakers } from './speakers';
@@ -264,6 +264,7 @@ import {
   type LaserShot
 } from './laser-tag';
 import { LASER_AREAS, LASER_Z } from './laser-hall';
+import { isInLevels, LEVELS_AREAS, LEVELS_Z, solidsAt } from './laser-levels';
 import { LASER_LAMP_REACH, LASER_LAMPS } from './laser-looks';
 import type { TableName } from './table-game';
 import {
@@ -760,7 +761,9 @@ export function createLoreMuseum(
     upstairs.group.visible = floor === 'bedrooms';
     arena.visible = floor === 'arena';
     mall.group.visible = floor === 'mall';
-    laser.hall.visible = laser.shown.visible = floor === 'laser';
+    laser.shown.visible = floor === 'laser';
+    laser.levels.visible = floor === 'laser' && isInLevels(eye);
+    laser.hall.visible = floor === 'laser' && !isInLevels(eye);
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
     if (floor === 'arena') {
       const lamps = arenaLamps(eye.z - ARENA_Z);
@@ -774,9 +777,12 @@ export function createLoreMuseum(
       return;
     }
     if (floor === 'laser') {
+      if (isInLevels(eye)) sky.intensity *= 2.4;
       house.lamps.forEach((lamp, i) => {
         const [color, intensity, x, y, z] = LASER_LAMPS[i];
-        lamp.position.set(x, y, LASER_Z + z);
+        // Above the balconies in the hall that has some
+        if (isInLevels(eye)) lamp.position.set(x, y + 1.2, LEVELS_Z + z);
+        else lamp.position.set(x, y, LASER_Z + z);
         lamp.color.set(color);
         lamp.intensity = intensity;
         lamp.distance = LASER_LAMP_REACH;
@@ -1014,7 +1020,7 @@ export function createLoreMuseum(
     help: () => (window.matchMedia('(pointer: coarse)').matches ? 0.35 : 0.04)
   });
   arena.add(laser.door);
-  scene.add(laser.hall, laser.shown);
+  scene.add(laser.hall, laser.levels, laser.shown);
   setLayer(laser.ownGun, OWN_LAYER);
   camera.add(laser.ownGun);
   light('house', new THREE.Vector3());
@@ -1319,7 +1325,8 @@ export function createLoreMuseum(
       ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets),
       ...streetCells(MALL_AREAS),
-      ...LASER_AREAS
+      ...LASER_AREAS,
+      ...LEVELS_AREAS
     ]);
   }
 
@@ -2996,14 +3003,16 @@ export function createLoreMuseum(
   }
 
   /** How high the furniture is there, see `ground.ts` */
-  function topsAt({ x, z }: { x: number; z: number }): number[] {
+  function topsAt({ x, z }: { x: number; z: number }): Solid[] {
+    if (isInLevels({ z })) return solidsAt({ x, z });
     // Only vehicles stay out of the pool
     if (!ride && isInPool({ x, z })) return [];
     // Not among the balls
     const isPlayedOn = (callbacks.billiards().game?.players.length ?? 0) > 0;
-    const game = isPlayedOn ? furnitureTops(x, z, [BILLIARDS_FURNITURE]).map(() => Infinity) : [];
+    const solid = ({ bottom }: Solid) => ({ bottom, top: Infinity });
+    const game = isPlayedOn ? furnitureTops(x, z, [BILLIARDS_FURNITURE]).map(solid) : [];
     const tops = [...furnitureTops(x, z), ...furnitureTops(x, z, bedroomThings), ...game];
-    return ride ? tops.map(() => Infinity) : tops;
+    return ride ? tops.map(solid) : tops;
   }
   const isBlocked = (at: { x: number; z: number }) => isInTheWay(topsAt(at), jump.height);
 
@@ -3360,8 +3369,9 @@ export function createLoreMuseum(
       else leap = null;
       jump = swim(jump, visitor.position, pressedKeys.has('KeyC') && !isInAir, seconds);
     } else if (!ownChair) {
-      const ground = groundOf(topsAt(visitor.position), jump.height);
-      const next = fall(jump, ground, seconds, doorwayId() ? MAX_JUMP_IN_DOORWAY : Infinity);
+      const solids = topsAt(visitor.position);
+      const most = doorwayId() ? MAX_JUMP_IN_DOORWAY : roofOf(solids, jump.height);
+      const next = fall(jump, groundOf(solids, jump.height), seconds, most);
       // Our eyes follow slower, up and down steps
       if (next.speed === 0) extraHeight += jump.height - next.height;
       jump = next;

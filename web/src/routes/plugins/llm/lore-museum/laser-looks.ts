@@ -11,6 +11,15 @@ import {
   LASER_Z,
   type Wall
 } from './laser-hall';
+import {
+  HALF_LEVELS,
+  LEVELS_HEIGHT,
+  LEVELS_Z,
+  PIECES,
+  topOf,
+  type Kind,
+  type Piece
+} from './laser-levels';
 import { buildNeon, cylinder, glow, place } from './living-room';
 
 /** Of the two teams, or of everyone when they play for themselves */
@@ -210,6 +219,101 @@ export function createLaserHall() {
       });
     }
   };
+}
+
+const LEVELS_COLORS: Record<Kind, number> = {
+  wall: 0x2a2458,
+  crate: 0x3a2f78,
+  slab: 0x232048,
+  rail: 0x3b3570,
+  ramp: 0x4a3f8f,
+  base: 0x26263a
+};
+const [BLUE, RED] = ['#3b82f6', '#ef4444'];
+
+function buildPiece(piece: Piece): THREE.Mesh {
+  const { left, right, north, south, bottom, top, kind } = piece;
+  const at: [number, number, number] = [
+    (left + right) / 2,
+    (bottom + top) / 2,
+    (north + south) / 2
+  ];
+  const mesh = box([right - left, top - bottom, south - north], at, LEVELS_COLORS[kind]);
+  if (!piece.rises) return mesh;
+  // The same box, with its top aslant
+  const { position } = mesh.geometry.attributes;
+  for (let i = 0; i < position.count; i++) {
+    if (position.getY(i) > 0) position.setY(i, topOf(piece, at[0] + position.getX(i)) - at[1]);
+  }
+  mesh.geometry.computeVertexNormals();
+  return mesh;
+}
+
+/** The hall with two levels. Bare for now: walls, and lines along their edges */
+export function createLaserLevels() {
+  const group = new THREE.Group();
+  group.position.z = LEVELS_Z;
+  const { x: halfX, z: halfZ } = HALF_LEVELS;
+  const T = 0.3;
+  const outer = [
+    [-halfX - T, -halfX, -halfZ, halfZ],
+    [halfX, halfX + T, -halfZ, halfZ],
+    [-halfX, halfX, -halfZ - T, -halfZ],
+    [-halfX, halfX, halfZ, halfZ + T]
+  ].map(([left, right, north, south]) =>
+    box(
+      [right - left, LEVELS_HEIGHT, south - north],
+      [(left + right) / 2, LEVELS_HEIGHT / 2, (north + south) / 2],
+      0x1c1740
+    )
+  );
+  group.add(
+    mergeBoxes([
+      ...outer,
+      ...PIECES.map(buildPiece),
+      box([2 * halfX, 0.1, 2 * halfZ], [0, LEVELS_HEIGHT + 0.05, 0], 0x07060f)
+    ])
+  );
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(2 * halfX, 2 * halfZ),
+    new THREE.MeshStandardMaterial({ map: paintFloor(), color: 0x504888, roughness: 0.55 })
+  );
+  floor.material.map!.repeat.set(halfX, halfZ);
+  floor.rotation.x = -Math.PI / 2;
+  floor.userData.isFloor = true;
+  group.add(floor);
+
+  const edges = PIECES.flatMap((piece) => {
+    const { left, right, north, south } = piece;
+    const corner = (x: number, z: number) => new THREE.Vector3(x, topOf(piece, x), z);
+    const corners = [
+      corner(left, north),
+      corner(right, north),
+      corner(right, south),
+      corner(left, south)
+    ];
+    return corners.map((from, i) => ({ from, to: corners[(i + 1) % 4] }));
+  });
+  const lines = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial(),
+    edges.length
+  );
+  lines.frustumCulled = false;
+  lines.raycast = () => {};
+  edges.forEach(({ from, to }, i) => {
+    const way = to.clone().sub(from);
+    const turn = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      way.clone().normalize()
+    );
+    const middle = from.clone().lerp(to, 0.5);
+    const size = new THREE.Vector3(0.04, 0.04, way.length());
+    lines.setMatrixAt(i, new THREE.Matrix4().compose(middle, turn, size));
+    lines.setColorAt(i, new THREE.Color(middle.x < -6 ? BLUE : middle.x > 6 ? RED : VIOLET));
+  });
+  group.add(lines);
+  return group;
 }
 
 /** A tile of two meters, lit at its edges */
