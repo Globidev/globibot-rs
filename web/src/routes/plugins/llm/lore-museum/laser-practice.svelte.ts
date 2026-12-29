@@ -9,37 +9,45 @@ const DARK_MS = 3000;
 // Where the targets go back and forth, seen from the middle of the hall. The first two take ramps
 const WALKS: [x: number, z: number][][] = [
   [
-    [-11, 0],
-    [-2.5, 0],
-    [-2.5, 2.5],
-    [0, 2.8],
-    [0, 16]
+    [-14, 0],
+    [-3, 0],
+    [-3, 3.5],
+    [0.6, 3.5],
+    [0.6, 22]
   ],
   [
-    [11, -10.2],
-    [21, -10.2],
-    [21, -16],
-    [8, -16]
+    [19, -16],
+    [30, -16],
+    [30, -22.8],
+    [-12, -22.8]
   ],
   [
-    [-8, 13],
-    [6, 13]
+    [-7, 19],
+    [10, 19]
   ],
   [
-    [-16, 16.5],
-    [-12.5, 16.5]
+    [-28, 23],
+    [-18, 23]
   ],
   [
-    [17, 3],
-    [17, -5]
+    [28, 5],
+    [28, -8]
   ],
   [
-    [2, -2.5],
-    [-2, -2.5]
+    [3, -3.5],
+    [-3, -3.5]
+  ],
+  [
+    [16, 9],
+    [16, 13]
+  ],
+  [
+    [12, -3],
+    [12, -14]
   ]
 ];
 // The ones that start upstairs
-const HIGH = [3, 5];
+const HIGH = [3, 5, 6];
 
 /** Where someone is on a way after so many meters, there and back again */
 export function along(way: [x: number, z: number][], walked: number) {
@@ -61,7 +69,7 @@ export function createLaserPractice(ownId: () => number | null) {
   const startedAt = performance.now();
   const player = (id: number, name: string, team: number): LaserPlayer => ({
     ...{ id, name, team, user_id: team === 0 ? 'us' : null },
-    place: [-21.6, LEVELS_Z - LASER_Z - 4.4, -Math.PI / 2 - 0.15],
+    place: [-32, LEVELS_Z - LASER_Z - 5.6, -Math.PI / 2 - 0.15],
     ...{ score: 0, shots: 0, hits: 0, tagged: 0, bases: 0, dark_ms: 0, safe_ms: 0 },
     ...{ has_base: false, favorite: null }
   });

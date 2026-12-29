@@ -1,6 +1,6 @@
 /**
- * The next hall of the laser tag, with two levels: ramps, balconies along the walls, and a tower
- * in the middle with bridges to them. Only `/house?laser` goes there for now, alone, see
+ * The next hall of the laser tag, with two levels: ramps, balconies along the walls, a platform
+ * on each side and a tower in the middle, with bridges to them. Only `/house?laser` goes there for now, alone, see
  * `laser-practice.svelte.ts`: rounds are still in the one of `laser-hall.ts`, which it replaces
  * once the plugin knows it
  */
@@ -10,10 +10,10 @@ import { LASER_Z, type Point3 } from './laser-hall';
 
 /** On the same floor as the other one */
 export const LEVELS_Z = LASER_Z - 200;
-export const HALF_LEVELS = { x: 26, z: 18 };
-export const LEVELS_HEIGHT = 6.6;
+export const HALF_LEVELS = { x: 37, z: 25 };
+export const LEVELS_HEIGHT = 8.4;
 /** What people stand on upstairs */
-export const UPSTAIRS = 2.8;
+export const UPSTAIRS = 3.2;
 const SLAB = 0.2;
 const RAIL = 0.9;
 
@@ -33,68 +33,107 @@ const ramp = (rises: 'west' | 'east', [left, right, north, south]: Sides): Piece
 // Seen from the middle. The other half of the hall is the same, turned around the middle
 // prettier-ignore
 const HALF: Piece[] = [
-  // The balcony over the corner of the base, then along the southern wall, and the bridge from there
   ...upTo('slab', UPSTAIRS - SLAB, UPSTAIRS, [
-    [-26, -19, 8, 18],
-    [-19, 12, 14, 18],
-    [-1.5, 1.5, 4, 14]
+    // The balcony over the corner of the base, then along the southern wall
+    [-37, -28, 13, 25],
+    [-28, 20, 20.5, 25],
+    // From there to the tower
+    [-1.75, 1.75, 5, 20.5],
+    // The platform, and its bridge to the northern wall
+    [-21, -15, -14, -8],
+    [-19.5, -16.5, -20.5, -14]
   ]),
-  ramp('west', [-19, -12.5, 9, 11.5]),
-  ramp('west', [12, 18.5, 14.5, 17.5]),
+  ramp('west', [-28, -20.5, 14.5, 17.5]),
+  ramp('west', [20, 27.5, 21.3, 24.3]),
+  ramp('west', [-15, -7.5, -12.5, -9.5]),
   // To the tower
-  ramp('east', [-10.5, -4, -1.5, 1.5]),
+  ramp('east', [-12.5, -5, -1.5, 1.5]),
   ...upTo('rail', UPSTAIRS, UPSTAIRS + RAIL, [
-    [-26, -19, 8, 8.12],
-    [-19.12, -19, 8, 9],
-    [-19.12, -19, 11.5, 14],
-    [-19, -1.5, 14, 14.12],
-    [1.5, 12, 14, 14.12],
-    [-1.5, -1.38, 4, 14],
-    [1.38, 1.5, 4, 14],
-    [-4, -1.5, 3.88, 4],
-    [1.5, 4, 3.88, 4],
-    [-4, -3.88, 1.5, 4],
-    [-4, -3.88, -4, -1.5]
+    [-37, -28, 13, 13.12],
+    [-28.12, -28, 13, 14.5],
+    [-28.12, -28, 17.5, 20.5],
+    [-28, -1.75, 20.5, 20.62],
+    [1.75, 16.5, 20.5, 20.62],
+    [-1.75, -1.63, 5, 20.5],
+    [1.63, 1.75, 5, 20.5],
+    // Of the tower
+    [-5, -1.75, 4.88, 5],
+    [1.75, 5, 4.88, 5],
+    [-5, -4.88, 1.5, 5],
+    [-5, -4.88, -5, -1.5],
+    // Of the platform
+    [-21, -19.5, -14, -13.88],
+    [-16.5, -15, -14, -13.88],
+    [-21, -20.88, -14, -8],
+    [-21, -15, -8.12, -8],
+    [-15.12, -15, -14, -12.5],
+    [-15.12, -15, -9.5, -8],
+    [-19.5, -19.38, -20.5, -14],
+    [-16.62, -16.5, -20.5, -14]
   ]),
   // To hide behind up there
   ...upTo('wall', UPSTAIRS, UPSTAIRS + 2, [
-    [-11.2, -10.8, 14, 16],
-    [5, 5.4, 16, 18]
+    [-33, -32.6, 17, 19.5],
+    [-16.2, -15.8, 20.5, 22.7],
+    [-6.2, -5.8, 22.8, 25],
+    [8, 8.4, 20.5, 22.7]
   ]),
-  // What holds the tower
+  ...upTo('crate', UPSTAIRS, UPSTAIRS + 1, [
+    [-18.6, -17.4, -11.4, -10.6],
+    [-1.63, -0.3, 12.5, 12.9]
+  ]),
+  // What holds the tower, the platform and the bridge
   ...upTo('wall', 0, UPSTAIRS - SLAB, [
-    [-4, -3.4, -4, -3.4],
-    [-4, -3.4, 3.4, 4]
+    [-5, -4.4, -5, -4.4],
+    [-5, -4.4, 4.4, 5],
+    [-21, -20.4, -14, -13.4],
+    [-21, -20.4, -8.6, -8],
+    [-15.6, -15, -14, -13.4],
+    [-15.6, -15, -8.6, -8],
+    [-0.3, 0.3, 12.4, 13]
   ]),
   ...upTo('wall', 0, UPSTAIRS - SLAB, [
     // In front of the base
-    [-20.2, -19.8, -3, 3],
-    [-20, -15, -8.2, -7.8],
-    [-15.2, -14.8, -13, -7.8],
-    [-16, -15.6, 1, 6.5],
-    [-13, -9, -4.7, -4.3],
-    [-9.2, -8.8, -11, -4.3],
-    [-11, -6, 5.3, 5.7],
-    [-6.2, -5.8, 5.3, 9],
-    [-10.2, -9.8, 14.5, 18],
-    [-3, -2.6, 14, 16.5],
-    [-20.5, -17, -13.6, -13.2]
+    [-30.2, -29.8, -4, 4],
+    [-30, -24, -10.2, -9.8],
+    [-24.2, -23.8, -17, -9.8],
+    [-33, -28, -17.2, -16.8],
+    [-28.2, -27.8, -22, -16.8],
+    [-26, -25.6, 2, 10],
+    [-22, -18, -4.2, -3.8],
+    [-18.2, -17.8, -4.2, 1],
+    [-20, -14, 6, 6.4],
+    [-14.2, -13.8, 6, 12],
+    [-10, -6, -6.2, -5.8],
+    [-10.2, -9.8, -19, -14.5],
+    [-10, -5, -17.2, -16.8],
+    [-9, -8.6, 9, 15],
+    [-9, -4.5, 14.6, 15],
+    // Under the balconies
+    [-32.2, -31.8, 16, 21],
+    [-22.2, -21.8, 21, 25],
+    [-12, -11.6, 20.5, 23],
+    [-4, -3.6, 22, 25]
   ]),
   ...upTo('crate', 0, 1, [
-    [-17.5, -16.2, -1.2, 0],
-    [-23, -21.6, -6, -5.4],
-    [-13.2, -12.6, -1.2, 1.2],
-    [-6, -4.6, 10.5, 11.1],
-    [-22, -21.4, 11, 13],
-    [-6.5, -5.2, -8.4, -7.8],
-    [-16, -14.6, 15.4, 16]
+    [-27, -25.6, -2, -0.6],
+    [-34, -32.4, -8, -7.4],
+    [-15.6, -15, -1.4, 1.4],
+    [-7, -5.4, 17.2, 17.8],
+    [-31, -30.4, 9, 11],
+    [-8, -6.6, -3.6, -3],
+    [-19, -17.6, 12, 12.6],
+    [-21, -19.6, -19, -18.4],
+    [-18.6, -17.4, -11.4, -10.6],
+    [-26, -24.6, 22, 22.6],
+    [-12, -10.8, 17.6, 18.2]
   ]),
-  ...upTo('base', 0, 2, [[-24, -23, -0.5, 0.5]])
+  ...upTo('base', 0, 2, [[-34.5, -33.5, -0.5, 0.5]])
 ];
 const MIDDLE: Piece[] = [
-  ...upTo('slab', UPSTAIRS - SLAB, UPSTAIRS, [[-4, 4, -4, 4]]),
-  ...upTo('wall', 0, UPSTAIRS - SLAB, [[-0.6, 0.6, -0.6, 0.6]]),
-  ...upTo('wall', UPSTAIRS, UPSTAIRS + 2.2, [[-0.6, 0.6, -0.6, 0.6]])
+  ...upTo('slab', UPSTAIRS - SLAB, UPSTAIRS, [[-5, 5, -5, 5]]),
+  ...upTo('wall', 0, UPSTAIRS - SLAB, [[-0.8, 0.8, -0.8, 0.8]]),
+  ...upTo('wall', UPSTAIRS, UPSTAIRS + 2.4, [[-0.8, 0.8, -0.8, 0.8]])
 ];
 const turned = (piece: Piece): Piece => ({
   ...piece,
@@ -124,15 +163,19 @@ export function topOf({ left, right, bottom, top, rises }: Piece, x: number): nu
   return bottom + (top - bottom) * Math.min(Math.max(share, 0), 1);
 }
 
-/** What's above and below someone, see `ground.ts`. As wide as they are */
+// As wide as people bump into them, in the scene
+const WIDE = PIECES.map((piece) => ({
+  piece,
+  left: piece.left - BODY,
+  right: piece.right + BODY,
+  north: LEVELS_Z + piece.north - BODY,
+  south: LEVELS_Z + piece.south + BODY
+}));
+/** What's above and below someone, see `ground.ts` */
 export const solidsAt = ({ x, z }: Point): Solid[] =>
-  PIECES.filter(
-    ({ left, right, north, south }) =>
-      x > left - BODY &&
-      x < right + BODY &&
-      z - LEVELS_Z > north - BODY &&
-      z - LEVELS_Z < south + BODY
-  ).map((piece) => ({ bottom: piece.bottom, top: topOf(piece, x) }));
+  WIDE.filter(
+    ({ left, right, north, south }) => x > left && x < right && z > north && z < south
+  ).map(({ piece }) => ({ bottom: piece.bottom, top: topOf(piece, x) }));
 
 /** How far a line goes until a piece, from 0 to 1. Null when it doesn't meet it */
 function meets(from: Point3, to: Point3, piece: Omit<Piece, 'kind'>): number | null {
@@ -162,7 +205,7 @@ export const isInSightInLevels = (from: Point3, to: Point3) =>
 /** Where a shot ends when it hits nobody */
 export function endOfShotInLevels(from: Point3, direction: Point3): Point3 {
   // Further than the hall is wide
-  const FAR = 90;
+  const FAR = 120;
   const at = (share: number) => ({
     x: from.x + direction.x * share,
     y: from.y + direction.y * share,

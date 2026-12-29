@@ -781,11 +781,12 @@ export function createLoreMuseum(
       house.lamps.forEach((lamp, i) => {
         const [color, intensity, x, y, z] = LASER_LAMPS[i];
         // Above the balconies in the hall that has some
-        if (isInLevels(eye)) lamp.position.set(x, y + 1.2, LEVELS_Z + z);
+        const isHigh = isInLevels(eye);
+        if (isHigh) lamp.position.set(1.42 * x, y + 2.6, LEVELS_Z + 1.5 * z);
         else lamp.position.set(x, y, LASER_Z + z);
         lamp.color.set(color);
-        lamp.intensity = intensity;
-        lamp.distance = LASER_LAMP_REACH;
+        lamp.intensity = isHigh ? 2 * intensity : intensity;
+        lamp.distance = isHigh ? 1.5 * LASER_LAMP_REACH : LASER_LAMP_REACH;
       });
       return;
     }
@@ -3372,8 +3373,9 @@ export function createLoreMuseum(
       const solids = topsAt(visitor.position);
       const most = doorwayId() ? MAX_JUMP_IN_DOORWAY : roofOf(solids, jump.height);
       const next = fall(jump, groundOf(solids, jump.height), seconds, most);
-      // Our eyes follow slower, up and down steps
-      if (next.speed === 0) extraHeight += jump.height - next.height;
+      // Our eyes follow slower, up and down steps. Not on ramps: they'd stay behind all the way
+      const isStep = Math.abs(next.height - jump.height) > speed * seconds;
+      if (next.speed === 0 && isStep) extraHeight += jump.height - next.height;
       jump = next;
     }
     const change = seconds / CROUCH_SECONDS;
@@ -3847,6 +3849,8 @@ export function createLoreMuseum(
       const back = Math.max(0.14 * THREE.MathUtils.smoothstep(-visitor.pitch, 0, 1), 0.24 * crouch);
       group.position.x += Math.sin(group.rotation.y) * back;
       group.position.z += Math.cos(group.rotation.y) * back;
+      // On a step, not above our eyes
+      if (!ride && !ownChair) group.position.y += Math.min(extraHeight, 0);
     }
     const { leftArm, rightArm } = parts;
     if (ride && VEHICLES[ride.index].posture !== 'standing') {

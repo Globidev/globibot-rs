@@ -310,7 +310,7 @@ export function createLaserLevels() {
     const middle = from.clone().lerp(to, 0.5);
     const size = new THREE.Vector3(0.04, 0.04, way.length());
     lines.setMatrixAt(i, new THREE.Matrix4().compose(middle, turn, size));
-    lines.setColorAt(i, new THREE.Color(middle.x < -6 ? BLUE : middle.x > 6 ? RED : VIOLET));
+    lines.setColorAt(i, new THREE.Color(middle.x < -9 ? BLUE : middle.x > 9 ? RED : VIOLET));
   });
   group.add(lines);
   return group;
