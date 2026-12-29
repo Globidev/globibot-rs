@@ -371,6 +371,9 @@ export const BED = { width: 1.7, length: 2.2 };
 // From the ground to the top of the mattress, by what's picked for `bed`
 export const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24, 0.32, 0.62, 0.62];
 
+const mattressOf = (bedroom: Bedroom) =>
+  MATTRESS_HEIGHTS[choiceOf(bedroom, 'bed')] ?? MATTRESS_HEIGHTS[0];
+
 /** How someone lies in a bed: where their feet are, what they lie on, and where they'd look to */
 export type BedPlace = { x: number; y: number; z: number; yaw: number };
 
@@ -378,7 +381,7 @@ export type BedPlace = { x: number; y: number; z: number; yaw: number };
 export function bedPlaces(number: number, bedroom: Bedroom): BedPlace[] {
   const { x, z, rotationY } = inBedroom(number, BED_SPOT);
   const [cos, sin] = [Math.cos(rotationY), Math.sin(rotationY)];
-  const y = (MATTRESS_HEIGHTS[choiceOf(bedroom, 'bed')] ?? MATTRESS_HEIGHTS[0]) + 0.05;
+  const y = mattressOf(bedroom) + 0.05;
   return [-0.38, 0.38].map((side) => ({
     x: x + side * cos + FEET * sin,
     y,
@@ -483,7 +486,7 @@ export const STATUE_SPOT: Spot = { x: 0.6, y: 0, z: -6.6, rotationY: 0 };
 
 /** What people bump into, none of it in a free room */
 export const bedroomFurniture = (number: number, bedroom: Bedroom): Rect[] => [
-  footprint(inBedroom(number, BED_SPOT), BED.width, BED.length),
+  { ...footprint(inBedroom(number, BED_SPOT), BED.width, BED.length), top: mattressOf(bedroom) },
   ...Object.entries(THING_SPOTS)
     .filter(([key]) => choiceOf(bedroom, key as ChoiceKey) !== 0)
     .map(([, spot]) => footprint(inBedroom(number, spot), 1.5, 0.8)),

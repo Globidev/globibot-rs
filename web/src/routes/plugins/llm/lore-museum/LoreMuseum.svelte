@@ -168,7 +168,7 @@
   const CONTROLS = [
     ['WASD, arrows', 'Walk'],
     ['Shift', 'Run'],
-    ['Space', 'Jump'],
+    ['Space', 'Jump, also on couches, benches and tables'],
     ['C', 'Crouch. In the pool: dive, or make a cannonball while in the air'],
     ['V', 'Get on or off your vehicle'],
     ['E, R', 'In a go-kart race: launch your shell, drop your banana. You get one of each per lap'],

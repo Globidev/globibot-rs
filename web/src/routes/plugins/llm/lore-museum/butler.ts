@@ -188,6 +188,7 @@ const ADVICE = [
   'The television accepts clips now. One pastes a link, the others vote. It is democracy, with cats.',
   'There is a whiteboard in the studio, past the dining table. Everyone draws on it at once. The results speak for themselves.',
   'The jukebox has radios now. FIP is civilised. The others may be found with its search, at your own risk.',
+  'People have discovered that they can jump on the couches. And the dining table. I have ordered plastic covers.',
   'Every floor has its own jukebox now, with its own music. If you do not like this one, take the elevator.',
   'The jukebox by the pillar plays from every speaker of this floor. There is a volume setting. I cannot recommend it enough.',
   'A television in a bedroom works. Its owner has the remote, and the guests have opinions.',

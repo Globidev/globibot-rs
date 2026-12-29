@@ -41,6 +41,7 @@ import {
   floorAt,
   FLOORS,
   inFrontOfCabin,
+  furnitureTops,
   isFurnitureAt,
   isInCircuitHall,
   toCircuit,
@@ -61,6 +62,7 @@ import {
   PUB,
   STUDIO,
   SEAT_HEIGHT,
+  BILLIARDS_FURNITURE,
   TABLE_SPOT,
   tvAt,
   tvOfSeat,
@@ -199,6 +201,7 @@ import {
 import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
+import { fall, groundOf, isInTheWay, JUMP_SPEED } from './ground';
 import { createJukebox } from './jukebox';
 import { isNearJukebox, JUKEBOXES } from './jukebox-spots';
 import { createSpeakers } from './speakers';
@@ -590,7 +593,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.60.0';
+const MUSEUM_VERSION = '1.61.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -604,10 +607,8 @@ const RUN_SPEED = 10;
 // Long walks after a click go faster
 const MAX_PATH_SPEED = 14;
 // Jumps 0.8 m high
-const JUMP_SPEED = 4.4;
 // Through the dance floor, after a wrong answer
 const FALL_SECONDS = 1.3;
-const GRAVITY = 12;
 // Slapping and tucking in. The plugin accepts a bit more
 const TOUCH_DISTANCE = 2.6;
 const INSTRUMENT_REACH = 2;
@@ -2152,7 +2153,8 @@ export function createLoreMuseum(
   }
 
   // Where we go back to, null when we stand
-  let ownChair: { chair: Chair; from: THREE.Vector3 } | null = null;
+  // `height` is how high our feet were there
+  let ownChair: { chair: Chair; from: THREE.Vector3; height: number } | null = null;
 
   // The ones of the bedrooms too
   const HOUSE_CHAIRS = [...CHAIRS, ...TRAIN_SEATS];
@@ -2176,8 +2178,8 @@ export function createLoreMuseum(
     getOff();
     path = [];
     pressedKeys.clear();
+    ownChair = { chair, from: visitor.position.clone(), height: jump.height };
     jump = { height: 0, speed: 0 };
-    ownChair = { chair, from: visitor.position.clone() };
     visitor.position.set(chair.x, EYE_HEIGHT, chair.z);
     visitor.yaw = chair.yaw;
     visitor.pitch = 0;
@@ -2185,10 +2187,12 @@ export function createLoreMuseum(
 
   function leaveChair() {
     if (!ownChair) return;
-    const { chair, from } = ownChair;
+    const { chair, from, height } = ownChair;
     // Unless something else moved us
-    if (Math.hypot(visitor.position.x - chair.x, visitor.position.z - chair.z) < 0.01)
+    if (Math.hypot(visitor.position.x - chair.x, visitor.position.z - chair.z) < 0.01) {
       visitor.position.copy(from);
+      jump = { ...jump, height };
+    }
     ownChair = null;
   }
 
@@ -2991,10 +2995,17 @@ export function createLoreMuseum(
     });
   }
 
-  const isBlocked = ({ x, z }: { x: number; z: number }) =>
+  /** How high the furniture is there, see `ground.ts` */
+  function topsAt({ x, z }: { x: number; z: number }): number[] {
     // Only vehicles stay out of the pool
-    (isFurnitureAt(x, z) && (ride !== null || !isInPool({ x, z }))) ||
-    bedroomThings.some((r) => x > r.left && x < r.right && z > r.north && z < r.south);
+    if (!ride && isInPool({ x, z })) return [];
+    // Not among the balls
+    const isPlayedOn = (callbacks.billiards().game?.players.length ?? 0) > 0;
+    const game = isPlayedOn ? furnitureTops(x, z, [BILLIARDS_FURNITURE]).map(() => Infinity) : [];
+    const tops = [...furnitureTops(x, z), ...furnitureTops(x, z, bedroomThings), ...game];
+    return ride ? tops.map(() => Infinity) : tops;
+  }
+  const isBlocked = (at: { x: number; z: number }) => isInTheWay(topsAt(at), jump.height);
 
   /** Of the barriers of the circuit */
   function stayOnSide(from: THREE.Vector3, to: { x: number; z: number }) {
@@ -3033,6 +3044,8 @@ export function createLoreMuseum(
     // Not inside: they stay at the door
     if (insideId !== null || !canStandOnFloors(areas, x, z)) return;
     if (attraction || isSwimming) return;
+    // Not from a table
+    if (topsAt(visitor.position).length > 0) return;
     const index = VEHICLES[wanted] ? wanted : 0;
     const vehicle = buildVehicle(
       index,
@@ -3134,11 +3147,11 @@ export function createLoreMuseum(
     const moved = insideId === null ? carried(own, now) : null;
     if (moved) {
       const [dx, dz] = [moved.x - own.x, moved.z - own.z];
-      const from = ownChair?.from;
+      const { from, height = 0 } = ownChair ?? {};
       own.set(moved.x, own.y, moved.z);
       // The same seat, where the train is now
       const chair = from && chairAt(own, TRAIN_SEATS);
-      if (chair) ownChair = { chair, from: from.clone().add(new THREE.Vector3(dx, 0, dz)) };
+      if (chair) ownChair = { chair, from: from.clone().add(new THREE.Vector3(dx, 0, dz)), height };
       path = [];
     }
     const isRiding = isOnRide(own);
@@ -3346,11 +3359,12 @@ export function createLoreMuseum(
       if (leap && isInAir) moveBy(leap.x * seconds, leap.z * seconds);
       else leap = null;
       jump = swim(jump, visitor.position, pressedKeys.has('KeyC') && !isInAir, seconds);
-    } else if (jump.height > 0 || jump.speed > 0) {
-      const maxHeight = doorwayId() ? MAX_JUMP_IN_DOORWAY : Infinity;
-      const height = Math.min(jump.height + jump.speed * seconds, maxHeight);
-      const speed = jump.speed - GRAVITY * seconds;
-      jump = height > 0 ? { height, speed } : { height: 0, speed: 0 };
+    } else if (!ownChair) {
+      const ground = groundOf(topsAt(visitor.position), jump.height);
+      const next = fall(jump, ground, seconds, doorwayId() ? MAX_JUMP_IN_DOORWAY : Infinity);
+      // Our eyes follow slower, up and down steps
+      if (next.speed === 0) extraHeight += jump.height - next.height;
+      jump = next;
     }
     const change = seconds / CROUCH_SECONDS;
     crouch = THREE.MathUtils.clamp(crouch + (isCrouching() ? change : -change), 0, 1);
@@ -4706,10 +4720,8 @@ export function createLoreMuseum(
         else getOn();
       } else if (code === 'Space') {
         // Out of the water too, like a dolphin
-        const canJump = isSwimming
-          ? Math.abs(jump.height - FLOAT_HEIGHT) < 0.15
-          : jump.height === 0;
-        if (canJump && !attraction) jump.speed = JUMP_SPEED;
+        const canJump = isSwimming ? Math.abs(jump.height - FLOAT_HEIGHT) < 0.15 : jump.speed === 0;
+        if (canJump && !attraction && !isInRing()) jump.speed = JUMP_SPEED;
       } else if (!(code in MOVE_KEYS) && code !== 'KeyC' && !code.startsWith('Shift')) {
         return false;
       }

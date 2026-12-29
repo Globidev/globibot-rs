@@ -153,17 +153,31 @@ const FURNITURE: Record<Floor, Rect[]> = {
   laser: furnitureOf('laser')
 };
 
+const isOnFurniture =
+  (x: number, z: number, margin: number) =>
+  ({ left, right, north, south }: Rect) =>
+    x > left - margin && x < right + margin && z > north - margin && z < south + margin;
+/** What isn't a rectangle along the walls */
+const isInOther = (x: number, z: number, margin = 0) =>
+  (floorAt({ x, z }) === 'arena' && isInUnit(x, z, margin)) ||
+  (isInCircuitHall({ x, z }) && isBarrierAt(toCircuit({ x, z })));
+
 /**
  * Without the fountain, see `goAroundFountain`, and what's in the bedrooms. Or closer to it than
  * `margin`
  */
 export const isFurnitureAt = (x: number, z: number, margin = 0) =>
-  FURNITURE[floorAt({ x, z }) ?? 'house'].some(
-    ({ left, right, north, south }) =>
-      x > left - margin && x < right + margin && z > north - margin && z < south + margin
-  ) ||
-  (floorAt({ x, z }) === 'arena' && isInUnit(x, z, margin)) ||
-  (isInCircuitHall({ x, z }) && isBarrierAt(toCircuit({ x, z })));
+  FURNITURE[floorAt({ x, z }) ?? 'house'].some(isOnFurniture(x, z, margin)) ||
+  isInOther(x, z, margin);
+
+/** How high all of it is there, for who jumps on it. `Infinity` for what nobody can stand on */
+// ponytail: as wide as what people bump into, so they stand up to 28 cm next to the edge
+export const furnitureTops = (x: number, z: number, furniture?: Rect[]): number[] => [
+  ...(furniture ?? FURNITURE[floorAt({ x, z }) ?? 'house'])
+    .filter(isOnFurniture(x, z, 0))
+    .map(({ top }) => top ?? Infinity),
+  ...(!furniture && isInOther(x, z) ? [Infinity] : [])
+];
 
 export const isInCircuitHall = ({ z }: Point) => z > CIRCUIT_HALL.north && z < CIRCUIT_HALL.south;
 export const toCircuit = ({ x, z }: Point): Point => ({ x: x - CIRCUIT.x, z: z - CIRCUIT.z });

@@ -329,6 +329,9 @@ export const DECKCHAIR_SPOTS: Spot[] = [
   ...[-4.5, -2.7, -0.9].map((x) => ({ x, y: 0, z: 43, rotationY: Math.PI }))
 ];
 
+/** Not while they play on it, see `topsAt` in `scene.ts` */
+export const BILLIARDS_FURNITURE: Rect = { ...around(BILLIARDS_SPOT, 2.8, 1.6), top: 0.9 };
+
 export const POOL_FURNITURE: Rect[] = [
   // Only who walks gets in, see `pool.ts`
   ...POOLS,
@@ -339,14 +342,15 @@ export const POOL_FURNITURE: Rect[] = [
 ];
 
 export const HOUSE_FURNITURE: Rect[] = [
-  ...TVS.flatMap(({ couches }) => couches).map((spot) =>
-    footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9)
-  ),
+  ...TVS.flatMap(({ couches }) => couches).map((spot) => ({
+    ...footprint(spot, SEATS_PER_COUCH * SEAT_WIDTH + 0.32, 0.9),
+    top: SEAT_HEIGHT
+  })),
   ...RIG_SPOTS.map((spot) => footprint(spot, RIG_WIDTH, 0.8)),
   ...ARCADE_SPOTS.map((spot) => footprint(spot, 0.8, 0.9)),
   ...PILLAR_SPOTS.map((spot) => around(spot, 0.4, 0.4)),
-  ...BEANBAG_SPOTS.map((spot) => around(spot, 0.9, 0.9)),
-  ...DECKCHAIR_SPOTS.map((spot) => around(spot, 0.7, 1.9)),
+  ...BEANBAG_SPOTS.map((spot) => ({ ...around(spot, 0.9, 0.9), top: 0.48 })),
+  ...DECKCHAIR_SPOTS.map((spot) => ({ ...around(spot, 0.7, 1.9), top: 0.33 })),
   // Only the wall of the stage and its speakers: people walk on it
   footprint(STAGE_SPOT, STAGE.width, 0.7),
   around({ x: STAGE_SPOT.x + STAGE.microphone, z: STAGE_SPOT.z }, 0.2, 0.2),
@@ -362,8 +366,10 @@ export const HOUSE_FURNITURE: Rect[] = [
   footprint(AIR_FRYER_SPOT, 1.6, WORKTOPS.depth),
   around(FIRE_SPOT, 1.2, 1.2),
   around(FOOSBALL_SPOT, 1.44, 0.8),
-  around(BILLIARDS_SPOT, 2.8, 1.6),
-  around(TABLE_SPOT, 1.3, 4),
+  BILLIARDS_FURNITURE,
+  // Its chairs, then the table
+  { ...around(TABLE_SPOT, 1.3, 4), top: 0.49 },
+  { ...around(TABLE_SPOT, 0.9, 3.7), top: 0.78 },
   // The jukeboxes of the other floors are in `jukebox-spots.ts`
   footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
   around(HOUSE_MIRROR, HOUSE_MIRROR.width + 0.1, 0.42),
@@ -389,7 +395,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...POOL_FURNITURE,
   ...TICKET_GATES.map((spot) => around(spot, 1.1, 0.24)),
   ...STATION_PILLARS.map((spot) => around(spot, 0.3, 0.3)),
-  ...STATION_BENCHES.map((spot) => around(spot, 1.7, 0.6)),
+  ...STATION_BENCHES.map((spot) => ({ ...around(spot, 1.7, 0.6), top: 0.48 })),
   footprint(STATION_VENDING, 1.1, 0.8),
   ...(isChristmas(Date.now()) ? CHRISTMAS_FURNITURE : [])
 ];

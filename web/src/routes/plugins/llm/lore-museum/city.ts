@@ -25,7 +25,14 @@ const AVENUE_STEP = 8;
 
 export const MAP_BOARD: Spot = { x: -3.4, y: 0, z: MUSEUM_Z + 4, rotationY: 0.62 };
 
-export type Rect = { left: number; right: number; north: number; south: number };
+export type Rect = {
+  left: number;
+  right: number;
+  north: number;
+  south: number;
+  /** Of furniture: how high people stand on it, see `ground.ts`. Without it nobody can */
+  top?: number;
+};
 /** `from` and `to` are the indexes of its doors, without `to` */
 export type Section = { x: number; direction: -1 | 1; from: number; to: number };
 export type City = {
@@ -380,7 +387,7 @@ export const around = ({ x, z }: { x: number; z: number }, width: number, depth:
 /** The fountain isn't one of them, see `goAroundFountain` */
 export const MUSEUM_FURNITURE: Rect[] = [
   ...TREE_SPOTS.map((spot) => around(spot, 1.3, 1.3)),
-  ...BENCH_SPOTS.map((spot) => around(spot, 1.3, 1.3))
+  ...BENCH_SPOTS.map((spot) => ({ ...around(spot, 1.3, 1.3), top: 0.48 }))
 ];
 
 /** Where a step ends: on the way around the fountain when it would end in it */

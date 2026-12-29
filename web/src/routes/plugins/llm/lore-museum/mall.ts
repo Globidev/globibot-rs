@@ -210,9 +210,9 @@ export const MALL_FURNITURE: Rect[] = [
   around(GIANT_PHONE, 1.1, 1.1),
   footprint(PHONE_TABLE, PHONE_TABLE.width, PHONE_TABLE.depth),
   around(BANK_PIGEON, 1, 1),
-  ...MALL_BENCHES.map((spot) => around(spot, ...sizeOnFloor(spot, 1.7, 0.6))),
+  ...MALL_BENCHES.map((spot) => ({ ...around(spot, ...sizeOnFloor(spot, 1.7, 0.6)), top: 0.48 })),
   footprint(RAMEN_STAND, RAMEN_STAND.width, RAMEN_STAND.depth),
-  ...RAMEN_STOOLS.map((spot) => around(spot, 0.3, 0.3)),
+  ...RAMEN_STOOLS.map((spot) => ({ ...around(spot, 0.3, 0.3), top: 0.66 })),
   ...MALL_VENDING.map((spot) => footprint(spot, 1.1, 0.8)),
   ...BICYCLES.map((spot) => around(spot, 0.45, 1.7))
 ];

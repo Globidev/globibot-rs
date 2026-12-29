@@ -21,6 +21,8 @@ type Piece = {
   depth: number;
   // People walk through it: it's flat, or hangs
   isOpen?: boolean;
+  // How high people stand on it. Without it they can't
+  top?: number;
   // `yaw` is where people look to: Math.PI is away from its back
   seats?: { x: number; z: number; yaw: number; height: number }[];
   mirror?: { y: number; z: number; width: number; height: number };
@@ -31,9 +33,10 @@ export const PIECES = {
   couch: {
     width: 3,
     depth: 0.95,
+    top: 0.45,
     seats: [-0.9, 0, 0.9].map((x) => ({ x, z: 0.58, yaw: Math.PI, height: 0.45 }))
   },
-  lowTable: { width: 1.1, depth: 1.1 },
+  lowTable: { width: 1.1, depth: 1.1, top: 0.43 },
   pillar: { width: 0.36, depth: 0.36 },
   tree: { width: 1.7, depth: 1.7 },
   // The bathroom
@@ -59,18 +62,29 @@ export const PIECES = {
   bench: {
     width: 1.9,
     depth: 0.5,
+    top: 0.47,
     seats: [-0.5, 0.5].map((x) => ({ x, z: 0.25, yaw: Math.PI, height: 0.46 }))
   },
   // The library
   bookshelf: { width: 1.36, depth: 0.36 },
   films: { width: 2.2, depth: 0.36 },
   fireplace: { width: 1.9, depth: 0.5 },
-  armchair: { width: 0.95, depth: 0.9, seats: [{ x: 0, z: 0.55, yaw: Math.PI, height: 0.46 }] },
+  armchair: {
+    width: 0.95,
+    depth: 0.9,
+    top: 0.48,
+    seats: [{ x: 0, z: 0.55, yaw: Math.PI, height: 0.46 }]
+  },
   readingLamp: { width: 0.4, depth: 0.4 },
   rug: { width: 3.4, depth: 3.4, isOpen: true },
   // The stargazing room
   telescope: { width: 1, depth: 1.3 },
-  beanbag: { width: 0.9, depth: 1, seats: [{ x: 0, z: 0.55, yaw: Math.PI, height: 0.42 }] },
+  beanbag: {
+    width: 0.9,
+    depth: 1,
+    top: 0.48,
+    seats: [{ x: 0, z: 0.55, yaw: Math.PI, height: 0.42 }]
+  },
   planets: { width: 4, depth: 4, isOpen: true },
   // The gym
   mirrorWall: {
@@ -82,7 +96,12 @@ export const PIECES = {
   benchPress: { width: 1.3, depth: 1.5, seats: [{ x: 0, z: 1.2, yaw: Math.PI, height: 0.46 }] },
   dumbbells: { width: 1.8, depth: 0.5 },
   punchingBag: { width: 0.4, depth: 0.4 },
-  gymBall: { width: 0.6, depth: 0.6, seats: [{ x: 0, z: 0.3, yaw: Math.PI, height: 0.58 }] },
+  gymBall: {
+    width: 0.6,
+    depth: 0.6,
+    top: 0.62,
+    seats: [{ x: 0, z: 0.3, yaw: Math.PI, height: 0.58 }]
+  },
   // The dressing room
   bigMirror: {
     width: 2.8,
@@ -91,7 +110,12 @@ export const PIECES = {
   },
   clothesRail: { width: 1.9, depth: 0.6 },
   hats: { width: 1.5, depth: 0.4 },
-  pouf: { width: 0.64, depth: 0.64, seats: [{ x: 0, z: 0.32, yaw: Math.PI, height: 0.36 }] }
+  pouf: {
+    width: 0.64,
+    depth: 0.64,
+    top: 0.36,
+    seats: [{ x: 0, z: 0.32, yaw: Math.PI, height: 0.36 }]
+  }
 } satisfies Record<string, Piece>;
 /** Where one of the films isn't, seen from the front: which shelf from the bottom, how far from the
  * middle and how high */
@@ -252,7 +276,7 @@ export const spotOfPiece = (wanted: PieceName): Spot =>
   PLACED.find(({ name }) => name === wanted)!.at;
 
 export const SHARED_FURNITURE: Rect[] = PLACED.filter(({ piece }) => !piece.isOpen).map(
-  ({ piece, at }) => footprint(at, piece.width, piece.depth)
+  ({ piece, at }) => ({ ...footprint(at, piece.width, piece.depth), top: piece.top })
 );
 export const SHARED_SEATS = PLACED.flatMap(({ piece, at }) =>
   (piece.seats ?? []).map(({ x, z, yaw, height }) => ({
