@@ -246,7 +246,9 @@ const BASES: [Point; 2] = [[-34.0, 0.0], [34.0, 0.0]];
 const BASE_LIGHT: f32 = 2.4;
 /// Where whoever is down gets up again, and gets new shots. Same on the website, like the rest here
 const HOME_REACH: f32 = 3.5;
-const MAX_SHOTS: f32 = 30.0;
+const MAX_SHOTS: f32 = 20.0;
+/// That a hit at the other base takes, for nobody to stay in front of it. With fewer it doesn't count
+const BASE_SHOTS: f32 = 8.0;
 /// At their base
 const SHOTS_PER_SECOND: f32 = 10.0;
 /// In front of the base in the west. The ones in the east are across from them
@@ -294,6 +296,8 @@ const BOT_NAMES: [&str; MAX_PLAYERS] = [
 const BOT_SPEED: f32 = 4.4;
 /// On their way home
 const BOT_RUN_SPEED: f32 = 5.6;
+/// Of whoever is down, to be back sooner. Same on the website
+const DOWN_SPEED: f32 = 1.6;
 /// Before their first shot at someone they see
 const BOT_REACTION: f32 = 0.55;
 const BOT_SIGHT: f32 = 28.0;
@@ -1072,11 +1076,15 @@ impl LaserTag {
         true
     }
 
-    /// The one of the other team. False while it's dark
+    /// The one of the other team. False while it's dark, or without enough shots: the first one is
+    /// already gone
     fn hit_base(&mut self, by: usize) -> bool {
         let other = 1 - self.players[by].team;
-        let can_hit = self.is_playing() && self.clock >= self.bases_lit_at[other];
+        let can_hit = self.is_playing()
+            && self.clock >= self.bases_lit_at[other]
+            && self.players[by].energy >= BASE_SHOTS - 1.0;
         if can_hit {
+            self.players[by].energy -= BASE_SHOTS - 1.0;
             self.bases_lit_at[other] = self.clock + BASE_DARK_SECONDS;
             self.players[by].bases += 1;
             self.add_points(by, BASE_POINTS);
@@ -1170,6 +1178,7 @@ impl LaserTag {
 
         let light = light_of(1 - team);
         let aims_at_base = can_shoot
+            && self.players[index].energy >= BASE_SHOTS
             && clock >= self.bases_lit_at[1 - team]
             && distance(flat(bot.at), flat(light)) < BASE_SIGHT
             && sees(eyes_of(bot.at), light);
@@ -1210,7 +1219,9 @@ impl LaserTag {
                 bot.rests_until = 0.0;
             }
         }
-        let speed = if bot.goes_home {
+        let speed = if self.players[index].is_down {
+            BOT_RUN_SPEED * DOWN_SPEED
+        } else if bot.goes_home {
             BOT_RUN_SPEED
         } else {
             BOT_SPEED
@@ -1422,6 +1433,8 @@ mod tests {
             ("RAIL", RAIL),
             ("BASE_LIGHT", BASE_LIGHT),
             ("HOME_REACH", HOME_REACH),
+            ("MAX_SHOTS", MAX_SHOTS),
+            ("BASE_SHOTS", BASE_SHOTS),
         ] {
             let line = format!("const {name} = {value};");
             assert!(text.contains(&line), "{line}");
@@ -1550,21 +1563,29 @@ mod tests {
         assert_eq!((game.team_scores, game.wipes), ([60, 0], [0, 1]));
 
         // Not from outside of the hall, and not while it's dark
-        let hit = |game: &mut LaserTag, at| {
+        let hit = |game: &mut LaserTag, by: usize, at| {
             wait(game, 0.3, |_| None);
-            let shot = game.shoot(ours[1], at, TO, None, true).unwrap();
+            let shot = game.shoot(ours[by], at, TO, None, true).unwrap();
             shot.has_changed
         };
-        assert!(!hit(&mut game, None));
-        assert!(hit(&mut game, near(1, 30.0)));
-        assert!(!hit(&mut game, near(1, 30.0)));
+        assert!(!hit(&mut game, 1, None));
+        assert!(hit(&mut game, 1, near(1, 30.0)));
+        assert!(!hit(&mut game, 1, near(1, 30.0)));
         wait(&mut game, BASE_DARK_SECONDS, |_| None);
-        assert!(hit(&mut game, near(1, 30.0)));
+        assert!(hit(&mut game, 2, near(1, 30.0)));
         assert_eq!(game.team_scores, [80, 0]);
+        // It takes many shots, or doesn't count
+        assert_eq!(player(&game, ours[2]).energy, MAX_SHOTS - 1.0 - BASE_SHOTS);
+        game.players
+            .iter_mut()
+            .for_each(|p| p.energy = p.energy.min(BASE_SHOTS - 1.0));
+        wait(&mut game, BASE_DARK_SECONDS, |_| None);
+        assert!(!hit(&mut game, 2, near(1, 30.0)));
+        game.players.iter_mut().for_each(|p| p.energy = BASE_SHOTS);
         // Until one has enough
         game.team_scores[0] = GOAL_POINTS - BASE_POINTS;
         wait(&mut game, BASE_DARK_SECONDS, |_| None);
-        assert!(hit(&mut game, near(1, 30.0)));
+        assert!(hit(&mut game, 3, near(1, 30.0)));
         game.step(|_| None);
         assert_eq!(game.phase, Phase::Over);
     }

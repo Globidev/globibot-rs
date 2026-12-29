@@ -256,6 +256,7 @@ import { createCasino, type CasinoAction, type CasinoNow } from './casino';
 import { createShooting, type RangeNow, type SentShot, type Shot } from './shooting';
 import {
   createLaserTag,
+  DOWN_SPEED,
   isAtLaserDoor,
   LASER_RUN_SPEED,
   outOfLaserDoor,
@@ -592,7 +593,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.62.0';
+const MUSEUM_VERSION = '1.62.1';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -3248,7 +3249,9 @@ export function createLoreMuseum(
     const [right, forward] = moveKeys();
     const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
     // Nobody is faster than the others in there
-    const boost = energy > 0 && !isInLaser() ? ENERGY_SPEED : 1;
+    const inLaser = laser.own();
+    const laserBoost = inLaser?.is_down ? DOWN_SPEED : 1;
+    const boost = energy > 0 && !inLaser ? ENERGY_SPEED : laserBoost;
     const running = isInLaser() ? LASER_RUN_SPEED : RUN_SPEED;
     const speed = (isRunning ? running : WALK_SPEED) * boost;
     const slowness = isSwimming ? SWIMMING : isCrouching() ? 0.5 : 1;

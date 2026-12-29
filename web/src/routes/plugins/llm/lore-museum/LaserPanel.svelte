@@ -1,19 +1,13 @@
 <script lang="ts">
-  import {
-    colorOf,
-    leftOf,
-    MAX_SHOTS,
-    ownPlayer,
-    ranked,
-    winnerOf,
-    type LaserNow
-  } from './laser-tag';
+  import { colorOf, leftOf, ownPlayer, ranked, winnerOf, type LaserNow } from './laser-tag';
+  import { BASE_SHOTS, MAX_SHOTS } from './laser-hall';
   import { LASER_COLORS, TEAM_NAMES } from './laser-looks';
 
   type Gauges = {
     energy: number;
     hasHit: boolean;
     hasHitBase: boolean;
+    hasTooFew: boolean;
     home: { turn: number; distance: number };
   };
   type Props = {
@@ -183,6 +177,10 @@
       <p class="rounded bg-black/70 px-4 py-2 text-xl font-black text-emerald-300">
         You hit their base! +10
       </p>
+    {:else if gauges?.hasTooFew}
+      <p class="rounded bg-black/70 px-4 py-2 text-lg font-bold text-amber-300">
+        Their base takes {BASE_SHOTS} shots: get more at yours
+      </p>
     {:else if isBaseHit}
       <p class="rounded bg-black/70 px-4 py-2 text-xl font-black text-amber-300">
         Your base was hit!
@@ -205,8 +203,9 @@
       {laser.players.map(({ name }) => name).join(', ')}. Bots fill the empty places.
     </p>
     <p class="mt-2 text-xs text-gray-300">
-      Hit someone: 5 points. The light of the other base: 10. Their whole team down at once: 30.
-      First to 200. When you're hit, or out of shots, go back to your own base.
+      Hit someone: 5 points. The light of the other base: 10, for {BASE_SHOTS} of your
+      {MAX_SHOTS} shots. Their whole team down at once: 30. First to 200. When you're hit, or out of shots,
+      go back to your own base.
       <span class="mt-1 block pointer-coarse:hidden">
         <kbd>Click</kbd> shoot · <kbd>Shift</kbd> run · <kbd>C</kbd> crouch · <kbd>Space</kbd> jump
       </span>

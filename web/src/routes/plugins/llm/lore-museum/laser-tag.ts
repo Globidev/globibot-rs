@@ -6,12 +6,14 @@ import { LASER_DOOR } from './arena';
 import { ARM_LENGTH, createCharacter } from './character';
 import { disposeGroup } from './furniture';
 import {
+  BASE_SHOTS,
   endOfShot,
   hitBy,
   hitsBase,
   isHome,
   LASER_BASES,
   LASER_Z,
+  MAX_SHOTS,
   type Point3,
   type Target
 } from './laser-hall';
@@ -66,9 +68,10 @@ export type LaserShot = { by: number; to: [number, number, number]; hit: number 
 export type LaserBot = [id: number, x: number, z: number, yaw: number, y: number, pitch: number];
 
 export const LASER_RUN_SPEED = 6.5;
+/** Of whoever is down, to be back sooner */
+export const DOWN_SPEED = 1.6;
 const SHOT_EVERY_MS = 240;
-/** Same in the plugin, like how fast they come back at the base */
-export const MAX_SHOTS = 30;
+/** At our base. Same in the plugin */
 const SHOTS_PER_SECOND = 10;
 const TRACER_SECONDS = 0.16;
 const BOT_GLIDE = 14;
@@ -157,6 +160,8 @@ export function createLaserTag(callbacks: {
   let recoil = 0;
   let isHeld = false;
   let baseHitAt = -Infinity;
+  // When we hit it without enough shots
+  let tooFewAt = -Infinity;
   // From us to our base, for the way back
   let home = { turn: 0, distance: 0 };
   // When we last hit someone, for the crosshair
@@ -235,8 +240,12 @@ export function createLaserTag(callbacks: {
     const end = endOfShot(from, camera.getWorldDirection(new THREE.Vector3()));
     const hit = isPlaying ? hitBy(from, end, targets(), callbacks.help()) : null;
     const to = hit ? { x: hit.x, y: hit.y + (hit.isCrouching ? 0.8 : 1.2), z: hit.z } : end;
-    const isBaseHit =
+    const isAtBase =
       isPlaying && !hit && isBaseLit(1 - us.team) && hitsBase(1 - us.team, from, end);
+    // The first one is already gone
+    const isBaseHit = isAtBase && energy >= BASE_SHOTS - 1;
+    if (isBaseHit) energy -= BASE_SHOTS - 1;
+    else if (isAtBase) tooFewAt = now;
     camera.updateMatrixWorld();
     trace(camera.localToWorld(GUN_AT.clone().setZ(-0.9)), to, colorOf(us));
     sound([[1900, 240, 0.12]], 0.8);
@@ -505,6 +514,7 @@ export function createLaserTag(callbacks: {
       energy: Math.floor(energy),
       hasHit: performance.now() - hitAt < 180,
       hasHitBase: performance.now() - baseHitAt < 1500,
+      hasTooFew: performance.now() - tooFewAt < 1500,
       home
     }),
     dispose() {

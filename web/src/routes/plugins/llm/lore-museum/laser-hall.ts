@@ -152,6 +152,9 @@ export const BASE_LIGHT = 2.4;
 const LIGHT_RADIUS = 0.5;
 /** Where whoever is down gets up again, and gets new shots */
 export const HOME_REACH = 3.5;
+export const MAX_SHOTS = 20;
+/** That a hit at the other base takes. With fewer it doesn't count */
+export const BASE_SHOTS = 8;
 /** Whether someone is at the base of a team */
 export const isHome = (team: number, { x, z }: Point, feet: number) =>
   feet < 1.5 && Math.hypot(x - LASER_BASES[team].x, z - LASER_BASES[team].z) < HOME_REACH;
