@@ -74,6 +74,8 @@ export type Target =
   | { type: 'race' }
   // To step into the ring
   | { type: 'boxing' }
+  // To go in
+  | { type: 'laserTag' }
   // To start the trivia
   | { type: 'trivia' }
   // To sing

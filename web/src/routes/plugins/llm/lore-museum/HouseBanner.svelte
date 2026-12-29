@@ -22,7 +22,7 @@
     [
       'icon-[mdi--bowling]',
       'The Arena',
-      'Bowling, boxing, go-karts, a shooting range and a casino, under the night sky'
+      'Bowling, boxing, laser tag, go-karts, a shooting range and a casino, under the night sky'
     ],
     [
       'icon-[mdi--train]',

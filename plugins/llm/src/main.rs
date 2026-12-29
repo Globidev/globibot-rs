@@ -25,6 +25,7 @@ mod image_generation;
 mod images;
 mod instruments;
 mod karaoke;
+mod laser_tag;
 mod lore_emojis;
 mod message_search;
 mod museum;
@@ -492,6 +493,7 @@ async fn main() -> anyhow::Result<()> {
     let clips = museum.run_clips();
     let foosball = museum.run_foosball();
     let boxing = museum.run_boxing();
+    let laser_tag = museum.run_laser_tag();
     let shooting = museum.run_shooting();
     let casino = museum.run_casino();
     let streams = {
@@ -687,6 +689,9 @@ async fn main() -> anyhow::Result<()> {
         _ = save_shooting_records => {
             tracing::info!("Shooting records saving task has shut down");
         },
+        _ = laser_tag => {
+            tracing::info!("Laser tag task has shut down");
+        }
         _ = boxing => {
             tracing::info!("Boxing task has shut down");
         },

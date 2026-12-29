@@ -278,6 +278,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let snore: THREE.Sprite | null = null;
   // Not everyone at the same time, nor on the same side
   const sleepPhase = Math.random();
+  let isNameless = false;
   // While they talk
   let speaker: THREE.Sprite | null = null;
 
@@ -366,6 +367,11 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     /** To dress them up, or move them after `update` */
     parts: { head, body: upper, leftArm, rightArm },
     isTalking: () => bubble !== null,
+    /** For who plays against us not to be seen from afar */
+    nameless(isIt: boolean) {
+      isNameless = isIt;
+      name.visible = !isIt && audience === null;
+    },
     /**
      * Ours, from our own eyes: without our head and what floats above it, nor what's drawn right in
      * front of us instead. After `update`, and back before anyone else sees us
@@ -407,7 +413,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
      */
     watch(state: Watching | null) {
       badge.visible = state !== null && state.room.beside === undefined;
-      name.visible = state === null;
+      name.visible = state === null && !isNameless;
       // The couch stays where it is when they jump
       if (state) badge.position.set(0, 1.1 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
       audience = state;

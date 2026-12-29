@@ -56,6 +56,7 @@ use crate::{
     ideas::{self, Idea, Ideas},
     instruments::{Instruments, Note},
     karaoke::{self, Karaoke},
+    laser_tag::{self, LaserTag},
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
@@ -121,6 +122,7 @@ pub struct Museum {
     claw_changed: Notify,
     foosball_started: Notify,
     boxing_started: Notify,
+    laser_started: Notify,
     shooting_changed: Notify,
     shooting_records_changed: Notify,
     casino_changed: Notify,
@@ -190,6 +192,7 @@ struct People {
     bowling: [bowling::Lane; bowling::LANES],
     foosball: Foosball,
     boxing: Boxing,
+    laser_tag: LaserTag,
     shooting: Shooting,
     casino: Casino,
     claw: Claw,
@@ -611,6 +614,16 @@ enum FromVisitor {
         at: [f32; 2],
     },
     LeaveShooting,
+    /// See [`laser_tag`](crate::laser_tag)
+    JoinLaserTag,
+    StartLaserTag,
+    /// See [`LaserTag::shoot`]
+    ShootLaser {
+        to: [f32; 3],
+        target: Option<u64>,
+    },
+    TakeLaserBase,
+    LeaveLaserTag,
     Casino {
         action: casino::Action,
     },
@@ -768,6 +781,7 @@ enum ToVisitor<'a> {
         bowling: Vec<bowling::View<'a>>,
         foosball: foosball::View<'a>,
         boxing: boxing::View<'a>,
+        laser_tag: laser_tag::View<'a>,
         claw: claw::View<'a>,
         clips: clips::View<'a>,
         music: clips::View<'a>,
@@ -905,6 +919,15 @@ enum ToVisitor<'a> {
     BoxingChanged {
         boxing: boxing::View<'a>,
     },
+    LaserTagChanged {
+        laser_tag: laser_tag::View<'a>,
+    },
+    LaserShots {
+        shots: Vec<laser_tag::Shot>,
+    },
+    LaserBots {
+        bots: Vec<laser_tag::BotView>,
+    },
     BoxingMoves {
         events: Vec<boxing::Event>,
     },
@@ -1036,6 +1059,18 @@ impl ToVisitor<'_> {
     }
 }
 
+/// Of someone who plays laser tag, seen from the middle of its hall
+fn place_in_hall(visitors: &BTreeMap<u64, Visitor>, id: u64) -> Option<laser_tag::Place> {
+    let pose = &visitors.get(&id)?.pose;
+    let z = pose.z - laser_tag::HALL_Z;
+    // Not on their way in, nor elsewhere
+    (pose.place.is_none() && z.abs() < 100.0).then_some(laser_tag::Place {
+        x: pose.x,
+        z,
+        is_crouching: pose.is_crouching,
+    })
+}
+
 impl Museum {
     pub fn new(
         bot: DiscordProfile,
@@ -1074,6 +1109,7 @@ impl Museum {
                 bowling: Default::default(),
                 foosball: Foosball::default(),
                 boxing: Boxing::default(),
+                laser_tag: LaserTag::default(),
                 shooting: Shooting::new(shooting_records),
                 casino: Casino::new(purses),
                 claw: Claw::new(claw),
@@ -1102,6 +1138,7 @@ impl Museum {
             claw_changed: Notify::new(),
             foosball_started: Notify::new(),
             boxing_started: Notify::new(),
+            laser_started: Notify::new(),
             shooting_changed: Notify::new(),
             shooting_records_changed: Notify::new(),
             casino_changed: Notify::new(),
@@ -1448,6 +1485,10 @@ impl Museum {
                 .is_shooting()
                 .then(|| "People are at the shooting range, in the arena".to_string()),
             people
+                .laser_tag
+                .is_playing()
+                .then(|| "A round of laser tag is on, in the arena".to_string()),
+            people
                 .casino
                 .is_open()
                 .then(|| "People gamble at the casino, in the arena".to_string()),
@@ -1572,6 +1613,76 @@ impl Museum {
                     });
                 }
             }
+        }
+    }
+
+    /// Goes on for as long as someone is in the hall of the laser tag. Never returns
+    pub async fn run_laser_tag(&self) {
+        loop {
+            self.laser_started.notified().await;
+            let step = Duration::from_secs(1) / laser_tag::STEPS_PER_SECOND;
+            let mut interval = tokio::time::interval(step);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            for i in 0_u32.. {
+                interval.tick().await;
+                let People {
+                    laser_tag,
+                    visitors,
+                    ..
+                } = &mut *self.people.lock();
+                if !laser_tag.is_running() {
+                    break;
+                }
+                let step = laser_tag.step(|id| place_in_hall(visitors, id));
+                if !step.shots.is_empty() {
+                    self.send(ToVisitor::LaserShots { shots: step.shots });
+                }
+                if step.has_changed {
+                    self.send(ToVisitor::LaserTagChanged {
+                        laser_tag: laser_tag.view(),
+                    });
+                }
+                if laser_tag.is_playing() && i.is_multiple_of(laser_tag::SENT_EVERY) {
+                    self.send(ToVisitor::LaserBots {
+                        bots: laser_tag.bots(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn play_laser_tag(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let People {
+            laser_tag,
+            visitors,
+            ..
+        } = people;
+        let has_changed = match message {
+            FromVisitor::JoinLaserTag => visitors.contains_key(&id) && laser_tag.join(id, member),
+            FromVisitor::StartLaserTag => laser_tag.start(id),
+            FromVisitor::ShootLaser { to, target } => {
+                let shot = laser_tag.shoot(id, *to, *target);
+                let is_hit = shot.as_ref().is_some_and(|shot| shot.hit.is_some());
+                if let Some(shot) = shot {
+                    self.send(ToVisitor::LaserShots { shots: vec![shot] });
+                }
+                is_hit
+            }
+            FromVisitor::TakeLaserBase => laser_tag.take_base(id, place_in_hall(visitors, id)),
+            FromVisitor::LeaveLaserTag | FromVisitor::Leave => laser_tag.leave(id),
+            _ => false,
+        };
+        if has_changed {
+            self.laser_started.notify_one();
+            self.send(ToVisitor::LaserTagChanged {
+                laser_tag: laser_tag.view(),
+            });
         }
     }
 
@@ -2251,6 +2362,7 @@ impl Museum {
             bowling: people.bowling.iter().map(bowling::Lane::view).collect(),
             foosball: people.foosball.view(),
             boxing: people.boxing.view(),
+            laser_tag: people.laser_tag.view(),
             claw: people.claw.view(),
             clips: people.screens[0].clips.view(now),
             music: people.music.view(now),
@@ -2289,6 +2401,7 @@ impl Museum {
         self.play_music(id, member, &message, &mut people);
         self.fight(id, member, &message, &mut people);
         self.shoot(id, member, &message, &mut people);
+        self.play_laser_tag(id, member, &message, &mut people);
         self.gamble(id, member, &message, &mut people);
         self.shop(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
@@ -2563,6 +2676,11 @@ impl Museum {
             | FromVisitor::StartShooting
             | FromVisitor::Shoot { .. }
             | FromVisitor::LeaveShooting
+            | FromVisitor::JoinLaserTag
+            | FromVisitor::StartLaserTag
+            | FromVisitor::ShootLaser { .. }
+            | FromVisitor::TakeLaserBase
+            | FromVisitor::LeaveLaserTag
             | FromVisitor::Casino { .. }
             | FromVisitor::QueueKaraoke { .. }
             | FromVisitor::PlayKaraoke { .. }

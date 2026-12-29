@@ -16,6 +16,7 @@ import {
 import { CORRIDOR_WIDTH, inFrontOf, LANDING, placedFrom, SHARED_LENGTH, WINGS } from './bedrooms';
 import { HUB_SIZE, MUSEUM_Z } from './city';
 import { CABIN, CABINS, RIDES } from './floors';
+import { HALF_HALL, LASER_Z } from './laser-hall';
 import { box, DETAILS_LAYER, mergeBoxes, setLayer } from './furniture';
 import type { Spot } from './geometry';
 import { MALL_PLATFORM, STREET } from './mall';
@@ -109,6 +110,11 @@ export const SPEAKERS: Spot[] = [
   on(STREET.right, STREET.south - 17, LOW, WEST),
   on(STREET.left, STREET.south - 32.5, LOW, EAST),
   on(STREET.right, STREET.south - 44, LOW, WEST),
+
+  // The laser tag, in its corners
+  ...[-1, 1].flatMap((side) =>
+    [-9, 9].map((z) => on(side * HALF_HALL.x, LASER_Z + z, 3.5, side < 0 ? EAST : WEST))
+  ),
 
   // In every elevator, also while it moves
   ...[...Object.values(CABINS), ...RIDES].map(({ x, z }) =>

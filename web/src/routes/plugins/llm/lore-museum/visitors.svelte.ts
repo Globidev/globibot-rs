@@ -7,6 +7,7 @@ import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { BowlingAim, BowlingGame, BowlingThrow } from './bowling';
 import type { BoxingMove, BoxingNow, Stance } from './boxing';
+import type { LaserBot, LaserNow, LaserShot, LaserTag } from './laser-tag';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
 import type { Outfit, Outfits } from './outfits';
@@ -166,6 +167,7 @@ type ServerMessage =
       billiards?: BilliardsGame;
       bowling?: BowlingGame[];
       boxing?: BoxingNow;
+      laser_tag?: LaserTag;
       shooting?: Range;
       casino?: CasinoState;
       emojis?: Emojis;
@@ -224,6 +226,9 @@ type ServerMessage =
   | { type: 'bowling_changed'; lane: number; game: BowlingGame; throw: BowlingThrow | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
   | { type: 'boxing_changed'; boxing: BoxingNow }
+  | { type: 'laser_tag_changed'; laser_tag: LaserTag }
+  | { type: 'laser_shots'; shots: LaserShot[] }
+  | { type: 'laser_bots'; bots: LaserBot[] }
   | { type: 'shooting_changed'; shooting: Range }
   | { type: 'stream_changed'; stream: DiscordMember | null }
   | { type: 'casino_changed'; casino: CasinoState; spin: Spin | null }
@@ -335,6 +340,10 @@ export function connectVisitors(onlorechange: () => void) {
   // Null when the plugin doesn't know about it
   let boxing = $state.raw<BoxingNow | null>(null);
   let boxingMoves: BoxingMove[] = [];
+  // Same
+  let laserTag = $state.raw<LaserNow | null>(null);
+  let laserShots: LaserShot[] = [];
+  let laserBots: LaserBot[] = [];
   // Null when the plugin doesn't know about it
   let shooting = $state.raw<RangeNow | null>(null);
   let shots: Shot[] = [];
@@ -458,6 +467,7 @@ export function connectVisitors(onlorechange: () => void) {
       billiards = null;
       bowling = null;
       boxing = null;
+      laserTag = null;
       shooting = null;
       casino = null;
       mall = null;
@@ -504,6 +514,7 @@ export function connectVisitors(onlorechange: () => void) {
       billiards = message.billiards ?? null;
       bowling = message.bowling ?? null;
       boxing = message.boxing ?? null;
+      laserTag = message.laser_tag ? laserNow(message.laser_tag) : null;
       shooting = message.shooting ? rangeNow(message.shooting) : null;
       casino = message.casino ? casinoNow(message.casino, null, null, performance.now()) : null;
       foosball = message.foosball ?? null;
@@ -654,6 +665,12 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'range_shot') {
       if (shooting) shooting = afterShot(shooting, message.shot);
       shots = [...shots.slice(-30), message.shot];
+    } else if (message.type === 'laser_tag_changed') {
+      laserTag = laserNow(message.laser_tag);
+    } else if (message.type === 'laser_shots') {
+      laserShots = [...laserShots.slice(-20), ...message.shots];
+    } else if (message.type === 'laser_bots') {
+      laserBots = message.bots;
     } else if (message.type === 'boxing_changed') {
       boxing = message.boxing;
     } else if (message.type === 'boxing_moves') {
@@ -769,6 +786,8 @@ export function connectVisitors(onlorechange: () => void) {
     queue,
     firstSince: performance.now() - first_for_ms
   });
+
+  const laserNow = (sent: LaserTag): LaserNow => ({ ...sent, receivedAt: performance.now() });
 
   function rangeNow(sent: Range): RangeNow {
     const now = performance.now();
@@ -1006,6 +1025,16 @@ export function connectVisitors(onlorechange: () => void) {
     get boxing() {
       return boxing;
     },
+    get laserTag() {
+      return laserTag;
+    },
+    /** Since the last time, and where the bots are now */
+    takeLaserShots(): { shots: LaserShot[]; bots: LaserBot[] } {
+      const taken = { shots: laserShots, bots: laserBots };
+      laserShots = [];
+      laserBots = [];
+      return taken;
+    },
     takeBoxingMoves(): BoxingMove[] {
       if (boxingMoves.length === 0) return boxingMoves;
       const taken = boxingMoves;
@@ -1210,6 +1239,12 @@ export function connectVisitors(onlorechange: () => void) {
     startShooting: () => send({ type: 'start_shooting' }),
     shoot: (shot: SentShot) => send({ type: 'shoot', ...shot }),
     leaveShooting: () => send({ type: 'leave_shooting' }),
+    joinLaserTag: () => send({ type: 'join_laser_tag' }),
+    startLaserTag: () => send({ type: 'start_laser_tag' }),
+    shootLaser: (to: [number, number, number], target: number | null) =>
+      send({ type: 'shoot_laser', to, target }),
+    takeLaserBase: () => send({ type: 'take_laser_base' }),
+    leaveLaserTag: () => send({ type: 'leave_laser_tag' }),
     joinBoxing: () => send({ type: 'join_boxing' }),
     fightBot: () => send({ type: 'fight_bot' }),
     boxingStance: (stance: Stance) => send({ type: 'boxing_stance', stance }),

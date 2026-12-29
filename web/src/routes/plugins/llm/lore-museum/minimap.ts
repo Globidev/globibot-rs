@@ -11,7 +11,9 @@ import {
   LANES,
   RANGE,
   RINGSIDE_MAT,
-  UNIT
+  UNIT,
+  LASER_DOOR,
+  UNIT_DOOR
 } from './arena';
 import {
   bedroomAt,
@@ -26,6 +28,7 @@ import {
 import type { City, Rect } from './city';
 import { HALF_WIDTH, TRACK } from './circuit';
 import { FLOOR_NAMES, floorAt, type Floor } from './floors';
+import { LASER_AREAS, LASER_FURNITURE, LASER_WALLS } from './laser-hall';
 import type { Door } from './furniture';
 import { HOUSE_AREAS, HOUSE_FURNITURE, HOUSE_ZONES, POOLS } from './house';
 import { MALL_FURNITURE, MALL_PLATFORM, MALL_ZONES, shopRect, STREET } from './mall';
@@ -87,6 +90,7 @@ export function planOf(floor: Floor, { doors, city, bedrooms }: Rooms): Plan {
         { rect: RINGSIDE_MAT, color: '#5c2329' },
         ...all(ARENA_FURNITURE, BLOCK),
         { rect: behind(UNIT), color: '#0e5a6b', at: RANGE },
+        { rect: behind(UNIT_DOOR), color: '#4c2f9e', at: LASER_DOOR },
         { rect: behind(CASINO_HALL), color: '#6b4a12', at: CASINO }
       ],
       track: {
@@ -94,6 +98,25 @@ export function planOf(floor: Floor, { doors, city, bedrooms }: Rooms): Plan {
         width: 2 * HALF_WIDTH
       },
       labels: ARENA_ZONES,
+      minZoomOfLabels: 0
+    };
+  }
+  if (floor === 'laser') {
+    return {
+      shapes: [
+        ...all(LASER_AREAS, '#1c1740'),
+        ...all(
+          LASER_WALLS.filter(({ height }) => height > 2),
+          '#8b5cf6'
+        ),
+        ...all(
+          LASER_WALLS.filter(({ height }) => height < 2),
+          '#4c3d9e'
+        ),
+        ...all(LASER_FURNITURE.slice(LASER_WALLS.length), '#facc15')
+      ],
+      track: null,
+      labels: [],
       minZoomOfLabels: 0
     };
   }

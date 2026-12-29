@@ -1,8 +1,8 @@
 /**
  * The Arena, the lowest floor of the house: a square under the night sky, with things to play
  * against each other. They're all in front of the elevator, each in its own share of what's seen
- * from there: from west to east the bowling alley, the shooting range, the go-kart circuit, the
- * casino and the boxing ring. Far from the other floors on the same ground, like the museum.
+ * from there: from west to east the bowling alley, the shooting range, the door of the laser tag
+ * (whose hall is elsewhere, see `laser-hall.ts`), the go-kart circuit, the casino and the boxing ring. Far from the other floors on the same ground, like the museum.
  */
 import { around, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
@@ -28,18 +28,25 @@ export const GROUNDS = rect(-46, 46, -34, 82);
 
 /** Where people come out of the elevator, which is in the middle of the northern side */
 export const EXIT = { x: 0, z: ARENA_Z - 30.85 };
-/** Of the 180° in front of it, for each activity */
-export const SHARE = (32 * Math.PI) / 180;
-/** From west to east */
+const degrees = (angle: number) => (angle * Math.PI) / 180;
+/**
+ * From west to east. Each has its share of the 180° in front of the elevator, as wide as it needs:
+ * `from` and `to` are its sides, `towards` is where it is. 0 is straight ahead, the east is positive
+ */
 export const ACTIVITIES = [
-  { name: 'Bowling', color: '#ff3d9a' },
-  { name: 'Shooting range', color: '#22d3ee' },
-  { name: 'Go-karts', color: '#a3e635' },
-  { name: 'Casino', color: '#facc15' },
-  { name: 'Boxing', color: '#ff4d4d' }
-];
-/** To the middle of the share of an activity: 0 is straight ahead, the east is positive */
-export const directionOf = (index: number) => (index - (ACTIVITIES.length - 1) / 2) * SHARE;
+  { name: 'Bowling', color: '#ff3d9a', from: -80, to: -53, towards: -65 },
+  { name: 'Shooting range', color: '#22d3ee', from: -53, to: -29, towards: -41 },
+  { name: 'Laser tag', color: '#a78bfa', from: -29, to: -9, towards: -19 },
+  { name: 'Go-karts', color: '#a3e635', from: -9, to: 16, towards: 0 },
+  { name: 'Casino', color: '#facc15', from: 16, to: 48, towards: 32 },
+  { name: 'Boxing', color: '#ff4d4d', from: 48, to: 80, towards: 64 }
+].map(({ from, to, towards, ...activity }) => ({
+  ...activity,
+  from: degrees(from),
+  to: degrees(to),
+  towards: degrees(towards)
+}));
+export const activityOf = (name: string) => ACTIVITIES.find((activity) => activity.name === name)!;
 export const fromExit = (direction: number, distance: number) => ({
   x: EXIT.x + distance * Math.sin(direction),
   z: EXIT.z + distance * Math.cos(direction)
@@ -104,7 +111,8 @@ export const ALLEY_COUCHES: Spot[] = BALL_RETURNS.map(({ z }) =>
 export const SHOE_COUNTER = { ...spot(ALLEY.left + 7, -6.4), width: 5, depth: 0.7 };
 
 /** Lamp posts on both sides of the way to the circuit, with lights hanging across it */
-export const LAMP_POSTS: Spot[] = [-15, -5, 5, 15].flatMap((z) => [spot(-5.6, z), spot(5.6, z)]);
+// Not closer to the elevator: they'd be in front of the laser tag
+export const LAMP_POSTS: Spot[] = [-5, 5, 15].flatMap((z) => [spot(-5.6, z), spot(5.6, z)]);
 export const AVENUE_BENCHES: Spot[] = [-10, 0, 10].flatMap((z) => [
   spot(-5.4, z, Math.PI / 2),
   spot(5.4, z, -Math.PI / 2)
@@ -121,9 +129,9 @@ export const PARKED_KARTS: Spot[] = [14, 16.4, 18.8, 21.2, 23.6].map((x) => spot
 
 /** The size of the shooting range, with its front towards the elevator */
 export const UNIT = { width: 14, depth: 8, height: 5.6 };
-const towardsExit = (index: number): Spot => {
-  const direction = directionOf(index);
-  return { ...fromExit(direction, 36), y: 0, rotationY: direction + Math.PI };
+const towardsExit = (name: string, distance: number): Spot => {
+  const { towards } = activityOf(name);
+  return { ...fromExit(towards, distance), y: 0, rotationY: towards + Math.PI };
 };
 const seenBy = (at: Spot) => (x: number, z: number) => {
   const [cos, sin] = [Math.cos(at.rotationY), Math.sin(at.rotationY)];
@@ -131,7 +139,7 @@ const seenBy = (at: Spot) => (x: number, z: number) => {
 };
 
 /** The shooting range: the middle of its counter, which people shoot over. Nobody walks behind it */
-export const RANGE = towardsExit(1);
+export const RANGE = towardsExit('Shooting range', 42.5);
 /** From the middle of the counter, with the targets towards -z */
 export const fromRange = seenBy(RANGE);
 /** Of who shoots, from there. There are as many in the plugin */
@@ -148,8 +156,12 @@ function seenFrom(at: Spot, x: number, z: number) {
   return { across: dx * cos - dz * sin, along: dx * sin + dz * cos };
 }
 
+/** The building of the laser tag: the middle of its door. Its hall is in `laser-hall.ts` */
+export const LASER_DOOR = towardsExit('Laser tag', 44);
+export const UNIT_DOOR = { width: 10, depth: 5, height: 5.6 };
+
 /** The casino: the middle of its entrance. People walk in */
-export const CASINO = towardsExit(3);
+export const CASINO = towardsExit('Casino', 36);
 export const CASINO_HALL = { width: 14, depth: 12, height: 4.6, opening: 8.4 };
 /** From the middle of its entrance, with the hall towards -z. Same for everything below */
 export const fromCasino = seenBy(CASINO);
@@ -206,7 +218,7 @@ const inCasino: LocalRect[] = [
   [BLACKJACK_AT.x - 0.5, BLACKJACK_AT.x + 0.5, BLACKJACK_AT.z - 1.9, BLACKJACK_AT.z - 0.8]
 ];
 
-/** Of the shooting range and the casino. They're turned, unlike the rest of the furniture */
+/** Of the shooting range, the laser tag and the casino. They're turned, unlike the rest of the furniture */
 export const isInUnit = (x: number, z: number, margin = 0) => {
   const isIn = (at: Spot, rects: LocalRect[]) => {
     const { across, along } = seenFrom(at, x, z);
@@ -219,13 +231,19 @@ export const isInUnit = (x: number, z: number, margin = 0) => {
     );
   };
   const half = UNIT.width / 2 + 0.3;
-  return isIn(RANGE, [[-half, half, -UNIT.depth, 0.3]]) || isIn(CASINO, inCasino);
+  const halfDoor = UNIT_DOOR.width / 2;
+  return (
+    isIn(RANGE, [[-half, half, -UNIT.depth, 0.3]]) ||
+    isIn(LASER_DOOR, [[-halfDoor, halfDoor, -UNIT_DOOR.depth, 0]]) ||
+    isIn(CASINO, inCasino)
+  );
 };
 
 /** For the map, like the ones of the house */
 export const ARENA_ZONES: HouseZone[] = [
   { name: 'Bowling', x: ALLEY.left + 5.2, z: ALLEY_MIDDLE, yaw: Math.PI / 2 },
   { name: 'Shooting range', ...fromRange(0, 2.4), yaw: RANGE.rotationY },
+  { name: 'Laser tag', ...seenBy(LASER_DOOR)(0, 2), yaw: LASER_DOOR.rotationY },
   { name: 'Casino', ...fromCasino(0, 2), yaw: CASINO.rotationY },
   { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
   { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI }

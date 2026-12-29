@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { buildDoner, mesh } from './accessories';
 import {
   ACTIVITIES,
+  activityOf,
   ALLEY,
   ALLEY_COUCHES,
   ALLEY_MIDDLE,
@@ -13,7 +14,6 @@ import {
   BALL_RETURNS,
   CIRCUIT,
   CIRCUIT_HALL,
-  directionOf,
   fromExit,
   GROUNDS,
   FLOODLIGHTS,
@@ -29,7 +29,6 @@ import {
   RING_BENCHES,
   RING_MASTS,
   RINGSIDE_MAT,
-  SHARE,
   SHOE_COUNTER,
   UNIT
 } from './arena';
@@ -143,7 +142,7 @@ export function createArenaShell() {
     ...buildSigns(),
     ...buildDirections(),
     // What's under it is in `shooting-gallery.ts`
-    place(local(RANGE), buildSign(ACTIVITIES[1].name, ACTIVITIES[1].color))
+    place(local(RANGE), buildSign('Shooting range', activityOf('Shooting range').color))
   );
   const posts = LAMP_POSTS.map((at) => {
     const { x, z } = local(at);
@@ -517,8 +516,9 @@ function buildWindows(): THREE.Mesh {
 
 /** On the ground in front of the elevator: what's where, and where the share of each ends */
 function buildDirections(): THREE.Object3D[] {
-  const names = ACTIVITIES.map(({ name, color }, i) => {
-    const direction = directionOf(i);
+  const names = ACTIVITIES.map(({ name, color, from, to, towards: direction }) => {
+    // Smaller in a smaller share
+    const size = Math.min((to - from) / 0.5, 1);
     const label = picture([4.4, 1.1], [1024, 256], (context) => {
       context.font = '900 130px system-ui, sans-serif';
       context.fillStyle = color;
@@ -533,11 +533,12 @@ function buildDirections(): THREE.Object3D[] {
     });
     // Read from the elevator
     label.rotation.set(-Math.PI / 2, 0, direction + Math.PI);
+    label.scale.setScalar(size);
     label.position.set(...onGround(direction, NAMES_AT));
     return label;
   });
   const lines = Array.from({ length: ACTIVITIES.length + 1 }, (_, i) => {
-    const direction = directionOf(i) - SHARE / 2;
+    const direction = (ACTIVITIES[i - 1]?.to ?? ACTIVITIES[i]?.from)!;
     const [from, to] = [3.5, 22];
     const [before, after] = [ACTIVITIES[i - 1], ACTIVITIES[i]];
     const line = glow(new THREE.PlaneGeometry(0.07, to - from), {

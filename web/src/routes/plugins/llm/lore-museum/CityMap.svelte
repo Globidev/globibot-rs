@@ -22,11 +22,15 @@
     CASINO_HALL,
     RANGE,
     RINGSIDE_MAT,
-    UNIT
+    UNIT,
+    LASER_DOOR,
+    UNIT_DOOR
   } from './arena';
   import { layoutCity, type Rect } from './city';
   import { HALF_WIDTH, TRACK } from './circuit';
-  import { FLOOR_NAMES, floorAt, FLOORS, type Floor } from './floors';
+  import { FLOOR_NAMES, floorAt, OPEN_FLOORS, type Floor } from './floors';
+  import { LASER_AREAS } from './laser-hall';
+  import { planOf } from './minimap';
   import { MALL_FURNITURE, MALL_PLATFORM, MALL_ZONES, shopRect, SHOPS, STREET } from './mall';
   import { DEFAULT_AVATAR } from './preview';
   import { COUNTERS } from './shop';
@@ -75,7 +79,8 @@
       },
       bedrooms: upstairs,
       arena: { ...GROUNDS, left: LANES.left },
-      mall: { left: -34, right: 34, north: SHOPS.bank.back.z - 1, south: MALL_PLATFORM.south + 4 }
+      mall: { left: -34, right: 34, north: SHOPS.bank.back.z - 1, south: MALL_PLATFORM.south + 4 },
+      laser: LASER_AREAS[0]
     }[floor]
   );
   // In a part of the map 50 m wide, for both floors to have markers of the same size
@@ -126,7 +131,7 @@
     </form>
     <ul class="max-h-32 min-h-0 flex-1 overflow-y-auto sm:max-h-none sm:basis-0">
       {#if !search.trim()}
-        {#each FLOORS as floor (floor)}
+        {#each OPEN_FLOORS as floor (floor)}
           <li>
             <button
               onclick={() => ontravel({ floor })}
@@ -178,7 +183,7 @@
 
   <div class="flex min-h-0 w-full flex-col gap-2">
     <div class="flex gap-2" role="group" aria-label="Floor">
-      {#each FLOORS as other (other)}
+      {#each floor === 'laser' ? [...OPEN_FLOORS, floor] : OPEN_FLOORS as other (other)}
         <button
           onclick={() => (floor = other)}
           aria-pressed={floor === other}
@@ -263,6 +268,16 @@
           fill="#6b4a12"
           transform="translate({CASINO.x} {CASINO.z}) rotate({(-CASINO.rotationY * 180) / Math.PI})"
         />
+        <rect
+          x={-UNIT_DOOR.width / 2}
+          y={-UNIT_DOOR.depth}
+          width={UNIT_DOOR.width}
+          height={UNIT_DOOR.depth}
+          fill="#4c2f9e"
+          transform="translate({LASER_DOOR.x} {LASER_DOOR.z}) rotate({(-LASER_DOOR.rotationY *
+            180) /
+            Math.PI})"
+        />
         {#each ARENA_ZONES as zone (zone.name)}
           <!-- The way there without a pointer is to walk -->
           <text
@@ -280,6 +295,10 @@
           >
             {zone.name}
           </text>
+        {/each}
+      {:else if floor === 'laser'}
+        {#each planOf(floor, { doors, city, bedrooms }).shapes as shape, i (i)}
+          {@render rect(shape.rect, shape.color)}
         {/each}
       {:else if floor === 'mall'}
         {@render rect(MALL_PLATFORM, '#6b7280')}

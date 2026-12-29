@@ -3,14 +3,13 @@ import {
   ACTIVITIES,
   ARENA_AREAS,
   ARENA_ZONES,
-  directionOf,
   EXIT,
   fromExit,
   fromRange,
   isInFrontOfRange,
   isInUnit,
+  LASER_DOOR,
   RING,
-  SHARE,
   UNIT,
   STAND_COUNT,
   standAt,
@@ -28,12 +27,16 @@ const isFree = ({ x, z }: { x: number; z: number }) =>
   canStandInHall(ARENA_AREAS, x, z) && !isFurnitureAt(x, z);
 
 it('has each activity in its share of what is seen from the elevator', () => {
-  ACTIVITIES.forEach(({ name }, i) => {
+  ACTIVITIES.forEach(({ name, from, to, towards }, i) => {
     const place = ARENA_ZONES.find((other) => other.name === name)!;
-    expect(Math.abs(seenAt(place) - directionOf(i))).toBeLessThan(SHARE / 2);
+    for (const angle of [towards, seenAt(name === 'Boxing' ? RING : place)]) {
+      expect([name, angle > from && angle < to]).toEqual([name, true]);
+    }
+    // One after the other
+    if (i > 0) expect(from).toBeCloseTo(ACTIVITIES[i - 1].to);
   });
-  expect(Math.abs(seenAt(RING) - directionOf(4))).toBeLessThan(SHARE / 2);
-  expect(ACTIVITIES.length * SHARE).toBeLessThan(Math.PI);
+  expect(ACTIVITIES.at(-1)!.to - ACTIVITIES[0].from).toBeLessThan(Math.PI);
+  expect(isInUnit(LASER_DOOR.x, LASER_DOOR.z + 1)).toBe(true);
 });
 
 it('can be walked to, straight from the elevator', () => {
@@ -44,8 +47,8 @@ it('can be walked to, straight from the elevator', () => {
     const at = fromRange(x, z);
     expect(isFree(at) && isInFrontOfRange(at.x, at.z)).toBe(true);
   }
-  ACTIVITIES.forEach((_, i) => {
-    for (let far = 3; far < 20; far++) expect(isFree(fromExit(directionOf(i), far))).toBe(true);
+  ACTIVITIES.forEach(({ towards }) => {
+    for (let far = 3; far < 20; far++) expect(isFree(fromExit(towards, far))).toBe(true);
   });
 });
 

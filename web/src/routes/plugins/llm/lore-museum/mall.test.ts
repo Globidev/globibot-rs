@@ -68,7 +68,7 @@ it('has nothing in something else', () => {
 });
 
 it('keeps the floors and the rides of older pages', () => {
-  expect(FLOORS).toEqual(['bedrooms', 'house', 'museum', 'arena', 'mall']);
+  expect(FLOORS).toEqual(['bedrooms', 'house', 'museum', 'arena', 'mall', 'laser']);
   expect(RIDES).toHaveLength(12);
   expect(RIDES.slice(0, 6).some(({ from, to }) => from === 'arena' || to === 'arena')).toBe(false);
 });

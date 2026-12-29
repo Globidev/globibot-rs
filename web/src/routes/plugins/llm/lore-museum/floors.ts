@@ -13,21 +13,25 @@ import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } f
 import { isBarrierAt } from './circuit';
 import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
+import { LASER_AREAS, LASER_FURNITURE, LASER_Z } from './laser-hall';
 import { MALL_AREAS, MALL_FURNITURE, MALL_Z } from './mall';
 import { SHARED_FURNITURE } from './shared-rooms';
 
 /** The ones of the elevator, from top to bottom, sent as indexes */
 export const ELEVATOR_FLOORS = ['bedrooms', 'house', 'museum', 'arena'] as const;
 export type ElevatorFloor = (typeof ELEVATOR_FLOORS)[number];
-/** The train goes to the last one, see `train.ts` */
-export const FLOORS = [...ELEVATOR_FLOORS, 'mall'] as const;
+/** The ones people can go to: the train goes to the last one, see `train.ts` */
+export const OPEN_FLOORS = [...ELEVATOR_FLOORS, 'mall'] as const;
+/** The hall of the laser tag is only for who plays, through its door in the Arena */
+export const FLOORS = [...OPEN_FLOORS, 'laser'] as const;
 export type Floor = (typeof FLOORS)[number];
 export const FLOOR_NAMES: Record<Floor, string> = {
   bedrooms: 'Bedrooms',
   house: 'The house',
   museum: 'Museum of Lore',
   arena: 'The Arena',
-  mall: 'The mall'
+  mall: 'The mall',
+  laser: 'Laser tag'
 };
 
 /** Inside. It opens towards +z on every floor: whoever rides it stays where they are in it */
@@ -61,15 +65,17 @@ const REACH = CABIN.width / 2 - BODY;
 export const floorAt = ({ x, z }: Point): Floor | null =>
   x > 400
     ? null
-    : z < (MALL_Z + ARENA_Z) / 2
-      ? 'mall'
-      : z < (ARENA_Z + MUSEUM_Z) / 2
-        ? 'arena'
-        : z < MUSEUM_Z / 2
-          ? 'museum'
-          : z > BEDROOMS_Z / 2
-            ? 'bedrooms'
-            : 'house';
+    : z < (LASER_Z + MALL_Z) / 2
+      ? 'laser'
+      : z < (MALL_Z + ARENA_Z) / 2
+        ? 'mall'
+        : z < (ARENA_Z + MUSEUM_Z) / 2
+          ? 'arena'
+          : z < MUSEUM_Z / 2
+            ? 'museum'
+            : z > BEDROOMS_Z / 2
+              ? 'bedrooms'
+              : 'house';
 
 const isAround = (middle: Point, { x, z }: Point) =>
   Math.abs(x - middle.x) <= REACH + 0.05 && Math.abs(z - middle.z) <= REACH + 0.05;
@@ -93,6 +99,7 @@ export const canStandOnFloors = (areas: Rect[], x: number, z: number) =>
   canStandInHall(HOUSE_AREAS, x, z) ||
   canStandInHall(ARENA_AREAS, x, z) ||
   canStandInHall(MALL_AREAS, x, z) ||
+  canStandInHall(LASER_AREAS, x, z) ||
   canStandInHall(RIDE_AREAS, x, z);
 
 const CABIN_WALLS = ELEVATOR_FLOORS.flatMap((floor) => {
@@ -113,6 +120,7 @@ const ALL_FURNITURE = [
   ...SHARED_FURNITURE,
   ...ARENA_FURNITURE,
   ...MALL_FURNITURE,
+  ...LASER_FURNITURE,
   ...CABIN_WALLS
 ];
 // Only what's on the same floor is looked at: finding a way asks thousands of times
@@ -123,7 +131,8 @@ const FURNITURE: Record<Floor, Rect[]> = {
   house: furnitureOf('house'),
   museum: furnitureOf('museum'),
   arena: furnitureOf('arena'),
-  mall: furnitureOf('mall')
+  mall: furnitureOf('mall'),
+  laser: furnitureOf('laser')
 };
 
 /**

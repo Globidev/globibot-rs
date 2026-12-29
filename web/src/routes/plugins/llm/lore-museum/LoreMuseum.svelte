@@ -103,6 +103,8 @@
   } from './chat-mentions';
   import { sideOf } from './boxing';
   import BoxingPanel from './BoxingPanel.svelte';
+  import LaserPanel from './LaserPanel.svelte';
+  import { ownPlayer } from './laser-tag';
   import Speedometer from './Speedometer.svelte';
   import { KART, VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
@@ -200,6 +202,10 @@
     ],
     ['At the casino', 'Click, or Space: spin, or bet on what you point at'],
     ['At the shooting range', 'Click or Space: shoot. R: reload. Leave the pigeons alone'],
+    [
+      'At the laser tag',
+      'Click: shoot, hold for more. Shift runs, C crouches behind low walls. Hit people, and aim at the base of the other team for 3 seconds'
+    ],
     [
       'In the boxing ring',
       'Click or J: jab. Right click or K: a heavy punch. Hold Space to guard, C to duck. Press again and again to get up'
@@ -585,6 +591,7 @@
     remote: false,
     stream: false,
     ring: false,
+    laserDoor: false,
     mirror: false,
     instrument: null,
     tripod: null,
@@ -611,6 +618,18 @@
   function joinBoxing() {
     if (canBox) visitors.joinBoxing();
   }
+  // In the hall of the laser tag
+  let laserPlayer = $derived(ownPlayer(visitors.laserTag, visitors.ownId));
+  // The others are only seen from up close in there: not on maps
+  let hiddenFromUs = $derived(
+    laserPlayer && visitors.laserTag?.phase === 'playing'
+      ? visitors.laserTag.players
+          .filter(({ team }) => team !== laserPlayer.team)
+          .map(({ id }) => id)
+      : []
+  );
+  const shownPositions = () =>
+    (museum?.positions() ?? []).filter(({ id }) => id === null || !hiddenFromUs.includes(id));
   function joinRace() {
     if (canJoinRace) visitors.joinRace(KART);
   }
@@ -900,6 +919,7 @@
       counter === null &&
       secretPanel === null &&
       boxingSide === null &&
+      !laserPlayer &&
       playedCabinet === null &&
       playedTable === null &&
       !(visitors.race && (isRacing || isNearStart)) &&
@@ -1047,6 +1067,10 @@
               if (reach.ring) joinBoxing();
               return;
             }
+            if (target.type === 'laserTag') {
+              if (reach.laserDoor) visitors.joinLaserTag();
+              return;
+            }
             if (target.type === 'race') {
               joinRace();
               return;
@@ -1175,6 +1199,11 @@
           chip: () => chip,
           oncasino: visitors.gamble,
           boxing: () => visitors.boxing,
+          laserTag: () => visitors.laserTag,
+          takeLaserShots: visitors.takeLaserShots,
+          onlaser: visitors.shootLaser,
+          onlaserbase: visitors.takeLaserBase,
+          onleavelaser: visitors.leaveLaserTag,
           takeBoxingMoves: visitors.takeBoxingMoves,
           onpunch: visitors.throwPunch,
           onstance: visitors.boxingStance,
@@ -1311,6 +1340,8 @@
 
   function emote(index: number) {
     museumDialog.focus();
+    // It would be cheating
+    if (laserPlayer && EMOTES[index] === VANISH) return;
     visitors.emote(index);
     museum?.sawUs(EMOTES[index]);
     if (EMOTES[index] === VANISH) museum?.vanish();
@@ -1612,6 +1643,30 @@
   function listActions(): Action[] {
     const actions: Action[] = [];
     const add = (action: Action) => actions.push(action);
+    // Nothing else is in there
+    if (laserPlayer) {
+      const { phase, left_ms } = visitors.laserTag!;
+      if (phase === 'ready' && left_ms > 3500) {
+        add({
+          icon: 'icon-[mdi--play]',
+          name: 'Start now',
+          run: houseButton(visitors.startLaserTag)
+        });
+      } else if (phase === 'over') {
+        add({
+          icon: 'icon-[mdi--replay]',
+          name: 'Another round',
+          run: houseButton(visitors.joinLaserTag)
+        });
+      }
+      add({
+        icon: 'icon-[mdi--exit-run]',
+        name: 'Leave the hall',
+        run: houseButton(visitors.leaveLaserTag),
+        own: 'L'
+      });
+      return actions;
+    }
     if (photoTimer && photoSeconds !== null && photoSeconds > 1 && !isWatching) {
       const { tripod } = photoTimer;
       if (TRIPODS[tripod]) {
@@ -1904,6 +1959,14 @@
         icon: 'icon-[mdi--boxing-glove]',
         name: visitors.boxing?.boxers.some(Boolean) ? 'Accept the fight' : 'Step into the ring',
         run: houseButton(joinBoxing)
+      });
+    }
+    if (reach.laserDoor && visitors.laserTag) {
+      add({
+        use: 'laserTag',
+        icon: 'icon-[mdi--pistol]',
+        name: visitors.laserTag.phase === 'waiting' ? 'Play laser tag' : 'Join the laser tag',
+        run: houseButton(visitors.joinLaserTag)
       });
     }
     if (isNearStart && canJoinRace && !isPickingSong) {
@@ -2462,7 +2525,7 @@
     class="block size-full touch-none"
   ></canvas>
 
-  {#if isLooking}
+  {#if isLooking && !laserPlayer}
     <span
       class="pointer-events-none absolute inset-0 m-auto rounded-full shadow-[0_0_3px_#000] {isAiming
         ? 'size-3 border-2 border-amber-300'
@@ -2493,7 +2556,9 @@
         : ''}"
     >
       <span class="pointer-coarse:hidden">
-        {#if isLooking}
+        {#if isLooking && laserPlayer}
+          WASD to walk · click to shoot · Shift to run · C to crouch · hold Alt to free the mouse
+        {:else if isLooking}
           WASD to walk · click to use what's at the dot · hold Alt to free the mouse
         {:else if lookMode !== 'off'}
           Click the house, or tap Alt, to look around with the mouse
@@ -2502,7 +2567,11 @@
         {/if}
       </span>
       <span class="hidden pointer-coarse:inline">
-        Tap the floor to walk · drag to look around · hold to point · tap doors to open them
+        {#if laserPlayer}
+          Drag to look around · hold the buttons to walk and shoot
+        {:else}
+          Tap the floor to walk · drag to look around · hold to point · tap doors to open them
+        {/if}
       </span>
     </p>
     <div
@@ -2657,6 +2726,17 @@
       onleave={houseButton(visitors.leaveBoxing)}
       onbox={(isHeavy) => museum?.box(isHeavy)}
       onhold={(code, isHeld) => (isHeld ? museum?.keyDown(code) : museum?.keyUp(code))}
+      onwin={() => visitors.emote(EMOTES.indexOf('🎉'))}
+    />
+  {/if}
+
+  {#if visitors.laserTag && laserPlayer}
+    <LaserPanel
+      laser={visitors.laserTag}
+      ownId={visitors.ownId}
+      read={() => museum?.laserGauges()}
+      onhold={(code, isHeld) => (isHeld ? museum?.keyDown(code) : museum?.keyUp(code))}
+      onfire={(isHeld) => museum?.holdLaser(isHeld)}
       onwin={() => visitors.emote(EMOTES.indexOf('🎉'))}
     />
   {/if}
@@ -3446,7 +3526,7 @@
           doors={content.doors}
           bedrooms={visitors.bedrooms}
           {ownBedroomNumber}
-          positions={() => museum?.positions() ?? []}
+          positions={shownPositions}
           ontravel={travel}
         />
       </div>

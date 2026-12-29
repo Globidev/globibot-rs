@@ -250,6 +250,17 @@ import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './cla
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import { createCasino, type CasinoAction, type CasinoNow } from './casino';
 import { createShooting, type RangeNow, type SentShot, type Shot } from './shooting';
+import {
+  createLaserTag,
+  isAtLaserDoor,
+  LASER_RUN_SPEED,
+  outOfLaserDoor,
+  type LaserBot,
+  type LaserNow,
+  type LaserShot
+} from './laser-tag';
+import { LASER_AREAS, LASER_Z } from './laser-hall';
+import { LASER_LAMP_REACH, LASER_LAMPS } from './laser-looks';
 import type { TableName } from './table-game';
 import {
   createPenLine,
@@ -391,6 +402,11 @@ type Callbacks = {
   chip: () => number;
   oncasino: (action: CasinoAction) => void;
   boxing: () => BoxingNow | null;
+  laserTag: () => LaserNow | null;
+  takeLaserShots: () => { shots: LaserShot[]; bots: LaserBot[] };
+  onlaser: (to: [number, number, number], target: number | null) => void;
+  onlaserbase: () => void;
+  onleavelaser: () => void;
   /** Since the last time */
   takeBoxingMoves: () => BoxingMove[];
   onpunch: (isHeavy: boolean) => void;
@@ -509,6 +525,8 @@ export type Reach = {
   stream: boolean;
   /** Next to the boxing ring, not in it */
   ring: boolean;
+  /** In front of the door of the laser tag */
+  laserDoor: boolean;
   mirror: boolean;
   /** A free one of the music room, to play. By index in `INSTRUMENTS` */
   instrument: number | null;
@@ -536,6 +554,7 @@ export type Use =
   | 'mirror'
   | 'tripod'
   | 'boxing'
+  | 'laserTag'
   | 'whiteboard'
   | 'jukebox'
   | 'cookbook'
@@ -570,7 +589,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.58.0';
+const MUSEUM_VERSION = '1.59.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -696,7 +715,9 @@ const LIGHTS = {
   bedrooms: { sky: [0xffe2cc, 0x4a3840, 1.1], sun: [0x93a8ff, 0.35] },
   museum: { sky: [0xfff1dd, 0x4a3328, 2.1], sun: [0xffe2b8, 1.1] },
   arena: { sky: [0x9fb0ff, 0x2a2440, 0.9], sun: [0x93a8ff, 0.5] },
-  mall: { sky: [0xffe6cf, 0x4a3a44, 1.2], sun: [0x93a8ff, 0.4] }
+  mall: { sky: [0xffe6cf, 0x4a3a44, 1.2], sun: [0x93a8ff, 0.4] },
+  // Under black light
+  laser: { sky: [0x8f7bff, 0x2a1a50, 0.9], sun: [0x8f7bff, 0.15] }
 } as const;
 
 /**
@@ -737,6 +758,7 @@ export function createLoreMuseum(
     upstairs.group.visible = floor === 'bedrooms';
     arena.visible = floor === 'arena';
     mall.group.visible = floor === 'mall';
+    laser.hall.visible = laser.shown.visible = floor === 'laser';
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
     if (floor === 'arena') {
       const lamps = arenaLamps(eye.z - ARENA_Z);
@@ -746,6 +768,16 @@ export function createLoreMuseum(
         lamp.color.set(color);
         lamp.intensity = intensity;
         lamp.distance = ARENA_LAMP_REACH;
+      });
+      return;
+    }
+    if (floor === 'laser') {
+      house.lamps.forEach((lamp, i) => {
+        const [color, intensity, x, y, z] = LASER_LAMPS[i];
+        lamp.position.set(x, y, LASER_Z + z);
+        lamp.color.set(color);
+        lamp.intensity = intensity;
+        lamp.distance = LASER_LAMP_REACH;
       });
       return;
     }
@@ -971,6 +1003,18 @@ export function createLoreMuseum(
   scene.add(train.group);
   // Where the middle of the city is while we ride, for it to be around the train
   let cityOnRide: { x: number; z: number } | null = null;
+  const laser = createLaserTag({
+    ownId: callbacks.ownId,
+    characterOf: (id) => characters.get(id) ?? null,
+    onshoot: callbacks.onlaser,
+    onbase: callbacks.onlaserbase,
+    hasSound: () => settings.hasArcadeSounds,
+    help: () => (window.matchMedia('(pointer: coarse)').matches ? 0.35 : 0.04)
+  });
+  arena.add(laser.door);
+  scene.add(laser.hall, laser.shown);
+  setLayer(laser.ownGun, OWN_LAYER);
+  camera.add(laser.ownGun);
   light('house', new THREE.Vector3());
   const elevator = createElevator();
   scene.add(elevator.group);
@@ -1205,14 +1249,22 @@ export function createLoreMuseum(
   function arrive(floor: Floor = 'house') {
     // Out of the elevator, looking at the fountain or down the corridor. In the mall, down its street
     const { x, z } =
-      floor === 'house' ? ARRIVAL : floor === 'mall' ? MALL_ARRIVAL : inFrontOfCabin(floor);
+      floor === 'house'
+        ? ARRIVAL
+        : floor === 'mall'
+          ? MALL_ARRIVAL
+          : // Through its door
+            floor === 'laser'
+            ? outOfLaserDoor()
+            : inFrontOfCabin(floor);
     visitor.position.set(x, EYE_HEIGHT, z);
     visitor.yaw = {
       house: 0,
       museum: Math.atan2(x, z - MUSEUM_Z),
       bedrooms: Math.PI,
       arena: Math.PI,
-      mall: 0
+      mall: 0,
+      laser: 0
     }[floor];
     visitor.pitch = 0;
   }
@@ -1261,7 +1313,8 @@ export function createLoreMuseum(
       LANDING,
       ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets),
-      ...streetCells(MALL_AREAS)
+      ...streetCells(MALL_AREAS),
+      ...LASER_AREAS
     ]);
   }
 
@@ -1890,6 +1943,44 @@ export function createLoreMuseum(
     else boxing.punch(isHeavy);
   }
 
+  const isInLaser = () => laser.own() !== null;
+  // The round we took our place for, null out of the hall
+  let laserRound: number | null = null;
+
+  /** Into the hall and out of it. In there we walk like anywhere */
+  function updateLaser() {
+    const now = callbacks.laserTag();
+    const { shots, bots } = callbacks.takeLaserShots();
+    laser.show(now, shots, bots);
+    const own = laser.own();
+    const isInHall = floorAt(visitor.position) === 'laser';
+    if (!now || !own) {
+      laserRound = null;
+      if (!isInHall) return;
+      const { x, z, yaw } = outOfLaserDoor();
+      visitor.position.set(x, EYE_HEIGHT, z);
+      visitor.yaw = yaw;
+      visitor.pitch = 0;
+      return;
+    }
+    if (laserRound !== null && !isInHall) {
+      // They traveled, until the plugin knows
+      callbacks.onleavelaser();
+      return;
+    }
+    if (laserRound === now.round) return;
+    laserRound = now.round;
+    getOff();
+    leaveChair();
+    path = [];
+    pointing = null;
+    const [x, z, yaw] = own.place;
+    visitor.position.set(x, EYE_HEIGHT, LASER_Z + z);
+    visitor.yaw = yaw;
+    visitor.pitch = 0;
+    jump = { height: 0, speed: 0 };
+  }
+
   const shooting = createShooting({
     ownId: callbacks.ownId,
     bodyOf: (id) => characters.get(id) ?? null,
@@ -2277,6 +2368,7 @@ export function createLoreMuseum(
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
       stream: stream.isHeard(),
       ring: isFree && isNearRing(visitor.position),
+      laserDoor: isFree && isAtLaserDoor(visitor.position),
       mirror: isFree && isAtMirror(),
       instrument: isFree ? freeInstrument() : null,
       tripod: isFree ? nearTripod() : null,
@@ -2339,6 +2431,7 @@ export function createLoreMuseum(
     if (isAtMirror()) return 'mirror';
     if (nearTripod() !== null) return 'tripod';
     if (isNearRing(visitor.position) && callbacks.boxing()) return 'boxing';
+    if (isAtLaserDoor(visitor.position) && callbacks.laserTag()) return 'laserTag';
     if (wasNearDarts) return 'darts';
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
@@ -2371,6 +2464,7 @@ export function createLoreMuseum(
       if (counter) callbacks.onselect({ type: 'counter', counter });
     } else if (use === 'tripod') callbacks.onselect({ type: 'tripod', tripod: nearTripod() ?? 0 });
     else if (use === 'boxing') callbacks.onselect({ type: 'boxing' });
+    else if (use === 'laserTag') callbacks.onselect({ type: 'laserTag' });
     else if (use === 'guestbook') callbacks.onselect({ type: 'guestbook' });
     else if (use === 'doorbell')
       callbacks.onselect({ type: 'doorbell', number: doorToRing() ?? 0 });
@@ -2684,8 +2778,14 @@ export function createLoreMuseum(
     callbacks.onlook(isLocked, isLost);
   });
 
+  // The one that looks around in the laser tag: others are on the buttons, maybe since before
+  let lookingFinger: number | null = null;
+  const isOtherFinger = (event: PointerEvent) =>
+    isInLaser() ? event.pointerId !== (lookingFinger ?? event.pointerId) : !event.isPrimary;
+
   function onPointerDown(event: PointerEvent) {
-    if (!event.isPrimary || isWatching) return;
+    if (isOtherFinger(event) || isWatching) return;
+    lookingFinger = event.pointerId;
     const isLooking = look.isLocked();
     if (!isLooking) {
       canvas.setPointerCapture(event.pointerId);
@@ -2714,6 +2814,10 @@ export function createLoreMuseum(
       if (event.button === 0 || event.button === 2) box(event.button === 2);
       return;
     }
+    if (isInLaser() && event.pointerType === 'mouse') {
+      if (event.button === 0) laser.press(camera);
+      return;
+    }
     if (isLooking) {
       isLookPress = event.button === 0;
       return;
@@ -2737,7 +2841,7 @@ export function createLoreMuseum(
   }
 
   function onPointerMove(event: PointerEvent) {
-    if (!event.isPrimary) return;
+    if (isOtherFinger(event)) return;
     if (look.isLocked()) {
       turnsAlongPath = false;
       lookedAt = performance.now();
@@ -2789,8 +2893,10 @@ export function createLoreMuseum(
   }
 
   function onPointerUp(event: PointerEvent) {
-    if (!event.isPrimary) return;
+    if (isOtherFinger(event)) return;
+    lookingFinger = null;
     if (penLine) return finishLine();
+    if (event.pointerType === 'mouse') laser.release();
     const table = playedTable();
     if (table) {
       if (event.pointerType === 'mouse') tables[table].release();
@@ -2811,7 +2917,7 @@ export function createLoreMuseum(
     press = null;
     isLookPress = false;
     canvas.style.cursor = 'grab';
-    if (!isClick || isWatching || ownBed) return;
+    if (!isClick || isWatching || ownBed || isInLaser()) return;
     const hit = pick(at);
     if (isWriting) {
       if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
@@ -2845,6 +2951,7 @@ export function createLoreMuseum(
   }
 
   function onPointerCancel() {
+    lookingFinger = null;
     finishLine();
     press = null;
     aim = null;
@@ -2916,6 +3023,7 @@ export function createLoreMuseum(
 
   /** `wanted` is an index of `VEHICLES` */
   function getOn(wanted = settings.vehicle) {
+    if (isInLaser()) return;
     const { x, z } = visitor.position;
     // Not inside: they stay at the door
     if (insideId !== null || !canStandOnFloors(areas, x, z)) return;
@@ -3121,8 +3229,10 @@ export function createLoreMuseum(
   function walk(seconds: number) {
     const [right, forward] = moveKeys();
     const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
-    const boost = energy > 0 ? ENERGY_SPEED : 1;
-    const speed = (isRunning ? RUN_SPEED : WALK_SPEED) * boost;
+    // Nobody is faster than the others in there
+    const boost = energy > 0 && !isInLaser() ? ENERGY_SPEED : 1;
+    const running = isInLaser() ? LASER_RUN_SPEED : RUN_SPEED;
+    const speed = (isRunning ? running : WALK_SPEED) * boost;
     const slowness = isSwimming ? SWIMMING : isCrouching() ? 0.5 : 1;
     const distance = speed * slowness * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
@@ -4292,6 +4402,7 @@ export function createLoreMuseum(
     updateArcade(seconds);
     updateTables(seconds);
     updateBoxing(seconds);
+    updateLaser();
     updateStage(seconds, now);
     updateInstruments(seconds);
     updateWhiteboard(now);
@@ -4327,6 +4438,7 @@ export function createLoreMuseum(
     leaveAudience();
     updateCharacters(seconds);
     boxing.update(seconds, now / 1000);
+    laser.update(seconds, reducedMotion.matches ? 0 : now / 1000, camera);
     updateLounge(seconds);
     updateBossman(seconds);
     updateAudience(seconds);
@@ -4424,6 +4536,12 @@ export function createLoreMuseum(
     },
     /** In the ring: a punch, or a try to get up */
     box,
+    /** For fingers */
+    holdLaser(isHeld: boolean) {
+      if (isHeld) laser.press(camera);
+      else laser.release();
+    },
+    laserGauges: laser.gauges,
     /** Of the bowling, in front of us */
     /** Same for the slot machines, only the free ones */
     closestMachine: () => casino.closestMachine(visitor.position.x, visitor.position.z),
@@ -4616,6 +4734,7 @@ export function createLoreMuseum(
       fireworks.dispose();
       audience.dispose();
       boxing.dispose();
+      laser.dispose();
       shooting.dispose();
       cinema.dispose();
       city.dispose();
