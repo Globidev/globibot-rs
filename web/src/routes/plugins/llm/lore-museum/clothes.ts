@@ -799,7 +799,7 @@ function jewelryOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.
 }
 
 const DRESSED: BodyPart[] = ['body', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg', 'skirt'];
-const ON_HEAD: BodyPart[] = ['head', 'hairTop', 'hairSides', 'tress'];
+const ON_HEAD: BodyPart[] = ['head', 'hairTop', 'hairSides', 'tress', 'locks'];
 
 /** Sewn on the back of some jackets. Drawn once, for everyone */
 const emblems = new Map<string, THREE.Texture>();

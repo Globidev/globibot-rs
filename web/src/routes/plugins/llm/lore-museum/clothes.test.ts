@@ -107,11 +107,15 @@ it('has room for hats and helmets over hair, for steps in skirts, and no shoes i
   expect(heelHeight(PLAIN_OUTFIT)).toBe(0);
 });
 
-it('dresses someone who walks, sits, rides and lies down, and undresses them', () => {
-  // Enough of a page for their name
+/** Enough of a page for their name */
+function stubPage() {
   const context = new Proxy({}, { get: () => () => ({ width: 10 }), set: () => true });
   vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
+}
+
+it('dresses someone who walks, sits, rides and lies down, and undresses them', () => {
+  stubPage();
   const { group, parts, dress, wear, ride, update, seeAsOurs } = createCharacter(
     '123456789',
     'Alice',
@@ -139,7 +143,7 @@ it('dresses someone who walks, sits, rides and lies down, and undresses them', (
   );
   dress(outfit, null);
   expect(count()).toBeGreaterThan(plain);
-  const [hairTop, hairSides, tress] = parts.head.children.slice(2);
+  const [hairTop, hairSides, locks] = parts.head.children.slice(2);
   expect([hairTop.visible, hairSides.visible]).toEqual([true, true]);
   wear(1 << ACCESSORIES.findIndex(({ name }) => name === 'Top hat'));
   expect([hairTop.visible, hairSides.visible]).toEqual([false, true]);
@@ -152,7 +156,7 @@ it('dresses someone who walks, sits, rides and lies down, and undresses them', (
   const skirt = group.children[3];
   update(0.1, { ...still, isSitting: true, pitch: -0.5 });
   expect(skirt.rotation.x).toBeCloseTo(Math.PI / 2);
-  expect(tress.rotation.x).toBeCloseTo(-0.8 * parts.head.rotation.x);
+  expect(locks.rotation.x).toBeCloseTo(-0.8 * parts.head.rotation.x);
   seeAsOurs(true);
   expect(skirt.rotation.x).toBeLessThan(1.5);
   seeAsOurs(false);
@@ -196,4 +200,37 @@ it('can build the furniture, within its place', () => {
       expect(
         mergeBoxes(buildRug(rug, 0xd96a9f)).geometry.attributes.position.count
       ).toBeGreaterThan(0);
+});
+
+it('keeps hair out of the back of the couch and of the picture on it, wherever they look', () => {
+  stubPage();
+  // From who sits there: up to where the back of the couch goes, and how high. Same for the picture
+  const [couchBack, couchTop, pictureTop] = [0.41, 0.975, 1.34];
+  const at = new THREE.Vector3();
+  for (const { name } of optionsOf('hairstyle')) {
+    const { group, dress, watch, update } = createCharacter('123', 'Alice', new THREE.Texture());
+    dress(wearing(['hairstyle', name]), null);
+    const [badge] = group.children[0].children.filter(
+      (part) => part instanceof THREE.Mesh && part.geometry instanceof THREE.CircleGeometry
+    );
+    for (const gaze of [-1, -0.5, 0.5, 1])
+      for (const pitch of [0.5, 0, -1])
+        for (const isAsleep of [false, true]) {
+          watch({ gaze, cheer: 0, room: { left: -1, right: 1, top: 3 } });
+          const still = { speed: 0, isWriting: false, isCrouching: false, isSitting: true };
+          for (let i = 0; i < 8; i++) update(0.5, { ...still, pitch, isAsleep, point: null });
+          group.updateMatrixWorld(true);
+          let [low, any] = [0, 0];
+          group.traverseVisible((part) => {
+            if (!(part instanceof THREE.Mesh) || part === badge) return;
+            const { position } = part.geometry.attributes;
+            for (let i = 0; i < position.count; i++) {
+              at.fromBufferAttribute(position, i).applyMatrix4(part.matrixWorld);
+              if (at.y < pictureTop) any = Math.max(any, at.z);
+              if (at.y < couchTop) low = Math.max(low, at.z);
+            }
+          });
+          expect([name, low < couchBack, any < badge.position.z]).toEqual([name, true, true]);
+        }
+  }
 });

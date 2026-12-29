@@ -73,6 +73,10 @@ const CROUCH_DEPTH = 0.34;
 const STRIDE = 2.6;
 // Of what the legs swing, or they'd go through its hem
 const SKIRT_STEPS = 0.5;
+// From the middle of the head to where hair hangs from
+const NECK = 0.2;
+// Behind the couch, and any hair
+const BADGE_BACK = 0.56;
 // For the name to be above buns and bows
 const HAIR_HEIGHT = 0.15;
 
@@ -210,10 +214,15 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // Turns with both legs. Empty without a skirt, a dress or a long coat
   const skirt = new THREE.Group();
   skirt.position.y = HIP_HEIGHT;
-  // Hair that hats hide, then only helmets, and what hangs straight down from the neck
-  const [hairTop, hairSides, tress] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
-  tress.position.y = -0.2;
-  head.add(hairTop, hairSides, tress);
+  // Hair that hats hide, then only helmets, and what hangs straight down: on their back, and next to
+  // the face
+  const [hairTop, hairSides] = [new THREE.Group(), new THREE.Group()];
+  const [tress, locks] = [new THREE.Group(), new THREE.Group()];
+  locks.position.y = -NECK;
+  head.add(hairTop, hairSides, locks);
+  // Not with the head: it would go through the back of the couch
+  tress.position.y = HEAD_HEIGHT - NECK;
+  upper.add(tress);
   const name = buildName(username);
   // Instead of the name when they're seen from behind, on the back of the couch
   const badge = new THREE.Mesh(new THREE.CircleGeometry(0.24, 32), faceMaterial(avatar, own.skin));
@@ -387,7 +396,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       // Down to the floor, and not through the table
       for (const leg of [leftLeg, rightLeg, skirt])
         if (isOurs && leg.rotation.x > 1.5) leg.rotation.x = 1.15;
-      head.visible = above.visible = !isOurs;
+      head.visible = tress.visible = above.visible = !isOurs;
       for (const part of [...carried, instrument?.held, riding?.vehicle.group])
         if (part) part.visible = !isOurs;
       if (isOurs) pointer.group.visible = false;
@@ -415,7 +424,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       badge.visible = state !== null && state.room.beside === undefined;
       name.visible = state === null && !isNameless;
       // The couch stays where it is when they jump
-      if (state) badge.position.set(0, 1.1 - upper.position.y - state.cheer * CHEER_HEIGHT, 0.35);
+      if (state)
+        badge.position.set(0, 1.1 - upper.position.y - state.cheer * CHEER_HEIGHT, BADGE_BACK);
       audience = state;
     },
     /** `print` is the picture of the outfit, once it's known */
@@ -457,7 +467,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
 
       const limbs = { leftArm, rightArm, leftLeg, rightLeg, skirt };
-      const on = { body: upper, ...limbs, head, hairTop, hairSides, tress };
+      const on = { body: upper, ...limbs, head, hairTop, hairSides, tress, locks };
       // Whatever was sent: only emojis
       const pins = buildPins(emojisIn(outfit.emojis.join('')), pinsAt(outfit));
       clothes = [pins];
@@ -715,7 +725,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         : NAME_HEIGHT + 0.12 + hatHeight;
 
       // Not all the way, to stay on the head
-      tress.rotation.set(-0.8 * head.rotation.x, 0, -0.8 * head.rotation.z);
+      locks.rotation.set(-0.8 * head.rotation.x, 0, -0.8 * head.rotation.z);
       // They need their hands
       for (const held of heldThings) held.visible = !instrument && !riding && !isLying;
       if (umbrella) umbrella.rotation.x = UMBRELLA_TILT - leftArm.rotation.x;

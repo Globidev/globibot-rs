@@ -5,7 +5,7 @@ import { box } from './furniture';
 /**
  * What things move with, each in its own coordinates: the body from the ground, arms, legs and the
  * skirt from where they turn, the head from its middle. `hairTop` goes under hats, `hairSides` only
- * under helmets, and `tress` always hangs straight down
+ * under helmets. `locks` hang straight down next to the face, `tress` down their back
  */
 export type BodyPart =
   | 'body'
@@ -17,7 +17,8 @@ export type BodyPart =
   | 'head'
   | 'hairTop'
   | 'hairSides'
-  | 'tress';
+  | 'tress'
+  | 'locks';
 /** Of the body itself, under the clothes */
 export type OutfitColors = {
   skin: number;

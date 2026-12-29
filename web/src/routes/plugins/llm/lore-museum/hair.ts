@@ -1,6 +1,6 @@
 // Hairstyles of `outfits.ts`, and what's worn in them. The head is a cube of 0.44 with their
 // picture on its front: hair goes around it. See `BodyPart` for what hats and helmets hide.
-// `tress` starts 0.2 below the middle of the head
+// `tress` and `locks` start 0.2 below the middle of the head
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import { box } from './furniture';
@@ -47,22 +47,24 @@ const ball = (radius: number, at: [number, number, number], color: number) =>
   mesh(new THREE.SphereGeometry(radius, 8, 6), color, at);
 
 /** Down the back, and over the shoulders on both sides of the face */
-const longTress = (hair: number) => {
+const longHair = (hair: number): Hair => {
   const [dark, light] = [shade(hair, -0.035), shade(hair, 0.03)];
-  return [
-    // High enough to stay on the head when they look down
-    box([0.47, 0.51, 0.05], [0, -0.115, 0.248], hair),
-    box([0.41, 0.07, 0.045], [0, -0.4, 0.248], hair),
-    box([0.28, 0.05, 0.04], [0, -0.455, 0.248], dark),
-    ...[-0.17, -0.09, 0, 0.08, 0.16].map((x, i) =>
-      box([0.03, 0.49 + (i % 2) * 0.05, 0.012], [x, -0.125, 0.274], i % 2 ? dark : light)
-    ),
-    ...sides((side) => [
+  return {
+    tress: [
+      // High enough to stay on the head when they look down
+      box([0.47, 0.51, 0.05], [0, -0.115, 0.248], hair),
+      box([0.41, 0.07, 0.045], [0, -0.4, 0.248], hair),
+      box([0.28, 0.05, 0.04], [0, -0.455, 0.248], dark),
+      ...[-0.17, -0.09, 0, 0.08, 0.16].map((x, i) =>
+        box([0.03, 0.49 + (i % 2) * 0.05, 0.012], [x, -0.125, 0.274], i % 2 ? dark : light)
+      )
+    ],
+    locks: sides((side) => [
       strip([side * 0.225, 0.07, -0.155], [side * 0.185, -0.15, -0.19], 0.065, 0.04, hair),
       strip([side * 0.185, -0.14, -0.19], [side * 0.175, -0.36, -0.185], 0.06, 0.036, hair),
       strip([side * 0.175, -0.35, -0.185], [side * 0.165, -0.42, -0.18], 0.036, 0.03, dark)
     ])
-  ];
+  };
 };
 /** Of a head of curls, from the top to the bottom of its sides. The same for everyone */
 const curls = (hair: number, bottom: number, out: number) =>
@@ -112,12 +114,12 @@ export function hairOf(name: string, hair: number, tie: number): Hair {
     case 'Long':
       return {
         head: [...cap(hair), ...around(hair, -0.2), parting(hair)],
-        tress: longTress(hair)
+        ...longHair(hair)
       };
     case 'Long with a fringe':
       return {
         head: [...cap(hair), ...around(hair, -0.2), ...fringe(hair)],
-        tress: longTress(hair)
+        ...longHair(hair)
       };
     case 'Ponytail':
       return {
@@ -166,7 +168,7 @@ export function hairOf(name: string, hair: number, tie: number): Hair {
     case 'Braids':
       return {
         head: [...cap(hair), ...around(hair, -0.12), parting(hair)],
-        tress: sides((side) => [
+        locks: sides((side) => [
           strip([side * 0.232, 0.1, -0.1], [side * 0.2, -0.05, -0.185], 0.05, 0.05, hair),
           ...Array.from({ length: 7 }, (_, i) =>
             tilted(
@@ -214,7 +216,9 @@ export function hairOf(name: string, hair: number, tie: number): Hair {
         head: [...cap(hair), ...around(hair, -0.2), parting(hair)],
         tress: [
           box([0.46, 0.12, 0.05], [0, 0.08, 0.25], hair),
-          ...[-0.18, -0.06, 0.06, 0.18].flatMap((x, i) => wave(x, 0.25, 0.15, i % 2 ? 1 : -1)),
+          ...[-0.18, -0.06, 0.06, 0.18].flatMap((x, i) => wave(x, 0.25, 0.15, i % 2 ? 1 : -1))
+        ],
+        locks: [
           ...sides((side) => wave(side * 0.2, -0.185, 0.065, side)),
           ...finished(
             'crystal',
