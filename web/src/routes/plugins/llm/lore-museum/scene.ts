@@ -199,7 +199,8 @@ import {
 import { createPool } from './pool-water';
 import { hasFallen, laneAt, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
-import { createJukebox, isNearJukebox } from './jukebox';
+import { createJukebox } from './jukebox';
+import { isNearJukebox, JUKEBOXES } from './jukebox-spots';
 import { createSpeakers } from './speakers';
 import { buildCookbook, buildFood, createKitchen } from './kitchen';
 import type { FoodPost } from './food';
@@ -453,7 +454,7 @@ type Callbacks = {
   ownScreen: () => MediaStream | null;
   /** Our phone shows what's on the first TV, on any floor */
   isTvOnPhone: () => boolean;
-  /** What the jukebox plays */
+  /** What the jukebox of our floor plays */
   music: () => string | null;
   takenSeats: () => Set<number>;
   isHeard: (id: number) => boolean;
@@ -589,7 +590,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.59.0';
+const MUSEUM_VERSION = '1.60.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1057,8 +1058,11 @@ export function createLoreMuseum(
     if (settings.hasArcadeSounds && volume > 0) playSplash(volume, size);
   });
   house.group.add(pool.group);
-  const jukebox = createJukebox();
-  house.group.add(jukebox.group);
+  // Only the one of our floor is ever close enough to be drawn
+  const jukeboxGroup = new THREE.Group();
+  const jukeboxes = Object.values(JUKEBOXES).map(createJukebox);
+  jukeboxGroup.add(...jukeboxes.map(({ group }) => group));
+  scene.add(jukeboxGroup);
   const speakers = createSpeakers();
   scene.add(speakers.group);
   const tripods = createTripods();
@@ -1631,6 +1635,7 @@ export function createLoreMuseum(
     const places: [string | null, THREE.Group][] = [
       [null, hall.group],
       [null, house.group],
+      [null, jukeboxGroup],
       [null, museumHub.group],
       [null, upstairs.group],
       [null, elevator.group],
@@ -4461,7 +4466,8 @@ export function createLoreMuseum(
       pigeonNods: secrets.pigeonNods()
     });
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
-    jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
+    for (const jukebox of jukeboxes)
+      jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
     speakers.update(now / 1000, !reducedMotion.matches && callbacks.music() !== null);
     updateTripods();
     updatePool(seconds, now);

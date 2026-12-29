@@ -364,6 +364,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   around(FOOSBALL_SPOT, 1.44, 0.8),
   around(BILLIARDS_SPOT, 2.8, 1.6),
   around(TABLE_SPOT, 1.3, 4),
+  // The jukeboxes of the other floors are in `jukebox-spots.ts`
   footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
   around(HOUSE_MIRROR, HOUSE_MIRROR.width + 0.1, 0.42),
   around(POPCORN_SPOT, 0.8, 0.7),

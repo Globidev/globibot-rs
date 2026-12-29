@@ -702,6 +702,11 @@
     visitors.music?.playing ? null : (visitors.radio?.playing?.station ?? null)
   );
   let loudness = 0.5;
+  $effect(() => {
+    // Another jukebox: from silence, little by little
+    void visitors.heardFloor;
+    loudness = 0;
+  });
   function hearRadio(ear: { x: number; z: number }) {
     const isOn = settings.hasRadio && !isMusicQuiet;
     // Little by little, for who gets out of the elevator or travels with the map

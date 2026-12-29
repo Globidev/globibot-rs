@@ -72,9 +72,10 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     different one hangs on the wall every day, as the dish of the day. \
     Finishing a doner, or a slice of the pizza of the dining table, makes one faster for a while.
     - By a pillar north-west of the dance floor, a jukebox: anyone queues music from YouTube, \
-    which plays in the whole house, and people vote for what's next. It also has web radios (FIP, \
-    lo-fi, synthwave, and thousands more to search), which play in the whole \
-    house while no songs are queued, quieter further from it.
+    which plays on the whole floor, and people vote for what's next. It also has web radios (FIP, \
+    lo-fi, synthwave, and thousands more to search), which play while no songs are queued, quieter \
+    further from it. Every other floor has its own jukebox, with its own music: the hall of the \
+    bedrooms, the museum, the Arena and the mall. The phone picks music for the floor one is on.
     - East of the dining table, the studio: a whiteboard as wide as the room, on which everyone \
     draws at once. Whatever is wiped can be brought back. It also has a second TV with couches, \
     which works like the one of the cinema, with its own channel and queue.

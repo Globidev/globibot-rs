@@ -1,5 +1,5 @@
 <script lang="ts">
-  // What the jukebox plays, everywhere in the house. YouTube wants its player to be seen, in at
+  // What the jukebox of our floor plays, everywhere on it. YouTube wants its player to be seen, in at
   // least 200 x 200 pixels: who doesn't want to see it doesn't hear it either
   import { clipSong, type ClipsNow } from './clips';
   import { followSong, playerUrl } from './karaoke';
@@ -49,6 +49,8 @@
   let radio = $derived(visitors.radio);
   // Every vote sends all of it again, which would start the player over otherwise
   let playedId = $derived(music.playing?.clip.id);
+  // Each jukebox counts its songs by itself
+  let player = $derived(`${visitors.heardFloor} ${playedId}`);
   let playedVideo = $derived(music.playing?.clip.video);
   const follow = (id: number) =>
     followSong({
@@ -99,7 +101,7 @@
         : 'w-full'} shrink-0 flex-col gap-1.5 rounded-lg bg-black/70 p-1.5"
     >
       {#if isOn}
-        {#key playedId}
+        {#key player}
           <!-- Nothing can be over it -->
           <iframe
             title="{clip.title}, on YouTube"

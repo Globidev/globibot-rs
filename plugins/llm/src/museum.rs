@@ -62,7 +62,7 @@ use crate::{
     pets::{self, Pets},
     photos::{self, Photos},
     purse::{self, Done, Purses},
-    radio::{self, Radio, Station},
+    radio::{self, Radio, Station, Stations},
     secrets::{self, Secrets},
     shooting::{self, Shooting},
     whiteboard::{self, Whiteboard},
@@ -163,6 +163,45 @@ pub struct Emoji {
     pub uses: Option<u32>,
 }
 
+/// What's on at each jukebox of the house after a restart. One per floor, in the order of
+/// `OPEN_FLOORS` on the website: upstairs, the house, the museum, the Arena, the mall
+const FIRST_STATIONS: [&str; 5] = ["FIP Jazz", "FIP Groove", "FIP", "Nightride FM", "Chillhop"];
+/// The only floor for pages from before there was a jukebox on each: they get what's on there in
+/// messages of their own
+const HOUSE_FLOOR: usize = 1;
+
+/// Everyone on its floor hears it
+#[derive(Debug, Default)]
+struct Jukebox {
+    music: Clips,
+    /// While there's no music
+    radio: Radio,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct JukeboxView<'a> {
+    music: clips::View<'a>,
+    station: Option<&'a radio::Playing>,
+}
+
+impl Jukebox {
+    fn view(&self, now: Instant) -> JukeboxView<'_> {
+        JukeboxView {
+            music: self.music.view(now),
+            station: self.radio.playing(),
+        }
+    }
+}
+
+/// Who hears the jukebox of that floor
+fn people_on(visitors: &BTreeMap<u64, Visitor>, floor: usize) -> Vec<UserId> {
+    let there = visitors.values().filter(|visitor| visitor.floor == floor);
+    there
+        .map(|visitor| visitor.member.user_id)
+        .unique()
+        .collect()
+}
+
 #[derive(Debug)]
 struct People {
     /// Of our server and of others, see [`PostedEmojis`](crate::emojis::PostedEmojis)
@@ -178,10 +217,10 @@ struct People {
     screens: Vec<Screen>,
     /// Who streams live on the first screen, instead of all that's on there
     stream: Option<DiscordProfile>,
-    /// Of the jukebox, for the whole house
-    music: Clips,
-    /// Also of the jukebox, while there's no music
-    radio: Radio,
+    /// By floor
+    jukeboxes: Vec<Jukebox>,
+    /// What their radios can play
+    stations: Stations,
     bedrooms: Bedrooms,
     outfits: Outfits,
     photos: Photos,
@@ -331,6 +370,9 @@ struct Visitor {
     /// Where they stand, and since when
     #[serde(skip)]
     still: (f32, f32, Instant),
+    /// Whose jukebox they hear, their page says so
+    #[serde(skip)]
+    floor: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -486,6 +528,10 @@ enum FromVisitor {
     StopClips {
         #[serde(default)]
         screen: usize,
+    },
+    /// Which jukebox they hear now. All that's about music is for that one
+    HearFloor {
+        floor: usize,
     },
     /// To the queue of the jukebox, which works like the one of the TV
     AddMusic {
@@ -784,6 +830,8 @@ enum ToVisitor<'a> {
         laser_tag: laser_tag::View<'a>,
         claw: claw::View<'a>,
         clips: clips::View<'a>,
+        jukeboxes: Vec<JukeboxView<'a>>,
+        /// For older pages, what's on in the house. The stations are for all
         music: clips::View<'a>,
         radio: radio::View<'a>,
         karaoke: karaoke::View<'a>,
@@ -875,6 +923,12 @@ enum ToVisitor<'a> {
         screen: usize,
         clips: clips::View<'a>,
     },
+    JukeboxChanged {
+        floor: usize,
+        #[serde(flatten)]
+        jukebox: JukeboxView<'a>,
+    },
+    /// Of the house, for the pages from before the other floors had one. Same for the radio
     MusicChanged {
         music: clips::View<'a>,
     },
@@ -1088,6 +1142,12 @@ impl Museum {
         ideas: Ideas,
         admin_id: UserId,
     ) -> Self {
+        let stations = Stations::default();
+        let jukeboxes = FIRST_STATIONS.map(|station| {
+            let mut jukebox = Jukebox::default();
+            jukebox.radio.tune(&stations, &bot, Some(station));
+            jukebox
+        });
         Self {
             people: Mutex::new(People {
                 emojis: Emojis::new(),
@@ -1098,8 +1158,8 @@ impl Museum {
                     .take(SCREENS)
                     .collect(),
                 stream: None,
-                music: Clips::default(),
-                radio: Radio::default(),
+                jukeboxes: jukeboxes.into(),
+                stations,
                 bedrooms,
                 outfits,
                 photos: Photos::default(),
@@ -1378,7 +1438,7 @@ impl Museum {
             let until = {
                 let people = self.people.lock();
                 let screens = people.screens.iter().map(|screen| &screen.clips);
-                let all = screens.chain([&people.music]);
+                let all = screens.chain(people.jukeboxes.iter().map(|jukebox| &jukebox.music));
                 all.filter_map(Clips::until).min()
             };
             let changed = self.clips_changed.notified();
@@ -1401,18 +1461,30 @@ impl Museum {
                     });
                 }
             }
-            let is_anyone_here = !people.visitors.is_empty();
-            if people.music.update(is_anyone_here, now) {
-                self.send(ToVisitor::MusicChanged {
-                    music: people.music.view(now),
-                });
+            for (floor, jukebox) in people.jukeboxes.iter_mut().enumerate() {
+                let has_audience = !people_on(&people.visitors, floor).is_empty();
+                if jukebox.music.update(has_audience, now) {
+                    self.send_jukebox(floor, jukebox, now);
+                }
             }
+        }
+    }
+
+    fn send_jukebox(&self, floor: usize, jukebox: &Jukebox, now: Instant) {
+        self.send(ToVisitor::JukeboxChanged {
+            floor,
+            jukebox: jukebox.view(now),
+        });
+        if floor == HOUSE_FLOOR {
+            self.send(ToVisitor::MusicChanged {
+                music: jukebox.music.view(now),
+            });
         }
     }
 
     /// By someone's search: they can be played now
     pub fn found_stations(&self, stations: &[Station]) {
-        self.people.lock().radio.found(stations);
+        self.people.lock().stations.found(stations);
     }
 
     pub fn streamer(&self) -> Option<DiscordProfile> {
@@ -1461,11 +1533,11 @@ impl Museum {
                 .stream
                 .as_ref()
                 .map(|member| format!("{} streams live on the TV of the cinema", member.username)),
-            people
-                .music
-                .title()
-                .or_else(|| people.radio.name())
-                .map(|title| format!("The jukebox plays: {title}")),
+            {
+                let Jukebox { music, radio } = &people.jukeboxes[HOUSE_FLOOR];
+                let title = music.title().or_else(|| radio.name());
+                title.map(|title| format!("The jukebox of the ground floor plays: {title}"))
+            },
             people
                 .karaoke
                 .singer_name()
@@ -2115,15 +2187,19 @@ impl Museum {
     ) {
         let People {
             visitors,
-            music,
-            radio,
+            jukeboxes,
+            stations,
             ..
         } = people;
-        // What was left in the queue goes on when someone comes in
-        let is_moving = matches!(message, FromVisitor::Move { .. });
-        if !is_moving && !visitors.contains_key(&id) {
+        let Some(visitor) = visitors.get_mut(&id) else {
             return;
+        };
+        if let FromVisitor::HearFloor { floor } = message {
+            visitor.floor = (*floor).min(jukeboxes.len() - 1);
         }
+        let floor = visitor.floor;
+        let jukebox = &mut jukeboxes[floor];
+        let Jukebox { music, radio } = jukebox;
         let user_id = member.user_id;
         let has_changed = match message {
             FromVisitor::AddMusic { video, title } => {
@@ -2132,8 +2208,7 @@ impl Museum {
             FromVisitor::VoteMusic { clip } => music.vote(user_id, *clip),
             FromVisitor::RemoveMusic { clip } => music.remove(user_id, *clip),
             FromVisitor::SkipMusic { clip } => {
-                let everyone = visitors.values().map(|visitor| visitor.member.user_id);
-                music.skip(user_id, *clip, &everyone.unique().collect_vec())
+                music.skip(user_id, *clip, &people_on(visitors, floor))
             }
             FromVisitor::MusicLength { clip, seconds } => {
                 // Nobody else has to know
@@ -2143,22 +2218,22 @@ impl Museum {
                 false
             }
             FromVisitor::TuneRadio { station } => {
-                if radio.tune(member, station.as_deref()) {
+                let has_changed = radio.tune(stations, member, station.as_deref());
+                if has_changed && floor == HOUSE_FLOOR {
                     self.send(ToVisitor::RadioChanged {
-                        radio: radio.view(),
+                        radio: stations.view(radio),
                     });
                 }
-                false
+                has_changed
             }
-            FromVisitor::Move { .. } => false,
+            // What was left in the queue goes on when someone comes, also of older pages
+            FromVisitor::HearFloor { .. } | FromVisitor::Move { .. } => false,
             _ => return,
         };
         let now = Instant::now();
         if music.update(true, now) || has_changed {
             self.clips_changed.notify_one();
-            self.send(ToVisitor::MusicChanged {
-                music: music.view(now),
-            });
+            self.send_jukebox(floor, jukebox, now);
         }
     }
 
@@ -2365,8 +2440,11 @@ impl Museum {
             laser_tag: people.laser_tag.view(),
             claw: people.claw.view(),
             clips: people.screens[0].clips.view(now),
-            music: people.music.view(now),
-            radio: people.radio.view(),
+            jukeboxes: (people.jukeboxes.iter())
+                .map(|jukebox| jukebox.view(now))
+                .collect(),
+            music: people.jukeboxes[HOUSE_FLOOR].music.view(now),
+            radio: (people.stations).view(&people.jukeboxes[HOUSE_FLOOR].radio),
             karaoke: people.karaoke.view(now),
             trivia: people.trivia.as_ref().map(|trivia| trivia.view(now)),
             has_touches: true,
@@ -2542,6 +2620,7 @@ impl Museum {
                         id,
                         member,
                         still: (pose.x, pose.z, now),
+                        floor: HOUSE_FLOOR,
                         pose,
                         touched_at: None,
                         rang_at: None,
@@ -2694,6 +2773,7 @@ impl Museum {
             | FromVisitor::PlayClips { .. }
             | FromVisitor::Tune { .. }
             | FromVisitor::StopClips { .. }
+            | FromVisitor::HearFloor { .. }
             | FromVisitor::AddMusic { .. }
             | FromVisitor::VoteMusic { .. }
             | FromVisitor::RemoveMusic { .. }
@@ -4252,6 +4332,64 @@ mod tests {
         assert_eq!(send(1, next).unwrap()["queue"][0]["title"], "Other");
         let music = send(1, json!({ "type": "skip_music", "clip": 0 })).unwrap();
         assert_eq!(music["playing"]["clip"]["title"], "Other");
+    }
+
+    #[test]
+    fn each_floor_has_its_own_jukebox() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        let everyone: Value = serde_json::from_str(&everyone).unwrap();
+        let station = |jukebox: &Value| jukebox["station"]["station"]["name"].clone();
+        let first = everyone["jukeboxes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(station);
+        assert_eq!(first.collect_vec(), FIRST_STATIONS.map(|name| json!(name)));
+        let mut send = |id: u64, json: Value| {
+            museum.receive(id, &member(), message(json));
+            std::iter::from_fn(|| messages.try_recv().ok())
+                .map(|message| serde_json::from_str::<Value>(&message).unwrap())
+                .filter(|message| {
+                    let kind = message["type"].as_str().unwrap();
+                    ["jukebox_changed", "music_changed", "radio_changed"].contains(&kind)
+                })
+                .collect_vec()
+        };
+        let hear = |floor: usize| json!({ "type": "hear_floor", "floor": floor });
+        let add = |video: &str| json!({ "type": "add_music", "video": video, "title": video });
+        for id in [1, 2] {
+            send(id, json!({ "type": "move", "pose": pose(1.0) }));
+        }
+        assert!(send(1, hear(3)).is_empty());
+        // Pages that only know the house don't hear of it
+        let changed = send(1, add("video-----1"));
+        assert_eq!(changed.len(), 1);
+        assert_eq!(
+            (&changed[0]["type"], &changed[0]["floor"]),
+            (&json!("jukebox_changed"), &json!(3))
+        );
+        assert_eq!(
+            changed[0]["music"]["playing"]["clip"]["title"],
+            "video-----1"
+        );
+        send(1, add("video-----2"));
+        // Another song at the same time
+        let changed = send(2, add("video-----3"));
+        assert_eq!(changed[0]["floor"], 1);
+        assert_eq!(changed[1]["type"], "music_changed");
+        // Someone of another floor can't stop it, nor turn its radio off
+        send(2, json!({ "type": "skip_music", "clip": 0 }));
+        send(2, json!({ "type": "tune_radio", "station": null }));
+        let people = museum.people.lock();
+        assert_eq!(people.jukeboxes[3].music.title(), Some("video-----1"));
+        assert_eq!(people.jukeboxes[3].radio.name(), Some("Nightride FM"));
+        assert_eq!(people.jukeboxes[1].music.title(), None);
+        assert_eq!(people.jukeboxes[1].radio.name(), None);
+        drop(people);
+        // Not a floor
+        send(1, hear(99));
+        assert_eq!(museum.people.lock().visitors[&1].floor, 4);
     }
 
     #[test]

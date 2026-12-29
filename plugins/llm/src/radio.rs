@@ -1,5 +1,5 @@
-//! Web radios on the jukebox of the Movie House, while nobody's songs play. Every page plays them by
-//! itself, straight from the station: this keeps which one is on, and looks for others in the
+//! Web radios on the jukeboxes of the Movie House, while nobody's songs play. Every page plays them by
+//! itself, straight from the station: this keeps which one is on at each, and looks for others in the
 //! directory of Radio Browser. Only stations from here can be played, never an address that someone
 //! sent.
 
@@ -84,18 +84,24 @@ pub struct Station {
 }
 
 #[derive(Debug, Serialize)]
-struct Playing {
+pub struct Playing {
     station: Station,
     /// Who picked it
     member: DiscordProfile,
 }
 
-// ponytail: not saved, it's off after a restart
+/// The ones that can be played
 #[derive(Debug)]
-pub struct Radio {
+pub struct Stations {
     presets: Vec<Station>,
     /// The latest last
     found: VecDeque<Station>,
+}
+
+/// Of one jukebox
+// ponytail: not saved, it's back to its first station after a restart
+#[derive(Debug, Default)]
+pub struct Radio {
     playing: Option<Playing>,
 }
 
@@ -106,7 +112,7 @@ pub struct View<'a> {
     playing: Option<&'a Playing>,
 }
 
-impl Default for Radio {
+impl Default for Stations {
     fn default() -> Self {
         let preset = |(name, about, url): (&str, &str, &str)| Station {
             id: name.to_owned(),
@@ -117,17 +123,29 @@ impl Default for Radio {
         Self {
             presets: PRESETS.map(preset).into(),
             found: VecDeque::new(),
-            playing: None,
         }
     }
 }
 
-impl Radio {
-    pub fn view(&self) -> View<'_> {
+impl Stations {
+    pub fn view<'a>(&'a self, radio: &'a Radio) -> View<'a> {
         View {
             presets: &self.presets,
-            playing: self.playing.as_ref(),
+            playing: radio.playing(),
         }
+    }
+
+    pub fn found(&mut self, stations: &[Station]) {
+        self.found.retain(|known| !stations.contains(known));
+        self.found.extend(stations.iter().cloned());
+        let extra = self.found.len().saturating_sub(MAX_FOUND);
+        self.found.drain(..extra);
+    }
+}
+
+impl Radio {
+    pub fn playing(&self) -> Option<&Playing> {
+        self.playing.as_ref()
     }
 
     pub fn name(&self) -> Option<&str> {
@@ -135,7 +153,7 @@ impl Radio {
     }
 
     /// Off without a station
-    pub fn tune(&mut self, member: &DiscordProfile, id: Option<&str>) -> bool {
+    pub fn tune(&mut self, stations: &Stations, member: &DiscordProfile, id: Option<&str>) -> bool {
         let Some(id) = id else {
             return self.playing.take().is_some();
         };
@@ -146,7 +164,7 @@ impl Radio {
         {
             return false;
         }
-        let mut known = self.presets.iter().chain(&self.found);
+        let mut known = stations.presets.iter().chain(&stations.found);
         let Some(station) = known.find(|station| station.id == id) else {
             return false;
         };
@@ -155,13 +173,6 @@ impl Radio {
             member: member.clone(),
         });
         true
-    }
-
-    pub fn found(&mut self, stations: &[Station]) {
-        self.found.retain(|known| !stations.contains(known));
-        self.found.extend(stations.iter().cloned());
-        let extra = self.found.len().saturating_sub(MAX_FOUND);
-        self.found.drain(..extra);
     }
 }
 
@@ -303,18 +314,19 @@ mod tests {
             avatar_url: None,
         };
         let mut radio = Radio::default();
-        assert!(!radio.tune(&member, Some("https://evil.example")));
-        assert!(!radio.tune(&member, None));
-        assert!(radio.tune(&member, Some("FIP")));
-        assert!(!radio.tune(&member, Some("FIP")));
+        let mut known = Stations::default();
+        assert!(!radio.tune(&known, &member, Some("https://evil.example")));
+        assert!(!radio.tune(&known, &member, None));
+        assert!(radio.tune(&known, &member, Some("FIP")));
+        assert!(!radio.tune(&known, &member, Some("FIP")));
         let stations = playable(vec![listed("a", "https://a.example/a", "MP3", 1)]);
-        assert!(!radio.tune(&member, Some("a")));
-        radio.found(&stations);
-        radio.found(&stations);
-        assert_eq!(radio.found.len(), 1);
-        assert!(radio.tune(&member, Some("a")));
+        assert!(!radio.tune(&known, &member, Some("a")));
+        known.found(&stations);
+        known.found(&stations);
+        assert_eq!(known.found.len(), 1);
+        assert!(radio.tune(&known, &member, Some("a")));
         assert_eq!(radio.name(), Some("Radio a"));
-        assert!(radio.tune(&member, None));
+        assert!(radio.tune(&known, &member, None));
         assert_eq!(radio.name(), None);
     }
 

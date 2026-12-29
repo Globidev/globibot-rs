@@ -1,14 +1,10 @@
-// The jukebox of the living room. What it plays is heard in the whole house, by the player of
-// YouTube in `JukeboxPanel.svelte`: this is only how it looks
+// The jukebox of a floor. What it plays is heard on all of that floor, by the player of YouTube
+// in `JukeboxPanel.svelte`: this is only how it looks
 import * as THREE from 'three';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
-import { JUKEBOX, JUKEBOX_SPOT } from './house';
+import type { Spot } from './geometry';
+import { JUKEBOX } from './house';
 import { cylinder, DARK_WOOD, glow, place, WOOD } from './living-room';
-
-const REACH = 2.4;
-
-export const isNearJukebox = (x: number, z: number) =>
-  Math.hypot(x - JUKEBOX_SPOT.x, z - JUKEBOX_SPOT.z - JUKEBOX.depth) < REACH;
 
 const { width, depth } = JUKEBOX;
 // Where its round top starts
@@ -29,7 +25,7 @@ function buildTube(radius: number): THREE.BufferGeometry {
   return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 48, 0.035, 8);
 }
 
-export function createJukebox() {
+export function createJukebox(spot: Spot) {
   const top = cylinder(width / 2, width / 2, depth, [0, SHOULDER, depth / 2], WOOD);
   top.rotation.x = Math.PI / 2;
   const back = cylinder(0.37, 0.37, 0.02, [0, SHOULDER, depth + 0.005], 0x18181b);
@@ -91,7 +87,7 @@ export function createJukebox() {
     texture.needsUpdate = true;
   }
 
-  const group = place(JUKEBOX_SPOT, [solid, ...tubes, record, ...bars, screen]);
+  const group = place(spot, [solid, ...tubes, record, ...bars, screen]);
   setTarget(group, { type: 'jukebox' });
 
   return {

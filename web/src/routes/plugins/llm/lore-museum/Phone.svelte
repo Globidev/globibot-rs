@@ -16,6 +16,7 @@
   import type { Rooms } from './minimap';
   import MusicNow from './MusicNow.svelte';
   import MusicPicker from './MusicPicker.svelte';
+  import { FLOOR_NAMES } from './floors';
   import OrderPanel from './OrderPanel.svelte';
   import { statusLine } from './orders';
   import { PHONE_CASES } from './phone-cases';
@@ -243,10 +244,20 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
                   {onaction}
                 />
               {:else}
-                <p class="text-gray-300">Nothing is on. Pick something for the whole house.</p>
+                <p class="text-gray-300">
+                  Nothing is on. Pick something for everyone on this floor.
+                </p>
               {/if}
             </div>
             <MusicPicker {visitors} music={visitors.music} takesFocus={false} {onaction} />
+            {#if visitors.musicElsewhere.length > 0}
+              <section class="flex flex-col gap-0.5 rounded-lg bg-white/5 p-2">
+                <h3 class="font-semibold">On other floors</h3>
+                {#each visitors.musicElsewhere as { floor, title } (floor)}
+                  <p class="truncate text-gray-300" {title}>{FLOOR_NAMES[floor]}: {title}</p>
+                {/each}
+              </section>
+            {/if}
           {:else}
             <p class="p-4 text-center text-gray-300">The jukebox doesn't answer.</p>
           {/if}

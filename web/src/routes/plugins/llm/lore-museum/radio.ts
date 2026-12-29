@@ -1,7 +1,8 @@
-// The web radios of the jukebox, while no songs play. The plugin has which one is on, and every page
+// The web radios of the jukeboxes, while no songs play. The plugin has which one is on, and every page
 // plays it by itself, straight from the station: people may hear it a few seconds apart
-import { JUKEBOX_SPOT } from './house';
+import { JUKEBOXES } from './jukebox-spots';
 import { SPEAKERS } from './speakers';
+import type { Clips } from './clips';
 import type { Member } from './furniture';
 
 export type Station = { id: string; name: string; about: string; url: string };
@@ -9,10 +10,12 @@ export type Radio = {
   presets: Station[];
   playing: { station: Station; member: Member } | null;
 };
+/** By floor, in the order of `OPEN_FLOORS` */
+export type Jukebox = { music: Clips; station: Radio['playing'] };
 
 // In meters: up to where it's as loud as it gets, and from where it gets no quieter
 const SOURCES = [
-  { ...JUKEBOX_SPOT, close: 10, far: 50 },
+  ...Object.values(JUKEBOXES).map(({ x, z }) => ({ x, z, close: 10, far: 50 })),
   ...SPEAKERS.map(({ x, z }) => ({ x, z, close: 4, far: 28 }))
 ];
 // Of the volume, from there on

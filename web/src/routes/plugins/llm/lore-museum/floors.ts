@@ -13,6 +13,7 @@ import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } f
 import { isBarrierAt } from './circuit';
 import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
+import { JUKEBOX_FURNITURE } from './jukebox-spots';
 import { LASER_AREAS, LASER_FURNITURE, LASER_Z } from './laser-hall';
 import { MALL_AREAS, MALL_FURNITURE, MALL_Z } from './mall';
 import { SHARED_FURNITURE } from './shared-rooms';
@@ -22,6 +23,7 @@ export const ELEVATOR_FLOORS = ['bedrooms', 'house', 'museum', 'arena'] as const
 export type ElevatorFloor = (typeof ELEVATOR_FLOORS)[number];
 /** The ones people can go to: the train goes to the last one, see `train.ts` */
 export const OPEN_FLOORS = [...ELEVATOR_FLOORS, 'mall'] as const;
+export type OpenFloor = (typeof OPEN_FLOORS)[number];
 /** The hall of the laser tag is only for who plays, through its door in the Arena */
 export const FLOORS = [...OPEN_FLOORS, 'laser'] as const;
 export type Floor = (typeof FLOORS)[number];
@@ -85,6 +87,21 @@ export const cabinAt = (point: Point) =>
 /** The ride someone is on */
 export const rideAt = (point: Point) => RIDES.find((ride) => isAround(ride, point));
 
+/**
+ * Whose jukebox is heard there. In the elevator, already the one of the floor it goes to, for the
+ * music to have started there. In the train, still the one from `before`
+ */
+export function heardFloor(
+  { place, x, z }: Point & { place: string | null },
+  before: OpenFloor
+): OpenFloor {
+  // In a room of the museum
+  if (place !== null) return 'museum';
+  const floor = floorAt({ x, z });
+  if (floor === 'laser') return 'arena';
+  return floor ?? rideAt({ x, z })?.to ?? before;
+}
+
 const RIDE_AREAS = RIDES.map(({ x, z }): Rect => {
   const half = REACH + WALL_MARGIN;
   return { left: x - half, right: x + half, north: z - half, south: z + half };
@@ -121,6 +138,7 @@ const ALL_FURNITURE = [
   ...ARENA_FURNITURE,
   ...MALL_FURNITURE,
   ...LASER_FURNITURE,
+  ...JUKEBOX_FURNITURE,
   ...CABIN_WALLS
 ];
 // Only what's on the same floor is looked at: finding a way asks thousands of times

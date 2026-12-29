@@ -1,5 +1,6 @@
 <script lang="ts">
-  // What the jukebox plays and its buttons: under its player, and on the phone
+  // What the jukebox plays and its buttons: under its player, and on the phone. Only what's for
+  // ourselves, and votes: `MusicPicker.svelte` has what turns it off for everyone
   import { authStore } from '../../../../lib/stores/auth.svelte';
   import { clipUrl, type ClipsNow } from './clips';
   import type { VisitorConnection } from './visitors.svelte';
@@ -81,6 +82,7 @@
       >
       <button
         onclick={act(() => (isOn = !isOn))}
+        title="Only for you"
         class="shrink-0 cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
       >
         {isOn ? 'Mute' : 'Listen'}
@@ -91,7 +93,7 @@
     {@const wantsNext = skips.includes(ownId)}
     <div class="flex items-center gap-1.5">
       {#if isSmall}
-        {@render iconButton('icon-[mdi--volume-off]', 'Mute', () => (isOn = false))}
+        {@render iconButton('icon-[mdi--volume-off]', 'Mute, only for you', () => (isOn = false))}
       {:else}
         <span class="icon-[mdi--volume-high] size-4 shrink-0" aria-hidden="true"></span>
       {/if}
@@ -99,7 +101,7 @@
       <button
         onclick={act(() => visitors.skipMusic(clip.id))}
         aria-pressed={wantsNext}
-        title="Goes on when half of the house wants it, or whoever picked it"
+        title="Goes on when half of this floor wants it, or whoever picked it"
         class="shrink-0 cursor-pointer rounded px-2 py-1 {wantsNext
           ? 'bg-amber-400 text-amber-950'
           : 'bg-white/10 hover:bg-white/20'}"
@@ -122,6 +124,7 @@
     </span>
     <button
       onclick={act(() => (isRadioOn = !isRadioOn))}
+      title="Only for you"
       class="shrink-0 cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
     >
       {isRadioOn ? 'Mute' : 'Listen'}
@@ -131,13 +134,6 @@
     <div class="flex items-center gap-1.5">
       <span class="icon-[mdi--volume-high] size-4 shrink-0" aria-hidden="true"></span>
       {@render volumeSlider()}
-      <button
-        onclick={act(() => visitors.tuneRadio(null))}
-        title="For everyone"
-        class="shrink-0 cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
-      >
-        Turn off
-      </button>
     </div>
   {/if}
 {/if}

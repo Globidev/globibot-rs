@@ -83,8 +83,9 @@
 
 {#snippet stationButton({ id, name, about }: Station)}
   {@const isPlaying = radio?.playing?.station.id === id}
+  <!-- Again doesn't turn it off: that's for everyone, and has its own button -->
   <button
-    onclick={act(() => visitors.tuneRadio(isPlaying ? null : id))}
+    onclick={act(() => visitors.tuneRadio(id))}
     aria-pressed={isPlaying}
     class="flex w-full min-w-0 cursor-pointer flex-col rounded px-2 py-1 text-left {isPlaying
       ? 'bg-amber-400 text-amber-950'
@@ -120,7 +121,7 @@
       class="flex flex-col gap-1.5"
     >
       <label for="{id}-station" aria-live="polite" class={radioHint ? 'text-amber-200' : ''}>
-        {radioHint || 'The whole house hears it while no songs are queued'}
+        {radioHint || 'Everyone on this floor hears it while no songs are queued'}
       </label>
       <div class="flex gap-1">
         <input
@@ -141,6 +142,15 @@
         </button>
       </div>
     </form>
+    {#if radio.playing}
+      <button
+        onclick={act(() => visitors.tuneRadio(null))}
+        class="flex cursor-pointer items-center justify-center gap-1.5 rounded bg-red-500/25 py-1 hover:bg-red-500/45"
+      >
+        <span class="icon-[mdi--power] size-4" aria-hidden="true"></span>
+        Turn the radio off for everyone here
+      </button>
+    {/if}
     {#if found && found.length > 0}
       <button
         onclick={() => (found = null)}
@@ -165,7 +175,7 @@
       class="flex flex-col gap-1.5"
     >
       <label for="{id}-song" aria-live="polite" class={hint ? 'text-amber-200' : ''}>
-        {hint || 'Look for a song on YouTube, or paste its link. The whole house hears it'}
+        {hint || 'Look for a song on YouTube, or paste its link. Everyone on this floor hears it'}
       </label>
       <div class="flex gap-1">
         <input

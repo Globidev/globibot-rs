@@ -14,7 +14,8 @@ import type { Outfit, Outfits } from './outfits';
 import type { PhotoTimer } from './photos';
 import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
-import type { Radio } from './radio';
+import type { Jukebox, Radio, Station } from './radio';
+import { heardFloor, OPEN_FLOORS, type OpenFloor } from './floors';
 import type { Idea, IdeaStatus } from './ideas';
 import type { ItemKind } from './kart-items';
 import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
@@ -174,6 +175,7 @@ type ServerMessage =
       foosball?: FoosballGame;
       claw?: ClawPlayers;
       clips?: Clips;
+      jukeboxes?: Jukebox[];
       music?: Clips;
       radio?: Radio;
       karaoke?: Karaoke;
@@ -216,6 +218,7 @@ type ServerMessage =
   | { type: 'orders_changed'; orders: Orders }
   | { type: 'karaoke_changed'; karaoke: Karaoke }
   | { type: 'clips_changed'; screen?: number; clips: Clips }
+  | ({ type: 'jukebox_changed'; floor: number } & Jukebox)
   | { type: 'music_changed'; music: Clips }
   | { type: 'radio_changed'; radio: Radio }
   | { type: 'trivia_changed'; trivia: Trivia | null }
@@ -357,9 +360,24 @@ export function connectVisitors(onlorechange: () => void) {
   let foosball = $state.raw<FoosballGame | null>(null);
   // Same
   let karaoke = $state.raw<KaraokeNow | null>(null);
-  // Of the jukebox. Null when the plugin doesn't know about it
-  let music = $state.raw<ClipsNow | null>(null);
-  let radio = $state.raw<Radio | null>(null);
+  // By floor. Only one for the whole house when the plugin is older, none when it's even older
+  let jukeboxes = $state.raw<{ music: ClipsNow; station: Radio['playing'] }[]>([]);
+  // What their radios have. Null when the plugin doesn't know about them
+  let stations = $state.raw<Station[] | null>(null);
+  let heard = $state.raw<OpenFloor>('house');
+  // What the plugin thinks we hear
+  let toldFloor: OpenFloor = 'house';
+  const jukebox = $derived(jukeboxes[OPEN_FLOORS.indexOf(heard)] ?? jukeboxes[0]);
+  const jukeboxNow = ({ music, station }: Jukebox) => ({
+    music: { ...music, receivedAt: performance.now() },
+    station
+  });
+  const hasJukeboxOnEachFloor = () => jukeboxes.length > 1;
+  function tellFloor() {
+    if (!hasJukeboxOnEachFloor() || !ownPose || heard === toldFloor) return;
+    toldFloor = heard;
+    send({ type: 'hear_floor', floor: OPEN_FLOORS.indexOf(heard) });
+  }
   let trivia = $state.raw<TriviaNow | null>(null);
   let hasTrivia = $state(false);
   let knownTouches = $state.raw<TouchName[]>([]);
@@ -520,8 +538,14 @@ export function connectVisitors(onlorechange: () => void) {
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
-      music = message.music ? { ...message.music, receivedAt: performance.now() } : null;
-      radio = message.radio ?? null;
+      const { music, radio } = message;
+      stations = radio?.presets ?? null;
+      jukeboxes = (
+        message.jukeboxes ?? (music ? [{ music, station: radio?.playing ?? null }] : [])
+      ).map(jukeboxNow);
+      // Again after we lost the connection
+      toldFloor = 'house';
+      tellFloor();
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
@@ -695,10 +719,16 @@ export function connectVisitors(onlorechange: () => void) {
       screens = screens.map((screen, i) => (i === changed ? screenNow(screen.tv, clips) : screen));
     } else if (message.type === 'stream_changed') {
       stream = message.stream;
+    } else if (message.type === 'jukebox_changed') {
+      const { floor: changed } = message;
+      jukeboxes = jukeboxes.map((known, i) => (i === changed ? jukeboxNow(message) : known));
     } else if (message.type === 'radio_changed') {
-      radio = message.radio;
+      // The next two are for older pages, or from an older plugin
+      if (!hasJukeboxOnEachFloor())
+        jukeboxes = jukeboxes.map((known) => ({ ...known, station: message.radio.playing }));
     } else if (message.type === 'music_changed') {
-      music = { ...message.music, receivedAt: performance.now() };
+      const music = { ...message.music, receivedAt: performance.now() };
+      if (!hasJukeboxOnEachFloor()) jukeboxes = jukeboxes.map((known) => ({ ...known, music }));
     } else if (message.type === 'tuned') {
       const { tv } = message;
       const changed = message.screen ?? 0;
@@ -890,11 +920,24 @@ export function connectVisitors(onlorechange: () => void) {
       send({ type: 'clip_length', screen, clip, seconds }),
     playClips: (screen: number) => send({ type: 'play_clips', screen }),
     stopClips: (screen: number) => send({ type: 'stop_clips', screen }),
+    /** Of the jukebox of the floor we're on. Null when the plugin doesn't know about it */
     get music() {
-      return music;
+      return jukebox?.music ?? null;
     },
-    get radio() {
-      return radio;
+    get radio(): Radio | null {
+      return stations && { presets: stations, playing: jukebox?.station ?? null };
+    },
+    get heardFloor() {
+      return heard;
+    },
+    /** What's on at the jukeboxes of the other floors */
+    get musicElsewhere(): { floor: OpenFloor; title: string }[] {
+      if (jukeboxes.length < 2) return [];
+      return OPEN_FLOORS.flatMap((floor, i) => {
+        const title =
+          jukeboxes[i]?.music.playing?.clip.title ?? jukeboxes[i]?.station?.station.name;
+        return floor !== heard && title ? [{ floor, title }] : [];
+      });
     },
     /** Null turns it off */
     tuneRadio: (station: string | null) => send({ type: 'tune_radio', station }),
@@ -923,6 +966,8 @@ export function connectVisitors(onlorechange: () => void) {
     move(pose: Pose) {
       ownPose = pose;
       send({ type: 'move', pose });
+      heard = heardFloor(pose, heard);
+      tellFloor();
     },
     emote: (index: number) => send({ type: 'emote', emote: index }),
     /** The ones the plugin knows about */
@@ -1270,6 +1315,7 @@ export function connectVisitors(onlorechange: () => void) {
       strokes = [];
       drawn = null;
       send({ type: 'leave' });
+      toldFloor = 'house';
     },
     close() {
       isClosed = true;
