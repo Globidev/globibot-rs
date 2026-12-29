@@ -2,6 +2,7 @@
   import { resolve } from '$app/paths';
   import { isNewYearSoon } from './newyear';
   import { isSlopOffSoon, SLOP_OFF_DATE } from './slop-off';
+  import sign from '$lib/assets/movie-house.webp';
   import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
   type Props = {
@@ -33,11 +34,13 @@
 </script>
 
 {#snippet content()}
-  <span
-    class="neon font-extrabold tracking-wide uppercase {isCompact
-      ? 'mb-2 text-2xl sm:text-3xl'
-      : 'text-3xl sm:text-5xl'}">Movie House</span
-  >
+  <img
+    src={sign}
+    alt="The Movie House"
+    width="1000"
+    height="1019"
+    class="h-auto {isCompact ? 'mb-2 w-44' : 'w-64 sm:w-80'}"
+  />
   {#if !isCompact}
     <span class="my-3 flex flex-col gap-2 text-left text-sm text-indigo-100/90">
       {#each FLOORS as [icon, name, text] (name)}
@@ -103,13 +106,5 @@
 
   .compact {
     @apply pt-5 pb-8;
-  }
-
-  .neon {
-    color: #ffe3f1;
-    text-shadow:
-      0 0 0.1em #ff3d9a,
-      0 0 0.35em #ff3d9a,
-      0 0 0.8em #ff3d9a;
   }
 </style>
