@@ -113,6 +113,7 @@ import {
   buildPlaque,
   buildPortrait,
   buildShell,
+  buildHouseSign,
   buildSign,
   buildStatue,
   DETAILS_LAYER,
@@ -603,7 +604,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.67.1';
+const MUSEUM_VERSION = '1.68.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1395,23 +1396,22 @@ export function createLoreMuseum(
     const names = doors.map(({ member }) => member.username);
     memberNames = new Map(doors.map(({ userId, member }) => [userId, member.username]));
     const faces = doors.map(({ member }) => loadTexture(member.avatar_url));
-    const welcomes = [
-      { title: 'The Movie House', x: ARRIVAL.x, z: ARRIVAL.z - 5 },
-      { title: 'Museum of Lore', x: 0, z: MUSEUM_Z + 3.5 }
-    ].map(({ title, x, z }) => ({
-      spot: { x, y: 0, z, rotationY: 0 },
+    const version = `v${MUSEUM_VERSION}`;
+    const welcome = {
+      spot: { x: 0, y: 0, z: MUSEUM_Z + 3.5, rotationY: 0 },
       front: [
-        { text: title, doors: [] },
-        { text: `v${MUSEUM_VERSION}`, doors: [] }
+        { text: 'Museum of Lore', doors: [] },
+        { text: version, doors: [] }
       ],
       back: []
-    }));
+    };
     const mapBoard = buildMapBoard(city);
     group.add(
       buildHall(city),
       mapBoard.group,
       buildPortrait(loadTexture(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
-      ...[...welcomes, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
+      buildHouseSign({ x: ARRIVAL.x, z: ARRIVAL.z - 5 }, version),
+      ...[welcome, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
     );
     level.add(group);
     group.updateMatrixWorld(true);

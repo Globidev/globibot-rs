@@ -1,4 +1,6 @@
 // What the lore museum is made of. Nothing here moves by itself, see scene.ts
+import movieHouse from '$lib/assets/movie-house.webp';
+import { HOUSE_HEIGHT } from './house';
 import type { Counter } from './shop';
 import type { Board } from './starboard';
 import type { TableName } from './table-game';
@@ -341,6 +343,35 @@ export function buildSign({ spot, front, back }: Sign, avatars: THREE.Texture[])
     });
     sign.add(face);
   });
+  return sign;
+}
+
+/** The sign of the house, like at the start of the website, with the version on it */
+export function buildHouseSign({ x, z }: { x: number; z: number }, version: string): THREE.Group {
+  const sign = new THREE.Group();
+  const [width, height, y] = [2.35, 2.4, 3.6];
+  sign.position.set(x, y, z);
+  const picture = new THREE.TextureLoader().load(movieHouse);
+  picture.colorSpace = THREE.SRGBColorSpace;
+  picture.anisotropy = 8;
+  // Cut out, not see-through: what's behind is drawn right. Its colors are its own, day and night
+  const material = new THREE.MeshBasicMaterial({ map: picture, alphaTest: 0.5 });
+  const plate = new THREE.PlaneGeometry(width, height);
+  const chain = HOUSE_HEIGHT - y - 0.35;
+  sign.add(
+    mergeBoxes([-0.75, 0.75].map((x) => box([0.03, chain, 0.02], [x, 0.35 + chain / 2, 0], GOLD)))
+  );
+  for (const side of [0, Math.PI]) {
+    const face = new THREE.Group();
+    face.rotation.y = side;
+    const front = new THREE.Mesh(plate, material);
+    front.position.z = 0.02;
+    const name = buildNamePlate(0.6, version);
+    // Next to its smallest board: under it, it would hide the marquee
+    name.position.set(0.72, -0.98, 0.03);
+    face.add(front, name);
+    sign.add(face);
+  }
   return sign;
 }
 

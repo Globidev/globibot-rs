@@ -1,52 +1,19 @@
+<!-- "Where to?": the map of every floor, who is around, and a search of people and places -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import {
-    bedroomCount,
-    bedroomRect,
-    corridorsOf,
-    LANDING,
-    optionOf,
-    roomRect,
-    SHARED_WIDTH,
-    type Bedrooms
-  } from './bedrooms';
-  import {
-    ALLEY,
-    ARENA_FURNITURE,
-    ARENA_ZONES,
-    CIRCUIT,
-    GROUNDS,
-    LANE_SPOTS,
-    LANES,
-    CASINO,
-    CASINO_HALL,
-    RANGE,
-    RINGSIDE_MAT,
-    UNIT,
-    LASER_DOOR,
-    UNIT_DOOR
-  } from './arena';
-  import { layoutCity, type Rect } from './city';
-  import { HALF_WIDTH, TRACK } from './circuit';
+  import whereTo from '$lib/assets/map/where-to.webp';
+  import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+  import type { Bedrooms } from './bedrooms';
+  import { layoutCity } from './city';
+  import FloorPlan from './FloorPlan.svelte';
   import { FLOOR_NAMES, floorAt, OPEN_FLOORS, type Floor } from './floors';
-  import { LASER_AREAS } from './laser-hall';
-  import { planOf } from './minimap';
-  import { MALL_FURNITURE, MALL_PLATFORM, MALL_ZONES, shopRect, SHOPS, STREET } from './mall';
-  import { DEFAULT_AVATAR } from './preview';
-  import { COUNTERS } from './shop';
   import type { Door } from './furniture';
-  import {
-    HOUSE,
-    HOUSE_AREAS,
-    HOUSE_FURNITURE,
-    HOUSE_ZONES,
-    POOLS,
-    MUSIC_ROOM,
-    STUDIO,
-    TERRACE
-  } from './house';
+  import HousePlan from './HousePlan.svelte';
+  import { HOUSE_ZONES } from './house';
+  import { FLOOR_ICONS, isInArea, plain, PLACES, zonesOf, type HouseArea } from './map-areas';
+  import { closestFirst, placeName, wayTo } from './minimap';
+  import { DEFAULT_AVATAR } from './preview';
   import type { Destination, Position } from './scene';
-  import { SHARED_ROOMS, SHARED_ZONES, sharedDoorOf } from './shared-rooms';
 
   type Props = {
     doors: Door[];
@@ -54,64 +21,175 @@
     ownBedroomNumber: number | null;
     // Where everyone is right now. We're the one without an id
     positions: () => Position[];
-    ontravel: (to: Destination) => void;
+    /** On the couches, from Discord */
+    loungers: DiscordMember[];
+    ontravel: (to: Destination, name: string) => void;
+    onclose: () => void;
   };
-  const { doors, bedrooms, ownBedroomNumber, positions, ontravel }: Props = $props();
+  const { doors, bedrooms, ownBedroomNumber, positions, loungers, ontravel, onclose }: Props =
+    $props();
 
   const POSITIONS_MS = 250;
+  const GLIDE_MS = 650;
+  const MAX_RESULTS = 8;
+  // On the couch. The others are in the list under it
+  const MAX_SEATED = 3;
+  const SHIRTS = ['#35906A', '#6F7685', '#A9742F'];
+  // Of the dance floor
+  const TILES = '#8ABE3A #35B06C #33AA89 #3BC1C1 #38A9BB #3286A9 #2A6091 #4B3FB0'.split(' ');
+  const CINEMA = { zone: HOUSE_ZONES.find(({ name }) => name === 'Cinema')! };
 
   let city = $derived(layoutCity(doors));
+  let rooms = $derived({ doors, city, bedrooms });
   // The one we're on at first
   let floor = $state<Floor>(untrack(() => floorAt(positions()[0]) ?? 'house'));
-  let count = $derived(bedroomCount(bedrooms));
-  let upstairs = $derived.by((): Rect => {
-    const [south, west, east] = corridorsOf(count);
-    return { left: west.left, right: east.right, north: LANDING.north, south: south.south };
-  });
-  let bounds = $derived(
-    {
-      museum: city.bounds,
-      house: {
-        left: MUSIC_ROOM.left,
-        right: STUDIO.right,
-        north: HOUSE.north,
-        south: TERRACE.south
-      },
-      bedrooms: upstairs,
-      arena: { ...GROUNDS, left: LANES.left },
-      mall: { left: -34, right: 34, north: SHOPS.bank.back.z - 1, south: MALL_PLATFORM.south + 4 },
-      laser: LASER_AREAS[0]
-    }[floor]
-  );
-  // In a part of the map 50 m wide, for both floors to have markers of the same size
-  let size = $derived(Math.max(bounds.right - bounds.left, bounds.south - bounds.north) / 110);
+  let areFloorsListed = $state(false);
   let search = $state('');
-  // Under the pointer, in the list or on the map
   let pointedId = $state<string | null>(null);
-  let people = $state.raw<Position[]>([]);
-  const on = (floor: Floor) => people.filter((position) => floorAt(position) === floor);
-
-  const plain = (text: string) =>
-    text
-      .normalize('NFD')
-      .replace(/\p{Diacritic}/gu, '')
-      .toLowerCase();
-  const isFound = ({ member }: Door) => plain(member.username).includes(plain(search.trim()));
-  let found = $derived(doors.filter(isFound));
+  let pointedArea = $state<HouseArea | null>(null);
+  let openGroup = $state<string | null>(null);
+  let openedId = $state<string | null>(null);
+  let people = $state.raw<Position[]>(untrack(() => positions()));
+  let leaving = $state.raw<{ name: string; at: { x: number; z: number } } | null>(null);
+  let leavingTimer: ReturnType<typeof setTimeout> | undefined;
 
   $effect(() => {
-    people = positions();
     const interval = setInterval(() => (people = positions()), POSITIONS_MS);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      clearTimeout(leavingTimer);
+    };
   });
+
+  /** We glide there first when it's on the plan that's shown */
+  function travel(to: Destination, name: string) {
+    clearTimeout(leavingTimer);
+    const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isHere = floorAt(people[0]) === 'house' && floor === 'house';
+    if (isStill || !isHere || !('zone' in to) || floorAt(to.zone) !== 'house')
+      return ontravel(to, name);
+    leaving = { name, at: to.zone };
+    leavingTimer = setTimeout(() => ontravel(to, name), GLIDE_MS);
+  }
+
+  const on = (floor: Floor) => people.filter((position) => floorAt(position) === floor);
+  const howMany = (floor: Floor) => {
+    // We know that we're here
+    const count = on(floor).filter(({ id }) => id !== null).length;
+    return count > 0 ? `${count} here` : '';
+  };
+
+  type Around = {
+    key: string;
+    name: string;
+    avatarUrl: string;
+    place: string;
+    way: Destination | null;
+  };
+  let around = $derived<Around[]>([
+    ...closestFirst(people[0], people.slice(1)).map((person) => ({
+      key: `${person.id}`,
+      name: person.username,
+      avatarUrl: person.avatarUrl,
+      place: placeName(person, rooms),
+      way: wayTo(person, rooms)
+    })),
+    ...loungers.map(({ user_id, username, avatar_url }) => ({
+      key: `discord ${user_id}`,
+      name: username,
+      avatarUrl: avatar_url ?? DEFAULT_AVATAR,
+      place: 'On the couches, from Discord',
+      way: CINEMA
+    }))
+  ]);
+  // Without the floor, for small texts
+  const shortPlace = (place: string) => place.split(', ').at(-1)!;
+
+  let query = $derived(plain(search));
+  const matches = (name: string) => plain(name).includes(query);
+  const isFound = ({ member }: Door) => matches(member.username);
+  type Result = { key: string; name: string; about: string; picture: string; go: () => void };
+  let results = $derived<Result[]>(
+    query === ''
+      ? []
+      : [
+          ...around.flatMap(({ key, name, avatarUrl, place, way }) =>
+            way
+              ? [{ key, name, about: place, picture: avatarUrl, go: () => travel(way, name) }]
+              : []
+          ),
+          ...doors.map(({ userId, member }) => ({
+            key: `room ${userId}`,
+            name: member.username,
+            about: 'Their room in the museum',
+            picture: member.avatar_url,
+            go: () => visit(userId, member.username)
+          })),
+          ...PLACES.map(({ name, floor, icon, to }) => ({
+            key: `place ${floor} ${name}`,
+            name,
+            about: 'floor' in to ? howMany(floor) || 'Nobody there' : FLOOR_NAMES[floor],
+            picture: icon,
+            go: () => travel(to, name)
+          }))
+        ]
+          .filter(({ name }) => matches(name))
+          .slice(0, MAX_RESULTS)
+  );
+
+  const visit = (userId: string, name: string) => travel({ userId }, `the room of ${name}`);
+  const bedroomOf = (userId: string): number | null => {
+    const own = Object.entries(bedrooms).find(([, { member }]) => member.user_id === userId);
+    return own ? Number(own[0]) : null;
+  };
+  let pending = $derived(doors.filter(({ pendingCount }) => pendingCount > 0));
+
+  let peek = $derived.by(() => {
+    if (pointedArea) {
+      const area = pointedArea;
+      const names = on('house')
+        .filter((person) => person.id !== null && isInArea(area, person))
+        .map(({ username }) => username);
+      const spots = zonesOf(area).map(({ name }) => name);
+      return {
+        icon: area.icon,
+        name: area.name,
+        about:
+          names.length > 0
+            ? `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} here`
+            : spots.length > 1
+              ? spots.join(', ')
+              : 'Nobody there'
+      };
+    }
+    return ownBedroomNumber === null
+      ? { icon: FLOOR_ICONS.bedrooms, name: 'No room yet', about: 'Claim a free one upstairs' }
+      : { icon: FLOOR_ICONS.house, name: 'Your room', about: 'Just how you left it' };
+  });
+
+  const GOLD_BUTTON =
+    'cursor-pointer bg-[#B8862F] font-bold text-[#1F1405] shadow-[0_4px_0_#5C4014] hover:brightness-110';
+  const GREY_BUTTON = 'cursor-pointer bg-[#56536E] font-semibold hover:brightness-110';
 </script>
 
-<div class="flex min-h-0 flex-col gap-4 sm:flex-row">
-  <div class="flex min-h-0 flex-col gap-2 sm:w-56 sm:shrink-0">
+<!-- On phones: the search, the map, then people -->
+<div
+  class="where-to grid border-8 border-[#492C21] border-t-[#6B4430] bg-[#2C2B39] text-base text-[#F5F1E6] md:min-h-[min(50rem,calc(100dvh-1.5rem))] md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-[auto_1fr]"
+>
+  <div class="flex flex-col gap-3 bg-[#383748] p-4 pb-2 md:px-5">
+    <h2 id="museum-map-title">
+      <img
+        src={whereTo}
+        alt="Where to?"
+        width="720"
+        height="234"
+        class="-mt-1 h-auto w-52 md:w-full"
+      />
+    </h2>
     <form
       onsubmit={(event) => {
         event.preventDefault();
-        if (search.trim() && found.length > 0) ontravel({ userId: found[0].userId });
+        results[0]?.go();
       }}
     >
       <input
@@ -123,376 +201,323 @@
         }}
         bind:value={search}
         type="search"
-        placeholder="Find someone…"
-        aria-label="Find someone"
+        placeholder="Find a person or a place"
+        aria-label="Find a person or a place"
         autocomplete="off"
-        class="w-full rounded border border-gray-600 bg-black/60 px-3 py-2 outline-none focus:border-amber-400"
+        class="h-11 w-full border border-[#A5A1BB] bg-[#2C2B39] px-3 placeholder:text-[#D3CFDE]"
       />
     </form>
-    <ul class="max-h-32 min-h-0 flex-1 overflow-y-auto sm:max-h-none sm:basis-0">
-      {#if !search.trim()}
-        {#each OPEN_FLOORS as floor (floor)}
+    {#if query}
+      <ul class="flex flex-col">
+        {#each results as { key, name, about, picture, go } (key)}
           <li>
             <button
-              onclick={() => ontravel({ floor })}
-              class="w-full cursor-pointer rounded px-2 py-1.5 text-left text-amber-200 hover:bg-white/10"
+              onclick={go}
+              class="flex w-full cursor-pointer items-center gap-3 px-2 py-1.5 text-left hover:bg-[#454359]"
             >
-              Go to: {FLOOR_NAMES[floor]}
+              <img src={picture} alt="" class="size-9 shrink-0 object-contain" />
+              <span class="min-w-0 grow">
+                <span class="block truncate font-semibold">{name}</span>
+                <span class="block truncate text-sm text-[#D3CFDE]">{about}</span>
+              </span>
             </button>
           </li>
+        {:else}
+          <li class="px-2 py-1.5 text-[#D3CFDE]">Nothing by that name</li>
         {/each}
-        {#if ownBedroomNumber !== null}
-          <li>
-            <button
-              onclick={() => ontravel({ bedroom: ownBedroomNumber })}
-              class="w-full cursor-pointer rounded px-2 py-1.5 text-left text-amber-200 hover:bg-white/10"
-            >
-              Go to: Your room
-            </button>
-          </li>
-        {/if}
-      {/if}
-      {#each found as { userId, member, pendingCount } (userId)}
-        <li>
-          <button
-            onclick={() => ontravel({ userId })}
-            onpointerenter={() => {
-              pointedId = userId;
-              floor = 'museum';
-            }}
-            onpointerleave={() => (pointedId = null)}
-            onfocus={() => {
-              pointedId = userId;
-              floor = 'museum';
-            }}
-            onblur={() => (pointedId = null)}
-            class="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-white/10"
-          >
-            <img src={member.avatar_url} alt="" class="size-5 shrink-0 rounded-full" />
-            <span class="truncate">{member.username}</span>
-            {#if pendingCount > 0}
-              <span class="ml-auto shrink-0 text-xs text-amber-400">{pendingCount} pending</span>
-            {/if}
-          </button>
-        </li>
-      {:else}
-        <li class="px-2 py-1.5 text-gray-400">Nobody by that name</li>
-      {/each}
-    </ul>
+      </ul>
+    {/if}
   </div>
 
-  <div class="flex min-h-0 w-full flex-col gap-2">
-    <div class="flex gap-2" role="group" aria-label="Floor">
-      {#each floor === 'laser' ? [...OPEN_FLOORS, floor] : OPEN_FLOORS as other (other)}
+  <div class="flex min-w-0 flex-col gap-3 p-4 md:col-start-2 md:row-span-2 md:row-start-1 md:p-5">
+    <div class="flex items-center gap-3">
+      <div class="relative z-10">
         <button
-          onclick={() => (floor = other)}
-          aria-pressed={floor === other}
-          class="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 {floor === other
-            ? 'bg-amber-400 font-semibold text-amber-950'
-            : 'bg-white/10 hover:bg-white/20'}"
+          onclick={() => (areFloorsListed = !areFloorsListed)}
+          aria-expanded={areFloorsListed}
+          class="flex h-11 cursor-pointer items-center gap-2 border border-[#A5A1BB] bg-[#383748] px-3 hover:brightness-110"
         >
-          {FLOOR_NAMES[other]}
-          {#if on(other).length > 0}
-            <span class="text-xs tabular-nums opacity-80">{on(other).length} here</span>
-          {/if}
+          <span class="font-bold whitespace-nowrap md:text-lg">{FLOOR_NAMES[floor]}</span>
+          <span class="hidden text-sm whitespace-nowrap text-[#D3CFDE] sm:inline"
+            >{howMany(floor)}</span
+          >
+          <span
+            class="icon-[mdi--chevron-down] size-5 {areFloorsListed ? 'rotate-180' : ''}"
+            aria-hidden="true"
+          ></span>
         </button>
-      {/each}
-    </div>
-    <svg
-      viewBox="{bounds.left} {bounds.north} {bounds.right - bounds.left} {bounds.south -
-        bounds.north}"
-      class="min-h-0 w-full rounded sm:h-[66dvh] {floor === 'museum'
-        ? 'bg-[#f3ead7]'
-        : 'bg-[#141a2c]'}"
-      role="group"
-      aria-label="Map: {FLOOR_NAMES[floor]}"
-    >
-      {#if floor === 'house'}
-        {#each HOUSE_AREAS as area, i (i)}
-          {@render rect(
-            area,
-            area === HOUSE ? '#6f4a2f' : area === TERRACE ? '#4b4a4d' : '#6f4a2f'
-          )}
-        {/each}
-        {#each HOUSE_FURNITURE as furniture, i (i)}
-          {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
-        {/each}
-        {#each POOLS as pool, i (i)}
-          {@render rect(pool, '#2bb8d6')}
-        {/each}
-        {#each HOUSE_ZONES as zone (zone.name)}
-          <!-- The way there without a pointer is to walk -->
-          <text
-            onclick={() => ontravel({ zone })}
-            x={zone.x}
-            y={zone.z}
-            text-anchor="middle"
-            font-size="1.5"
-            font-weight="600"
-            aria-hidden="true"
-            class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
+        {#if areFloorsListed}
+          <div
+            class="absolute top-13 left-0 flex w-72 flex-col border border-[#A5A1BB] bg-[#454359] p-2 shadow-[6px_6px_0_rgb(0_0_0/0.45)]"
           >
-            {zone.name}
-          </text>
-        {/each}
-      {:else if floor === 'arena'}
-        {@render rect(GROUNDS, '#2b3047')}
-        {@render rect({ ...ALLEY, left: LANES.left }, '#3b2370')}
-        {@render rect(RINGSIDE_MAT, '#5c2329')}
-        {#each LANE_SPOTS as { x, z }, i (i)}
-          {@render rect({ left: x - 19, right: x, north: z - 0.6, south: z + 0.6 }, '#cf9c5b')}
-        {/each}
-        <polygon
-          points={TRACK.map(({ x, z }) => `${CIRCUIT.x + x},${CIRCUIT.z + z}`).join(' ')}
-          fill="none"
-          stroke="#11131b"
-          stroke-width={2 * HALF_WIDTH}
-          stroke-linejoin="round"
-        />
-        {#each ARENA_FURNITURE as furniture, i (i)}
-          {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
-        {/each}
-        <rect
-          x={-UNIT.width / 2}
-          y={-UNIT.depth}
-          width={UNIT.width}
-          height={UNIT.depth}
-          fill="#0e5a6b"
-          transform="translate({RANGE.x} {RANGE.z}) rotate({(-RANGE.rotationY * 180) / Math.PI})"
-        />
-        <rect
-          x={-CASINO_HALL.width / 2}
-          y={-CASINO_HALL.depth}
-          width={CASINO_HALL.width}
-          height={CASINO_HALL.depth}
-          fill="#6b4a12"
-          transform="translate({CASINO.x} {CASINO.z}) rotate({(-CASINO.rotationY * 180) / Math.PI})"
-        />
-        <rect
-          x={-UNIT_DOOR.width / 2}
-          y={-UNIT_DOOR.depth}
-          width={UNIT_DOOR.width}
-          height={UNIT_DOOR.depth}
-          fill="#4c2f9e"
-          transform="translate({LASER_DOOR.x} {LASER_DOOR.z}) rotate({(-LASER_DOOR.rotationY *
-            180) /
-            Math.PI})"
-        />
-        {#each ARENA_ZONES as zone (zone.name)}
-          <!-- The way there without a pointer is to walk -->
-          <text
-            onclick={() => ontravel({ zone })}
-            x={{ Bowling: -45, Boxing: 27 }[zone.name] ?? zone.x}
-            y={zone.z}
-            text-anchor="middle"
-            font-size="3.4"
-            font-weight="600"
-            stroke="#141a2c"
-            stroke-width="0.8"
-            paint-order="stroke"
-            aria-hidden="true"
-            class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
-          >
-            {zone.name}
-          </text>
-        {/each}
-      {:else if floor === 'laser'}
-        {#each planOf(floor, { doors, city, bedrooms }).shapes as shape, i (i)}
-          {@render rect(shape.rect, shape.color)}
-        {/each}
-      {:else if floor === 'mall'}
-        {@render rect(MALL_PLATFORM, '#6b7280')}
-        {@render rect(STREET, '#8a7a62')}
-        {#each COUNTERS as shop (shop)}
-          {@render rect(shopRect(shop), '#6f4a2f')}
-        {/each}
-        {#each MALL_FURNITURE as furniture, i (i)}
-          {@render rect(furniture, 'rgb(0 0 0 / 0.3)')}
-        {/each}
-        <!-- The train -->
-        {@render rect(
-          {
-            left: -6.6,
-            right: 6.6,
-            north: MALL_PLATFORM.south + 0.2,
-            south: MALL_PLATFORM.south + 2.9
-          },
-          '#c8432b'
-        )}
-        {#each MALL_ZONES as zone (zone.name)}
-          <!-- The way there without a pointer is to walk -->
-          <text
-            onclick={() => ontravel({ zone })}
-            x={zone.x}
-            y={zone.z}
-            text-anchor="middle"
-            font-size="2"
-            font-weight="600"
-            stroke="#141a2c"
-            stroke-width="0.5"
-            paint-order="stroke"
-            aria-hidden="true"
-            class="cursor-pointer fill-[#fde9c8] hover:fill-amber-400"
-          >
-            {zone.name}
-          </text>
-        {/each}
-      {:else if floor === 'bedrooms'}
-        {#each [LANDING, ...corridorsOf(count)] as area, i (i)}
-          {@render rect(area, '#6f4a2f')}
-        {/each}
-        {#each SHARED_ROOMS as room, i (room.name)}
-          {@const { left, right, north, south } = roomRect(sharedDoorOf(room), SHARED_WIDTH)}
-          <g
-            onclick={() => ontravel({ zone: SHARED_ZONES[i] })}
-            class="cursor-pointer hover:brightness-125"
-            aria-hidden="true"
-          >
-            {@render rect({ left, right, north, south }, '#8a6a35')}
-            {#each room.name.split(' ') as word, line (line)}
-              <text
-                x={(left + right) / 2}
-                y={(north + south) / 2 + 0.4 + (line - (room.name.split(' ').length - 1) / 2) * 1.4}
-                text-anchor="middle"
-                font-size="1.2"
-                font-weight="600"
-                fill="#fde9c8"
+            {#each floor === 'laser' ? [...OPEN_FLOORS, floor] : OPEN_FLOORS as other (other)}
+              <button
+                onclick={() => {
+                  floor = other;
+                  areFloorsListed = false;
+                }}
+                aria-pressed={floor === other}
+                class="flex h-12 cursor-pointer items-center gap-3 px-2 text-left {floor === other
+                  ? 'bg-[#67638A]'
+                  : 'hover:bg-[#56536E]'}"
               >
-                {word}
-              </text>
+                <img src={FLOOR_ICONS[other]} alt="" class="size-10" />
+                <span class="grow font-semibold">{FLOOR_NAMES[other]}</span>
+                <span class="text-sm text-[#DEDAE8]">{howMany(other)}</span>
+              </button>
             {/each}
-          </g>
-        {/each}
-        {#each { length: count }, number (number)}
-          {@const bedroom = bedrooms[number]}
-          {@const { left, right, north, south } = bedroomRect(number)}
-          {@const walls = bedroom && optionOf(bedroom, 'walls').color?.toString(16)}
-          <!-- The way there without a pointer is to walk -->
-          <g
-            onclick={() => ontravel({ bedroom: number })}
-            class="cursor-pointer hover:brightness-125"
-            aria-hidden="true"
-          >
-            <rect
-              x={left}
-              y={north}
-              width={right - left}
-              height={south - north}
-              rx="0.3"
-              fill={walls ? `#${walls.padStart(6, '0')}` : '#2b3144'}
-              stroke={number === ownBedroomNumber ? '#fbbf24' : 'none'}
-              stroke-width="0.25"
-            />
-            {#if bedroom}
-              <image
-                href={bedroom.member.avatar_url ?? DEFAULT_AVATAR}
-                x={(left + right) / 2 - 1.5}
-                y={(north + south) / 2 - 2}
-                width="3"
-                height="3"
-                style:clip-path="circle(50%)"
-              />
-            {/if}
-            <text
-              x={(left + right) / 2}
-              y={(north + south) / 2 + (bedroom ? 2.3 : 0.3)}
-              text-anchor="middle"
-              font-size="0.9"
-              fill={bedroom ? '#ffffff' : '#8b93ab'}
-              textLength={bedroom && bedroom.member.username.length > 11 ? 5.6 : undefined}
-              lengthAdjust="spacingAndGlyphs"
-            >
-              {bedroom?.member.username ?? 'Free'}
-            </text>
-          </g>
-        {/each}
-      {:else}
-        {#each city.streets as street, i (i)}
-          {@render rect(street, '#d9c5a0')}
-        {/each}
-
-        <!-- The list next to it does the same for keyboards and screen readers -->
-        {#each doors as door, i (door.userId)}
-          {@const { left, right, north, south } = city.rooms[i]}
-          {@const isPointed = pointedId === door.userId}
-          {@const center = { x: (left + right) / 2, y: (north + south) / 2 }}
-          <g
-            onclick={() => ontravel({ userId: door.userId })}
-            onpointerenter={() => (pointedId = door.userId)}
-            onpointerleave={() => (pointedId = null)}
-            opacity={isFound(door) ? 1 : 0.2}
-            class="cursor-pointer"
-            aria-hidden="true"
-          >
-            <rect
-              x={left + 0.3}
-              y={north + 0.3}
-              width={right - left - 0.6}
-              height={south - north - 0.6}
-              rx="0.6"
-              fill={isPointed ? '#b8862f' : '#7a3a50'}
-            />
-            <image
-              href={door.member.avatar_url}
-              x={center.x - 3.2}
-              y={center.y - 3.2}
-              width="6.4"
-              height="6.4"
-              style:clip-path="circle(50%)"
-            />
-          </g>
-        {/each}
-
-        {#each doors as { userId, member }, i (userId)}
-          {#if pointedId === userId}
-            {@const { left, right, north } = city.rooms[i]}
-            {@render label((left + right) / 2, north, member.username)}
-          {/if}
-        {/each}
-      {/if}
-      <!-- We're the first, drawn last to be on top -->
-      {#each on(floor).toReversed() as { id, x, z, username, avatarUrl } (id)}
-        <g
-          style:transform="translate({x}px, {z}px)"
-          style:transition="transform {POSITIONS_MS}ms linear"
-          class="pointer-events-none motion-reduce:transition-none!"
+          </div>
+        {/if}
+      </div>
+      {#if floor !== 'laser'}
+        <button
+          onclick={() => travel({ floor }, FLOOR_NAMES[floor])}
+          aria-label="Go to: {FLOOR_NAMES[floor]}"
+          class="h-11 px-5 {GREY_BUTTON}"
         >
-          <g style:transform="scale({size})">
-            <circle r="3.2" fill={id === null ? '#dc2626' : '#16a34a'} />
-            <circle r="2.7" fill="white" />
-            <image
-              href={avatarUrl}
-              x="-2.5"
-              y="-2.5"
-              width="5"
-              height="5"
-              style:clip-path="circle(50%)"
-            />
-            {@render label(0, -3.2, username)}
-          </g>
-        </g>
-      {/each}
-    </svg>
+          Go
+        </button>
+      {/if}
+      <button
+        onclick={onclose}
+        aria-label="Close"
+        class="ml-auto grid size-11 cursor-pointer place-items-center hover:bg-[#454359]"
+      >
+        <span class="icon-[mdi--close] size-6" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    {#if floor === 'house'}
+      <HousePlan
+        people={on('house')}
+        everyMs={POSITIONS_MS}
+        leavingFor={leaving?.at ?? null}
+        glideMs={GLIDE_MS}
+        bind:pointed={pointedArea}
+        ontravel={travel}
+      />
+    {:else}
+      <FloorPlan
+        {floor}
+        {doors}
+        {city}
+        {bedrooms}
+        {ownBedroomNumber}
+        people={on(floor)}
+        everyMs={POSITIONS_MS}
+        {isFound}
+        bind:pointedId
+        ontravel={travel}
+      />
+    {/if}
+
+    <div class="flex h-6 items-center justify-center gap-4">
+      <p role="status" class="font-semibold text-[#FFB900]">
+        {leaving ? `Off to ${leaving.name}` : ''}
+      </p>
+      {#if leaving}
+        <div class="flex gap-0.5 bg-[#1B1924] p-0.5" aria-hidden="true">
+          {#each TILES as color, i (color)}
+            <span
+              class="tile h-4 w-6"
+              style:background={color}
+              style:animation-delay="{(i * GLIDE_MS) / TILES.length}ms"
+            ></span>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  <div class="flex flex-col gap-3 bg-[#383748] p-4 pt-2 md:col-start-1 md:px-5 md:pb-5">
+    {#if !query}
+      <h3 class="font-semibold text-[#D3CFDE]">Around now</h3>
+      <div class="relative flex justify-center gap-1 px-5 pb-11">
+        <div
+          class="absolute inset-x-2 bottom-0 h-24 border-t-[7px] border-[#456052] bg-[#33473D]"
+          aria-hidden="true"
+        ></div>
+        {#each around.slice(0, MAX_SEATED) as { key, name, avatarUrl, place, way }, i (key)}
+          <button
+            onclick={() => way && travel(way, name)}
+            disabled={way === null}
+            title={place}
+            aria-label="Join {name}: {place}"
+            class="relative z-1 flex min-w-0 flex-1 flex-col items-center enabled:cursor-pointer enabled:hover:brightness-110"
+          >
+            <span
+              class="mb-1 max-w-full truncate rounded-md bg-[#0B0B12]/85 px-1.5 text-sm font-bold"
+            >
+              {name}
+            </span>
+            <img src={avatarUrl} alt="" class="size-13" />
+            <span
+              class="h-5 w-15 border-x-[10px] border-black/20 bg-clip-border"
+              style:background={SHIRTS[i]}
+            ></span>
+            <span class="absolute top-full mt-2.5 max-w-full truncate text-xs">
+              {shortPlace(place)}
+            </span>
+          </button>
+        {/each}
+        {#if around.length < MAX_SEATED}
+          <button
+            onclick={() => travel(CINEMA, 'Cinema')}
+            aria-label="Take a seat in the cinema"
+            class="relative mt-14 mb-2 h-11 flex-1 {GOLD_BUTTON}"
+          >
+            Sit
+          </button>
+        {/if}
+        <div
+          class="absolute inset-x-0 bottom-0 grid h-10 place-items-center border-x-16 border-t-[7px] border-[#33473D] bg-[#2C3D35] text-sm font-semibold"
+        >
+          {around.length === 0 ? 'Nobody else yet' : ''}
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <img src={FLOOR_ICONS.bedrooms} alt="" class="size-14" />
+        <span class="grow">
+          <span class="block text-lg font-bold">Bedrooms</span>
+          <span class="block text-sm text-[#D3CFDE]">{howMany('bedrooms') || 'Nobody there'}</span>
+        </span>
+        <button
+          onclick={() => (floor = 'bedrooms')}
+          aria-label="See the bedrooms"
+          class="h-11 cursor-pointer border border-[#A5A1BB] px-4 font-semibold hover:bg-[#454359]"
+        >
+          See
+        </button>
+      </div>
+
+      <div class="flex flex-col">
+        {#if around.length > MAX_SEATED}
+          {#snippet everyoneAround()}
+            {#each around as { key, name, avatarUrl, place, way } (key)}
+              {@render person(name, avatarUrl, shortPlace(place), () => way && travel(way, name))}
+            {/each}
+          {/snippet}
+          {@render group('Here now', around.length, everyoneAround)}
+        {/if}
+        {#if pending.length > 0}
+          {#snippet everyPending()}{@render owners(pending)}{/snippet}
+          {@render group('Pending', pending.length, everyPending)}
+        {/if}
+        {#snippet everyone()}{@render owners(doors)}{/snippet}
+        {@render group('Everyone', doors.length, everyone)}
+      </div>
+    {/if}
+
+    <div class="mt-auto flex flex-col gap-2">
+      {#if !query && !openGroup}
+        <div class="hidden min-h-24 items-center gap-3 md:flex">
+          <img src={peek.icon} alt="" class="size-24" />
+          <span class="min-w-0">
+            <span class="block font-serif text-xl leading-tight font-bold">{peek.name}</span>
+            <span class="mt-1 line-clamp-3 text-sm text-[#D3CFDE]">{peek.about}</span>
+          </span>
+        </div>
+      {/if}
+      <button
+        onclick={() =>
+          ownBedroomNumber === null
+            ? (floor = 'bedrooms')
+            : travel({ bedroom: ownBedroomNumber }, 'your room')}
+        class="flex h-12 items-center justify-center gap-2 {GREY_BUTTON}"
+      >
+        <span class="icon-[mdi--home-outline] size-5" aria-hidden="true"></span>
+        {ownBedroomNumber === null ? 'Find a free room' : 'Go home'}
+      </button>
+    </div>
   </div>
 </div>
 
-{#snippet label(x: number, y: number, text: string)}
-  <text
-    {x}
-    y={y - 0.6}
-    text-anchor="middle"
-    font-size="3.6"
-    font-weight="600"
-    fill="#231509"
-    stroke="#f3ead7"
-    stroke-width="1"
-    paint-order="stroke"
-    class="pointer-events-none"
-  >
-    {text}
-  </text>
+{#snippet group(name: string, count: number, list: import('svelte').Snippet)}
+  {@const isOpen = openGroup === name}
+  <div class="border-b border-[#504E64]">
+    <button
+      onclick={() => {
+        openGroup = isOpen ? null : name;
+        openedId = null;
+      }}
+      aria-expanded={isOpen}
+      class="flex h-11 w-full cursor-pointer items-center gap-2 text-left font-semibold hover:bg-[#454359]"
+    >
+      <span class="grow">{name}</span>
+      <span class={name === 'Pending' ? 'text-[#FFB900]' : 'text-[#D3CFDE]'}>{count}</span>
+      <span class="icon-[mdi--chevron-down] size-5 {isOpen ? 'rotate-180' : ''}" aria-hidden="true"
+      ></span>
+    </button>
+    {#if isOpen}
+      <ul class="flex max-h-52 flex-col overflow-y-auto pb-2">{@render list()}</ul>
+    {/if}
+  </div>
 {/snippet}
 
-{#snippet rect({ left, right, north, south }: Rect, fill: string)}
-  <rect x={left} y={north} width={right - left} height={south - north} {fill} />
+{#snippet person(name: string, avatarUrl: string, about: string, go: () => void)}
+  <li>
+    <button
+      onclick={go}
+      class="flex w-full cursor-pointer items-center gap-3 px-2 py-1.5 text-left hover:bg-[#454359]"
+    >
+      <img src={avatarUrl} alt="" class="size-8 shrink-0" />
+      <span class="grow truncate">{name}</span>
+      <span class="max-w-28 shrink-0 truncate text-sm text-[#D3CFDE]">{about}</span>
+    </button>
+  </li>
 {/snippet}
+
+<!-- Straight to their room of the museum, unless they also have a bedroom -->
+{#snippet owners(list: Door[])}
+  {#each list as { userId, member, pendingCount } (userId)}
+    {@const bedroom = bedroomOf(userId)}
+    {@const isOpen = openedId === userId}
+    <li class={isOpen ? 'bg-[#454359]' : ''}>
+      <button
+        onclick={() =>
+          bedroom === null ? visit(userId, member.username) : (openedId = isOpen ? null : userId)}
+        onpointerenter={() => (pointedId = userId)}
+        onpointerleave={() => (pointedId = null)}
+        onfocus={() => (pointedId = userId)}
+        onblur={() => (pointedId = null)}
+        aria-expanded={bedroom === null ? undefined : isOpen}
+        class="flex w-full cursor-pointer items-center gap-3 px-2 py-1.5 text-left hover:bg-[#454359]"
+      >
+        <img src={member.avatar_url} alt="" class="size-8 shrink-0" />
+        <span class="grow truncate">{member.username}</span>
+        {#if pendingCount > 0}
+          <span class="shrink-0 text-sm font-semibold text-[#FFB900]">{pendingCount} pending</span>
+        {/if}
+      </button>
+      {#if isOpen && bedroom !== null}
+        <div class="flex gap-2 px-2 pt-1 pb-3">
+          <button onclick={() => visit(userId, member.username)} class="h-10 flex-1 {GOLD_BUTTON}">
+            Lore room
+          </button>
+          <button
+            onclick={() => travel({ bedroom }, `the bedroom of ${member.username}`)}
+            class="h-10 flex-1 border border-[#A5A1BB] {GREY_BUTTON}"
+          >
+            Bedroom
+          </button>
+        </div>
+      {/if}
+    </li>
+  {/each}
+{/snippet}
+
+<style>
+  .where-to :is(button, input):focus-visible {
+    outline: 3px solid #ffb900;
+    outline-offset: 2px;
+  }
+  .tile {
+    animation: light 1ms both;
+  }
+  @keyframes light {
+    from {
+      opacity: 0.2;
+    }
+  }
+</style>

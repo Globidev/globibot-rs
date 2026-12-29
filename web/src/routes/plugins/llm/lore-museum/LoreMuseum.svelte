@@ -288,6 +288,8 @@
   let isPreviewRiding = $state(false);
   // Counts travels, to fade in after each
   let travels = $state(0);
+  // With the map: its name is on a sign for a moment
+  let arrivedAt = $state<string | null>(null);
   let isChatting = $state(false);
   // Since we started writing: people are told before he hears them
   let isButlerListening = $state(false);
@@ -1566,6 +1568,7 @@
 
   function travel(to: Destination) {
     isMapOpen = false;
+    arrivedAt = null;
     closePanel();
     if (isPlayingDarts) visitors.leaveDarts();
     if (playedTable) leaveTable(playedTable);
@@ -3472,6 +3475,14 @@
   {#key travels}
     {#if travels > 0}
       <div class="arriving pointer-events-none absolute inset-0 bg-black" aria-hidden="true"></div>
+      {#if arrivedAt}
+        <p
+          onanimationend={() => (arrivedAt = null)}
+          class="arrived pointer-events-none absolute inset-x-0 top-1/5 mx-auto w-fit max-w-[90%] border-8 border-[#492C21] border-t-[#6B4430] bg-[#B8862F] px-8 pt-2 pb-3 text-center font-serif text-3xl font-bold text-[#1F1405] first-letter:uppercase"
+        >
+          {arrivedAt}
+        </p>
+      {/if}
     {/if}
   {/key}
 
@@ -3550,28 +3561,20 @@
         if (event.target === event.currentTarget) isMapOpen = false;
       }}
       aria-labelledby="museum-map-title"
-      class="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-5xl rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/30"
+      class="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-[80rem] bg-transparent shadow-[8px_8px_0_rgb(0_0_0/0.45)] backdrop:bg-black/30"
     >
-      <div class="flex flex-col gap-3 p-4">
-        <div class="flex items-center justify-between">
-          <h2 id="museum-map-title" class="font-serif text-xl font-semibold text-amber-100">
-            Where to?
-          </h2>
-          <button
-            onclick={() => (isMapOpen = false)}
-            class="cursor-pointer text-xs text-gray-400 hover:text-white"
-          >
-            Close
-          </button>
-        </div>
-        <CityMap
-          doors={content.doors}
-          bedrooms={visitors.bedrooms}
-          {ownBedroomNumber}
-          positions={shownPositions}
-          ontravel={travel}
-        />
-      </div>
+      <CityMap
+        doors={content.doors}
+        bedrooms={visitors.bedrooms}
+        {ownBedroomNumber}
+        positions={shownPositions}
+        loungers={visitors.loungers().map(({ member }) => member)}
+        ontravel={(to, name) => {
+          travel(to);
+          arrivedAt = name;
+        }}
+        onclose={() => (isMapOpen = false)}
+      />
     </dialog>
   {/if}
 
@@ -3849,6 +3852,20 @@
     }
   }
 
+  .arrived {
+    animation: arrived 2.2s both;
+    rotate: -1.6deg;
+  }
+  @keyframes arrived {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    15%,
+    80% {
+      opacity: 1;
+    }
+  }
   .arriving {
     animation: fade-out 0.5s ease-in forwards;
   }
