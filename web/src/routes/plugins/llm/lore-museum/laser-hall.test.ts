@@ -88,7 +88,7 @@ it('stops shots at floors, rails and ramps', () => {
   // Over the ramp to the tower, and through it
   expect(isInSight(at(-6, -2.5, 3.5), at(-6, 2.5, 3.5))).toBe(true);
   expect(isInSight(at(-6, -2.5, 1.5), at(-6, 2.5, 1.5))).toBe(false);
-  expect(isInSight(at(-12, -3, 1.5), at(-12, 3, 1.5))).toBe(true);
+  expect(isInSight(at(-12, -2.4, 1.5), at(-12, 2.4, 1.5))).toBe(true);
   expect(endOfShot(at(12, 23, 1), { x: 0, y: 1, z: 0 }).y).toBeCloseTo(UPSTAIRS - 0.2);
   expect(endOfShot(at(-8.75, 0, 5), { x: 0, y: -1, z: 0 }).y).toBeCloseTo(UPSTAIRS / 2);
   expect(endOfShot(at(-35, -12), { x: -1, y: 0, z: 0 }).x).toBeCloseTo(-HALF_HALL.x);

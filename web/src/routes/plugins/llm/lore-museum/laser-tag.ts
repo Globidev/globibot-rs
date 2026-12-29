@@ -54,6 +54,11 @@ export type LaserPlayer = {
   /** Who they hit the most, and how often */
   favorite: [id: number, times: number] | null;
 };
+export type LaserRecords = {
+  wins: [name: string, wins: number, rounds: number][];
+  /** In one round */
+  scores: [name: string, points: number][];
+};
 export type LaserTag = {
   phase: 'waiting' | 'ready' | 'playing' | 'over';
   /** Everyone goes to their place when it changes */
@@ -65,6 +70,8 @@ export type LaserTag = {
   /** How often each team was down as a whole */
   wipes: [number, number];
   players: LaserPlayer[];
+  /** Best first. Older plugins have none */
+  records?: LaserRecords;
 };
 export type LaserNow = LaserTag & { receivedAt: number };
 export type LaserShot = { by: number; to: [number, number, number]; hit: number | null };
@@ -361,6 +368,7 @@ export function createLaserTag(callbacks: {
   }
 
   function writeOnDoor() {
+    door.showRecords(laser?.records);
     // An older plugin
     if (!laser) return door.write([['OPENS SOON', '#c4b5fd']]);
     if (laser.phase === 'waiting') {

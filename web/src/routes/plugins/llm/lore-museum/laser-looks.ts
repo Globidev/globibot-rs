@@ -15,6 +15,7 @@ import {
   type Point3
 } from './laser-hall';
 import { buildNeon, cylinder, glow, place } from './living-room';
+import type { LaserRecords } from './laser-tag';
 import { buildBarrels, buildCarpet, buildHaze, buildMurals, buildTubes } from './laser-decor';
 
 /** Of the two teams */
@@ -347,10 +348,18 @@ export function createLaserDoor() {
   const board = glow(new THREE.PlaneGeometry(6, 1.5), { map: texture });
   board.position.set(0, 3.75, 0.05);
   const group = new THREE.Group();
+  // On the side of the way to the circuit
+  const records = newCanvas(880, 960);
+  const recordsTexture = canvasTexture(records.canvas);
+  const leaderboard = place(
+    { x: -width / 2 - 0.03, y: height / 2, z: -depth / 2, rotationY: -Math.PI / 2 },
+    [glow(new THREE.PlaneGeometry(4.4, 4.8), { map: recordsTexture })]
+  );
   group.add(
     walls,
     neon,
     board,
+    leaderboard,
     ...frames,
     strip([width + 0.1, 0.08, 0.06], [0, height, 0.02], VIOLET),
     ...[-1, 1].map((way) =>
@@ -362,8 +371,18 @@ export function createLaserDoor() {
     )
   );
   let shown = '';
+  let shownRecords = '';
   return {
     group,
+    showRecords(best: LaserRecords | undefined) {
+      const json = JSON.stringify(best ?? null);
+      if (json === shownRecords) return;
+      shownRecords = json;
+      leaderboard.visible = best !== undefined;
+      if (!best) return;
+      paintRecords(records.context, best);
+      recordsTexture.needsUpdate = true;
+    },
     /** Two lines, each with its color */
     write(lines: [text: string, color: string][]) {
       const json = JSON.stringify(lines);
@@ -381,6 +400,47 @@ export function createLaserDoor() {
       texture.needsUpdate = true;
     }
   };
+}
+
+/** 880 by 960 */
+function paintRecords(context: CanvasRenderingContext2D, { wins, scores }: LaserRecords) {
+  context.fillStyle = '#07060f';
+  context.fillRect(0, 0, 880, 960);
+  context.strokeStyle = VIOLET;
+  context.lineWidth = 10;
+  context.strokeRect(5, 5, 870, 950);
+  context.textBaseline = 'middle';
+  const write = (text: string, x: number, y: number, size: number, color: string, room: number) => {
+    context.font = `800 ${size}px system-ui, sans-serif`;
+    context.fillStyle = color;
+    context.fillText(text, x, y, room);
+  };
+  const lists = [
+    {
+      title: '🏆 MOST WINS',
+      color: LASER_COLORS[0],
+      lines: wins.map(([name, won, rounds]) => [name, `${won} of ${rounds}`])
+    },
+    {
+      title: '⚡ BEST ROUND',
+      color: LASER_COLORS[1],
+      lines: scores.map(([name, points]) => [name, `${points} points`])
+    }
+  ];
+  lists.forEach(({ title, color, lines }, i) => {
+    const top = 70 + i * 460;
+    context.textAlign = 'left';
+    write(title, 50, top, 62, color, 780);
+    if (lines.length === 0) write('Nobody yet', 50, top + 90, 46, '#8b8aa8', 780);
+    lines.forEach(([name, value], k) => {
+      const y = top + 85 + k * 66;
+      context.textAlign = 'left';
+      write(`${k + 1}.`, 50, y, 46, '#8b8aa8', 60);
+      write(name, 115, y, 46, k === 0 ? '#facc15' : '#ffffff', 460);
+      context.textAlign = 'right';
+      write(value, 830, y, 46, '#c4b5fd', 240);
+    });
+  });
 }
 
 /** For the bots, whose faces nobody has a picture of */

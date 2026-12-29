@@ -15,6 +15,7 @@ export const HALL_HEIGHT = 8.4;
 export const UPSTAIRS = 3.2;
 const SLAB = 0.2;
 const RAIL = 0.9;
+const TALL = 5.6;
 
 type Point = { x: number; z: number };
 export type Point3 = { x: number; y: number; z: number };
@@ -128,6 +129,47 @@ const HALF: Piece[] = [
     [-26, -24.6, 22, 22.6],
     [-12, -10.8, 17.6, 18.2]
   ]),
+  // What makes corridors and small rooms out of it: people meet at corners, not from across the hall
+  ...upTo('wall', 0, UPSTAIRS - SLAB, [
+    [-13.8, -11, 11.6, 12],
+    [-25.6, -22.6, 9.6, 10],
+    [-34, -30, 6.4, 6.8],
+    [-22.2, -21.8, 1.5, 6.4],
+    [-21.8, -20, 6, 6.4],
+    [-14.2, -13.8, -20.5, -15.6],
+    [-32.2, -31.8, -16.8, -12.8],
+    [-27, -22.6, -7, -6.6],
+    [2, 2.4, 20.5, 23],
+    [10, 10.4, 22, 25],
+    [15.4, 15.8, 20.5, 23],
+    [-5.6, -2.2, 8, 8.4],
+    // Of the room under the platform
+    [-21, -20.6, -13.4, -8.6]
+  ]),
+  // Up to above the heads of who is upstairs, who doesn't see over them
+  ...upTo('wall', 0, TALL, [
+    [-17.2, -16.8, 13.5, 20.4],
+    [-2.2, -1.8, 8, 13.5],
+    [1.8, 2.2, 14.5, 19],
+    [-12, -7, 3.2, 3.6],
+    [-12.2, -11.8, -7.6, -2.6],
+    [-5.2, -4.8, -13.8, -8.6]
+  ]),
+  // Upstairs too: between who walks on the balcony, and along its rail
+  ...upTo('wall', UPSTAIRS, UPSTAIRS + 2, [
+    [-24, -23.6, 22.7, 25],
+    [-12.8, -12.4, 22.7, 25],
+    [3.4, 3.8, 22.7, 25],
+    [14, 14.4, 22.7, 25],
+    [-21.5, -18, 20.46, 20.7],
+    [-10, -7, 20.46, 20.7],
+    [3.5, 6.5, 20.46, 20.7],
+    [10.8, 13.6, 20.46, 20.7],
+    [0.3, 1.63, 8.6, 9],
+    [-4.86, -4.6, 2.2, 4.86],
+    [-4.86, -4.6, -4.86, -2.6],
+    [-19.5, -16.5, -8.3, -8.04]
+  ]),
   ...upTo('base', 0, 2, [[-34.5, -33.5, -0.5, 0.5]])
 ];
 const MIDDLE: Piece[] = [
@@ -187,7 +229,7 @@ export const HOME_REACH = 3.5;
 export const MAX_SHOTS = 20;
 /** That a hit at the other base takes. With fewer it doesn't count */
 export const BASE_SHOTS = 8;
-export const GOAL_POINTS = 400;
+export const GOAL_POINTS = 300;
 export const PLAY_MINUTES = 10;
 /** Whether someone is at the base of a team */
 export const isHome = (team: number, { x, z }: Point, feet: number) =>

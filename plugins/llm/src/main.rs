@@ -80,6 +80,7 @@ use grand_prix::{BEST_LAPS_KEY, BestLaps};
 use ideas::{IDEAS_KEY, Ideas};
 use image_generation::{DailyCounts, ImageSettings};
 use images::{Consent, MessageImages};
+use laser_tag::LASER_RECORDS_KEY;
 use movie_nights::{MovieNights, NIGHTS_KEY};
 use museum::Museum;
 use openrouter::{
@@ -243,6 +244,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the records of the shooting range")?
             .unwrap_or_default();
+        let laser_records = storage
+            .get_opt::<laser_tag::Records>(LASER_RECORDS_KEY)
+            .await
+            .context("Failed to load the records of the laser tag")?
+            .unwrap_or_default();
         let purses = storage
             .get_opt::<Purses>(PURSES_KEY)
             .await
@@ -281,6 +287,7 @@ async fn main() -> anyhow::Result<()> {
             best_laps,
             whiteboard,
             shooting_records,
+            laser_records,
             purses,
             chat_log,
             secrets,
@@ -431,6 +438,19 @@ async fn main() -> anyhow::Result<()> {
                 let records = museum.changed_shooting_records().await;
                 if let Err(err) = storage.set(SHOOTING_KEY, &records).await {
                     tracing::error!("Failed to save the records of the shooting range: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_laser_records = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let records = museum.changed_laser_records().await;
+                if let Err(err) = storage.set(LASER_RECORDS_KEY, &records).await {
+                    tracing::error!("Failed to save the records of the laser tag: {err:?}");
                 }
             }
         }
@@ -717,6 +737,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = shooting => {
             tracing::info!("Shooting range task has shut down");
+        },
+        _ = save_laser_records => {
+            tracing::info!("Laser tag record saving task has shut down");
         },
         _ = save_shooting_records => {
             tracing::info!("Shooting records saving task has shut down");
@@ -1951,6 +1974,7 @@ impl LlmPlugin {
         best_laps: BestLaps,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
+        laser_records: laser_tag::Records,
         purses: Purses,
         chat_log: ChatLog,
         secrets: Secrets,
@@ -2057,6 +2081,7 @@ impl LlmPlugin {
                 best_laps,
                 whiteboard,
                 shooting_records,
+                laser_records,
                 purses,
                 chat_log,
                 secrets,

@@ -7,15 +7,18 @@
 //! Points are for people hit, for a whole team down at once, and for shots at the other base.
 // ponytail: what a shot hits is whatever the website says, within reason. It's among friends
 
-use std::{collections::BTreeMap, f32::consts::PI, sync::LazyLock};
+use std::{cmp::Reverse, collections::BTreeMap, f32::consts::PI, sync::LazyLock};
 
-use globibot_core::{serenity::all::UserId, storage::DiscordProfile};
+use globibot_core::{
+    serenity::all::UserId,
+    storage::{self, DiscordProfile, StorageValue},
+};
 use itertools::Itertools;
 use rand::{
     random_bool, random_range,
     seq::{IndexedRandom, SliceRandom},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const STEPS_PER_SECOND: u32 = 20;
 /// Of steps between two messages with where the bots are
@@ -31,6 +34,7 @@ const HALF_DEPTH: f32 = 25.0;
 const UPSTAIRS: f32 = 3.2;
 const SLAB: f32 = 0.2;
 const RAIL: f32 = 0.9;
+const TALL_WALL: f32 = 5.6;
 
 /// From west to east, from north to south
 type Sides = [f32; 4];
@@ -87,6 +91,9 @@ const fn high_crate(sides: Sides) -> Piece {
 const fn wall(sides: Sides) -> Piece {
     piece(sides, 0.0, UPSTAIRS - SLAB)
 }
+const fn tall_wall(sides: Sides) -> Piece {
+    piece(sides, 0.0, TALL_WALL)
+}
 const fn low_crate(sides: Sides) -> Piece {
     piece(sides, 0.0, 1.0)
 }
@@ -97,7 +104,7 @@ const fn base(sides: Sides) -> Piece {
 /// The other half of the hall is the same, turned around its middle. A test compares them with the
 /// ones of the website
 #[rustfmt::skip]
-const HALF: [Piece; 72] = [
+const HALF: [Piece; 103] = [
     slab([-37.0, -28.0, 13.0, 25.0]),
     slab([-28.0, 20.0, 20.5, 25.0]),
     slab([-1.75, 1.75, 5.0, 20.5]),
@@ -169,6 +176,37 @@ const HALF: [Piece; 72] = [
     low_crate([-18.6, -17.4, -11.4, -10.6]),
     low_crate([-26.0, -24.6, 22.0, 22.6]),
     low_crate([-12.0, -10.8, 17.6, 18.2]),
+    wall([-13.8, -11.0, 11.6, 12.0]),
+    wall([-25.6, -22.6, 9.6, 10.0]),
+    wall([-34.0, -30.0, 6.4, 6.8]),
+    wall([-22.2, -21.8, 1.5, 6.4]),
+    wall([-21.8, -20.0, 6.0, 6.4]),
+    wall([-14.2, -13.8, -20.5, -15.6]),
+    wall([-32.2, -31.8, -16.8, -12.8]),
+    wall([-27.0, -22.6, -7.0, -6.6]),
+    wall([2.0, 2.4, 20.5, 23.0]),
+    wall([10.0, 10.4, 22.0, 25.0]),
+    wall([15.4, 15.8, 20.5, 23.0]),
+    wall([-5.6, -2.2, 8.0, 8.4]),
+    wall([-21.0, -20.6, -13.4, -8.6]),
+    tall_wall([-17.2, -16.8, 13.5, 20.4]),
+    tall_wall([-2.2, -1.8, 8.0, 13.5]),
+    tall_wall([1.8, 2.2, 14.5, 19.0]),
+    tall_wall([-12.0, -7.0, 3.2, 3.6]),
+    tall_wall([-12.2, -11.8, -7.6, -2.6]),
+    tall_wall([-5.2, -4.8, -13.8, -8.6]),
+    high_wall([-24.0, -23.6, 22.7, 25.0]),
+    high_wall([-12.8, -12.4, 22.7, 25.0]),
+    high_wall([3.4, 3.8, 22.7, 25.0]),
+    high_wall([14.0, 14.4, 22.7, 25.0]),
+    high_wall([-21.5, -18.0, 20.46, 20.7]),
+    high_wall([-10.0, -7.0, 20.46, 20.7]),
+    high_wall([3.5, 6.5, 20.46, 20.7]),
+    high_wall([10.8, 13.6, 20.46, 20.7]),
+    high_wall([0.3, 1.63, 8.6, 9.0]),
+    high_wall([-4.86, -4.6, 2.2, 4.86]),
+    high_wall([-4.86, -4.6, -4.86, -2.6]),
+    high_wall([-19.5, -16.5, -8.3, -8.04]),
     base([-34.5, -33.5, -0.5, 0.5]),
 ];
 #[rustfmt::skip]
@@ -272,7 +310,7 @@ const SAFE_SECONDS: f32 = 3.0;
 /// Between two shots of someone. The website makes them wait a bit more
 const SHOT_SECONDS: f32 = 0.15;
 /// The first team that has them wins
-const GOAL_POINTS: u32 = 400;
+const GOAL_POINTS: u32 = 300;
 const HIT_POINTS: u32 = 5;
 const WIPE_POINTS: u32 = 30;
 const BASE_POINTS: u32 = 10;
@@ -718,6 +756,59 @@ impl Player {
     }
 }
 
+pub const LASER_RECORDS_KEY: &str = "latest";
+/// Of each list
+const SHOWN_RECORDS: usize = 5;
+
+/// Of everyone who stayed until the end of a round
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Records(BTreeMap<UserId, Record>);
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Record {
+    name: String,
+    rounds: u32,
+    wins: u32,
+    /// Points in one round
+    best: u32,
+}
+
+impl StorageValue for Records {
+    type Format = storage::JsonFormat;
+
+    const REDIS_NS: &'static str = "llm_laser_tag";
+}
+
+/// Best first
+#[derive(Debug, Serialize)]
+struct RecordsView<'a> {
+    /// How many of how many rounds
+    wins: Vec<(&'a str, u32, u32)>,
+    scores: Vec<(&'a str, u32)>,
+}
+
+impl Records {
+    fn view(&self) -> RecordsView<'_> {
+        let records = self.0.values();
+        RecordsView {
+            wins: records
+                .clone()
+                .filter(|it| it.wins > 0)
+                // With as many, whoever needed fewer rounds
+                .sorted_by_key(|it| (Reverse(it.wins), it.rounds))
+                .take(SHOWN_RECORDS)
+                .map(|it| (it.name.as_str(), it.wins, it.rounds))
+                .collect(),
+            scores: records
+                .filter(|it| it.best > 0)
+                .sorted_by_key(|it| Reverse(it.best))
+                .take(SHOWN_RECORDS)
+                .map(|it| (it.name.as_str(), it.best))
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct PlayerView<'a> {
     id: u64,
@@ -750,6 +841,7 @@ pub struct View<'a> {
     /// How often each team was down as a whole
     wipes: [u32; 2],
     players: Vec<PlayerView<'a>>,
+    records: RecordsView<'a>,
 }
 
 /// What everyone sees of a shot. Where it went is in the scene
@@ -771,6 +863,7 @@ pub struct Step {
     pub shots: Vec<Shot>,
     /// More than where the bots are
     pub has_changed: bool,
+    pub has_new_records: bool,
 }
 
 // ponytail: rounds aren't saved, a restart ends them
@@ -832,6 +925,7 @@ pub struct LaserTag {
     lights: [Light; 2],
     wipes: [u32; 2],
     players: Vec<Player>,
+    pub records: Records,
 }
 
 impl Default for LaserTag {
@@ -846,6 +940,7 @@ impl Default for LaserTag {
             lights: [Light::START; 2],
             wipes: [0; 2],
             players: Vec::new(),
+            records: Records::default(),
         }
     }
 }
@@ -861,6 +956,39 @@ fn place_of_team(team: usize, index: usize) -> [f32; 3] {
 }
 
 impl LaserTag {
+    pub fn new(records: Records) -> Self {
+        Self {
+            records,
+            ..Self::default()
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self {
+            round: self.round,
+            ..Self::new(std::mem::take(&mut self.records))
+        };
+    }
+
+    fn keep_records(&mut self) {
+        let [blue, red] = self.team_scores;
+        for player in &self.players {
+            let Some(user_id) = player.user_id else {
+                continue;
+            };
+            let has_won = if player.team == 0 {
+                blue > red
+            } else {
+                red > blue
+            };
+            let record = self.records.0.entry(user_id).or_default();
+            record.name.clone_from(&player.name);
+            record.rounds += 1;
+            record.wins += u32::from(has_won);
+            record.best = record.best.max(player.score);
+        }
+    }
+
     pub fn is_running(&self) -> bool {
         self.phase != Phase::Waiting
     }
@@ -878,6 +1006,7 @@ impl LaserTag {
             team_scores: self.team_scores,
             bases_dark_ms: self.bases_lit_at.map(ms),
             wipes: self.wipes,
+            records: self.records.view(),
             players: self
                 .players
                 .iter()
@@ -1015,10 +1144,7 @@ impl LaserTag {
         };
         if self.people() == 1 {
             // The bots don't play alone
-            *self = Self {
-                round: self.round,
-                ..Self::default()
-            };
+            self.reset();
         } else if self.is_playing() {
             let left = &self.players[index];
             let (team, place) = (left.team, left.place);
@@ -1166,12 +1292,11 @@ impl LaserTag {
                 Phase::Playing => {
                     self.phase = Phase::Over;
                     self.until = self.clock + OVER_SECONDS;
+                    self.keep_records();
+                    step.has_new_records = true;
                 }
                 Phase::Over | Phase::Waiting => {
-                    *self = Self {
-                        round: self.round,
-                        ..Self::default()
-                    }
+                    self.reset();
                 }
             }
         }
@@ -1489,6 +1614,7 @@ mod tests {
             ("UPSTAIRS", UPSTAIRS),
             ("SLAB", SLAB),
             ("RAIL", RAIL),
+            ("TALL", TALL_WALL),
             ("BASE_LIGHT", BASE_LIGHT),
             ("HOME_REACH", HOME_REACH),
             ("MAX_SHOTS", MAX_SHOTS),
@@ -1665,8 +1791,17 @@ mod tests {
         game.team_scores[0] = GOAL_POINTS - BASE_POINTS;
         wait(&mut game, BASE_DARK_SECONDS, |_| None);
         assert!(hit(&mut game, 3, near(1, 30.0)));
-        game.step(|_| None);
+        assert!(game.step(|_| None).has_new_records);
         assert_eq!(game.phase, Phase::Over);
+        // Best first, only of who won. They stay once everyone has left
+        for id in 1..=10 {
+            game.leave(id);
+        }
+        assert!(!game.is_running());
+        let RecordsView { wins, scores } = game.records.view();
+        assert_eq!(wins.len(), TEAM_SIZE);
+        assert!(wins.iter().all(|(_, won, of)| (*won, *of) == (1, 1)));
+        assert!(scores.is_sorted_by(|a, b| a.1 >= b.1) && scores[0].1 == 35);
     }
 
     /// With people who aren't there, for the bots to play by themselves

@@ -125,6 +125,7 @@ pub struct Museum {
     foosball_started: Notify,
     boxing_started: Notify,
     laser_started: Notify,
+    laser_records_changed: Notify,
     shooting_changed: Notify,
     shooting_records_changed: Notify,
     casino_changed: Notify,
@@ -1167,6 +1168,7 @@ impl Museum {
         best_laps: BestLaps,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
+        laser_records: laser_tag::Records,
         purses: Purses,
         chat_log: ChatLog,
         secrets: Secrets,
@@ -1201,7 +1203,7 @@ impl Museum {
                 bowling: Default::default(),
                 foosball: Foosball::default(),
                 boxing: Boxing::default(),
-                laser_tag: LaserTag::default(),
+                laser_tag: LaserTag::new(laser_records),
                 shooting: Shooting::new(shooting_records),
                 casino: Casino::new(purses),
                 claw: Claw::new(claw),
@@ -1232,6 +1234,7 @@ impl Museum {
             foosball_started: Notify::new(),
             boxing_started: Notify::new(),
             laser_started: Notify::new(),
+            laser_records_changed: Notify::new(),
             shooting_changed: Notify::new(),
             shooting_records_changed: Notify::new(),
             casino_changed: Notify::new(),
@@ -1314,6 +1317,12 @@ impl Museum {
     pub async fn changed_shooting_records(&self) -> shooting::Records {
         self.shooting_records_changed.notified().await;
         self.people.lock().shooting.records.clone()
+    }
+
+    /// Same for the laser tag
+    pub async fn changed_laser_records(&self) -> laser_tag::Records {
+        self.laser_records_changed.notified().await;
+        self.people.lock().laser_tag.records.clone()
     }
 
     /// Same for the chips, and what people do with them
@@ -1755,6 +1764,9 @@ impl Museum {
                     break;
                 }
                 let step = laser_tag.step(|id| place_in_hall(visitors, id));
+                if step.has_new_records {
+                    self.laser_records_changed.notify_one();
+                }
                 if !step.shots.is_empty() {
                     self.send(ToVisitor::LaserBattleShots { shots: step.shots });
                 }
@@ -3211,6 +3223,7 @@ mod tests {
             BestLaps::default(),
             Whiteboard::default(),
             shooting::Records::default(),
+            laser_tag::Records::default(),
             Purses::default(),
             ChatLog::default(),
             Secrets::default(),
