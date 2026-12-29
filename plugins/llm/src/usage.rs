@@ -33,7 +33,7 @@ pub enum UsageKind {
     NightlyLore,
     /// Whether to join a conversation without being pinged
     ChimeInCheck,
-    /// What the butler and the bossman of the Movie House say
+    /// What the butler, the bossman and Sal of the Movie House say
     Butler,
 }
 

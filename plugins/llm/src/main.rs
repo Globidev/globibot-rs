@@ -569,7 +569,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let [butler, bossman] = [butler::Host::Butler, butler::Host::Bossman].map(|host| {
+    let [butler, bossman, sal] = butler::Host::ALL.map(|host| {
         let museum = &museum;
         let llm_plugin = Arc::clone(&plugin.inner);
         async move {
@@ -671,6 +671,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = bossman => {
             tracing::info!("Bossman task has shut down");
+        },
+        _ = sal => {
+            tracing::info!("Sal's task has shut down");
         },
         _ = emojis => {
             tracing::info!("Emoji task has shut down");
@@ -1453,7 +1456,7 @@ impl LoreBook {
         prompt
     }
 
-    /// Of the ones the butler or the bossman thinks of, by name
+    /// Of the ones a host of the house thinks of, by name
     fn known_facts(&self, situation: &butler::Situation) -> Vec<(String, Vec<String>)> {
         self.lore_by_user
             .values()

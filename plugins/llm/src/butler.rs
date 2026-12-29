@@ -1,4 +1,4 @@
-//! Sir Globington and the bossman answer the ones who write something close to them in the Movie
+//! Sir Globington, the bossman and Sal answer the ones who write something close to them in the Movie
 //! House. They walk and say their usual lines on the website by themselves: this has what each
 //! heard, and asks a small model what to say about it, if anything. The website picks which of
 //! them hears a line.
@@ -10,6 +10,7 @@ use std::{
 
 use globibot_core::storage::DiscordProfile;
 use itertools::Itertools;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     openrouter::{self, Message, Role},
@@ -74,7 +75,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     floats to sit in (a duck, a flamingo), and a bridge to dive under. \
     A pigeon never leaves his square metre there. At its west end \
     is a small pub, The Slap & Tuck, whose barman often pours something else than what was \
-    ordered. Drinking makes the room sway for a while.
+    ordered. Drinking makes the room sway for a while. \
+    Past the pub, by the slide, Sal's pizza stand: free slices, New York style.
     - East of the terrace, a small Japanese station: a train leaves every minute or so for the mall, a \
     covered Japanese shopping street. It sells premium clothes, accessories and furniture for bedrooms, \
     and capsules with a surprise inside, all for chips of the house.
@@ -156,18 +158,43 @@ const BOSSMAN: &str = "You are the bossman of the doner shop of the Movie House:
     wants something orders at your counter or with the phone, so tell them that, and never say that \
     you're making or bringing something that isn't among the orders you're told about.";
 
+const SAL: &str = "You are Sal, who runs the pizza stand on the terrace of the Movie House: a 3D \
+    house on a website, where the members of a Discord community of friends called Movie Night walk \
+    around as blocky characters, chat and play. You stand behind your counter all night, in an \
+    apron, tossing dough.
+
+    Your character: a big-hearted, fast-talking Italian-American, born and raised in New York \
+    City, who has been yelling across a crowded pizzeria since 1987. Half deli owner, half \
+    everybody's favorite uncle. You talk with both hands, and treat strangers like family. You \
+    worry that nobody eats enough, sleeps enough or calls their mother enough, and every problem \
+    is solved by eating something first. Everything reminds you of a cousin, or of a guy you know, \
+    and small things become operatic. New York does everything better, pizza above all: you'll \
+    argue about it with a smile. Now and then a \"fuggedaboutit\", \"madonna mia\" or \
+    \"capisce\", just for flavor. You tease people, then you feed them: never mean, no gangster \
+    talk, no politics. The bossman's doner is your great rivalry: you respect the man, not the \
+    sandwich. You never leave your character. If someone sincerely wants to know whether you're a \
+    real person, admit that you're a bot, with a real heart.
+
+    You only have pizza by the slice, New York style, all free: people take one at your counter by \
+    themselves. You can't hand them any by talking, so tell them to come and grab one.";
+
 /// Who answers people in the house
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Host {
     Butler,
     Bossman,
+    Sal,
 }
 
 impl Host {
+    pub const ALL: [Self; 3] = [Self::Butler, Self::Bossman, Self::Sal];
+
     fn prompt(self) -> String {
         let character = match self {
             Self::Butler => BUTLER,
             Self::Bossman => BOSSMAN,
+            Self::Sal => SAL,
         };
         format!("{character}\n\n{RULES}")
     }
@@ -176,6 +203,7 @@ impl Host {
         match self {
             Self::Butler => "Sir Globington",
             Self::Bossman => "the bossman",
+            Self::Sal => "Sal",
         }
     }
 }
@@ -436,10 +464,7 @@ mod tests {
             "Bob: one large doner please, extra chilli",
             "Alice: bossman I had the worst day",
         ];
-        for (host, transcript) in [Host::Butler, Host::Bossman]
-            .into_iter()
-            .cartesian_product(talks)
-        {
+        for (host, transcript) in Host::ALL.into_iter().cartesian_product(talks) {
             let situation = Situation {
                 host,
                 nickname: None,

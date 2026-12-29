@@ -195,7 +195,7 @@ type ServerMessage =
       cookbook?: string | null;
       instruments?: Players;
       has_butler?: boolean;
-      has_bossman?: boolean;
+      hosts?: Host[];
       has_whiteboard?: boolean;
       ideas?: Idea[];
       movie_nights?: MovieNight[];
@@ -278,6 +278,7 @@ type ServerMessage =
       text: string;
       emojis?: Emojis;
     }
+  | { type: 'sal_said'; said_at: number; member: DiscordMember; text: string }
   | { type: 'discord_deleted'; message_id: string }
   | { type: 'lore_changed' };
 
@@ -290,6 +291,9 @@ export const BUTLER: DiscordMember = {
   username: 'Sir Globington',
   avatar_url: null
 };
+
+/** Same id in the llm plugin */
+export const SAL: DiscordMember = { user_id: '1987', username: 'Sal', avatar_url: null };
 
 /** Sent as indexes: add new ones at the end. Keys 1 to 7 */
 export const EMOTES = ['👋', '😂', '❤️', '👏', '🤔', '🎉', '👎', VANISH];
@@ -394,8 +398,7 @@ export function connectVisitors(onlorechange: () => void) {
   let hasTrivia = $state(false);
   let knownTouches = $state.raw<TouchName[]>([]);
   // Whether he hears what's written close to him
-  let hasButler = $state(false);
-  let hasBossman = $state(false);
+  let hosts = $state.raw<Host[]>([]);
   // Who of them answered last, and when
   let lastHost: { host: Host; at: number } | null = null;
   // Whether the plugin knows about it
@@ -418,6 +421,7 @@ export function connectVisitors(onlorechange: () => void) {
   let canBringBackDrawing = $state(false);
   // Until the scene shows it
   let butlerAnswer: string | null = null;
+  let salAnswer: string | null = null;
   // Until the scene shows them
   let touches: Touch[] = [];
   let race = $state.raw<RaceNow | null>(null);
@@ -517,8 +521,7 @@ export function connectVisitors(onlorechange: () => void) {
       trivia = null;
       hasTrivia = false;
       knownTouches = [];
-      hasButler = false;
-      hasBossman = false;
+      hosts = [];
       hasWhiteboard = false;
       ideas = undefined;
       movieNights = undefined;
@@ -570,8 +573,8 @@ export function connectVisitors(onlorechange: () => void) {
       hasTrivia = message.trivia !== undefined;
       trivia = untilNow(message.trivia ?? null);
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
-      hasButler = message.has_butler ?? false;
-      hasBossman = message.has_bossman ?? false;
+      // Older plugins only have the butler
+      hosts = message.hosts ?? (message.has_butler ? ['butler'] : []);
       hasWhiteboard = message.has_whiteboard ?? false;
       ideas = message.ideas;
       movieNights = message.movie_nights;
@@ -651,6 +654,10 @@ export function connectVisitors(onlorechange: () => void) {
       butlerAnswer = message.text;
       lastHost = { host: 'butler', at: Date.now() };
       keepMessage(message.said_at, BUTLER, message.text, null);
+    } else if (message.type === 'sal_said') {
+      salAnswer = message.text;
+      lastHost = { host: 'sal', at: Date.now() };
+      keepMessage(message.said_at, message.member, message.text, null);
     } else if (message.type === 'chat_log') {
       const log = message.lines.map(({ said_at, member, text, emojis: own, message_id }) => ({
         id: said_at,
@@ -1017,15 +1024,13 @@ export function connectVisitors(onlorechange: () => void) {
       send({
         type: 'say',
         text,
-        is_near_butler: host === 'butler',
-        is_near_bossman: host === 'bossman'
+        host,
+        // For older plugins
+        is_near_butler: host === 'butler'
       }),
     /** The ones who listen, in this version of the plugin */
-    get hosts(): Host[] {
-      return [
-        ...(hasButler ? ['butler' as const] : []),
-        ...(hasBossman ? ['bossman' as const] : [])
-      ];
+    get hosts() {
+      return hosts;
     },
     /** Who answered last, if that's still the same conversation */
     lastHost: () => (lastHost && Date.now() - lastHost.at < SAME_TALK_MS ? lastHost.host : null),
@@ -1033,6 +1038,12 @@ export function connectVisitors(onlorechange: () => void) {
     takeButlerAnswer() {
       const answer = butlerAnswer;
       butlerAnswer = null;
+      return answer;
+    },
+    /** Same for Sal */
+    takeSalAnswer() {
+      const answer = salAnswer;
+      salAnswer = null;
       return answer;
     },
     /** Of someone close enough, null to stop listening */

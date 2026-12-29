@@ -180,6 +180,7 @@ import { bedroomChairs, chairAt, chairNear, CHAIRS, INSTRUMENT_CHAIRS, type Chai
 import { buildHeld, createInstruments, GRIPS, HOLDS } from './instrument-models';
 import { SAXOPHONE, type Players } from './instruments';
 import { createPuffs, VANISH, VANISH_SECONDS } from './vanish';
+import { createPizzeria, isAtPizzeria } from './pizzeria';
 import { createSnacking, createPub, isAtBar, pour, pumpAt } from './pub';
 import {
   beep,
@@ -362,6 +363,7 @@ type Callbacks = {
   onfinishdoner: () => void;
   /** What the butler answers to someone, only once */
   takeButlerAnswer: () => string | null;
+  takeSalAnswer: () => string | null;
   /** What he lets slip, null for nothing */
   takeSecretHint: () => string | null;
   /** Sorted */
@@ -607,7 +609,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.72.0';
+const MUSEUM_VERSION = '1.73.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -873,12 +875,14 @@ export function createLoreMuseum(
   }
 
   const isNearPizza = () =>
+    isAtPizzeria(visitor.position) ||
     Math.hypot(visitor.position.x - TABLE_SPOT.x, visitor.position.z - TABLE_SPOT.z) < 3;
 
   function takeSlice() {
     if (!isNearPizza() || heldSnack(settings.accessories) !== null) return;
     snacking.fill();
     callbacks.onhold(PIZZA);
+    if (isAtPizzeria(visitor.position)) pizzeria.serve();
   }
 
   /** Or takes a bite */
@@ -1010,6 +1014,8 @@ export function createLoreMuseum(
   const elevatorMusic = createElevatorMusic();
   const pub = createPub();
   house.group.add(pub.group);
+  const pizzeria = createPizzeria();
+  house.group.add(pizzeria.group);
   const museumHub = createMuseumHub();
   scene.add(museumHub.group);
   const houseLamps = house.lamps.map((lamp) => lamp.clone());
@@ -4608,6 +4614,9 @@ export function createLoreMuseum(
     updateTripods();
     updatePool(seconds, now);
     pub.update(seconds, reducedMotion.matches ? 0 : now, visitor.position);
+    pizzeria.update(seconds, reducedMotion.matches ? 0 : now, positions());
+    const salAnswer = callbacks.takeSalAnswer();
+    if (salAnswer) pizzeria.say(salAnswer);
     updateOwnDoner();
     for (const [userId, { desk, figures }] of rooms) {
       const isOurs = isWriting && userId === insideId;
@@ -4728,12 +4737,13 @@ export function createLoreMuseum(
     sawUs: secrets.emoted,
     unlockCloset: secrets.unlockCloset,
     foundStar: secrets.foundStar,
-    /** Who of the butler and the bossman can hear us, the closest first */
+    /** Who of the ones who answer can hear us, the closest first */
     hostsNear(): Host[] {
       if (insideId !== null) return [];
       const hosts: [Host, THREE.Object3D | undefined][] = [
         ['butler', butler.group],
-        ['bossman', bossman?.group]
+        ['bossman', bossman?.group],
+        ['sal', pizzeria.sal]
       ];
       return hosts
         .map(([host, group]) => ({
@@ -4799,7 +4809,8 @@ export function createLoreMuseum(
     staff: () =>
       [
         { name: 'Sir Globington', emoji: '🎩', group: butler.group },
-        { name: 'The bossman', emoji: '🥙', group: bossman?.group }
+        { name: 'The bossman', emoji: '🥙', group: bossman?.group },
+        { name: 'Sal', emoji: '🍕', group: pizzeria.sal }
       ].flatMap(({ name, emoji, group }) =>
         group ? [{ name, emoji, x: group.position.x, z: group.position.z }] : []
       ),

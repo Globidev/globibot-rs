@@ -91,6 +91,7 @@ export const HOUSE_ZONES = [
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
   { name: 'Pub', x: -23.8, z: 22, yaw: Math.PI / 2 },
+  { name: 'Pizzeria', x: -16.2, z: 29.9, yaw: Math.PI / 2 },
   { name: 'Pool', x: 1.5, z: 27.6, yaw: Math.PI },
   { name: 'Station', x: 30, z: 18.6, yaw: Math.PI }
 ];
@@ -325,6 +326,9 @@ export const FLOATS: { x: number; z: number; yaw: number; animal: 'duck' | 'flam
   { x: 3.6, z: 36.8, yaw: 0.8, animal: 'duck' },
   { x: 14, z: 33, yaw: 1.4, animal: null }
 ];
+/** Sal's, on the terrace past the pub */
+export const PIZZERIA_SPOT: Spot = { x: TERRACE.left, y: 0, z: 29.9, rotationY: Math.PI / 2 };
+export const PIZZERIA = { width: 5.2, depth: 2.4 };
 export const DECKCHAIR_SPOTS: Spot[] = [
   ...[-13.6, -11.8, -10, -8.2].map((x) => ({ x, y: 0, z: 25.6, rotationY: 0 })),
   // Looking at the pool from its other end
@@ -389,6 +393,7 @@ export const HOUSE_FURNITURE: Rect[] = [
     south: BAR.z + BAR.depth / 2
   },
   ...PUB_TABLES.map((spot) => around(spot, 0.9, 0.9)),
+  footprint(PIZZERIA_SPOT, PIZZERIA.width, PIZZERIA.depth),
   around(
     { x: DIVIDER.x, z: (DIVIDER.north + DIVIDER.south) / 2 },
     0.2,

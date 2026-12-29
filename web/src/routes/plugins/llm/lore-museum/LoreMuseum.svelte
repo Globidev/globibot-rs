@@ -100,6 +100,7 @@
     completeMention,
     hasMention,
     hostFor,
+    HOST_NAMES,
     type Host,
     isOneOf,
     splitMentions,
@@ -115,7 +116,7 @@
   import { VANISH } from './vanish';
   import TouchWheel from './TouchWheel.svelte';
   import { TOUCHES, WHEEL, WHEEL_RADIUS, type TouchName } from './touches';
-  import { BUTLER, EMOTES, MAX_CHAT_CHARS, type VisitorConnection } from './visitors.svelte';
+  import { BUTLER, EMOTES, MAX_CHAT_CHARS, SAL, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
     content: MuseumContent;
@@ -295,7 +296,7 @@
   let arrivedAt = $state<string | null>(null);
   let isChatting = $state(false);
   // Since we started writing: people are told before he hears them
-  // Who of the butler and the bossman hears us, the closest first
+  // Who of the ones who answer hears us, the closest first
   let hostsNear = $state.raw<Host[]>([]);
   let chatText = $state('');
   let lastHost = $state<Host | null>(null);
@@ -313,6 +314,7 @@
     // Not reactive, but who sits down has just said something
     ...visitors.loungers().map(({ member }) => member),
     BUTLER,
+    SAL,
     ...(botMember ? [botMember] : []),
     ...visitors.messages.map(({ member }) => member).toReversed()
   ]);
@@ -1180,6 +1182,7 @@
             ownEmotes.push({ id: nextEmoteId++, emoji: '⚡' });
           },
           takeButlerAnswer: visitors.takeButlerAnswer,
+          takeSalAnswer: visitors.takeSalAnswer,
           takeSecretHint: visitors.takeSecretHint,
           ideas: () => ideas,
           movieNights: () => visitors.movieNights,
@@ -1189,12 +1192,13 @@
           onsecretpanel: (panel) => (secretPanel = panel),
           takeSecretNews: visitors.takeSecretNews,
           honoured: () => visitors.secrets?.honoured ?? [],
-          // The parrot wouldn't dare to repeat the butler, nor the bossman
+          // The parrot wouldn't dare to repeat the butler, nor the others who answer
           lastSaid: () =>
             visitors.messages.findLast(
               ({ discordId, member }) =>
                 discordId === null &&
                 member !== BUTLER &&
+                member.user_id !== SAL.user_id &&
                 member.user_id !== visitors.bot()?.member.user_id
             ) ?? null,
           guestbookNews: () => roomNews,
@@ -2312,7 +2316,7 @@
       enterkeyhint="send"
       autocomplete="off"
       placeholder={listener
-        ? `The ${listener} (an AI) can hear you…`
+        ? `${HOST_NAMES[listener]} (an AI) can hear you…`
         : 'Say something to everyone here…'}
       aria-label="Chat message"
       class="min-w-0 flex-1 rounded-full border border-gray-600 bg-black/80 px-4 py-2 outline-none focus:border-amber-400"

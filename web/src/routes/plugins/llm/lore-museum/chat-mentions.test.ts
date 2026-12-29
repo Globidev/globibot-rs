@@ -27,7 +27,7 @@ it('finds the names it knows, the longest first', () => {
   expect(splitMentions('@', [''])).toEqual(['@']);
 });
 
-it('knows who of the butler and the bossman a line is for', () => {
+it('knows who of the butler, the bossman and Sal a line is for', () => {
   const called = (text: string) => hostFor(text, [], null, 'Döner Dave');
   for (const text of ['@Sir Globington where is the pool?', 'thanks globington!', 'Globington?']) {
     expect(called(text)).toBe('butler');
@@ -35,7 +35,18 @@ it('knows who of the butler and the bossman a line is for', () => {
   for (const text of ['yo bossman', 'BOSS MAN!', '@döner dave hi', 'globibot?']) {
     expect(called(text)).toBe('bossman');
   }
-  for (const text of ['', 'globi', 'hey @Globi', 'the butler', 'globingtons', 'boss', 'dave']) {
+  for (const text of ['@Sal one slice', 'hey sal!']) expect(called(text)).toBe('sal');
+  for (const text of [
+    '',
+    'salad',
+    'universal',
+    'globi',
+    'hey @Globi',
+    'the butler',
+    'globingtons',
+    'boss',
+    'dave'
+  ]) {
     expect(called(text)).toBe(null);
   }
   // Whoever is called first, even when the other one is close

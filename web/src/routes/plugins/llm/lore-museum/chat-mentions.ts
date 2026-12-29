@@ -32,8 +32,13 @@ export const isOneOf = (name: string, names: string[]) => names.some((some) => i
 export const hasMention = (text: string, wanted: string[], names: string[]) =>
   splitMentions(text, names).some((part) => typeof part !== 'string' && isOneOf(part.name, wanted));
 
-/** The ones who answer in the house: Sir Globington and the bossman */
-export type Host = 'butler' | 'bossman';
+/** The ones who answer in the house: Sir Globington, the bossman and Sal of the pizzeria */
+export type Host = 'butler' | 'bossman' | 'sal';
+export const HOST_NAMES: Record<Host, string> = {
+  butler: 'The butler',
+  bossman: 'The bossman',
+  sal: 'Sal'
+};
 
 /** Who a line is for, one of them at most: whoever is called by their name, with or without an @ and
  * from anywhere, then who of the ones `near` (the closest first) answered last, then the closest.
@@ -49,6 +54,7 @@ export function hostFor(
     ['bossman', 'bossman'],
     ['boss man', 'bossman'],
     ['globibot', 'bossman'],
+    ['sal', 'sal'],
     [botName?.toLowerCase() ?? '', 'bossman']
   ];
   const lower = text.toLowerCase();

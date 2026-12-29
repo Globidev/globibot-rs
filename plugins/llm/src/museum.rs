@@ -110,6 +110,15 @@ const SAVE_WHITEBOARD_AFTER: Duration = Duration::from_secs(10);
 /// Twitch's limit
 const MAX_CHANNEL_CHARS: usize = 25;
 
+/// In the chat. Not someone of Discord: nobody has such a small id
+fn sal() -> DiscordProfile {
+    DiscordProfile {
+        user_id: UserId::new(1987),
+        username: "Sal".to_string(),
+        avatar_url: None,
+    }
+}
+
 #[derive(Debug)]
 pub struct Museum {
     people: Mutex<People>,
@@ -132,7 +141,7 @@ pub struct Museum {
     purses_changed: Notify,
     trivia_started: Notify,
     /// By `Host`
-    host_heard: [Notify; 2],
+    host_heard: [Notify; Host::ALL.len()],
     /// It started, or something ended early
     race_changed: Notify,
     /// Another one is on, or how long it is. Also for the music
@@ -253,7 +262,7 @@ struct People {
     cookbook: Option<MessageId>,
     instruments: Instruments,
     /// By `Host`
-    listeners: [Listener; 2],
+    listeners: [Listener; Host::ALL.len()],
     whiteboard: Whiteboard,
     ideas: Ideas,
     movie_nights: MovieNights,
@@ -484,12 +493,12 @@ enum FromVisitor {
     /// To everyone in the museum. Not kept: whoever comes later doesn't see it
     Say {
         text: String,
-        /// Close enough to the butler, who walks on the website. Older ones don't say so
+        /// Who it's for among the ones who answer: the website knows where they are
+        #[serde(default)]
+        host: Option<Host>,
+        /// Of older ones, which only know the butler
         #[serde(default)]
         is_near_butler: bool,
-        /// Same for the bossman, one of them at most
-        #[serde(default)]
-        is_near_bossman: bool,
     },
     /// Changes the channel of a TV for everyone, empty to turn it off. `screen` is which TV, in all of
     /// these: older pages only know the first one
@@ -875,10 +884,10 @@ enum ToVisitor<'a> {
         casino: casino::View<'a>,
         mall: purse::View<'a>,
         orders: orders::View<'a>,
-        /// This version has a butler who listens
+        /// The ones who listen, in this version
+        hosts: [Host; Host::ALL.len()],
+        /// For older pages
         has_butler: bool,
-        /// And a bossman
-        has_bossman: bool,
         /// Same for the whiteboard. It's only sent to who asks for it: it's big
         has_whiteboard: bool,
         ideas: Vec<&'a Idea>,
@@ -1132,6 +1141,12 @@ enum ToVisitor<'a> {
         /// The ones in the text, which can be from other servers
         emojis: &'a Emojis,
     },
+    /// He's only in the house
+    SalSaid {
+        said_at: u64,
+        member: &'a DiscordProfile,
+        text: &'a str,
+    },
     /// The bot did, in the same channel. Or in the house, as the bossman, without a `message_id`
     BotSaid {
         said_at: u64,
@@ -1227,7 +1242,7 @@ impl Museum {
                 pets: Pets::default(),
                 cookbook: None,
                 instruments: Instruments::default(),
-                listeners: [Host::Butler, Host::Bossman].map(Listener::new),
+                listeners: Host::ALL.map(Listener::new),
                 whiteboard,
                 chat_log,
                 secrets,
@@ -1659,10 +1674,15 @@ impl Museum {
     pub fn say_as(&self, host: Host, text: &str) {
         let people = &mut *self.people.lock();
         people.listeners[host as usize].say(text, Instant::now());
-        let member = (host == Host::Bossman).then(|| people.bot.clone());
+        let member = match host {
+            Host::Butler => None,
+            Host::Bossman => Some(people.bot.clone()),
+            Host::Sal => Some(sal()),
+        };
         let emojis = &Emojis::new();
         let said_at = people.chat_log.add(member, text, emojis, None);
         self.chat_log_changed.notify_one();
+        let sal = sal();
         self.send(match host {
             Host::Butler => ToVisitor::ButlerSaid { said_at, text },
             Host::Bossman => ToVisitor::BotSaid {
@@ -1671,6 +1691,11 @@ impl Museum {
                 member: &people.bot,
                 text,
                 emojis,
+            },
+            Host::Sal => ToVisitor::SalSaid {
+                said_at,
+                member: &sal,
+                text,
             },
         });
     }
@@ -2592,8 +2617,8 @@ impl Museum {
             mall: people.casino.purses.view(),
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
+            hosts: Host::ALL,
             has_butler: true,
-            has_bossman: true,
             has_whiteboard: true,
             ideas: people.ideas.all(ideas::now()),
             movie_nights: people.movie_nights.all(unix_now()),
@@ -2804,8 +2829,8 @@ impl Museum {
             }
             FromVisitor::Say {
                 text,
+                host,
                 is_near_butler,
-                is_near_bossman,
             } => {
                 // One line, whatever was sent
                 let text = text.split_whitespace().join(" ");
@@ -2821,11 +2846,7 @@ impl Museum {
                         text: &text,
                         emojis: &emojis,
                     });
-                    let hosts = [
-                        (Host::Butler, is_near_butler),
-                        (Host::Bossman, is_near_bossman),
-                    ];
-                    for (host, _) in hosts.into_iter().filter(|(_, is_near)| *is_near) {
+                    if let Some(host) = host.or(is_near_butler.then_some(Host::Butler)) {
                         listeners[host as usize].hear(&member.username, &text, Instant::now());
                         self.host_heard[host as usize].notify_one();
                     }
@@ -3930,7 +3951,7 @@ mod tests {
         // The bossman heard nothing of that
         assert!(museum.ask_host(Host::Bossman).is_none());
 
-        send(json!({ "type": "say", "text": "hungry", "is_near_bossman": true }));
+        send(json!({ "type": "say", "text": "hungry", "host": "bossman" }));
         messages.try_recv().unwrap();
         museum.host_heard(Host::Bossman).await;
         let situation = museum.ask_host(Host::Bossman).unwrap();
@@ -3946,6 +3967,18 @@ mod tests {
                 &said["message_id"]
             ),
             (&json!("bot_said"), &json!("Globibot"), &Value::Null)
+        );
+
+        send(json!({ "type": "say", "text": "a slice", "host": "sal" }));
+        messages.try_recv().unwrap();
+        assert!(museum.ask_host(Host::Bossman).is_none());
+        let situation = museum.ask_host(Host::Sal).unwrap();
+        assert_eq!(situation.transcript, "Alice: a slice");
+        museum.say_as(Host::Sal, "Ayyy!");
+        let said = parse(&messages.try_recv().unwrap());
+        assert_eq!(
+            (&said["type"], &said["member"]["username"]),
+            (&json!("sal_said"), &json!("Sal"))
         );
     }
 
