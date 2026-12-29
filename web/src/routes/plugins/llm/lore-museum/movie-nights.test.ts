@@ -62,5 +62,5 @@ it('keeps the time through its field', () => {
 
 it('is not where people arrive', () => {
   expect(isAtMarquee(ARRIVAL)).toBe(false);
-  expect(isAtMarquee({ x: 0, z: 1.2 })).toBe(true);
+  for (const z of [-1.5, 1.2, 8.5]) expect(isAtMarquee({ x: 0, z })).toBe(true);
 });

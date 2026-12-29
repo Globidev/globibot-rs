@@ -2463,13 +2463,14 @@ export function createLoreMuseum(
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
     if (laneAt(x, z) !== null && insideId === null) return 'trivia';
-    if (insideId === null && callbacks.movieNights() && isAtMarquee(visitor.position)) {
-      return 'marquee';
-    }
     if (closeAttraction()) return 'attraction';
     if (freeChair()) return 'takeChair';
     if (nearPet !== null) return 'pet';
     if (isNearButler()) return 'butler';
+    // It's reached from far away: what's closer comes first
+    if (insideId === null && callbacks.movieNights() && isAtMarquee(visitor.position)) {
+      return 'marquee';
+    }
     return 'door';
   }
 

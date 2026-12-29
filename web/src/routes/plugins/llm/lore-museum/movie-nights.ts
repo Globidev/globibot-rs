@@ -84,8 +84,9 @@ export function nextEvening(now: number): number {
  * ball, for who arrives to see the TV below it */
 export const MARQUEE = { x: 0, y: 3.86, z: 0.05, width: 5.6, height: 1.3 };
 
+/** From where it's easy to read: the whole dance floor, up to where people arrive */
 export const isAtMarquee = ({ x, z }: { x: number; z: number }) =>
-  Math.abs(x - MARQUEE.x) < MARQUEE.width / 2 && Math.abs(z - MARQUEE.z) < 2.2;
+  Math.abs(x - MARQUEE.x) < 5 && z > MARQUEE.z - 2.2 && z < MARQUEE.z + 9;
 
 const PIXELS = { width: 2048, height: 476 };
 const RED = 0x8f1420;
