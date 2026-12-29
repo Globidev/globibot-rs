@@ -14,6 +14,7 @@
   onMount(() => {
     pluginStore.listenForUpdates();
     authStore.loadUserProfile();
+    return authStore.keepSession();
   });
   onDestroy(() => {
     pluginStore.stopListeningForUpdates();

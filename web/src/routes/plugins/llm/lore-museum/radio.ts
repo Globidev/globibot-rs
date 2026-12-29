@@ -35,8 +35,10 @@ export function loudnessAt({ x, z }: { x: number; z: number }): number {
   return FAR_LOUDNESS + (1 - FAR_LOUDNESS) * closeness;
 }
 
-export async function searchStations(text: string): Promise<Station[]> {
+/** Null when the plugin doesn't know who we are anymore */
+export async function searchStations(text: string): Promise<Station[] | null> {
   const res = await fetch(`/plugin-api/llm/radio/search?text=${encodeURIComponent(text)}`);
+  if (res.status === 401) return null;
   if (!res.ok) throw new Error(`Failed to search for radios: ${res.status}`);
   return res.json();
 }

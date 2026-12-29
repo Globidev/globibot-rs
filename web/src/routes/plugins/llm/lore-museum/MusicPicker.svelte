@@ -67,7 +67,10 @@
     isSearching = true;
     try {
       found = await searchStations(text);
-      radioHint = found.length > 0 ? '' : 'No station like that. Try a genre, or a shorter name';
+      if (!found) radioHint = 'You were logged out: load the page again';
+      else if (found.length === 0)
+        radioHint = 'No station like that. Try a genre, or a shorter name';
+      else radioHint = '';
     } catch (err) {
       console.error(err);
       radioHint = "The list of stations doesn't answer. Try again later";

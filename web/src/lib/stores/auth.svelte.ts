@@ -1,4 +1,7 @@
 import { errorText } from '$lib/errorText';
+
+const KEEP_SESSION_MS = 5 * 60_000;
+
 class AuthStore {
   user = $state<DiscordMember | null>(null);
   initialized = $state(false);
@@ -19,6 +22,27 @@ class AuthStore {
     } finally {
       this.initialized = true;
     }
+  }
+
+  /**
+   * Plugins only know who we are for a day after the bot last looked it up, which it does when asked
+   * for our profile: pages that stay open have to ask again, or everything answers 401 at some point.
+   * What we know about ourselves stays the same, also when it fails. Returns what stops it
+   */
+  keepSession(): () => void {
+    const ask = () => {
+      if (this.user) fetch('/api/discord/profile').catch(() => {});
+    };
+    // Computers that slept come back to a page whose timer hasn't run
+    const onvisible = () => {
+      if (document.visibilityState === 'visible') ask();
+    };
+    const timer = setInterval(ask, KEEP_SESSION_MS);
+    document.addEventListener('visibilitychange', onvisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onvisible);
+    };
   }
 
   async login(code: string, state: string): Promise<DiscordMember> {
