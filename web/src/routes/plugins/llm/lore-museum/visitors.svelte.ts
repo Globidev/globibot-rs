@@ -7,7 +7,7 @@ import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { BowlingAim, BowlingGame, BowlingThrow } from './bowling';
 import type { BoxingMove, BoxingNow, Stance } from './boxing';
-import type { LaserBot, LaserNow, LaserShot, LaserTag } from './laser-tag';
+import type { LaserBot, LaserLight, LaserNow, LaserShot, LaserTag } from './laser-tag';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
 import type { Outfit, Outfits } from './outfits';
@@ -231,7 +231,7 @@ type ServerMessage =
   | { type: 'boxing_changed'; boxing: BoxingNow }
   | { type: 'laser_battle_changed'; laser_battle: LaserTag }
   | { type: 'laser_battle_shots'; shots: LaserShot[] }
-  | { type: 'laser_battle_bots'; bots: LaserBot[] }
+  | { type: 'laser_battle_bots'; bots: LaserBot[]; lights?: LaserLight[] }
   | { type: 'shooting_changed'; shooting: Range }
   | { type: 'stream_changed'; stream: DiscordMember | null }
   | { type: 'casino_changed'; casino: CasinoState; spin: Spin | null }
@@ -347,6 +347,7 @@ export function connectVisitors(onlorechange: () => void) {
   let laserTag = $state.raw<LaserNow | null>(null);
   let laserShots: LaserShot[] = [];
   let laserBots: LaserBot[] = [];
+  let laserLights: LaserLight[] = [];
   // Null when the plugin doesn't know about it
   let shooting = $state.raw<RangeNow | null>(null);
   let shots: Shot[] = [];
@@ -695,6 +696,7 @@ export function connectVisitors(onlorechange: () => void) {
       laserShots = [...laserShots.slice(-20), ...message.shots];
     } else if (message.type === 'laser_battle_bots') {
       laserBots = message.bots;
+      laserLights = message.lights ?? [];
     } else if (message.type === 'boxing_changed') {
       boxing = message.boxing;
     } else if (message.type === 'boxing_moves') {
@@ -1073,11 +1075,12 @@ export function connectVisitors(onlorechange: () => void) {
     get laserTag() {
       return laserTag;
     },
-    /** Since the last time, and where the bots are now */
-    takeLaserShots(): { shots: LaserShot[]; bots: LaserBot[] } {
-      const taken = { shots: laserShots, bots: laserBots };
+    /** Since the last time, and where the bots and the lights of the bases are now */
+    takeLaserShots(): { shots: LaserShot[]; bots: LaserBot[]; lights: LaserLight[] } {
+      const taken = { shots: laserShots, bots: laserBots, lights: laserLights };
       laserShots = [];
       laserBots = [];
+      laserLights = [];
       return taken;
     },
     takeBoxingMoves(): BoxingMove[] {

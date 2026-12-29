@@ -265,14 +265,14 @@ const MAX_PLAYERS: usize = 2 * TEAM_SIZE;
 const GATHER_SECONDS: f32 = 25.0;
 /// Once someone doesn't want to wait
 const START_SECONDS: f32 = 3.0;
-const PLAY_SECONDS: f32 = 300.0;
+const PLAY_SECONDS: f32 = 600.0;
 const OVER_SECONDS: f32 = 20.0;
 /// Once they're up again, or until they shoot
 const SAFE_SECONDS: f32 = 3.0;
 /// Between two shots of someone. The website makes them wait a bit more
 const SHOT_SECONDS: f32 = 0.15;
 /// The first team that has them wins
-const GOAL_POINTS: u32 = 200;
+const GOAL_POINTS: u32 = 400;
 const HIT_POINTS: u32 = 5;
 const WIPE_POINTS: u32 = 30;
 const BASE_POINTS: u32 = 10;
@@ -774,6 +774,52 @@ pub struct Step {
 }
 
 // ponytail: rounds aren't saved, a restart ends them
+/// What to shoot at each base: it flies around the column, nobody knows where to
+#[derive(Debug, Clone, Copy)]
+struct Light {
+    /// Around the column, in radians
+    angle: f32,
+    height: f32,
+    /// Where it goes next, the same way
+    goal: [f32; 2],
+    /// In radians per second
+    speed: f32,
+}
+
+/// How far from the middle of the column. It never goes through it
+const LIGHT_ORBIT: f32 = 1.3;
+
+impl Light {
+    const START: Self = Self {
+        angle: 0.0,
+        height: BASE_LIGHT,
+        goal: [0.0, BASE_LIGHT],
+        speed: 1.0,
+    };
+
+    fn step(&mut self) {
+        let left = self.goal[0] - self.angle;
+        let moved = self.speed * STEP;
+        if left.abs() > moved {
+            self.angle += moved * left.signum();
+            self.height += (self.goal[1] - self.height) * moved / left.abs();
+            return;
+        }
+        let way = if random_bool(0.5) { 1.0 } else { -1.0 };
+        self.goal = [
+            self.angle + way * random_range(0.7..3.2),
+            random_range(0.9..2.9),
+        ];
+        self.speed = random_range(0.7..2.2);
+    }
+
+    fn at(&self, team: usize) -> [f32; 3] {
+        let [x, z] = BASES[team];
+        let (sin, cos) = self.angle.sin_cos();
+        [x + LIGHT_ORBIT * cos, self.height, z + LIGHT_ORBIT * sin]
+    }
+}
+
 #[derive(Debug)]
 pub struct LaserTag {
     phase: Phase,
@@ -783,6 +829,7 @@ pub struct LaserTag {
     until: f32,
     team_scores: [u32; 2],
     bases_lit_at: [f32; 2],
+    lights: [Light; 2],
     wipes: [u32; 2],
     players: Vec<Player>,
 }
@@ -796,6 +843,7 @@ impl Default for LaserTag {
             until: 0.0,
             team_scores: [0; 2],
             bases_lit_at: [0.0; 2],
+            lights: [Light::START; 2],
             wipes: [0; 2],
             players: Vec::new(),
         }
@@ -867,6 +915,14 @@ impl LaserTag {
             Some((player.id, x, z, yaw, y, pitch))
         })
         .collect()
+    }
+
+    /// Of both bases, sent with the bots
+    pub fn lights(&self) -> [[f32; 3]; 2] {
+        [0, 1].map(|team| {
+            let [x, y, z] = self.lights[team].at(team);
+            [x, y, z + HALL_Z].map(|value| (value * 100.0).round() / 100.0)
+        })
     }
 
     fn people(&self) -> usize {
@@ -1122,6 +1178,7 @@ impl LaserTag {
         if !self.is_playing() {
             return step;
         }
+        self.lights.iter_mut().for_each(Light::step);
         let places = self.players.iter().map(|player| match &player.bot {
             Some(Bot { at: [x, y, z], .. }) => Some(Place {
                 x: *x,
@@ -1176,7 +1233,7 @@ impl LaserTag {
             return;
         }
 
-        let light = light_of(1 - team);
+        let light = self.lights[1 - team].at(1 - team);
         let aims_at_base = can_shoot
             && self.players[index].energy >= BASE_SHOTS
             && clock >= self.bases_lit_at[1 - team]
@@ -1188,7 +1245,8 @@ impl LaserTag {
             if bot.base_for >= 1.4 {
                 bot.base_for = 0.0;
                 let far = distance(flat(bot.at), flat(light));
-                let is_hit = random_bool(f64::from((0.8 - 0.015 * far).max(0.2)));
+                // It moves
+                let is_hit = random_bool(f64::from((0.65 - 0.015 * far).max(0.15)));
                 let [x, y, z] = light;
                 let to = [x, if is_hit { y } else { y + 0.9 }, z + HALL_Z];
                 let shot = self.shoot(id, places[index], to, None, is_hit);
@@ -1435,6 +1493,8 @@ mod tests {
             ("HOME_REACH", HOME_REACH),
             ("MAX_SHOTS", MAX_SHOTS),
             ("BASE_SHOTS", BASE_SHOTS),
+            ("GOAL_POINTS", GOAL_POINTS as f32),
+            ("PLAY_MINUTES", PLAY_SECONDS / 60.0),
         ] {
             let line = format!("const {name} = {value};");
             assert!(text.contains(&line), "{line}");
@@ -1469,6 +1529,25 @@ mod tests {
         assert!(!sees([12.0, 1.6, 23.0], [12.0, 4.8, 23.0]));
         assert!(sees([-6.0, 3.5, -2.5], [-6.0, 3.5, 2.5]));
         assert!(!sees([-6.0, 1.5, -2.5], [-6.0, 1.5, 2.5]));
+    }
+
+    #[test]
+    fn lights_fly_around_their_column() {
+        let mut light = Light::START;
+        let mut before = light.at(0);
+        let mut quarters = [0; 4];
+        for _ in 0..20_000 {
+            light.step();
+            let at = light.at(0);
+            let moved = (0..3).map(|i| (at[i] - before[i]).powi(2)).sum::<f32>();
+            // Not so fast that nobody hits it
+            assert!(moved.sqrt() < 7.0 * STEP, "{moved}");
+            assert!((0.8..3.0).contains(&at[1]));
+            assert!(distance(flat(at), BASES[0]) > 1.2);
+            quarters[usize::from(at[0] > BASES[0][0]) + 2 * usize::from(at[2] > BASES[0][1])] += 1;
+            before = at;
+        }
+        assert!(quarters.iter().all(|&count| count > 2_000), "{quarters:?}");
     }
 
     #[test]

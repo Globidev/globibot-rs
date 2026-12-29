@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { UNIT_DOOR } from './arena';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import {
-  BASE_LIGHT,
   HALF_HALL,
   HALL_HEIGHT,
   HOME_REACH,
@@ -12,9 +11,11 @@ import {
   PIECES,
   topOf,
   type Kind,
-  type Piece
+  type Piece,
+  type Point3
 } from './laser-hall';
 import { buildNeon, cylinder, glow, place } from './living-room';
+import { buildBarrels, buildCarpet, buildHaze, buildMurals, buildTubes } from './laser-decor';
 
 /** Of the two teams */
 export const LASER_COLORS = ['#3b82f6', '#ef4444'];
@@ -31,9 +32,12 @@ export const LASER_LAMPS: [color: number, intensity: number, x: number, y: numbe
   [0x4f7cff, 100, -16, 6.2, 18],
   [0xc05cff, 100, 16, 6.2, 17],
   [0xc05cff, 100, 16, 6.2, -18],
-  [0, 0, 0, 3, 0]
+  // The one of the briefing room
+  [0xb9a5ff, 40, 0, 2.9, 36]
 ];
 export const LASER_LAMP_REACH = 39;
+/** Thin enough to see who is on the other side of the tower */
+export const LASER_FOG = new THREE.FogExp2(0x180d38, 0.016);
 
 /** Stars, planets and a pigeon in space, for black light */
 function paintSpace(): THREE.Texture {
@@ -77,9 +81,8 @@ function paintSpace(): THREE.Texture {
   return canvasTexture(canvas);
 }
 
-const PIECE_COLORS: Record<Kind, number> = {
+const PIECE_COLORS: Record<Exclude<Kind, 'crate'>, number> = {
   wall: 0x2a2458,
-  crate: 0x3a2f78,
   slab: 0x232048,
   rail: 0x3b3570,
   ramp: 0x4a3f8f,
@@ -93,7 +96,11 @@ function buildPiece(piece: Piece): THREE.Mesh {
     (bottom + top) / 2,
     (north + south) / 2
   ];
-  const mesh = box([right - left, top - bottom, south - north], at, PIECE_COLORS[kind]);
+  const mesh = box(
+    [right - left, top - bottom, south - north],
+    at,
+    PIECE_COLORS[kind as keyof typeof PIECE_COLORS]
+  );
   if (!piece.rises) return mesh;
   // The same box, with its top aslant
   const { position } = mesh.geometry.attributes;
@@ -104,12 +111,13 @@ function buildPiece(piece: Piece): THREE.Mesh {
   return mesh;
 }
 
-/** Bare for now: walls, lines along their edges, and what tells the sides apart */
+/** Walls, lines along their edges, and what tells the sides apart. See `laser-decor.ts` for the rest */
 export function createLaserHall() {
   const group = new THREE.Group();
   group.position.z = LASER_Z;
   const { x: halfX, z: halfZ } = HALF_HALL;
   const T = 0.3;
+  const barrels = buildBarrels();
   const outer = [
     [-halfX - T, -halfX, -halfZ, halfZ],
     [halfX, halfX + T, -halfZ, halfZ],
@@ -125,20 +133,15 @@ export function createLaserHall() {
   group.add(
     mergeBoxes([
       ...outer,
-      ...PIECES.map(buildPiece),
+      ...PIECES.filter(({ kind }) => kind !== 'crate').map(buildPiece),
+      ...barrels.bodies,
       box([2 * halfX, 0.1, 2 * halfZ], [0, HALL_HEIGHT + 0.05, 0], 0x07060f)
     ])
   );
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(2 * halfX, 2 * halfZ),
-    new THREE.MeshStandardMaterial({ map: paintFloor(), color: 0x504888, roughness: 0.55 })
-  );
-  floor.material.map!.repeat.set(halfX, halfZ);
-  floor.rotation.x = -Math.PI / 2;
-  floor.userData.isFloor = true;
-  group.add(floor);
+  const haze = buildHaze();
+  group.add(buildCarpet(), buildMurals(), barrels.slime, buildTubes(), ...haze.layers);
 
-  const edges = PIECES.flatMap((piece) => {
+  const edges = PIECES.filter(({ kind }) => kind !== 'crate').flatMap((piece) => {
     const { left, right, north, south } = piece;
     const corner = (x: number, z: number) => new THREE.Vector3(x, topOf(piece, x), z);
     const corners = [
@@ -173,13 +176,29 @@ export function createLaserHall() {
   group.add(lines);
 
   const space = paintSpace();
+  // All along the top of the long walls
   for (const [z, rotationY] of [
     [-halfZ + 0.02, 0],
     [halfZ - 0.02, Math.PI]
   ]) {
-    const picture = glow(new THREE.PlaneGeometry(34, 4.2), { map: space, color: 0xb0b0b0 });
-    group.add(place({ x: 0, y: 5.9, z, rotationY }, [picture]));
+    for (const x of [-27.75, -9.25, 9.25, 27.75]) {
+      const picture = glow(new THREE.PlaneGeometry(18.5, 18.5 / 8), {
+        map: space,
+        color: 0xb0b0b0
+      });
+      group.add(place({ x, y: HALL_HEIGHT - 1.25, z, rotationY }, [picture]));
+    }
   }
+  // Over the tower, for everyone to know where the middle is
+  const planet = new THREE.Group();
+  planet.position.y = 7;
+  const [ball, orbit] = [
+    glow(new THREE.IcosahedronGeometry(0.6, 1), { color: 0xff2bd6, wireframe: true }),
+    glow(new THREE.TorusGeometry(1.05, 0.04, 8, 48), { color: 0x22d3ee })
+  ];
+  orbit.rotation.x = 1.25;
+  planet.add(ball, orbit);
+  group.add(planet);
   const bases = LASER_BASES.map(({ x }, team) => {
     const color = LASER_COLORS[team];
     const neon = buildNeon(TEAM_NAMES[team].toUpperCase(), 9, color, '#ffffff');
@@ -188,14 +207,12 @@ export function createLaserHall() {
       place({ x: side * (halfX - 0.05), y: 5.2, z: 0, rotationY: (-side * Math.PI) / 2 }, [neon])
     );
     const light = glow(new THREE.IcosahedronGeometry(0.34, 1), { color });
-    light.position.set(x, BASE_LIGHT, 0);
     const halo = glow(new THREE.SphereGeometry(0.55, 20, 14), {
       color,
       transparent: true,
       opacity: 0.25,
       depthWrite: false
     });
-    halo.position.copy(light.position);
     // Where whoever is down has to go
     const ring = glow(new THREE.RingGeometry(HOME_REACH - 0.12, HOME_REACH, 48), { color });
     ring.rotation.x = -Math.PI / 2;
@@ -206,8 +223,13 @@ export function createLaserHall() {
   return {
     group,
     /** `areLit` says whether each team's base can be hit */
-    update(seconds: number, areLit: [boolean, boolean]) {
+    update(seconds: number, areLit: [boolean, boolean], lights: Point3[]) {
+      haze.update(seconds);
+      planet.rotation.y = seconds * 0.5;
       bases.forEach(({ light, halo, color }, team) => {
+        const { x, y, z } = lights[team];
+        light.position.set(x, y, z - LASER_Z);
+        halo.position.copy(light.position);
         halo.visible = areLit[team];
         light.material.color.set(areLit[team] ? color : 0x24242e);
         light.rotation.set(seconds * 0.6, areLit[team] ? seconds : 0, 0);
@@ -215,19 +237,6 @@ export function createLaserHall() {
       });
     }
   };
-}
-
-/** A tile of two meters, lit at its edges */
-function paintFloor(): THREE.Texture {
-  const { canvas, context } = newCanvas(256, 256);
-  context.fillStyle = '#6b6b86';
-  context.fillRect(0, 0, 256, 256);
-  context.strokeStyle = '#a99bff';
-  context.lineWidth = 3;
-  context.strokeRect(0, 0, 256, 256);
-  const texture = canvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  return texture;
 }
 
 /** On the chest and the back, over any clothes. It goes dark when they're hit */

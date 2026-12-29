@@ -146,8 +146,40 @@ const turned = (piece: Piece): Piece => ({
 /** Seen from the middle of the hall */
 export const PIECES: Piece[] = [...MIDDLE, ...HALF, ...HALF.map(turned)];
 
-/** Of each team: a light on top of a column */
+/**
+ * Where people wait until a round starts, next to the hall, without a way between them. Only the
+ * website knows about it: the plugin does nothing with where people are until then
+ */
+export const BRIEFING: Rect = { left: -7, right: 7, north: 31, south: 40 };
+export const BRIEFING_HEIGHT = 3.3;
+export const BRIEFING_BENCHES: Piece[] = upTo('crate', 0, 0.45, [
+  [-4.6, -1, 34.6, 35.1],
+  [1, 4.6, 34.6, 35.1]
+]);
+/** Behind the benches, in front of the screen: the blue ones on the left */
+export const briefingPlace = ([x, z]: [x: number, z: number, yaw: number]) => ({
+  x: Math.sign(x) * 2.8 + 0.25 * z,
+  z: LASER_Z + 37.6
+});
+
+/** Where posts of the starboard hang, half on each side */
+export const POSTER_SPOTS = [
+  // Below the southern balcony, then on it
+  { x: -15, y: 1.75, z: HALF_HALL.z, rotationY: Math.PI },
+  { x: 5, y: 1.75, z: HALF_HALL.z, rotationY: Math.PI },
+  { x: -10.5, y: 5, z: HALF_HALL.z, rotationY: Math.PI },
+  { x: 12, y: 5, z: HALF_HALL.z, rotationY: Math.PI },
+  // Next to the base, and over it
+  { x: -HALF_HALL.x, y: 1.75, z: -11, rotationY: Math.PI / 2 },
+  { x: -HALF_HALL.x, y: 5, z: 19, rotationY: Math.PI / 2 }
+].flatMap(({ x, y, z, rotationY }) => [
+  { x, y, z, rotationY },
+  { x: -x, y, z: -z, rotationY: rotationY + Math.PI }
+]);
+
+/** Of each team: a column, and a light that flies around it, moved by the plugin */
 export const LASER_BASES = [-34, 34].map((x) => ({ x, z: LASER_Z }));
+/** How high the light is when a round starts */
 export const BASE_LIGHT = 2.4;
 const LIGHT_RADIUS = 0.5;
 /** Where whoever is down gets up again, and gets new shots */
@@ -155,6 +187,8 @@ export const HOME_REACH = 3.5;
 export const MAX_SHOTS = 20;
 /** That a hit at the other base takes. With fewer it doesn't count */
 export const BASE_SHOTS = 8;
+export const GOAL_POINTS = 400;
+export const PLAY_MINUTES = 10;
 /** Whether someone is at the base of a team */
 export const isHome = (team: number, { x, z }: Point, feet: number) =>
   feet < 1.5 && Math.hypot(x - LASER_BASES[team].x, z - LASER_BASES[team].z) < HOME_REACH;
@@ -165,7 +199,8 @@ export const LASER_AREAS: Rect[] = [
     right: HALF_HALL.x,
     north: LASER_Z - HALF_HALL.z,
     south: LASER_Z + HALF_HALL.z
-  }
+  },
+  { ...BRIEFING, north: LASER_Z + BRIEFING.north, south: LASER_Z + BRIEFING.south }
 ];
 
 /** How high its top is there: only ramps have more than one */
@@ -176,7 +211,7 @@ export function topOf({ left, right, bottom, top, rises }: Piece, x: number): nu
 }
 
 // As wide as people bump into them, in the scene
-const WIDE = PIECES.map((piece) => ({
+const WIDE = [...PIECES, ...BRIEFING_BENCHES].map((piece) => ({
   piece,
   left: piece.left - BODY,
   right: piece.right + BODY,
@@ -224,22 +259,23 @@ export function endOfShot(from: Point3, direction: Point3): Point3 {
     z: from.z + direction.z * share
   });
   const { x, z } = HALF_HALL;
-  const hall = { left: -x, right: x, north: -z, south: z, bottom: 0, top: HALL_HEIGHT };
+  const hall =
+    from.z - LASER_Z > z
+      ? { ...BRIEFING, bottom: 0, top: BRIEFING_HEIGHT }
+      : { left: -x, right: x, north: -z, south: z, bottom: 0, top: HALL_HEIGHT };
   // Out of the hall: the same as into it from the other way
   const out = 1 - (meets(at(FAR), from, hall) ?? 0);
   return at(FAR * Math.min(out, ...PIECES.map((piece) => meets(from, at(FAR), piece) ?? 1)));
 }
 
-/** Whether a shot from `from` that ends at `end` hits a base: its light, or what holds it */
-export function hitsBase(team: number, from: Point3, end: Point3): boolean {
-  const { x, z } = LASER_BASES[team];
+/** Whether a shot from `from` that ends at `end` hits the light of a base, wherever it is by now */
+export function hitsBase({ x, y, z }: Point3, from: Point3, end: Point3, help = 0): boolean {
   const [dx, dy, dz] = [end.x - from.x, end.y - from.y, end.z - from.z];
-  const [toX, toY, toZ] = [x - from.x, BASE_LIGHT - from.y, z - from.z];
+  const [toX, toY, toZ] = [x - from.x, y - from.y, z - from.z];
   const length = dx * dx + dy * dy + dz * dz;
   const share = Math.min(Math.max((toX * dx + toY * dy + toZ * dz) / length, 0), 1);
   const aside = Math.hypot(toX - dx * share, toY - dy * share, toZ - dz * share);
-  const isAtColumn = Math.max(Math.abs(end.x - x), Math.abs(end.z - z)) < 0.55 && end.y < 2.05;
-  return length > 0 && (aside < LIGHT_RADIUS || isAtColumn);
+  return length > 0 && aside < LIGHT_RADIUS + help;
 }
 
 export type Target = Point & {

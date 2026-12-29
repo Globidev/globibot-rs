@@ -985,6 +985,8 @@ enum ToVisitor<'a> {
     },
     LaserBattleBots {
         bots: Vec<laser_tag::BotView>,
+        /// What to shoot at each base
+        lights: [[f32; 3]; 2],
     },
     BoxingMoves {
         events: Vec<boxing::Event>,
@@ -1722,6 +1724,7 @@ impl Museum {
                 if laser_tag.is_playing() && i.is_multiple_of(laser_tag::SENT_EVERY) {
                     self.send(ToVisitor::LaserBattleBots {
                         bots: laser_tag.bots(),
+                        lights: laser_tag.lights(),
                     });
                 }
             }

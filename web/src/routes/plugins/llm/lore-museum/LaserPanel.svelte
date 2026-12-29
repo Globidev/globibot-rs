@@ -1,6 +1,6 @@
 <script lang="ts">
   import { colorOf, leftOf, ownPlayer, ranked, winnerOf, type LaserNow } from './laser-tag';
-  import { BASE_SHOTS, MAX_SHOTS } from './laser-hall';
+  import { BASE_SHOTS, GOAL_POINTS, MAX_SHOTS } from './laser-hall';
   import { LASER_COLORS, TEAM_NAMES } from './laser-looks';
 
   type Gauges = {
@@ -203,9 +203,9 @@
       {laser.players.map(({ name }) => name).join(', ')}. Bots fill the empty places.
     </p>
     <p class="mt-2 text-xs text-gray-300">
-      Hit someone: 5 points. The light of the other base: 10, for {BASE_SHOTS} of your
-      {MAX_SHOTS} shots. Their whole team down at once: 30. First to 200. When you're hit, or out of shots,
-      go back to your own base.
+      Hit someone: 5 points. The light that flies around the other base: 10, for {BASE_SHOTS} of your
+      {MAX_SHOTS} shots. Their whole team down at once: 30. First to {GOAL_POINTS}. When you're hit,
+      or out of shots, go back to your own base.
       <span class="mt-1 block pointer-coarse:hidden">
         <kbd>Click</kbd> shoot · <kbd>Shift</kbd> run · <kbd>C</kbd> crouch · <kbd>Space</kbd> jump
       </span>

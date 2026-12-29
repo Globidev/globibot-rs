@@ -261,11 +261,12 @@ import {
   LASER_RUN_SPEED,
   outOfLaserDoor,
   type LaserBot,
+  type LaserLight,
   type LaserNow,
   type LaserShot
 } from './laser-tag';
-import { LASER_AREAS, LASER_Z, solidsAt } from './laser-hall';
-import { LASER_LAMP_REACH, LASER_LAMPS } from './laser-looks';
+import { briefingPlace, LASER_AREAS, LASER_Z, solidsAt } from './laser-hall';
+import { LASER_FOG, LASER_LAMP_REACH, LASER_LAMPS } from './laser-looks';
 import type { TableName } from './table-game';
 import {
   createPenLine,
@@ -408,7 +409,7 @@ type Callbacks = {
   oncasino: (action: CasinoAction) => void;
   boxing: () => BoxingNow | null;
   laserTag: () => LaserNow | null;
-  takeLaserShots: () => { shots: LaserShot[]; bots: LaserBot[] };
+  takeLaserShots: () => { shots: LaserShot[]; bots: LaserBot[]; lights: LaserLight[] };
   onlaser: (to: [number, number, number], target: number | null, hitsBase: boolean) => void;
   onleavelaser: () => void;
   /** Since the last time */
@@ -593,7 +594,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.62.1';
+const MUSEUM_VERSION = '1.63.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -761,6 +762,7 @@ export function createLoreMuseum(
     arena.visible = floor === 'arena';
     mall.group.visible = floor === 'mall';
     laser.hall.visible = laser.shown.visible = floor === 'laser';
+    scene.fog = floor === 'laser' ? LASER_FOG : null;
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
     if (floor === 'arena') {
       const lamps = arenaLamps(eye.z - ARENA_Z);
@@ -1950,13 +1952,15 @@ export function createLoreMuseum(
 
   const isInLaser = () => laser.own() !== null;
   // The round we took our place for, null out of the hall
-  let laserRound: number | null = null;
+  // Which round, and whether we're still in the briefing room
+  let laserRound: string | null = null;
+  let postersOf: typeof starboardPosts | null = null;
 
   /** Into the hall and out of it. In there we walk like anywhere */
   function updateLaser() {
     const now = callbacks.laserTag();
-    const { shots, bots } = callbacks.takeLaserShots();
-    laser.show(now, shots, bots);
+    const { shots, bots, lights } = callbacks.takeLaserShots();
+    laser.show(now, shots, bots, lights);
     const own = laser.own();
     const isInHall = floorAt(visitor.position) === 'laser';
     if (!now || !own) {
@@ -1973,15 +1977,22 @@ export function createLoreMuseum(
       callbacks.onleavelaser();
       return;
     }
-    if (laserRound === now.round) return;
-    laserRound = now.round;
+    const isBriefing = now.phase === 'ready';
+    const round = `${now.round} ${isBriefing}`;
+    if (laserRound === round) return;
+    laserRound = round;
+    if (postersOf !== starboardPosts) {
+      postersOf = starboardPosts;
+      laser.hangPosters([...starboardPosts.values()], loadTexture, new Set(textures.values()));
+    }
     getOff();
     leaveChair();
     path = [];
     pointing = null;
     const [x, z, yaw] = own.place;
-    visitor.position.set(x, EYE_HEIGHT, LASER_Z + z);
-    visitor.yaw = yaw;
+    const at = isBriefing ? briefingPlace(own.place) : { x, z: LASER_Z + z };
+    visitor.position.set(at.x, EYE_HEIGHT, at.z);
+    visitor.yaw = isBriefing ? 0 : yaw;
     visitor.pitch = 0;
     jump = { height: 0, speed: 0 };
   }

@@ -2,7 +2,10 @@ import { expect, it } from 'vitest';
 import { canStandInHall } from './city';
 import { floorAt } from './floors';
 import { groundOf, isInTheWay } from './ground';
+import { GALLERY_SPOTS } from './starboard';
 import {
+  BRIEFING,
+  briefingPlace,
   endOfShot,
   hitBy,
   hitsBase,
@@ -12,6 +15,7 @@ import {
   isInSight,
   LASER_AREAS,
   LASER_Z,
+  POSTER_SPOTS,
   solidsAt,
   UPSTAIRS
 } from './laser-hall';
@@ -102,20 +106,42 @@ it('hits who is first, on their level, not above who crouches', () => {
   expect(hitBy(at(14, 0), at(14, -14), [near, far])).toBe(null);
 });
 
-it('hits bases at their light and their column, from where they are seen', () => {
-  const [, base] = LASER_BASES;
-  const shoot = (from: { x: number; y: number; z: number }, y: number) => {
-    const way = { x: base.x - from.x, y: y - from.y, z: base.z - from.z };
+it('hits the light of a base where it is, not its column', () => {
+  const light = { ...LASER_BASES[1], y: 2, z: LASER_Z + 1.3 };
+  const shoot = (from: { x: number; y: number; z: number }, to: typeof light) => {
+    const way = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
     const length = Math.hypot(way.x, way.y, way.z);
     const direction = { x: way.x / length, y: way.y / length, z: way.z / length };
-    return hitsBase(1, from, endOfShot(from, direction));
+    return hitsBase(light, from, endOfShot(from, direction));
   };
-  expect(shoot(at(31, 6), 2.4)).toBe(true);
-  expect(shoot(at(31, 6), 1)).toBe(true);
-  expect(shoot(at(31, 6), 3.6)).toBe(false);
-  // Behind its screen, but not from the balcony
-  expect(shoot(at(20, 1), 2.4)).toBe(false);
-  expect(shoot(at(18, 21.5, UPSTAIRS + 1.6), 2.4)).toBe(true);
+  expect(shoot(at(31, 6), light)).toBe(true);
+  expect(shoot(at(31, 6), { ...light, z: light.z - 1.3 })).toBe(false);
+  expect(shoot(at(31, 6), { ...light, y: 3.2 })).toBe(false);
+  // Behind its column, or the wall in front of it, but not from the balcony
+  expect(shoot(at(34, -6), light)).toBe(false);
+  expect(shoot(at(20, 1), light)).toBe(false);
+  expect(shoot(at(18, 21.5, UPSTAIRS + 1.6), light)).toBe(true);
   expect(isHome(1, at(32, 1), 0)).toBe(true);
   expect(isHome(0, at(32, 1), 0)).toBe(false);
+});
+
+it('has a briefing room to wait in, which nobody shoots out of', () => {
+  const places = [-6, -3, 0, 3, 6].flatMap((z) => [-32, 32].map((x) => briefingPlace([x, z, 0])));
+  for (const { x, z } of places) {
+    expect(canStandInHall(LASER_AREAS, x, z) && solidsAt({ x, z }).length === 0).toBe(true);
+    const end = endOfShot({ x, y: 1.6, z }, { x: 0, y: 0, z: -1 });
+    expect(end.z - LASER_Z).toBeCloseTo(BRIEFING.north);
+  }
+  expect(canStandInHall(LASER_AREAS, 0, LASER_Z + 28)).toBe(false);
+});
+
+it('hangs posts of the starboard where nothing is in front of them', () => {
+  expect(POSTER_SPOTS).toHaveLength(GALLERY_SPOTS.length);
+  for (const { x, y, z, rotationY } of POSTER_SPOTS) {
+    const [dx, dz] = [Math.sin(rotationY), Math.cos(rotationY)];
+    for (const aside of [-1.1, 0, 1.1]) {
+      const from = (away: number) => at(x + dx * away + dz * aside, z + dz * away - dx * aside, y);
+      expect(isInSight(from(0.05), from(2)), `${x} ${z}`).toBe(true);
+    }
+  }
 });

@@ -3,9 +3,13 @@
 // their shots hit, and shows all of it
 import * as THREE from 'three';
 import { LASER_DOOR } from './arena';
+import { createBriefingRoom } from './laser-briefing';
+import { buildPosters } from './laser-decor';
+import type { StarboardPost } from './starboard';
 import { ARM_LENGTH, createCharacter } from './character';
 import { disposeGroup } from './furniture';
 import {
+  BASE_LIGHT,
   BASE_SHOTS,
   endOfShot,
   hitBy,
@@ -66,6 +70,9 @@ export type LaserNow = LaserTag & { receivedAt: number };
 export type LaserShot = { by: number; to: [number, number, number]; hit: number | null };
 /** Its id, where it is, how it's turned, how high it is, and how high it aims */
 export type LaserBot = [id: number, x: number, z: number, yaw: number, y: number, pitch: number];
+
+/** Of a base, in the scene */
+export type LaserLight = [x: number, y: number, z: number];
 
 export const LASER_RUN_SPEED = 6.5;
 /** Of whoever is down, to be back sooner */
@@ -129,6 +136,8 @@ export function createLaserTag(callbacks: {
   help: () => number;
 }) {
   const hall = createLaserHall();
+  hall.group.add(createBriefingRoom());
+  let posters = new THREE.Group();
   const door = createLaserDoor();
   door.group.position.set(LASER_DOOR.x, 0, LASER_DOOR.z);
   door.group.rotation.y = LASER_DOOR.rotationY;
@@ -160,6 +169,9 @@ export function createLaserTag(callbacks: {
   let recoil = 0;
   let isHeld = false;
   let baseHitAt = -Infinity;
+  // Of both bases: where they are for us, and where they are
+  const lights = LASER_BASES.map(({ x, z }) => new THREE.Vector3(x + 1.3, BASE_LIGHT, z));
+  let lightsAt = lights.map((light) => light.clone());
   // When we hit it without enough shots
   let tooFewAt = -Infinity;
   // From us to our base, for the way back
@@ -171,11 +183,13 @@ export function createLaserTag(callbacks: {
     const line = glow(new THREE.BoxGeometry(1, 1, 1), {
       transparent: true,
       blending: THREE.AdditiveBlending,
+      fog: false,
       depthWrite: false
     });
     const spark = glow(new THREE.SphereGeometry(0.09, 10, 8), {
       transparent: true,
       blending: THREE.AdditiveBlending,
+      fog: false,
       depthWrite: false
     });
     line.visible = spark.visible = false;
@@ -241,7 +255,10 @@ export function createLaserTag(callbacks: {
     const hit = isPlaying ? hitBy(from, end, targets(), callbacks.help()) : null;
     const to = hit ? { x: hit.x, y: hit.y + (hit.isCrouching ? 0.8 : 1.2), z: hit.z } : end;
     const isAtBase =
-      isPlaying && !hit && isBaseLit(1 - us.team) && hitsBase(1 - us.team, from, end);
+      isPlaying &&
+      !hit &&
+      isBaseLit(1 - us.team) &&
+      hitsBase(lights[1 - us.team], from, end, callbacks.help());
     // The first one is already gone
     const isBaseHit = isAtBase && energy >= BASE_SHOTS - 1;
     if (isBaseHit) energy -= BASE_SHOTS - 1;
@@ -380,8 +397,20 @@ export function createLaserTag(callbacks: {
     shown,
     ownGun,
     own,
+    /** Instead of the ones before. `textures` are shared with the rest of the house */
+    hangPosters(
+      posts: StarboardPost[],
+      loadTexture: (url: string) => THREE.Texture,
+      textures: Set<THREE.Texture>
+    ) {
+      hall.group.remove(posters);
+      disposeGroup(posters, textures);
+      posters = buildPosters(posts, loadTexture);
+      hall.group.add(posters);
+    },
     /** What's new from the plugin. `shots` are since the last time */
-    show(now: LaserNow | null, shots: LaserShot[], newBots: LaserBot[]) {
+    show(now: LaserNow | null, shots: LaserShot[], newBots: LaserBot[], newLights: LaserLight[]) {
+      if (newLights.length > 0) lightsAt = newLights.map((at) => new THREE.Vector3(...at));
       if (now !== laser) {
         // The plugin says it now
         hitSince = new Map(
@@ -489,7 +518,8 @@ export function createLaserTag(callbacks: {
       }
       if (isHeld && us) shoot(camera);
       if (!us) isHeld = false;
-      hall.update(clock, [isBaseLit(0), isBaseLit(1)]);
+      lights.forEach((light, i) => light.lerp(lightsAt[i], 1 - Math.exp(-BOT_GLIDE * seconds)));
+      hall.update(clock, [isBaseLit(0), isBaseLit(1)], lights);
       writeOnDoor();
       for (const tracer of tracers) {
         tracer.left -= seconds;
