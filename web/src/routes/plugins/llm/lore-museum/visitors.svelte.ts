@@ -168,7 +168,7 @@ type ServerMessage =
       billiards?: BilliardsGame;
       bowling?: BowlingGame[];
       boxing?: BoxingNow;
-      laser_tag?: LaserTag;
+      laser_battle?: LaserTag;
       shooting?: Range;
       casino?: CasinoState;
       emojis?: Emojis;
@@ -229,9 +229,9 @@ type ServerMessage =
   | { type: 'bowling_changed'; lane: number; game: BowlingGame; throw: BowlingThrow | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
   | { type: 'boxing_changed'; boxing: BoxingNow }
-  | { type: 'laser_tag_changed'; laser_tag: LaserTag }
-  | { type: 'laser_shots'; shots: LaserShot[] }
-  | { type: 'laser_bots'; bots: LaserBot[] }
+  | { type: 'laser_battle_changed'; laser_battle: LaserTag }
+  | { type: 'laser_battle_shots'; shots: LaserShot[] }
+  | { type: 'laser_battle_bots'; bots: LaserBot[] }
   | { type: 'shooting_changed'; shooting: Range }
   | { type: 'stream_changed'; stream: DiscordMember | null }
   | { type: 'casino_changed'; casino: CasinoState; spin: Spin | null }
@@ -532,7 +532,7 @@ export function connectVisitors(onlorechange: () => void) {
       billiards = message.billiards ?? null;
       bowling = message.bowling ?? null;
       boxing = message.boxing ?? null;
-      laserTag = message.laser_tag ? laserNow(message.laser_tag) : null;
+      laserTag = message.laser_battle ? laserNow(message.laser_battle) : null;
       shooting = message.shooting ? rangeNow(message.shooting) : null;
       casino = message.casino ? casinoNow(message.casino, null, null, performance.now()) : null;
       foosball = message.foosball ?? null;
@@ -689,11 +689,11 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'range_shot') {
       if (shooting) shooting = afterShot(shooting, message.shot);
       shots = [...shots.slice(-30), message.shot];
-    } else if (message.type === 'laser_tag_changed') {
-      laserTag = laserNow(message.laser_tag);
-    } else if (message.type === 'laser_shots') {
+    } else if (message.type === 'laser_battle_changed') {
+      laserTag = laserNow(message.laser_battle);
+    } else if (message.type === 'laser_battle_shots') {
       laserShots = [...laserShots.slice(-20), ...message.shots];
-    } else if (message.type === 'laser_bots') {
+    } else if (message.type === 'laser_battle_bots') {
       laserBots = message.bots;
     } else if (message.type === 'boxing_changed') {
       boxing = message.boxing;
@@ -1286,9 +1286,8 @@ export function connectVisitors(onlorechange: () => void) {
     leaveShooting: () => send({ type: 'leave_shooting' }),
     joinLaserTag: () => send({ type: 'join_laser_tag' }),
     startLaserTag: () => send({ type: 'start_laser_tag' }),
-    shootLaser: (to: [number, number, number], target: number | null) =>
-      send({ type: 'shoot_laser', to, target }),
-    takeLaserBase: () => send({ type: 'take_laser_base' }),
+    shootLaser: (to: [number, number, number], target: number | null, hitsBase: boolean) =>
+      send({ type: 'shoot_laser', to, target, hits_base: hitsBase }),
     leaveLaserTag: () => send({ type: 'leave_laser_tag' }),
     joinBoxing: () => send({ type: 'join_boxing' }),
     fightBot: () => send({ type: 'fight_bot' }),

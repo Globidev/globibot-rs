@@ -263,8 +263,7 @@ import {
   type LaserNow,
   type LaserShot
 } from './laser-tag';
-import { LASER_AREAS, LASER_Z } from './laser-hall';
-import { isInLevels, LEVELS_AREAS, LEVELS_Z, solidsAt } from './laser-levels';
+import { LASER_AREAS, LASER_Z, solidsAt } from './laser-hall';
 import { LASER_LAMP_REACH, LASER_LAMPS } from './laser-looks';
 import type { TableName } from './table-game';
 import {
@@ -409,8 +408,7 @@ type Callbacks = {
   boxing: () => BoxingNow | null;
   laserTag: () => LaserNow | null;
   takeLaserShots: () => { shots: LaserShot[]; bots: LaserBot[] };
-  onlaser: (to: [number, number, number], target: number | null) => void;
-  onlaserbase: () => void;
+  onlaser: (to: [number, number, number], target: number | null, hitsBase: boolean) => void;
   onleavelaser: () => void;
   /** Since the last time */
   takeBoxingMoves: () => BoxingMove[];
@@ -594,7 +592,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.61.0';
+const MUSEUM_VERSION = '1.62.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -720,7 +718,7 @@ const LIGHTS = {
   arena: { sky: [0x9fb0ff, 0x2a2440, 0.9], sun: [0x93a8ff, 0.5] },
   mall: { sky: [0xffe6cf, 0x4a3a44, 1.2], sun: [0x93a8ff, 0.4] },
   // Under black light
-  laser: { sky: [0x8f7bff, 0x2a1a50, 0.9], sun: [0x8f7bff, 0.15] }
+  laser: { sky: [0x8f7bff, 0x2a1a50, 2.2], sun: [0x8f7bff, 0.15] }
 } as const;
 
 /**
@@ -761,9 +759,7 @@ export function createLoreMuseum(
     upstairs.group.visible = floor === 'bedrooms';
     arena.visible = floor === 'arena';
     mall.group.visible = floor === 'mall';
-    laser.shown.visible = floor === 'laser';
-    laser.levels.visible = floor === 'laser' && isInLevels(eye);
-    laser.hall.visible = floor === 'laser' && !isInLevels(eye);
+    laser.hall.visible = laser.shown.visible = floor === 'laser';
     if (floor === 'bedrooms') return upstairs.light(house.lamps, eye);
     if (floor === 'arena') {
       const lamps = arenaLamps(eye.z - ARENA_Z);
@@ -777,16 +773,12 @@ export function createLoreMuseum(
       return;
     }
     if (floor === 'laser') {
-      if (isInLevels(eye)) sky.intensity *= 2.4;
       house.lamps.forEach((lamp, i) => {
         const [color, intensity, x, y, z] = LASER_LAMPS[i];
-        // Above the balconies in the hall that has some
-        const isHigh = isInLevels(eye);
-        if (isHigh) lamp.position.set(1.42 * x, y + 2.6, LEVELS_Z + 1.5 * z);
-        else lamp.position.set(x, y, LASER_Z + z);
+        lamp.position.set(x, y, LASER_Z + z);
         lamp.color.set(color);
-        lamp.intensity = isHigh ? 2 * intensity : intensity;
-        lamp.distance = isHigh ? 1.5 * LASER_LAMP_REACH : LASER_LAMP_REACH;
+        lamp.intensity = intensity;
+        lamp.distance = LASER_LAMP_REACH;
       });
       return;
     }
@@ -1016,12 +1008,11 @@ export function createLoreMuseum(
     ownId: callbacks.ownId,
     characterOf: (id) => characters.get(id) ?? null,
     onshoot: callbacks.onlaser,
-    onbase: callbacks.onlaserbase,
     hasSound: () => settings.hasArcadeSounds,
     help: () => (window.matchMedia('(pointer: coarse)').matches ? 0.35 : 0.04)
   });
   arena.add(laser.door);
-  scene.add(laser.hall, laser.levels, laser.shown);
+  scene.add(laser.hall, laser.shown);
   setLayer(laser.ownGun, OWN_LAYER);
   camera.add(laser.ownGun);
   light('house', new THREE.Vector3());
@@ -1326,8 +1317,7 @@ export function createLoreMuseum(
       ...corridorsOf(upstairs.count),
       ...streetCells(hall.city.streets),
       ...streetCells(MALL_AREAS),
-      ...LASER_AREAS,
-      ...LEVELS_AREAS
+      ...LASER_AREAS
     ]);
   }
 
@@ -3005,7 +2995,7 @@ export function createLoreMuseum(
 
   /** How high the furniture is there, see `ground.ts` */
   function topsAt({ x, z }: { x: number; z: number }): Solid[] {
-    if (isInLevels({ z })) return solidsAt({ x, z });
+    if (floorAt({ x, z }) === 'laser') return solidsAt({ x, z });
     // Only vehicles stay out of the pool
     if (!ride && isInPool({ x, z })) return [];
     // Not among the balls
@@ -4471,7 +4461,10 @@ export function createLoreMuseum(
     leaveAudience();
     updateCharacters(seconds);
     boxing.update(seconds, now / 1000);
-    laser.update(seconds, reducedMotion.matches ? 0 : now / 1000, camera);
+    laser.update(seconds, reducedMotion.matches ? 0 : now / 1000, camera, {
+      yaw: visitor.yaw,
+      feet: jump.height
+    });
     updateLounge(seconds);
     updateBossman(seconds);
     updateAudience(seconds);

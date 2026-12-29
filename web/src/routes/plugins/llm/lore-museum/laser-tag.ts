@@ -6,13 +6,12 @@ import { LASER_DOOR } from './arena';
 import { ARM_LENGTH, createCharacter } from './character';
 import { disposeGroup } from './furniture';
 import {
-  BASE_LIGHT,
-  BASE_REACH,
-  BASE_SECONDS,
-  endOfShot as endOfShotInHall,
+  endOfShot,
   hitBy,
-  isInSight,
+  hitsBase,
+  isHome,
   LASER_BASES,
+  LASER_Z,
   type Point3,
   type Target
 } from './laser-hall';
@@ -21,13 +20,11 @@ import {
   buildVest,
   createLaserDoor,
   createLaserHall,
-  createLaserLevels,
   LASER_COLORS,
   paintBotFace,
   TEAM_NAMES
 } from './laser-looks';
 import { glow } from './living-room';
-import { endOfShotInLevels, isInLevels } from './laser-levels';
 import { beep } from './sounds';
 
 export type LaserPlayer = {
@@ -43,9 +40,11 @@ export type LaserPlayer = {
   hits: number;
   tagged: number;
   bases: number;
-  dark_ms: number;
+  /** How many shots they had left */
+  energy: number;
+  /** Hit, and not back at their base yet */
+  is_down: boolean;
   safe_ms: number;
-  has_base: boolean;
   /** Who they hit the most, and how often */
   favorite: [id: number, times: number] | null;
 };
@@ -54,25 +53,23 @@ export type LaserTag = {
   /** Everyone goes to their place when it changes */
   round: number;
   left_ms: number;
-  has_teams: boolean;
   team_scores: [number, number];
+  /** Of each team's base, until it can be hit again */
+  bases_dark_ms: [number, number];
+  /** How often each team was down as a whole */
+  wipes: [number, number];
   players: LaserPlayer[];
 };
 export type LaserNow = LaserTag & { receivedAt: number };
 export type LaserShot = { by: number; to: [number, number, number]; hit: number | null };
-/** Its id, where it is and how it's turned. How high only in practice */
-export type LaserBot = [id: number, x: number, z: number, yaw: number, y?: number];
-
-const endOfShot = (from: Point3, direction: Point3) =>
-  (isInLevels(from) ? endOfShotInLevels : endOfShotInHall)(from, direction);
+/** Its id, where it is, how it's turned, how high it is, and how high it aims */
+export type LaserBot = [id: number, x: number, z: number, yaw: number, y: number, pitch: number];
 
 export const LASER_RUN_SPEED = 6.5;
 const SHOT_EVERY_MS = 240;
-/** Of what it takes to overheat, for each shot and per second */
-const HEAT_PER_SHOT = 0.13;
-const COOLING = 0.34;
-/** Once overheated, until it's this cold */
-const COLD = 0.3;
+/** Same in the plugin, like how fast they come back at the base */
+export const MAX_SHOTS = 30;
+const SHOTS_PER_SECOND = 10;
 const TRACER_SECONDS = 0.16;
 const BOT_GLIDE = 14;
 const GUN_AT = new THREE.Vector3(0.24, -0.22, -0.5);
@@ -91,17 +88,11 @@ export const ranked = (players: LaserPlayer[]) =>
   players.toSorted((a, b) => b.score - a.score || a.tagged - b.tagged);
 
 /** Null for a draw */
-export function winnerOf(laser: LaserTag): { name: string; color: string; ids: number[] } | null {
-  if (laser.has_teams) {
-    const [a, b] = laser.team_scores;
-    if (a === b) return null;
-    const team = a > b ? 0 : 1;
-    const ids = laser.players.filter((player) => player.team === team).map(({ id }) => id);
-    return { name: `Team ${TEAM_NAMES[team]}`, color: LASER_COLORS[team], ids };
-  }
-  const [first, second] = ranked(laser.players);
-  if (!first || first.score === second?.score) return null;
-  return { name: first.name, color: colorOf(first), ids: [first.id] };
+export function winnerOf({ team_scores: [a, b], players }: LaserTag) {
+  if (a === b) return null;
+  const team = a > b ? 0 : 1;
+  const ids = players.filter((player) => player.team === team).map(({ id }) => id);
+  return { name: `The ${TEAM_NAMES[team].toLowerCase()} team`, color: LASER_COLORS[team], ids };
 }
 
 const DOOR_REACH = 3;
@@ -114,29 +105,27 @@ export const outOfLaserDoor = () => ({
   yaw: LASER_DOOR.rotationY + Math.PI
 });
 
-/** How hot a blaster is after a moment. It has to cool down once it's too hot */
-export function cooled({ heat, isTooHot }: { heat: number; isTooHot: boolean }, seconds: number) {
-  const left = Math.max(heat - COOLING * seconds, 0);
-  return { heat: left, isTooHot: isTooHot && left > COLD };
-}
-export function heated({ heat }: { heat: number }) {
-  const hotter = Math.min(heat + HEAT_PER_SHOT, 1);
-  return { heat: hotter, isTooHot: hotter >= 1 };
-}
+/** From where we look to `to`: to the right is above 0 */
+export const turnTo = (
+  at: { x: number; z: number },
+  yaw: number,
+  to: { x: number; z: number }
+): number => {
+  const turn = yaw - Math.atan2(at.x - to.x, at.z - to.z);
+  return Math.atan2(Math.sin(turn), Math.cos(turn));
+};
 
 type Character = ReturnType<typeof createCharacter>;
 
 export function createLaserTag(callbacks: {
   ownId: () => number | null;
   characterOf: (id: number) => (Character & { pose: { y: number; is_crouching: boolean } }) | null;
-  onshoot: (to: [number, number, number], target: number | null) => void;
-  onbase: () => void;
+  onshoot: (to: [number, number, number], target: number | null, hitsBase: boolean) => void;
   hasSound: () => boolean;
   /** Fingers aim worse */
   help: () => number;
 }) {
   const hall = createLaserHall();
-  const levels = createLaserLevels();
   const door = createLaserDoor();
   door.group.position.set(LASER_DOOR.x, 0, LASER_DOOR.z);
   door.group.rotation.y = LASER_DOOR.rotationY;
@@ -162,11 +151,14 @@ export function createLaserTag(callbacks: {
   // Who we just hit is dark for us right away
   let hitSince = new Map<number, number>();
 
-  let barrel = { heat: 0, isTooHot: false };
+  // The plugin counts them too
+  let energy = MAX_SHOTS;
   let readyAt = 0;
   let recoil = 0;
   let isHeld = false;
-  let baseFor = 0;
+  let baseHitAt = -Infinity;
+  // From us to our base, for the way back
+  let home = { turn: 0, distance: 0 };
   // When we last hit someone, for the crosshair
   let hitAt = -Infinity;
 
@@ -208,10 +200,13 @@ export function createLaserTag(callbacks: {
   }
 
   const own = () => ownPlayer(laser, callbacks.ownId());
-  const isDark = (player: LaserPlayer) =>
-    laser !== null && (leftOf(player.dark_ms, laser) > 0 || hitSince.has(player.id));
-  const isSafe = (player: LaserPlayer) =>
-    laser !== null && (leftOf(player.safe_ms, laser) > 0 || hitSince.has(player.id));
+  const isDown = (player: LaserPlayer) => player.is_down || hitSince.has(player.id);
+  const isSafe = (player: LaserPlayer) => laser !== null && leftOf(player.safe_ms, laser) > 0;
+  const isBaseLit = (team: number) =>
+    laser !== null &&
+    leftOf(laser.bases_dark_ms[team], laser) === 0 &&
+    // For us right away
+    !(team !== own()?.team && performance.now() - baseHitAt < 700);
   const characterOf = (id: number) => bots.get(id)?.character ?? callbacks.characterOf(id);
 
   function targets(): Target[] {
@@ -219,70 +214,45 @@ export function createLaserTag(callbacks: {
     if (!laser || !us) return [];
     return laser.players.flatMap((player) => {
       const character = player.team === us.team ? null : characterOf(player.id);
-      if (!character || isSafe(player)) return [];
+      if (!character || isDown(player) || isSafe(player)) return [];
       const { x, y, z } = character.group.position;
       const isCrouching = callbacks.characterOf(player.id)?.pose.is_crouching ?? false;
       return [{ id: player.id, x, y, z, isCrouching }];
     });
   }
 
-  /** Of the camera: where our shots come from, and where they go */
-  function aimOf(camera: THREE.Camera) {
-    const from = camera.position.clone();
-    const direction = camera.getWorldDirection(new THREE.Vector3());
-    return { from, direction, end: endOfShot(from, direction) };
-  }
-
   function shoot(camera: THREE.Camera) {
     const now = performance.now();
     const us = own();
     const isOn = laser?.phase === 'playing' || laser?.phase === 'ready';
-    if (!us || !isOn || now < readyAt || barrel.isTooHot || isDark(us)) return;
+    if (!us || !isOn || now < readyAt || isDown(us)) return;
     readyAt = now + SHOT_EVERY_MS;
-    barrel = heated(barrel);
+    if (energy < 1) return sound([[180, 120, 0.08]], 0.8);
+    const isPlaying = laser?.phase === 'playing';
+    if (isPlaying) energy--;
     recoil = 1;
-    const { from, end } = aimOf(camera);
-    const hit = laser?.phase === 'playing' ? hitBy(from, end, targets(), callbacks.help()) : null;
+    const from = camera.position.clone();
+    const end = endOfShot(from, camera.getWorldDirection(new THREE.Vector3()));
+    const hit = isPlaying ? hitBy(from, end, targets(), callbacks.help()) : null;
     const to = hit ? { x: hit.x, y: hit.y + (hit.isCrouching ? 0.8 : 1.2), z: hit.z } : end;
+    const isBaseHit =
+      isPlaying && !hit && isBaseLit(1 - us.team) && hitsBase(1 - us.team, from, end);
     camera.updateMatrixWorld();
     trace(camera.localToWorld(GUN_AT.clone().setZ(-0.9)), to, colorOf(us));
     sound([[1900, 240, 0.12]], 0.8);
-    if (barrel.isTooHot) sound([[300, 90, 0.4]], 0.8);
-    if (hit) {
-      hitSince.set(hit.id, now);
-      hitAt = now;
-      sound([[700, 1500, 0.12]], 1);
-    }
-    callbacks.onshoot([to.x, to.y, to.z], hit?.id ?? null);
-  }
-
-  /** The other team's base, while we aim at it from close enough */
-  function updateBase(seconds: number, camera: THREE.Camera) {
-    const us = own();
-    const base = us && laser?.has_teams ? LASER_BASES[1 - us.team] : null;
-    let isAiming = false;
-    if (us && base && laser?.phase === 'playing' && !us.has_base && !isDark(us)) {
-      const { from, direction } = aimOf(camera);
-      const light = new THREE.Vector3(base.x, BASE_LIGHT, base.z);
-      const to = light.clone().sub(from);
-      isAiming = to.length() < BASE_REACH && to.angleTo(direction) < 0.09 && isInSight(from, light);
-    }
-    const before = baseFor;
-    baseFor = isAiming ? baseFor + seconds : 0;
-    // Higher and higher
-    const step = Math.floor(baseFor * 4);
-    if (isAiming && step !== Math.floor(before * 4))
-      sound([[400 + step * 60, 420 + step * 60, 0.08]], 0.7);
-    if (baseFor < BASE_SECONDS) return;
-    baseFor = 0;
-    callbacks.onbase();
-    sound(
-      [
-        [600, 1800, 0.4],
-        [900, 2400, 0.5]
-      ],
-      1
-    );
+    if (hit) hitSince.set(hit.id, now);
+    if (isBaseHit) baseHitAt = now;
+    if (hit || isBaseHit) hitAt = now;
+    if (hit) sound([[700, 1500, 0.12]], 1);
+    if (isBaseHit)
+      sound(
+        [
+          [600, 1800, 0.3],
+          [900, 2400, 0.4]
+        ],
+        1
+      );
+    callbacks.onshoot([to.x, to.y, to.z], hit?.id ?? null, isBaseHit);
   }
 
   function undress(id: number) {
@@ -313,9 +283,9 @@ export function createLaserTag(callbacks: {
     }
     const color = colorOf(player);
     // It blinks until they can be hit again
-    const isOn = !isDark(player) && (!isSafe(player) || performance.now() % 260 < 150);
+    const isOn = !isDown(player) && (!isSafe(player) || performance.now() % 260 < 150);
     dressed.vest.show(color, isOn);
-    dressed.gun.paint(isDark(player) ? 0x24242e : color);
+    dressed.gun.paint(isDown(player) ? 0x24242e : color);
     // Only our team is told apart from afar
     const us = own();
     character.nameless(laser?.phase === 'playing' && us !== null && us.team !== player.team);
@@ -340,14 +310,14 @@ export function createLaserTag(callbacks: {
       if (!bot) {
         const [x, z, yaw] = player.place;
         const character = createCharacter(`${player.id}`, player.name, botFace);
-        character.group.position.set(x, 0, LASER_BASES[0].z + z);
+        character.group.position.set(x, 0, LASER_Z + z);
         character.group.rotation.y = yaw;
         shown.add(character.group);
-        bot = { character, at: [player.id, x, LASER_BASES[0].z + z, yaw] };
+        bot = { character, at: [player.id, x, LASER_Z + z, yaw, 0, 0] };
         bots.set(player.id, bot);
       }
       const { group } = bot.character;
-      const [, x, z, yaw, y = 0] = bot.at;
+      const [, x, z, yaw, y, pitch] = bot.at;
       const before = group.position.clone();
       const share = 1 - Math.exp(-BOT_GLIDE * seconds);
       group.position.lerp(new THREE.Vector3(x, y, z), share);
@@ -355,7 +325,7 @@ export function createLaserTag(callbacks: {
       group.rotation.y += turn * share;
       bot.character.update(seconds, {
         speed: seconds > 0 ? before.distanceTo(group.position) / seconds : 0,
-        pitch: 0,
+        pitch,
         isWriting: false,
         isCrouching: false,
         isSitting: false,
@@ -389,18 +359,14 @@ export function createLaserTag(callbacks: {
         ['Next round soon', '#c4b5fd']
       ]);
     }
-    const [first] = ranked(laser.players);
     door.write([
-      laser.has_teams
-        ? [`${laser.team_scores[0]} – ${laser.team_scores[1]}`, winner?.color ?? '#ffffff']
-        : [`${first.name}  ${first.score}`, colorOf(first)],
+      [`${laser.team_scores[0]} – ${laser.team_scores[1]}`, winner?.color ?? '#ffffff'],
       [`${time} left`, '#c4b5fd']
     ]);
   }
 
   return {
     hall: hall.group,
-    levels,
     door: door.group,
     shown,
     ownGun,
@@ -412,14 +378,33 @@ export function createLaserTag(callbacks: {
         hitSince = new Map(
           [...hitSince].filter(([id, at]) => {
             const player = now?.players.find((other) => other.id === id);
-            return player && player.dark_ms === 0 && performance.now() - at < 700;
+            return player && !player.is_down && performance.now() - at < 700;
           })
         );
         const us = own();
         const before = laser?.phase;
-        const wasHit = us && now && (ownPlayer(now, us.id)?.tagged ?? 0) > us.tagged;
+        const isSameRound = laser?.round === now?.round;
+        const next = ownPlayer(now, us?.id ?? null);
+        const wasHit = us && next && isSameRound && next.tagged > us.tagged;
+        const isBack = us && next && isSameRound && us.is_down && !next.is_down;
+        const isHomeHit =
+          us && now && laser && leftOf(laser.bases_dark_ms[us.team], laser) === 0
+            ? now.bases_dark_ms[us.team] > 0
+            : false;
+        // Ours comes first, theirs when it's far from it: shots are still on their way
+        if (next && (!isSameRound || !us || Math.abs(next.energy - energy) > 4))
+          energy = next.energy;
         laser = now;
         if (wasHit) sound([[500, 60, 0.45]], 1);
+        if (isBack) sound([[400, 1200, 0.25]], 1);
+        if (isHomeHit)
+          sound(
+            [
+              [880, 440, 0.3],
+              [660, 330, 0.4]
+            ],
+            0.8
+          );
         if (us && now && before !== now.phase && now.phase === 'playing')
           sound([[500, 1400, 0.5]], 1);
         if (us && now && before === 'playing' && now.phase === 'over') sound([[1200, 300, 0.8]], 1);
@@ -444,7 +429,11 @@ export function createLaserTag(callbacks: {
         };
         const end = { x: to[0], y: to[1], z: to[2] };
         // The ones of bots go on until a wall
-        const direction = { x: end.x - from.x, y: end.y - from.y, z: end.z - from.z };
+        const direction = new THREE.Vector3(
+          end.x - from.x,
+          end.y - from.y,
+          end.z - from.z
+        ).normalize();
         trace(
           from,
           hit === null && player.user_id === null ? endOfShot(from, direction) : end,
@@ -460,8 +449,13 @@ export function createLaserTag(callbacks: {
       shoot(camera);
     },
     release: () => (isHeld = false),
-    /** After the others moved, and with the camera where it's going to be */
-    update(seconds: number, clock: number, camera: THREE.Camera) {
+    /** After the others moved, and with the camera where it's going to be. `feet` is how high ours are */
+    update(
+      seconds: number,
+      clock: number,
+      camera: THREE.Camera,
+      { yaw, feet }: { yaw: number; feet: number }
+    ) {
       updateBots(seconds);
       const us = own();
       for (const [id, at] of hitSince) if (performance.now() - at > 900) hitSince.delete(id);
@@ -469,20 +463,24 @@ export function createLaserTag(callbacks: {
       for (const id of [...vests.keys()]) if (!present.has(id)) undress(id);
       for (const player of laser?.players ?? []) dress(player);
       for (const [id, { character }] of vests) {
+        // Whoever is down has it hanging
+        const player = ownPlayer(laser, id);
+        if (!player || isDown(player)) continue;
         // Aimed with, also when they walk
         character.parts.rightArm.rotation.set(1.5 + character.parts.head.rotation.x, 0, -0.05);
         if (bots.has(id)) character.parts.leftArm.rotation.set(1.25, 0, 0.5);
       }
 
-      barrel = cooled(barrel, seconds);
+      if (us && isHome(us.team, camera.position, feet))
+        energy = Math.min(energy + SHOTS_PER_SECOND * seconds, MAX_SHOTS);
+      if (us) {
+        const base = LASER_BASES[us.team];
+        const { x, z } = camera.position;
+        home = { turn: turnTo({ x, z }, yaw, base), distance: Math.hypot(base.x - x, base.z - z) };
+      }
       if (isHeld && us) shoot(camera);
       if (!us) isHeld = false;
-      updateBase(seconds, camera);
-      hall.update(
-        clock,
-        laser?.phase !== 'playing' || laser.has_teams,
-        us && baseFor > 0 ? { team: 1 - us.team, taken: baseFor / BASE_SECONDS } : null
-      );
+      hall.update(clock, [isBaseLit(0), isBaseLit(1)]);
       writeOnDoor();
       for (const tracer of tracers) {
         tracer.left -= seconds;
@@ -498,27 +496,22 @@ export function createLaserTag(callbacks: {
       recoil = Math.max(recoil - seconds * 7, 0);
       ownGun.position.copy(GUN_AT);
       ownGun.position.z += 0.06 * recoil;
-      ownGun.position.y -= isDark(us) ? 0.12 : 0;
-      ownGun.rotation.set(0.12 * recoil - (isDark(us) ? 0.5 : 0) + 0.02, 0.05, 0);
-      const hot = new THREE.Color('#ff4d2e');
-      gun.paint(
-        isDark(us)
-          ? 0x24242e
-          : new THREE.Color(colorOf(us)).lerp(hot, barrel.isTooHot ? 1 : barrel.heat ** 2)
-      );
+      ownGun.position.y -= isDown(us) ? 0.12 : 0;
+      ownGun.rotation.set(0.12 * recoil - (isDown(us) ? 0.5 : 0) + 0.02, 0.05, 0);
+      gun.paint(isDown(us) || energy < 1 ? 0x24242e : colorOf(us));
     },
-    /** For the panel: how hot our blaster is, how far we are with a base, and whether we just hit */
+    /** For the panel: how many shots we have, whether we just hit, and the way to our base */
     gauges: () => ({
-      ...barrel,
-      base: baseFor / BASE_SECONDS,
-      hasHit: performance.now() - hitAt < 180
+      energy: Math.floor(energy),
+      hasHit: performance.now() - hitAt < 180,
+      hasHitBase: performance.now() - baseHitAt < 1500,
+      home
     }),
     dispose() {
       for (const id of [...bots.keys()]) removeBot(id);
       for (const id of [...vests.keys()]) undress(id);
       botFace.dispose();
-      for (const group of [hall.group, levels, door.group, shown, ownGun])
-        disposeGroup(group, new Set());
+      for (const group of [hall.group, door.group, shown, ownGun]) disposeGroup(group, new Set());
     }
   };
 }

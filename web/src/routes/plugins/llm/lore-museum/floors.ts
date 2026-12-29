@@ -15,8 +15,7 @@ import { WALL_MARGIN } from './geometry';
 import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
 import { JUKEBOX_FURNITURE } from './jukebox-spots';
 import type { Solid } from './ground';
-import { LASER_AREAS, LASER_FURNITURE, LASER_Z } from './laser-hall';
-import { LEVELS_AREAS } from './laser-levels';
+import { LASER_AREAS, LASER_Z } from './laser-hall';
 import { MALL_AREAS, MALL_FURNITURE, MALL_Z } from './mall';
 import { SHARED_FURNITURE } from './shared-rooms';
 
@@ -119,7 +118,6 @@ export const canStandOnFloors = (areas: Rect[], x: number, z: number) =>
   canStandInHall(ARENA_AREAS, x, z) ||
   canStandInHall(MALL_AREAS, x, z) ||
   canStandInHall(LASER_AREAS, x, z) ||
-  canStandInHall(LEVELS_AREAS, x, z) ||
   canStandInHall(RIDE_AREAS, x, z);
 
 const CABIN_WALLS = ELEVATOR_FLOORS.flatMap((floor) => {
@@ -140,7 +138,6 @@ const ALL_FURNITURE = [
   ...SHARED_FURNITURE,
   ...ARENA_FURNITURE,
   ...MALL_FURNITURE,
-  ...LASER_FURNITURE,
   ...JUKEBOX_FURNITURE,
   ...CABIN_WALLS
 ];
@@ -153,7 +150,8 @@ const FURNITURE: Record<Floor, Rect[]> = {
   museum: furnitureOf('museum'),
   arena: furnitureOf('arena'),
   mall: furnitureOf('mall'),
-  laser: furnitureOf('laser')
+  // Its hall has two levels, see `solidsAt`
+  laser: []
 };
 
 const isOnFurniture =

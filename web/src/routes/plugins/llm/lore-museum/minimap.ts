@@ -28,7 +28,7 @@ import {
 import type { City, Rect } from './city';
 import { HALF_WIDTH, TRACK } from './circuit';
 import { FLOOR_NAMES, floorAt, type Floor } from './floors';
-import { LASER_AREAS, LASER_FURNITURE, LASER_WALLS } from './laser-hall';
+import { LASER_AREAS, LASER_Z, PIECES, type Kind } from './laser-hall';
 import type { Door } from './furniture';
 import { HOUSE_AREAS, HOUSE_FURNITURE, HOUSE_ZONES, POOLS } from './house';
 import { MALL_FURNITURE, MALL_PLATFORM, MALL_ZONES, shopRect, STREET } from './mall';
@@ -68,6 +68,14 @@ const behind = ({ width, depth }: { width: number; depth: number }): Rect => ({
   north: -depth,
   south: 0
 });
+// What's upstairs is seen through
+const LASER_COLORS: [Kind, string][] = [
+  ['wall', '#8b5cf6'],
+  ['crate', '#4c3d9e'],
+  ['slab', '#38bdf855'],
+  ['ramp', '#34d39988'],
+  ['base', '#facc15']
+];
 const sharedRects = SHARED_ROOMS.map((room) => ({
   name: room.name,
   rect: roomRect(sharedDoorOf(room), SHARED_WIDTH)
@@ -105,15 +113,16 @@ export function planOf(floor: Floor, { doors, city, bedrooms }: Rooms): Plan {
     return {
       shapes: [
         ...all(LASER_AREAS, '#1c1740'),
-        ...all(
-          LASER_WALLS.filter(({ height }) => height > 2),
-          '#8b5cf6'
-        ),
-        ...all(
-          LASER_WALLS.filter(({ height }) => height < 2),
-          '#4c3d9e'
-        ),
-        ...all(LASER_FURNITURE.slice(LASER_WALLS.length), '#facc15')
+        ...LASER_COLORS.flatMap(([kind, color]) =>
+          all(
+            PIECES.filter((piece) => piece.kind === kind).map((piece) => ({
+              ...piece,
+              north: LASER_Z + piece.north,
+              south: LASER_Z + piece.south
+            })),
+            color
+          )
+        )
       ],
       track: null,
       labels: [],

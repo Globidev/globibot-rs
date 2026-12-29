@@ -168,7 +168,7 @@ const ADVICE = [
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',
   'The casino has opened, in the Arena. A hundred free chips a day. I disapprove, for the record.',
   'The shooting range is open, in the Arena. Ducks, not pigeons. The pigeons have a lawyer.',
-  'They play laser tag now, behind the violet door of the Arena. Two teams, three minutes, and robots for whoever has no friends. I was asked to wear a vest. I declined.',
+  'They play laser tag now, behind the violet door of the Arena. Blue against red, on two floors, and robots for whoever has no friends. I was asked to wear a vest. I declined.',
   'There is a boxing ring in the Arena. Keep your hands up. If nobody dares to fight you, Globibot always does.',
   'One may bowl in the Arena, on the lowest floor. The shoes are rented. The shame is yours to keep.',
   'The Arena is below the basement, and under the stars. I have asked the architect. He has moved abroad.',
