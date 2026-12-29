@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  callsButler,
   completeMention,
   endsWithMention,
   hasMention,
@@ -24,6 +25,12 @@ it('finds the names it knows, the longest first', () => {
   expect(found('\ue000@bob\ue001')).toEqual(['bob']);
   expect(found('@bobs @bobé me@bob.com @nobody @ bob @')).toEqual([]);
   expect(splitMentions('@', [''])).toEqual(['@']);
+});
+
+it('knows when the butler is called', () => {
+  const calls = ['@Sir Globington where is the pool?', 'thanks globington!', 'Globington?'];
+  expect(calls.every(callsButler)).toBe(true);
+  expect(['globi', 'hey @Globi', 'the butler', 'globingtons'].some(callsButler)).toBe(false);
 });
 
 it('knows who is mentioned', () => {

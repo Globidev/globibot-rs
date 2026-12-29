@@ -97,6 +97,7 @@
     suggestEmojis
   } from './chat-emojis';
   import {
+    callsButler,
     completeMention,
     hasMention,
     isOneOf,
@@ -1503,7 +1504,7 @@
 
   function sendChat() {
     if (chatText.trim()) {
-      visitors.say(chatText, isButlerListening);
+      visitors.say(chatText, isButlerListening || callsButler(chatText));
       museum?.heardUs(chatText);
     }
     chatText = '';

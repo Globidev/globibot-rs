@@ -32,6 +32,10 @@ export const isOneOf = (name: string, names: string[]) => names.some((some) => i
 export const hasMention = (text: string, wanted: string[], names: string[]) =>
   splitMentions(text, names).some((part) => typeof part !== 'string' && isOneOf(part.name, wanted));
 
+/** Whether it's for Sir Globington, with or without an @: he answers from anywhere */
+export const callsButler = (text: string) =>
+  /(?<![\p{L}\p{N}_])globington(?![\p{L}\p{N}_])/iu.test(text);
+
 /** Whether `text` ends with a whole name: there's nothing left to complete, even if longer names start
  * the same way */
 export const endsWithMention = (text: string, names: string[]) =>
