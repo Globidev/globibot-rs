@@ -16,7 +16,9 @@
     // The backdrop
     if (event.target === event.currentTarget) onclose();
   }}
-  aria-label="{board === 'food' ? 'Food' : 'Starred message'} of {post.author}"
+  aria-label="{{ food: 'Food', slop: 'Slop', starboard: 'Starred message' }[
+    board
+  ]} of {post.author}"
   class="m-auto max-h-[calc(100dvh-1.5rem)] max-w-[min(56rem,calc(100vw-1.5rem))] rounded-lg bg-gray-900/95 text-sm text-white shadow-2xl ring-1 ring-[#b8862f] backdrop:bg-black/50"
 >
   <div class="flex flex-col gap-3 p-4">
@@ -52,7 +54,8 @@
     {/if}
     <p class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-gray-400">
       <span
-        >{board === 'food' ? '👍' : '⭐'} {post.stars} · {DATE.format(post.posted_at * 1000)}</span
+        >{{ food: '👍', slop: '🔥', starboard: '⭐' }[board]}
+        {post.stars} · {DATE.format(post.posted_at * 1000)}</span
       >
       <a
         href={post.link}

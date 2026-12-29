@@ -1,5 +1,8 @@
 //! The pictures of `LLM_FOOD_CHANNEL_ID`, for the cookbook of the kitchen of the Movie House, its
 //! fridge and its dish of the day. Read, kept and served like the [Starboard](crate::starboard)'s.
+//!
+//! The ones of `LLM_SLOP_CHANNEL_ID` too, for the walls of the house on the day of the Slop-Off.
+// ponytail: `slop` is only for January 2, 2027, delete it afterwards with the decor of the website
 
 use std::sync::Arc;
 
@@ -63,6 +66,17 @@ pub async fn web_image(
     Query(query): Query<WebImageQuery>,
 ) -> Response {
     plugin.food.image(plugin.llm_client.http(), query).await
+}
+
+pub async fn web_slop_list(State(plugin): State<Arc<LlmPlugin>>) -> impl IntoResponse {
+    plugin.slop.list()
+}
+
+pub async fn web_slop_image(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Query(query): Query<WebImageQuery>,
+) -> Response {
+    plugin.slop.image(plugin.llm_client.http(), query).await
 }
 
 #[cfg(test)]

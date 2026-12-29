@@ -285,7 +285,7 @@ import {
 } from './whiteboard';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
-import { createSlopDecor } from './slop-decor';
+import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { isSlopOff } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createRemote, isNearRemote } from './remote';
@@ -606,7 +606,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.70.0';
+const MUSEUM_VERSION = '1.71.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -4635,11 +4635,13 @@ export function createLoreMuseum(
     showArts(arts: Art[]) {
       artsToHang = arts;
     },
-    showStarboard(posts: StarboardPost[]) {
+    /** `slop` is what else hangs in the house, on the day of the Slop-Off */
+    showStarboard(posts: StarboardPost[], slop: StarboardPost[]) {
       starboardPosts = new Map(posts.map((post) => [post.id, post]));
       house.group.remove(gallery);
       disposeGroup(gallery, new Set(textures.values()));
-      gallery = buildGallery(posts, loadTexture);
+      gallery = buildGallery(posts, slop, loadTexture);
+      if (slop.length > 0) gallery.add(buildHeldPictures(slop, loadTexture));
       house.group.add(gallery);
       upstairs.setPosts(posts);
     },

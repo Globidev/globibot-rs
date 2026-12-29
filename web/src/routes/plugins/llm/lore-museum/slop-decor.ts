@@ -8,6 +8,8 @@ import { mesh } from './accessories';
 import { at, createFalling, garlands, hangingSpots, instances, pick, range } from './christmas';
 import { box, canvasTexture, DETAILS_LAYER, mergeBoxes, newCanvas, setLayer } from './furniture';
 import { HOUSE, HOUSE_HEIGHT, SNOWMAN, TREE } from './house';
+import { buildStarred } from './gallery';
+import { GALLERY_SPOTS, type StarboardPost } from './starboard';
 import { buildNeon, cylinder, glow, place, type Moving } from './living-room';
 
 const GOLD = 0xf2b632;
@@ -66,18 +68,43 @@ function buildCard(lines: string[], width: number, height: number): THREE.Mesh {
 }
 
 const SIGNS = [
-  { x: -13, z: 9.3, lines: ['🚀 Blazingly fast', 'Seamlessly elevate your sofa'] },
-  { x: 13.4, z: 8.6, lines: ['✨ Dinner, reimagined', "It's not just doner — it's a journey"] },
-  { x: -14.5, z: -3.4, lines: ['🧠 No mistakes', 'All 0 tests pass'] },
-  { x: 30, z: 7, lines: ['🎨 Unleash your creativity', 'Lorem ipsum dolor sit amet'] },
-  { x: 30, z: -6.4, lines: ['🍳 Delve into the kitchen', 'Glue keeps the cheese on'] }
+  {
+    x: -13,
+    z: 9.3,
+    front: ['🚀 Blazingly fast', 'Seamlessly elevate your sofa'],
+    back: ['⏳ Compiling…', '2 h 14 min. Nobody touch anything']
+  },
+  {
+    x: 13.4,
+    z: 8.6,
+    front: ['✨ Dinner, reimagined', "It's not just doner — it's a journey"],
+    back: ['🎫 SLOP-1: Make it fun', "Status: won't do"]
+  },
+  {
+    x: -14.5,
+    z: -3.4,
+    front: ['🧠 No mistakes', 'All 0 tests pass'],
+    back: ['🪫 Limit reached', 'Resets right after the jam']
+  },
+  {
+    x: 30,
+    z: 7,
+    front: ['🎨 Unleash your creativity', 'Lorem ipsum dolor sit amet'],
+    back: ['🧹 Freed 500 GB', 'The folder was called Steam']
+  },
+  {
+    x: 30,
+    z: -6.4,
+    front: ['🍳 Delve into the kitchen', 'Glue keeps the cheese on'],
+    back: ['🎲 Kill 5 mobs, get 10 XP', 'A story by a language model']
+  }
 ];
 
-/** Hung from the ceiling, to read from both sides */
-const buildSign = ({ x, z, lines }: (typeof SIGNS)[number]): THREE.Object3D =>
+/** Hung from the ceiling, with something else to read on its back */
+const buildSign = ({ x, z, front, back }: (typeof SIGNS)[number]): THREE.Object3D =>
   place({ x, y: 3.75, z, rotationY: 0 }, [
-    ...[0, Math.PI].map((rotationY) =>
-      place({ x: 0, y: 0, z: 0, rotationY }, [
+    ...[front, back].map((lines, i) =>
+      place({ x: 0, y: 0, z: 0, rotationY: i * Math.PI }, [
         buildCard(lines, 3.2, 0.95).translateZ(0.03) as THREE.Mesh
       ])
     ),
@@ -492,6 +519,83 @@ function createHanging(): Moving {
   };
 }
 
+/** Around the middle of each picture, which looks towards +z */
+const HELD_SPOTS = [
+  { x: 13.6, z: -4.4 },
+  { x: -19.6, z: 3 },
+  { x: -9.8, z: 10.6 },
+  { x: 9, z: 6.4 },
+  { x: -18.4, z: 11.6 },
+  { x: 18.4, z: 11.2 },
+  { x: -27.4, z: 9 },
+  { x: 34, z: 9 }
+];
+
+/** The next ones after those of the wall, each held by a hand from the ceiling */
+export function buildHeldPictures(
+  slop: StarboardPost[],
+  loadTexture: (url: string) => THREE.Texture
+): THREE.Group {
+  const Y = 3.35;
+  const result = new THREE.Group();
+  slop.slice(GALLERY_SPOTS.length, GALLERY_SPOTS.length + HELD_SPOTS.length).forEach((post, i) => {
+    const { x, z } = HELD_SPOTS[i];
+    const picture = buildStarred(post, loadTexture, 2.1, 1.25, 'slop');
+    // Nobody hangs straight here
+    picture.rotation.z = (pick(i + 5) - 0.5) * 0.24;
+    // In front of the frame, down to its upper edge
+    const arm = mesh(armGeometry(6 + (i % 4), 0.95), SKINS[i % SKINS.length], [0, 0, 0]);
+    arm.rotation.set(Math.PI + 0.05, 0, 0);
+    arm.position.set(0.3 * (i % 2 ? 1 : -1), HOUSE_HEIGHT - Y, 0.12);
+    const hand = mergeBoxes([arm]);
+    hand.raycast = () => {};
+    result.add(place({ x, y: Y, z, rotationY: 0 }, [picture, hand]));
+  });
+  return result;
+}
+
+const AGENTS = 34;
+
+/** Small robots that fly around the dance floor together, and get nothing done */
+function createSwarm(): Moving {
+  const DARK = 0x23232b;
+  const robot = mergeBoxes([
+    box([0.13, 0.1, 0.11], [0, 0, 0], 0xe9ecf5),
+    box([0.1, 0.05, 0.02], [0, 0.005, 0.055], DARK),
+    ...[-0.025, 0.025].map((x) => box([0.018, 0.022, 0.01], [x, 0.008, 0.067], 0x35d0ff)),
+    box([0.012, 0.07, 0.012], [0, 0.08, 0], DARK),
+    box([0.24, 0.008, 0.028], [0, 0.115, 0], 0xa855f7),
+    ...[-0.08, 0.08].map((x) => box([0.025, 0.07, 0.03], [x, -0.02, 0.01], 0xa855f7))
+  ]);
+  const swarm = new THREE.InstancedMesh(robot.geometry, robot.material, AGENTS);
+  swarm.raycast = () => {};
+  // It goes around, further than where its first place is
+  swarm.frustumCulled = false;
+  const thing = new THREE.Object3D();
+  const whereAt = (seconds: number, i: number) => {
+    // Some are a bit late
+    const way = seconds * 0.22 - pick(i) * 0.32;
+    const buzz = seconds * (0.9 + pick(i + 100)) + i * 2.4;
+    return at(
+      9.5 * Math.cos(way) + 0.7 * Math.sin(buzz) + (pick(i + 200) - 0.5) * 1.2,
+      2.75 + 0.28 * Math.sin(buzz * 1.3) + (pick(i + 300) - 0.5) * 0.7,
+      8.4 + 2 * Math.sin(way) + 0.6 * Math.cos(buzz * 0.8)
+    );
+  };
+  return {
+    group: place({ x: 0, y: 0, z: 0, rotationY: 0 }, [swarm]),
+    update(seconds) {
+      for (let i = 0; i < AGENTS; i++) {
+        thing.position.copy(whereAt(seconds, i));
+        thing.lookAt(whereAt(seconds + 0.3, i));
+        thing.updateMatrix();
+        swarm.setMatrixAt(i, thing.matrix);
+      }
+      swarm.instanceMatrix.needsUpdate = true;
+    }
+  };
+}
+
 export function createSlopDecor(): Moving {
   const { solid: noodles, bulbs } = buildNoodles();
   const lights = instances(
@@ -547,7 +651,7 @@ export function createSlopDecor(): Moving {
     }
   });
   const trophy = createTrophy();
-  const moving = [createHanging(), trophy, dashes, sparkles];
+  const moving = [createHanging(), createSwarm(), trophy, dashes, sparkles];
   for (const part of [noodles, lights, wizard]) part.raycast = () => {};
   // Too small for the mirror on the floor
   for (const part of [noodles, dashes.group, sparkles.group]) setLayer(part, DETAILS_LAYER);

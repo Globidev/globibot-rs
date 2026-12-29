@@ -308,6 +308,9 @@ async fn main() -> anyhow::Result<()> {
     let food = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone(), |plugin| {
         &plugin.food
     });
+    let slop = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone(), |plugin| {
+        &plugin.slop
+    });
     let movie_nights = movie_nights::run(
         Arc::clone(&plugin.inner.museum),
         plugin.inner.lounge_channel_id,
@@ -678,6 +681,9 @@ async fn main() -> anyhow::Result<()> {
         _ = food => {
             tracing::info!("Food task has shut down");
         },
+        _ = slop => {
+            tracing::info!("Slop task has shut down");
+        },
         _ = starboard => {
             tracing::info!("Starboard task has shut down");
         },
@@ -845,6 +851,8 @@ impl WebServer {
             .route("/starboard/image", axum::routing::get(starboard::web_image))
             .route("/food", axum::routing::get(food::web_list))
             .route("/food/image", axum::routing::get(food::web_image))
+            .route("/slop", axum::routing::get(food::web_slop_list))
+            .route("/slop/image", axum::routing::get(food::web_slop_image))
             .route("/secrets", axum::routing::get(secrets::web_show))
             .route("/art", axum::routing::get(art::web_list))
             .route("/art/image", axum::routing::get(art::web_image))
@@ -1279,6 +1287,8 @@ struct LlmPlugin {
     starboard: Starboard,
     /// The pictures of the food channel, for the kitchen of the house
     food: Starboard,
+    /// The ones of the channel about AI, for the day of the Slop-Off
+    slop: Starboard,
     /// For the walls of the museum. Empty without `ART_IMG_PATH`
     arts: Vec<art::Art>,
     /// Where MediaMTX runs, for live streams. There are none without it
@@ -2102,6 +2112,11 @@ impl LlmPlugin {
             ),
             food: Starboard::new(
                 optional_env("LLM_FOOD_CHANNEL_ID")?,
+                Some("image"),
+                food::read_photos,
+            ),
+            slop: Starboard::new(
+                optional_env("LLM_SLOP_CHANNEL_ID")?,
                 Some("image"),
                 food::read_photos,
             ),
@@ -2943,10 +2958,13 @@ impl HandleEvents for LlmPlugin {
     async fn on_event(&self, rpc: rpc::ProtocolClient, event: Event) -> Result<(), Self::Err> {
         // Whatever else is done with the message
         if let Event::MessageCreate { message } = &event
-            && self.food.channel_id == Some(message.channel_id)
             && message.attachments.iter().any(images::is_image)
         {
-            self.food.changed();
+            for board in [&self.food, &self.slop] {
+                if board.channel_id == Some(message.channel_id) {
+                    board.changed();
+                }
+            }
         }
 
         match event {
@@ -3118,7 +3136,7 @@ impl HandleEvents for LlmPlugin {
                 if let Some(context) = self.contexts_by_channel.lock().get_mut(&channel_id) {
                     context.delete(message_id);
                 }
-                for board in [&self.starboard, &self.food] {
+                for board in [&self.starboard, &self.food, &self.slop] {
                     if board.channel_id == Some(channel_id) {
                         board.changed();
                     }

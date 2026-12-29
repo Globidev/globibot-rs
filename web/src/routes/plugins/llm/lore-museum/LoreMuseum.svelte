@@ -44,6 +44,7 @@
     type Use
   } from './scene';
   import { loadArts, type Art } from './art';
+  import { isSlopOff, slopPicks } from './slop-off';
   import { loadPosts, type Board, type StarboardPost } from './starboard';
   import type { FoodPost } from './food';
   import ChatPanel from './ChatPanel.svelte';
@@ -965,6 +966,8 @@
   // ponytail: loaded once, what's starred while we're here shows up on the next visit
   let starboard = $state.raw<StarboardPost[]>([]);
   loadPosts('starboard').then((posts) => (starboard = posts));
+  let slop = $state.raw<StarboardPost[]>([]);
+  if (isSlopOff(Date.now())) loadPosts('slop').then((posts) => (slop = slopPicks(posts)));
   // Same as the starboard
   let food = $state.raw<FoodPost[]>([]);
   loadPosts<FoodPost>('food').then((posts) => (food = posts));
@@ -1010,7 +1013,9 @@
   // The one we look at up close
   let starredAt = $state.raw<{ board: Board; id: string } | null>(null);
   let starred = $derived(
-    (starredAt?.board === 'food' ? food : starboard).find(({ id }) => id === starredAt?.id)
+    (starredAt ? { food, slop, starboard }[starredAt.board] : []).find(
+      ({ id }) => id === starredAt?.id
+    )
   );
   let error = $derived(errors[selected?.userId ?? insideId ?? '']);
   let sceneError = $state(false);
@@ -1306,7 +1311,7 @@
     return preview.dispose;
   }
 
-  $effect(() => museum?.showStarboard(starboard));
+  $effect(() => museum?.showStarboard(starboard, slop));
   $effect(() => museum?.showFood(food));
   $effect(() => museum?.showCookbook(leftOpenAt));
   let arts = $state.raw<Art[]>([]);

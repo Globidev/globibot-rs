@@ -8,6 +8,7 @@ import {
   GALLERY_SPOTS,
   picksOfTheDay,
   pictureUrl,
+  type Board,
   type StarboardPost
 } from './starboard';
 
@@ -24,18 +25,21 @@ export function buildStarred(
   post: StarboardPost,
   loadTexture: LoadTexture,
   width: number,
-  height: number
+  height: number,
+  board: Board = 'starboard'
 ): THREE.Group {
   const result = new THREE.Group();
   const size = fitIn(post.image ?? { width: 4, height: 3 }, width, height);
   const picture = glow(new THREE.PlaneGeometry(size.width, size.height), {
-    map: post.image ? loadTexture(pictureUrl(post, true)) : canvasTexture(drawQuote(post.text)),
+    map: post.image
+      ? loadTexture(pictureUrl(post, true, board))
+      : canvasTexture(drawQuote(post.text)),
     color: PRINTED
   });
   picture.position.z = 0.062;
   const plateWidth = Math.min(1.5, width);
   const plate = glow(new THREE.PlaneGeometry(plateWidth, plateWidth * PLATE_RATIO), {
-    map: canvasTexture(drawPlate(post)),
+    map: canvasTexture(drawPlate(post, board)),
     color: PRINTED
   });
   // Right under the picture, however high that is
@@ -47,14 +51,14 @@ export function buildStarred(
     box([plateWidth, plateWidth * PLATE_RATIO, 0.03], [0, y, 0.015], GOLD),
     plate
   );
-  setTarget(result, { type: 'starred', board: 'starboard', id: post.id });
+  setTarget(result, { type: 'starred', board, id: post.id });
   return result;
 }
 
 const PLATE = { width: 1024, height: 250 };
 const PLATE_RATIO = PLATE.height / PLATE.width;
 
-function drawPlate({ author, text, stars, image }: StarboardPost): HTMLCanvasElement {
+function drawPlate({ author, text, stars, image }: StarboardPost, board: Board): HTMLCanvasElement {
   const { width, height } = PLATE;
   const { canvas, context } = newCanvas(width, height);
   context.fillStyle = '#b8862f';
@@ -63,7 +67,7 @@ function drawPlate({ author, text, stars, image }: StarboardPost): HTMLCanvasEle
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   const maxWidth = width - 48;
-  const by = `${author} · ⭐ ${stars}`;
+  const by = board === 'slop' ? author : `${author} · ⭐ ${stars}`;
   // Quotes are already in the frame
   if (!text || !image) {
     context.font = '600 92px Georgia, serif';
@@ -105,15 +109,26 @@ function drawQuote(text: string): HTMLCanvasElement {
   return canvas;
 }
 
-/** On the wall next to the elevator. Nothing at all when there's nothing to hang */
-export function buildGallery(posts: StarboardPost[], loadTexture: LoadTexture): THREE.Group {
-  const picks = picksOfTheDay(posts, Math.floor(Date.now() / DAY_MS));
+/** On the wall next to the elevator. Nothing at all when there's nothing to hang. `slop` hangs
+ * instead of them, if there's any */
+export function buildGallery(
+  posts: StarboardPost[],
+  slop: StarboardPost[],
+  loadTexture: LoadTexture
+): THREE.Group {
+  const isSlop = slop.length > 0;
+  const picks = isSlop
+    ? slop.slice(0, GALLERY_SPOTS.length)
+    : picksOfTheDay(posts, Math.floor(Date.now() / DAY_MS));
+  const board = isSlop ? 'slop' : 'starboard';
   const result = new THREE.Group();
   if (picks.length === 0) return result;
-  const neon = buildNeon('HALL OF FAME', 4.4, '#ffb020', '#fff4d6');
+  const neon = buildNeon(isSlop ? 'HALL OF SLOP' : 'HALL OF FAME', 4.4, '#ffb020', '#fff4d6');
   result.add(
     place({ x: GALLERY.x, y: 4.5, z: GALLERY.z + 0.05, rotationY: 0 }, [neon]),
-    ...picks.map((post, i) => place(GALLERY_SPOTS[i], [buildStarred(post, loadTexture, 1.75, 1.1)]))
+    ...picks.map((post, i) =>
+      place(GALLERY_SPOTS[i], [buildStarred(post, loadTexture, 1.75, 1.1, board)])
+    )
   );
   return result;
 }

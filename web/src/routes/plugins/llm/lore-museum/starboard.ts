@@ -17,8 +17,8 @@ export type StarboardPost = {
   reply_to: { author: string; text: string } | null;
 };
 
-/** `food` is what's in the kitchen, see `food.ts` */
-export type Board = 'starboard' | 'food';
+/** `food` is what's in the kitchen, see `food.ts`, and `slop` the day of the Slop-Off */
+export type Board = 'starboard' | 'food' | 'slop';
 
 /** The latest first. Empty when there's none, or when the plugin doesn't have it yet */
 export async function loadPosts<T extends StarboardPost>(board: Board): Promise<T[]> {
