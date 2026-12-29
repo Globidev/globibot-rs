@@ -203,7 +203,7 @@ import {
   type Attraction
 } from './pool';
 import { createPool } from './pool-water';
-import { hasFallen, laneAt, type TriviaNow } from './trivia';
+import { hasFallen, laneAt, seesDanceFloor, type TriviaNow } from './trivia';
 import type { Karaoke } from './karaoke';
 import { fall, groundOf, isInTheWay, JUMP_SPEED, roofOf, type Solid } from './ground';
 import { createJukebox } from './jukebox';
@@ -500,7 +500,7 @@ const PET_SOUNDS: [number, number, number][] = [
 export type StagePlace = {
   isNear: boolean;
   isInAudience: boolean;
-  isOnDanceFloor: boolean;
+  isLookingAtDanceFloor: boolean;
   seesTrivia: boolean;
 };
 
@@ -603,7 +603,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.66.0';
+const MUSEUM_VERSION = '1.67.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2042,17 +2042,19 @@ export function createLoreMuseum(
   const stage = createStage();
   house.group.add(stage.group);
   let shownStagePlace = '';
+  // Not just on it: it's on the way to everything, and in front of the marquee
+  const isLookingAtDanceFloor = () =>
+    insideId === null && seesDanceFloor(visitor.position, visitor.yaw, visitor.pitch);
   let isNearStage = false;
   function updateStage(seconds: number, now: number) {
     const hears = ({ x, z }: { x: number; z: number }) =>
       Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < STAGE_HEARING_DISTANCE;
     const { x, z } = visitor.position;
     const isNear = insideId === null && Math.hypot(x - MICROPHONE.x, z - MICROPHONE.z) < 3.4;
-    const isOnDanceFloor = laneAt(x, z) !== null;
     const place: StagePlace = {
       isNear,
       isInAudience: insideId === null && hears(visitor.position),
-      isOnDanceFloor,
+      isLookingAtDanceFloor: isLookingAtDanceFloor(),
       seesTrivia:
         insideId === null &&
         Math.hypot(x - DANCE_FLOOR.x, z - DANCE_FLOOR.z) < STAGE_HEARING_DISTANCE
@@ -2438,7 +2440,6 @@ export function createLoreMuseum(
 
   /** What E does here, first come first served. Food and drinks are on R, so they're left out */
   function useAction(): Use {
-    const { x, z } = visitor.position;
     if (heldItem('shell')) return 'shell';
     if (freeInstrument() !== null) return 'instrument';
     if (ownChair) return 'leaveChair';
@@ -2468,7 +2469,7 @@ export function createLoreMuseum(
     if (wasNearDarts) return 'darts';
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
-    if (laneAt(x, z) !== null && insideId === null) return 'trivia';
+    if (isLookingAtDanceFloor()) return 'trivia';
     if (closeAttraction()) return 'attraction';
     if (freeChair()) return 'takeChair';
     if (nearPet !== null) return 'pet';

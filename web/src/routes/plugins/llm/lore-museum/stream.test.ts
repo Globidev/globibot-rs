@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fitOnTv, hasNoVideo, inStereo, lightOf, loudnessAt } from './stream';
+import { fitOnTv, hasNoVideo, inStereo, lightOf, loudnessAt, problemOf } from './stream';
 
 it('fits any picture on the TV, and is quieter from further away', () => {
   expect(fitOnTv(1920, 1080)).toEqual({ x: 1, y: 1 });
@@ -13,6 +13,10 @@ it('knows when the browser cannot play the video', () => {
   const audio = 'm=audio 9 UDP/TLS/RTP/SAVPF 109';
   expect(hasNoVideo(`v=0\r\nm=video 0 UDP/TLS/RTP/SAVPF 0\r\n${audio}\r\n`)).toBe(true);
   expect(hasNoVideo(`v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 126\r\n${audio}\r\n`)).toBe(false);
+});
+
+it('says why the server refuses, but not when the stream is over', () => {
+  expect([401, 404, 502, null].map(problemOf)).toEqual(['login', null, 'server', 'server']);
 });
 
 it('asks for stereo, and leaves the rest as it is', () => {

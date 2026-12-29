@@ -53,14 +53,41 @@ export const inStereo = (sdp: string) => {
   );
 };
 
-/** Why there's no picture: the browser can't play it, or the video doesn't get through */
-export type StreamProblem = 'format' | 'blocked';
+/**
+ * Why there's no picture: the browser can't play it, the video doesn't get through, or it does and
+ * nothing is shown. `login` is for sessions that are over, `server` for all other answers
+ */
+export type StreamProblem = 'format' | 'blocked' | 'stuck' | 'autoplay' | 'login' | 'server';
 
 /** The answer leaves out the video of who can't play it, like H.264 in some browsers made from Firefox */
 export const hasNoVideo = (answer: string) => /^m=video 0 /m.test(answer);
 
-/** Of tries in a row that didn't get through, before we say so */
-const BLOCKED_AFTER = 2;
+/** Of tries in a row that didn't work, before we say so: these often do the next time */
+const FAILED_AFTER = 2;
+/** To get through, then for the first picture, which OBS can take a few seconds to send */
+const CONNECTED_WITHIN_MS = 12_000;
+const PICTURE_WITHIN_MS = 10_000;
+const CHECK_MS = 500;
+
+/** The server said no. The message is for people to read */
+class RefusedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+/** Null when they don't stream anymore: we're about to know */
+export function problemOf(status: number | null): StreamProblem | null {
+  if (status === 404) return null;
+  return status === 401 ? 'login' : 'server';
+}
+
+// Firefox has "data" without any picture too
+const hasPictureOf = (video: HTMLVideoElement) =>
+  video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0;
 
 /** Throws what's wrong, for people to read. `signal` gives up. Returns the answer */
 async function shakeHands(connection: RTCPeerConnection, url: string, signal?: AbortSignal) {
@@ -77,13 +104,16 @@ async function shakeHands(connection: RTCPeerConnection, url: string, signal?: A
     body: connection.localDescription!.sdp,
     signal
   });
-  if (!response.ok) throw new Error((await response.text()) || `Error ${response.status}`);
+  if (!response.ok) {
+    const { status } = response;
+    throw new RefusedError(status, (await response.text()) || `Error ${status}`);
+  }
   const answer = inStereo(await response.text());
   await connection.setRemoteDescription({ type: 'answer', sdp: answer });
   return answer;
 }
 
-/** Until it's over, or until we don't want it anymore. `onproblem` with null once it gets through */
+/** Until it's over, or until we don't want it anymore. `onproblem` with null once there's a picture */
 async function connect(
   userId: string,
   video: HTMLVideoElement,
@@ -94,14 +124,18 @@ async function connect(
   // Some turn it off for privacy
   if (!('RTCPeerConnection' in window)) return onproblem('blocked');
   const connection = new RTCPeerConnection();
+  let giveUp = () => {};
   const over = new Promise<void>((resolve) => {
+    giveUp = resolve;
     signal.addEventListener('abort', () => resolve());
     connection.addEventListener('connectionstatechange', () => {
       if (['disconnected', 'failed', 'closed'].includes(connection.connectionState)) resolve();
     });
   });
   const stream = new MediaStream();
-  let isThrough = false;
+  let hasHadPicture = false;
+  let isAutoplayBlocked = false;
+  let interval: ReturnType<typeof setInterval> | undefined;
   try {
     connection.addEventListener('track', ({ track }) => stream.addTrack(track));
     for (const kind of ['video', 'audio']) {
@@ -111,13 +145,6 @@ async function connect(
     const url = `/plugin-api/llm/stream/whep?user_id=${userId}`;
     const answer = await shakeHands(connection, url, signal);
     signal.throwIfAborted();
-    const say = () => {
-      if (connection.connectionState !== 'connected' || signal.aborted) return;
-      isThrough = true;
-      onproblem(hasNoVideo(answer) ? 'format' : null);
-    };
-    connection.addEventListener('connectionstatechange', say);
-    say();
     video.srcObject = stream;
     video.muted = isMuted();
     // Only with sound after a click somewhere in the page, which "Come in" is. Not awaited: it waits
@@ -125,11 +152,30 @@ async function connect(
     video.play().catch(() => {
       if (signal.aborted) return;
       video.muted = true;
-      video.play().catch(() => {});
+      video.play().catch((err) => (isAutoplayBlocked = err?.name === 'NotAllowedError'));
     });
+    const startedAt = performance.now();
+    let connectedAt: number | null = null;
+    interval = setInterval(() => {
+      const now = performance.now();
+      if (hasPictureOf(video)) {
+        hasHadPicture = true;
+        clearInterval(interval);
+        onproblem(null);
+      } else if (connection.connectionState !== 'connected') {
+        // Some browsers never say that it failed
+        if (now - startedAt > CONNECTED_WITHIN_MS) giveUp();
+      } else {
+        connectedAt ??= now;
+        if (hasNoVideo(answer)) onproblem('format');
+        else if (isAutoplayBlocked) onproblem('autoplay');
+        else if (now - connectedAt > PICTURE_WITHIN_MS) onproblem('stuck');
+      }
+    }, CHECK_MS);
     await over;
-    if (!isThrough && !signal.aborted) onproblem(hasNoVideo(answer) ? 'format' : 'blocked');
+    if (!hasHadPicture && !signal.aborted) onproblem(hasNoVideo(answer) ? 'format' : 'blocked');
   } finally {
+    clearInterval(interval);
     connection.close();
     if (video.srcObject === stream) video.srcObject = null;
   }
@@ -314,15 +360,21 @@ export function createStream(renderer: THREE.WebGLRenderer, isLive: (userId: str
   const isMuted = () => isOnPhone;
 
   async function watch(userId: string, signal: AbortSignal) {
-    let blocked = 0;
+    let failures = 0;
+    const say = (newProblem: StreamProblem | null) => {
+      const isFailure = newProblem === 'blocked' || newProblem === 'server';
+      failures = isFailure ? failures + 1 : 0;
+      if (!isFailure || failures >= FAILED_AFTER) problem = newProblem;
+    };
     while (!signal.aborted) {
       // Hidden pages stay here between two streams, and hear the next one
       if (isLive(userId)) {
-        await connect(userId, video, signal, isMuted, (newProblem) => {
-          blocked = newProblem === 'blocked' ? blocked + 1 : 0;
-          if (newProblem !== 'blocked' || blocked >= BLOCKED_AFTER) problem = newProblem;
-        }).catch((err) => {
-          if (!signal.aborted) console.warn('No stream:', err);
+        await connect(userId, video, signal, isMuted, say).catch((err) => {
+          if (signal.aborted) return;
+          console.warn('No stream:', err);
+          // The browser doesn't want the answer
+          if (err instanceof DOMException) say('stuck');
+          else say(problemOf(err instanceof RefusedError ? err.status : null));
         });
       }
       if (!signal.aborted) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
@@ -375,8 +427,7 @@ export function createStream(renderer: THREE.WebGLRenderer, isLive: (userId: str
         // Not with the volume, which iPhones don't let pages change. Our own screen is always muted
         if (typeof source === 'string') video.muted = isOnPhone;
       }
-      // Firefox has "data" without any picture too
-      const hasPicture = video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0;
+      const hasPicture = hasPictureOf(video);
       group.visible = source !== null && hasPicture && !isHidden;
       if (hasPicture) {
         const { x, y } = fitOnTv(video.videoWidth, video.videoHeight);

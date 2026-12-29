@@ -172,7 +172,7 @@ const ADVICE = [
   'There is a boxing ring in the Arena. Keep your hands up. If nobody dares to fight you, Globibot always does.',
   'One may bowl in the Arena, on the lowest floor. The shoes are rented. The shame is yours to keep.',
   'The Arena is below the basement, and under the stars. I have asked the architect. He has moved abroad.',
-  'The lore trivia is held on the dance floor. Wrong answers go through it.',
+  'The lore trivia is held on the dance floor: look down at it to start. Wrong answers go through it.',
   'You may sing on the stage of the music room, past the claw machine. There is an option called "death metal". I would rather you did not.',
   'The claw machine allows three tries a day. Dignity allows fewer.',
   'Bedrooms are upstairs. Claim one before someone paints it pink.',

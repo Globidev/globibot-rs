@@ -41,6 +41,19 @@ export function laneAt(x: number, z: number): number | null {
   return isOnIt ? Math.floor(across * LANES.length) : null;
 }
 
+/** In meters */
+const SEEN_FROM = 6;
+/** Whether the middle of the view is on the dance floor. `y` is the height of our eyes */
+export function seesDanceFloor(
+  { x, y, z }: { x: number; y: number; z: number },
+  yaw: number,
+  pitch: number
+): boolean {
+  if (pitch >= 0) return false;
+  const away = y / Math.tan(-pitch);
+  return away < SEEN_FROM && laneAt(x - away * Math.sin(yaw), z - away * Math.cos(yaw)) !== null;
+}
+
 /** The middle of a lane, from the middle of the dance floor */
 export const laneX = (lane: number) => ((lane + 0.5) / LANES.length - 0.5) * WIDTH;
 

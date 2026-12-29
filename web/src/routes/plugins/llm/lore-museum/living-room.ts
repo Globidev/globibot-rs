@@ -757,6 +757,22 @@ export const PROBLEMS: Record<StreamProblem, [string, string, string]> = {
     "The video can't get to your browser",
     'A VPN or a privacy extension can block it (WebRTC).',
     'Turn it off for this site, or try another browser'
+  ],
+  stuck: [
+    'The video arrives, but your browser shows nothing',
+    'Reload the page. If it comes back,',
+    'try Chrome, Edge or Safari'
+  ],
+  autoplay: [
+    'Your browser blocks videos that start alone',
+    'Allow autoplay for this site in its settings,',
+    'then reload the page'
+  ],
+  login: ["You're logged out", 'Reload the page and log in again', ''],
+  server: [
+    'The server refuses to send it',
+    "It tries again by itself. If it doesn't work,",
+    'reload the page'
   ]
 };
 

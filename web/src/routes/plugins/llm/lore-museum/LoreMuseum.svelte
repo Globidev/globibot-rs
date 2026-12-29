@@ -2002,7 +2002,7 @@
         run: houseButton(joinRace)
       });
     }
-    if (stagePlace?.isOnDanceFloor && canStartTrivia && !isPickingSong) {
+    if (stagePlace?.isLookingAtDanceFloor && canStartTrivia && !isPickingSong) {
       add({
         use: 'trivia',
         icon: 'icon-[mdi--head-question]',
