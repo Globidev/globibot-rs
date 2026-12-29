@@ -67,6 +67,7 @@
   import { createBand } from './instrument-sounds';
   import { createRhythm, INSTRUMENTS } from './instruments';
   import { MICROPHONE, TRIPODS } from './house';
+  import LapTimer from './LapTimer.svelte';
   import GrandPrixPanel from './GrandPrixPanel.svelte';
   import TriviaPanel from './TriviaPanel.svelte';
   import { MIN_PEOPLE } from './trivia';
@@ -1142,7 +1143,11 @@
           onneartable: (table) => (nearTable = table),
           karaoke: () => visitors.karaoke,
           trivia: () => visitors.trivia,
-          race: () => ({ race: visitors.race, bestLaps: visitors.bestLaps ?? {} }),
+          race: () => ({
+            race: visitors.race,
+            bestLaps: visitors.bestLaps ?? {},
+            ownLap: visitors.ownLap
+          }),
           pets: visitors.pets,
           onpet: visitors.pet,
           onhold: (snack) => {
@@ -2761,6 +2766,9 @@
     />
   {/if}
 
+  {#if isRiding && !isWatching}
+    <LapTimer read={() => museum?.lapTime() ?? null} />
+  {/if}
   {#if isRiding && !isPhoneShown}
     <Speedometer read={() => museum?.kartSpeed() ?? null} />
   {/if}

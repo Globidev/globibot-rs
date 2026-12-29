@@ -34,7 +34,7 @@ import { createElevator, createRide, createIntercom, cabinOf } from './elevator'
 import type { Counter, Mall } from './shop';
 import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
-import { alongBarrier, BOOST_SECONDS, isOnBoostPad } from './circuit';
+import { alongBarrier, BOOST_SECONDS, isOnBoostPad, isOnTrack } from './circuit';
 import {
   cabinAt,
   canStandOnFloors,
@@ -155,6 +155,10 @@ import {
   gridSpot,
   isNearStart,
   type BestLaps,
+  type Lap,
+  type LapTime,
+  createPace,
+  isAtLine,
   type LapEvent,
   type RaceNow
 } from './grand-prix';
@@ -383,7 +387,7 @@ type Callbacks = {
   ontouch: (target: number, touch: Touch['touch']) => void;
   /** Who and what is close to us changed */
   onreach: (reach: Reach) => void;
-  race: () => { race: RaceNow | null; bestLaps: BestLaps };
+  race: () => { race: RaceNow | null; bestLaps: BestLaps; ownLap: Lap | null };
   /** We're at the start, or not anymore */
   onnearstart: (isNear: boolean) => void;
   /** We went through a gate */
@@ -599,7 +603,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.65.0';
+const MUSEUM_VERSION = '1.66.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -700,6 +704,8 @@ const TOO_CLOSE = 0.6;
 const AUDIENCE_DISTANCE = 1.2;
 // Bubbles under the TV: the rest is in the chat
 const MAX_AUDIENCE_CHARS = 60;
+/** The time of a lap, after the line */
+const LAP_SHOWN_MS = 4000;
 const GAZE_MS = 3000;
 
 const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
@@ -2533,12 +2539,18 @@ export function createLoreMuseum(
   let wasNearStart = false;
   // Ours, from the green light to the end
   let ownDrive: ReturnType<typeof createDrive> | null = null;
+  // Same on a kart without a race, from the line on. Its laps don't count
+  let practice: ReturnType<typeof createDrive> | null = null;
+  let wasAtLine = false;
+  let lapTime: LapTime | null = null;
+  let lapShownUntil = 0;
+  let paces: { of: Lap; pace: (meters: number) => number }[] = [];
   let isOnGrid = false;
   let countedDown = 0;
 
   /** Before we walk or drive */
   function updateRace(now: number) {
-    const { race, bestLaps } = callbacks.race();
+    const { race, bestLaps, ownLap } = callbacks.race();
     raceTrack.show(race, bestLaps);
     const at = toCircuit(visitor.position);
     const isNear = floorAt(visitor.position) === 'arena' && isNearStart(at) && !isPlaying();
@@ -2590,12 +2602,74 @@ export function createLoreMuseum(
       playRaceSound(event.lap ? [660, 1320, 0.3] : [990, 990, 0.05]);
       callbacks.onracegate(event);
     }
-    const best = race && bestLaps[race.vehicle];
+    const lap = event?.lap ?? updatePractice(at, now);
+    const drive = ownDrive ?? practice;
+    const best = bestLaps[KART];
+    const fastest = best?.best[0]
+      ? { ms: best.best[0].ms, path: best.ghost, member: best.best[0].member }
+      : null;
+    showLapTime(drive, lap, { ownLap, fastest }, now);
     raceTrack.update(
-      ownDrive && race && best?.best[0]
-        ? { path: best.ghost, share: (now - ownDrive.lapStartedAt) / best.best[0].ms }
+      drive && fastest
+        ? { path: fastest.path, share: (now - drive.lapStartedAt) / fastest.ms }
         : null
     );
+  }
+
+  /** The lap we just finished, if any */
+  function updatePractice(at: { x: number; z: number }, now: number): Lap | null {
+    const isThere = isAtLine(at);
+    const isCrossing = isThere && !wasAtLine;
+    wasAtLine = isThere;
+    const isDriving = ride?.index === KART && floorAt(visitor.position) === 'arena';
+    if (ownDrive || isOnGrid || !isDriving || !isOnTrack(at)) {
+      practice = null;
+      return null;
+    }
+    const lap = practice?.update(at, now)?.lap ?? null;
+    // Also when they cut the last one short
+    if (isCrossing && !lap) practice = createDrive(now);
+    if (lap) playRaceSound([660, 1320, 0.3]);
+    return lap;
+  }
+
+  /** `lap` is the one that just ended: its time stays for a while */
+  function showLapTime(
+    drive: ReturnType<typeof createDrive> | null,
+    lap: Lap | null,
+    { ownLap, fastest }: { ownLap: Lap | null; fastest: (Lap & { member: DiscordMember }) | null },
+    now: number
+  ) {
+    if (ride?.index !== KART) lapShownUntil = 0;
+    if (!lap && now < lapShownUntil) return;
+    if (!lap && !drive) {
+      lapTime = null;
+      return;
+    }
+    const ms = lap?.ms ?? now - drive!.lapStartedAt;
+    const diffTo = (other: Lap) => ms - (lap ? other.ms : paceOf(other)(drive!.meters));
+    const isOurs = fastest !== null && fastest.member.user_id === callbacks.ownMember()?.user_id;
+    lapTime = {
+      ms,
+      isDone: lap !== null,
+      isPractice: practice !== null,
+      toOwn: ownLap && !isOurs ? diffTo(ownLap) : null,
+      toFastest: fastest && {
+        diff: diffTo(fastest),
+        username: fastest.member.username,
+        isOurs
+      }
+    };
+    if (lap) lapShownUntil = now + LAP_SHOWN_MS;
+  }
+
+  /** Of our best lap and of the fastest: found once, not with every frame */
+  function paceOf(lap: Lap) {
+    const known = paces.find(({ of }) => of.path === lap.path);
+    if (known) return known.pace;
+    const pace = createPace(lap);
+    paces = [...paces.slice(-1), { of: lap, pace }];
+    return pace;
   }
   let hasLeftRace = false;
 
@@ -4647,6 +4721,8 @@ export function createLoreMuseum(
     isHeardByButler: () => insideId === null && isNearButler(HEARING_DISTANCE),
     pet: petIt,
     throwItem,
+    /** Null when we don't drive a lap */
+    lapTime: () => lapTime,
     /** Of our kart, in meters per second. Null on foot and on other vehicles */
     kartSpeed: () =>
       ride?.index === KART ? { speed: ride.speed, isBoosted: boostLeft > 0 } : null,

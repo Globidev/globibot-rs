@@ -1,6 +1,6 @@
 // The go-kart races of the arena, and what each racer's page keeps track of: the llm plugin only has
 // the race. Positions are in meters from the middle of the circuit
-import { onTrack, START } from './circuit';
+import { onTrack, placeOnTrack, START, TRACK_LENGTH } from './circuit';
 import type { Item, SentHit, SentItem } from './kart-items';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
@@ -41,6 +41,9 @@ export type BestLaps = Record<
   { best: { member: DiscordMember; ms: number }[]; ghost: number[] }
 >;
 
+/** `path` like the one of a ghost */
+export type Lap = { ms: number; path: number[] };
+
 type Point = { x: number; z: number };
 
 /** Racers go through all of them, in this order, then over the line */
@@ -58,6 +61,7 @@ export function gridSpot(index: number): Point {
 /** In the paddock, or on the grid */
 export const isNearStart = ({ x, z }: Point) => Math.abs(x) < 14 && z > -32 && z < START.z + 5;
 
+export const isAtLine = (at: Point) => hasPassed(GATES.length, at);
 const hasPassed = (gate: number, { x, z }: Point) =>
   gate < GATES.length
     ? Math.hypot(x - GATES[gate].x, z - GATES[gate].z) < GATE_RADIUS
@@ -69,7 +73,48 @@ const PATH_POINTS = 64;
 export type LapEvent = {
   // Over the whole race
   gates: number;
-  lap: { ms: number; path: number[] } | null;
+  lap: Lap | null;
+};
+
+const LINE = placeOnTrack(START).along;
+/** Meters from the line, below zero on the grid. The closest to `before`: the track is a circle */
+function metersAt(at: Point, before: number): number {
+  const meters = placeOnTrack(at).along - LINE;
+  return meters + Math.round((before - meters) / TRACK_LENGTH) * TRACK_LENGTH;
+}
+
+/** How long a lap took to be `meters` from the line */
+export function createPace({ ms, path }: Lap): (meters: number) => number {
+  const points: number[] = [];
+  for (let i = 0; i < path.length; i += 2) {
+    const before = points.at(-1) ?? 0;
+    // Never back, for who spins or hits a barrier
+    points.push(
+      Math.max(
+        metersAt({ x: path[i] / 100, z: path[i + 1] / 100 }, before),
+        points.at(-1) ?? -Infinity
+      )
+    );
+  }
+  return (meters) => {
+    const next = points.findIndex((point) => point > meters);
+    if (next === 0) return 0;
+    if (next === -1) return ms;
+    const share = (meters - points[next - 1]) / (points[next] - points[next - 1]);
+    return ((next - 1 + share) / (points.length - 1)) * ms;
+  };
+}
+
+/** What `LapTimer.svelte` shows. Differences are in milliseconds, below zero when we're faster */
+export type LapTime = {
+  ms: number;
+  /** Still shown for a while after the line */
+  isDone: boolean;
+  /** Not in a race: it doesn't count */
+  isPractice: boolean;
+  /** To our best lap. Null without one, or when it's the fastest */
+  toOwn: number | null;
+  toFastest: { diff: number; username: string; isOurs: boolean } | null;
 };
 
 /** One race of ours. Times are by the clock of the page, in milliseconds */
@@ -77,7 +122,12 @@ export function createDrive(startedAt: number) {
   let gates = 0;
   let lapStartedAt = startedAt;
   let trail: (Point & { at: number })[] = [];
+  let meters = 0;
   return {
+    /** From the line */
+    get meters() {
+      return meters;
+    },
     /** The one they go to now, `GATES.length` for the line */
     get next() {
       return gates % GATES_PER_LAP;
@@ -88,11 +138,13 @@ export function createDrive(startedAt: number) {
     /** With every frame. Null when nothing happened */
     update({ x, z }: Point, now: number): LapEvent | null {
       trail.push({ x, z, at: now });
+      meters = metersAt({ x, z }, meters);
       if (!hasPassed(gates % GATES_PER_LAP, { x, z })) return null;
       gates++;
       if (gates % GATES_PER_LAP !== 0) return { gates, lap: null };
       const lap = { ms: Math.round(now - lapStartedAt), path: toPath(trail) };
       lapStartedAt = now;
+      meters -= TRACK_LENGTH;
       trail = [{ x, z, at: now }];
       return { gates, lap };
     }
@@ -133,6 +185,10 @@ export function ghostAt(path: number[], share: number): (Point & { heading: numb
   const [x, z] = [along('x'), along('z')];
   return { x: x.value, z: z.value, heading: Math.atan2(-x.slope, -z.slope) };
 }
+
+/** With its sign */
+export const formatDiff = (ms: number) =>
+  `${ms < 0 ? '−' : '+'}${(Math.abs(ms) / 1000).toFixed(2)}`;
 
 export function formatTime(ms: number): string {
   const tenths = Math.floor(ms / 100);

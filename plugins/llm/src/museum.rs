@@ -930,6 +930,10 @@ enum ToVisitor<'a> {
     },
     /// Only to the admin, once connected
     CanAnswerIdeas,
+    /// Only to whose they are, when they connect
+    OwnLaps {
+        laps: BTreeMap<u8, grand_prix::OwnLap<'a>>,
+    },
     Petted {
         pet: u8,
         id: u64,
@@ -2497,6 +2501,12 @@ impl Museum {
         ToVisitor::Wallet { wallet }.to_json()
     }
 
+    fn own_laps(&self, user_id: UserId) -> Utf8Bytes {
+        let people = self.people.lock();
+        let laps = people.best_laps.of(user_id);
+        ToVisitor::OwnLaps { laps }.to_json()
+    }
+
     fn chat_log(&self) -> Utf8Bytes {
         let mut people = self.people.lock();
         let lines = people.chat_log.lines();
@@ -2996,6 +3006,7 @@ impl Museum {
         let (everyone, mut messages) = self.join(id);
         let mut voices = self.voices.subscribe();
         send(socket, Message::Text(everyone)).await?;
+        send(socket, Message::Text(self.own_laps(member.user_id))).await?;
         if member.user_id == self.admin_id {
             send(socket, Message::Text(ToVisitor::CanAnswerIdeas.to_json())).await?;
         }

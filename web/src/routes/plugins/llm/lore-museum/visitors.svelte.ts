@@ -19,7 +19,8 @@ import { heardFloor, OPEN_FLOORS, type OpenFloor } from './floors';
 import type { Idea, IdeaStatus } from './ideas';
 import type { MovieNight, Plan } from './movie-nights';
 import type { ItemKind } from './kart-items';
-import type { BestLaps, LapEvent, Race, RaceNow } from './grand-prix';
+import { KART } from './vehicles';
+import type { BestLaps, Lap, LapEvent, Race, RaceNow } from './grand-prix';
 import type { Orders, OrdersNow } from './orders';
 import type { Follow, Following } from './pets';
 import type { Note, Players } from './instruments';
@@ -227,6 +228,7 @@ type ServerMessage =
   | { type: 'trivia_changed'; trivia: Trivia | null }
   | { type: 'race_changed'; race: Race | null }
   | { type: 'best_laps_changed'; best_laps: BestLaps }
+  | { type: 'own_laps'; laps: Record<number, Lap> }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'bowling_changed'; lane: number; game: BowlingGame; throw: BowlingThrow | null }
@@ -412,6 +414,8 @@ export function connectVisitors(onlorechange: () => void) {
   let race = $state.raw<RaceNow | null>(null);
   // Null when the plugin doesn't know about races
   let bestLaps = $state.raw<BestLaps | null>(null);
+  /** Our best one, on a kart */
+  let ownLap: Lap | null = null;
   // Who the pets follow. Null when the plugin doesn't know about them. Read with every frame
   let pets: Map<number, Following> | null = null;
   // The post the cookbook lies open at, null at its cover. Undefined when the plugin doesn't know
@@ -683,6 +687,8 @@ export function connectVisitors(onlorechange: () => void) {
       orders = ordersNow(message.orders);
     } else if (message.type === 'race_changed') {
       race = raceNow(message.race);
+    } else if (message.type === 'own_laps') {
+      ownLap = message.laps[KART] ?? null;
     } else if (message.type === 'best_laps_changed') {
       bestLaps = message.best_laps;
     } else if (message.type === 'trivia_changed') {
@@ -1118,6 +1124,9 @@ export function connectVisitors(onlorechange: () => void) {
     get race() {
       return race;
     },
+    get ownLap() {
+      return ownLap;
+    },
     get bestLaps() {
       return bestLaps;
     },
@@ -1270,7 +1279,9 @@ export function connectVisitors(onlorechange: () => void) {
     leaveRace: () => send({ type: 'leave_race' }),
     passGate({ gates, lap }: LapEvent) {
       send({ type: 'pass_gate', gates });
-      if (lap) send({ type: 'finish_lap', ...lap });
+      if (!lap) return;
+      send({ type: 'finish_lap', ...lap });
+      if (!ownLap || lap.ms < ownLap.ms) ownLap = lap;
     },
     throwItem: (item: { kind: ItemKind; x: number; z: number }) =>
       send({ type: 'throw_item', ...item }),

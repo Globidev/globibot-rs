@@ -19,7 +19,6 @@
   });
   let own = $derived(race.racers.find(({ id }) => id === ownId));
   let left = $derived(Math.max(Math.ceil((race.until - now) / 1000), 0));
-  const sum = (times: number[]) => times.reduce((total, ms) => total + ms, 0);
   const HIT_SHOWN_MS = 4000;
   let news = $derived.by(() => {
     const hit = race.last_hit;
@@ -66,12 +65,6 @@
       <span>Lap {own.laps_ms.length + 1}/{race.laps}</span>
     {/if}
   </p>
-
-  {#if own && race.phase === 'racing' && own.total_ms === null}
-    <p class="text-2xl font-bold tabular-nums">
-      {formatTime(Math.max(now - race.startedAt - sum(own.laps_ms), 0))}
-    </p>
-  {/if}
 
   <ol class="flex flex-col gap-1">
     {#each race.racers as { id, member, laps_ms, total_ms }, i (id)}

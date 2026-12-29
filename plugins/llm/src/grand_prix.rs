@@ -72,6 +72,12 @@ pub struct VehicleLaps<'a> {
 }
 
 #[derive(Debug, Serialize)]
+pub struct OwnLap<'a> {
+    ms: u32,
+    path: &'a [i16],
+}
+
+#[derive(Debug, Serialize)]
 struct ShownLap<'a> {
     member: &'a DiscordProfile,
     ms: u32,
@@ -93,6 +99,17 @@ impl BestLaps {
                     })
                     .collect();
                 (*vehicle, VehicleLaps { best, ghost })
+            })
+            .collect()
+    }
+
+    /// The best of one racer by vehicle, for their page to compare while they drive
+    pub fn of(&self, user_id: UserId) -> BTreeMap<u8, OwnLap<'_>> {
+        self.0
+            .iter()
+            .filter_map(|(vehicle, laps)| {
+                let Lap { ms, path, .. } = laps.get(&user_id)?;
+                Some((*vehicle, OwnLap { ms: *ms, path }))
             })
             .collect()
     }
@@ -540,6 +557,8 @@ mod tests {
         let times = view[&1].best.iter().map(|lap| lap.ms).collect_vec();
         assert_eq!(times, [20_000, 22_000]);
         assert_eq!(view[&1].ghost, PATH);
+        assert_eq!(best.of(member(1).user_id)[&1].path, PATH);
+        assert!(best.of(member(3).user_id).is_empty());
     }
 
     #[test]

@@ -15,6 +15,8 @@ import { canStandInHall } from './city';
 import { isFurnitureAt } from './floors';
 import {
   createDrive,
+  createPace,
+  formatDiff,
   formatTime,
   GATES_PER_LAP,
   ghostAt,
@@ -96,6 +98,29 @@ it('counts a lap once every gate is passed, and has its path', () => {
   expect(ghostAt(finished!.path, 1)).toBeNull();
   // Not straight to the line
   expect(createDrive(0).update({ x: 5, z: START.z }, 5)).toBeNull();
+});
+
+it('compares laps where they are on the track', () => {
+  const drive = (msPerPoint: number) => {
+    const race = createDrive(0);
+    const at = lap.map((point, i) => {
+      const { lap: finished } = race.update(point, i * msPerPoint) ?? { lap: null };
+      return { meters: race.meters, ms: i * msPerPoint, finished };
+    });
+    return at.slice(0, at.findIndex(({ finished }) => finished) + 1);
+  };
+  const [fast, slow] = [drive(12), drive(15)];
+  const pace = createPace(fast.at(-1)!.finished!);
+  // From behind the line, which is not the end of a lap
+  expect(fast[0].meters).toBeLessThan(0);
+  // A quarter slower, all the way around
+  for (const { meters, ms } of slow.slice(300, -1)) {
+    expect(Math.abs(ms - pace(meters) - ms / 5)).toBeLessThan(250);
+  }
+  for (const { meters, ms } of fast.slice(0, -1)) {
+    expect(Math.abs(ms - pace(meters))).toBeLessThan(250);
+  }
+  expect([-40, 1250].map(formatDiff)).toEqual(['−0.04', '+1.25']);
 });
 
 it('writes times', () => {
