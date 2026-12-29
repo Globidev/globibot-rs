@@ -201,6 +201,7 @@ const ADVICE = [
   "One may put one's own screen on the television of the cinema. Do close the embarrassing windows first.",
   'The go-karts now come with a banana and a shell, one of each per lap. Keep the banana for when you hear beeping behind you. I have said too much.',
   'There is a board for ideas by the entrance. Pin yours. I have asked for silence every week since it went up.',
+  'The marquee says what we are watching next. Take a ticket: you will be sent for. The seats are free, like the opinions.',
   'There is a public house at the end of the terrace, to the west. Order whatever you like. He will pour whatever he likes.',
   'One may swim in the pool now. There is a slide, a diving board, and a bridge to dive under. I shall hold the towels.',
   'A proper cannonball starts from the diving board. Curl up in the air with the C key, then apologise to everyone.',
@@ -223,13 +224,16 @@ export type News = {
   singer: string | null;
   isRacing: boolean;
   asleep: string | null;
+  /** The next movie night */
+  film: string | null;
 };
 
-export function newsLines({ channel, singer, isRacing, asleep }: News): string[] {
+export function newsLines({ channel, singer, isRacing, asleep, film }: News): string[] {
   return [
     ...(singer ? [`${singer} is singing. I have removed my hearing aid.`] : []),
     ...(isRacing ? ['There are motor vehicles in the drawing room. Again.'] : []),
     ...(asleep ? [`${asleep} has retired for the night. Do keep it down.`] : []),
+    ...(film ? [`“${film}” is next on the marquee. I have ironed the curtain.`] : []),
     ...(channel ? [`${channel} is on the television. I have seen worse. Not often.`] : [])
   ];
 }

@@ -238,6 +238,7 @@ import { watchLayout, watchOptions } from './tv';
 import { createUpstairs } from './upstairs';
 import { GAMES } from './arcade-games';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
+import { createMarquee, isAtMarquee, nightOnSign, type MovieNight } from './movie-nights';
 import { createIdeaBoard, isAtIdeas, type Idea } from './ideas';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
@@ -357,6 +358,8 @@ type Callbacks = {
   takeSecretHint: () => string | null;
   /** Sorted */
   ideas: () => Idea[];
+  /** Undefined with an older plugin */
+  movieNights: () => MovieNight[] | undefined;
   /** What the butler tells us about one of ours that's built, once */
   takeIdeaNews: () => string | null;
   /** Whether the plugin knows about them */
@@ -521,6 +524,7 @@ export type Reach = {
   jukebox: boolean;
   cookbook: boolean;
   ideas: boolean;
+  marquee: boolean;
   guestbook: boolean;
   /** The bedroom whose doorbell is in front of us */
   doorbell: number | null;
@@ -564,6 +568,7 @@ export type Use =
   | 'jukebox'
   | 'cookbook'
   | 'ideas'
+  | 'marquee'
   | 'guestbook'
   | 'doorbell'
   | 'darts'
@@ -594,7 +599,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.63.1';
+const MUSEUM_VERSION = '1.64.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1071,6 +1076,8 @@ export function createLoreMuseum(
   house.group.add(tripods.group);
   const ideaBoard = createIdeaBoard();
   house.group.add(ideaBoard.group);
+  const marquee = createMarquee();
+  house.group.add(marquee.group);
   const whiteboard = createWhiteboard();
   house.group.add(whiteboard.group);
   let isAtBoard = false;
@@ -2382,6 +2389,7 @@ export function createLoreMuseum(
       jukebox: isFree && isAtJukebox(),
       cookbook: isFree && isAtCookbook(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
+      marquee: isFree && insideId === null && isAtMarquee(visitor.position),
       guestbook: isFree && isAtOwnedGuestbook(),
       doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
@@ -2455,6 +2463,9 @@ export function createLoreMuseum(
     if (isNearStage) return 'stage';
     if (wasNearStart) return 'race';
     if (laneAt(x, z) !== null && insideId === null) return 'trivia';
+    if (insideId === null && callbacks.movieNights() && isAtMarquee(visitor.position)) {
+      return 'marquee';
+    }
     if (closeAttraction()) return 'attraction';
     if (freeChair()) return 'takeChair';
     if (nearPet !== null) return 'pet';
@@ -2489,6 +2500,7 @@ export function createLoreMuseum(
       callbacks.onselect({ type: 'doorbell', number: doorToRing() ?? 0 });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
+    else if (use === 'marquee') callbacks.onselect({ type: 'marquee' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -3679,7 +3691,10 @@ export function createLoreMuseum(
   }
 
   /** For the blimp over the city */
+  const nextFilm = () => nightOnSign(callbacks.movieNights() ?? [], Date.now() / 1000)?.title;
+
   function cityNews(): string[] {
+    const film = nextFilm();
     const karaoke = callbacks.karaoke();
     const singer = karaoke?.playing ? karaoke.songs[0]?.member.username : undefined;
     const channel = onTvAt(0)?.name;
@@ -3691,6 +3706,7 @@ export function createLoreMuseum(
     return [
       ...(singer ? [`${singer} is singing at the Movie House`] : []),
       ...(channel ? [`On the big screen: ${channel}`] : []),
+      ...(film ? [`Next movie night: ${film}`] : []),
       ...records
     ];
   }
@@ -3761,7 +3777,8 @@ export function createLoreMuseum(
         singer: karaoke?.playing ? (karaoke.songs[0]?.member.username ?? null) : null,
         isRacing: race?.phase === 'racing',
         asleep:
-          callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null
+          callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null,
+        film: nextFilm() ?? null
       },
       newYear && butlerLine(newYear),
       callbacks.guestbookNews(),
@@ -4444,6 +4461,7 @@ export function createLoreMuseum(
     updateInstruments(seconds);
     updateWhiteboard(now);
     ideaBoard.show(callbacks.ideas());
+    marquee.update(callbacks.movieNights(), Date.now(), now);
     updateChair();
     updateRace(now);
     updateTouches(seconds);

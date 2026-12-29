@@ -59,6 +59,7 @@ export type Target =
   | { type: 'door'; userId: string }
   | { type: 'desk' }
   | { type: 'map' }
+  | { type: 'marquee' }
   | { type: 'shop' }
   // To ask him something
   | { type: 'butler' }

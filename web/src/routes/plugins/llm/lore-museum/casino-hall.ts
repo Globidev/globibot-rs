@@ -117,7 +117,7 @@ export function createCasinoHall(
     post,
     rules
   );
-  const bulbs = createBulbs();
+  const bulbs = createBulbs(bulbSpots());
   group.add(bulbs.mesh);
 
   let shownNumbers: string | null = null;
@@ -278,15 +278,20 @@ function screen(size: [number, number], pixels: [number, number]) {
 }
 
 /** Around the entrance and the sign, running */
-function createBulbs() {
+function bulbSpots() {
   const spots: [number, number, number][] = [];
   const edge = opening / 2 - 0.05;
   for (let y = 0.4; y < height - 1; y += 0.4) spots.push([-edge, y, 0.05]);
   for (let x = -edge; x <= edge; x += 0.4) spots.push([x, height - 0.95, 0.05]);
   for (let y = height - 1.2; y > 0.3; y -= 0.4) spots.push([edge, y, 0.05]);
   for (let x = -5; x <= 5; x += 0.4) spots.push([x, height + 1.82, -0.06]);
+  return spots;
+}
+
+/** Lit one after the other */
+export function createBulbs(spots: [number, number, number][], radius = 0.06) {
   const mesh = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.06, 10, 8),
+    new THREE.SphereGeometry(radius, 10, 8),
     new THREE.MeshBasicMaterial(),
     spots.length
   );

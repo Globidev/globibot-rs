@@ -57,6 +57,7 @@ use crate::{
     instruments::{Instruments, Note},
     karaoke::{self, Karaoke},
     laser_tag::{self, LaserTag},
+    movie_nights::{MovieNights, Night, Plan},
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
@@ -65,6 +66,7 @@ use crate::{
     radio::{self, Radio, Station, Stations},
     secrets::{self, Secrets},
     shooting::{self, Shooting},
+    unix_now,
     whiteboard::{self, Whiteboard},
 };
 
@@ -136,6 +138,7 @@ pub struct Museum {
     best_laps_changed: Notify,
     whiteboard_changed: Notify,
     ideas_changed: Notify,
+    movie_nights_changed: Notify,
     /// Who answers the ideas
     admin_id: UserId,
     chat_log_changed: Notify,
@@ -250,6 +253,7 @@ struct People {
     butler: Butler,
     whiteboard: Whiteboard,
     ideas: Ideas,
+    movie_nights: MovieNights,
     chat_log: ChatLog,
     secrets: Secrets,
 }
@@ -758,6 +762,22 @@ enum FromVisitor {
         idea: u32,
         is_wanted: bool,
     },
+    /// See [`movie_nights`]
+    PlanMovieNight {
+        plan: Plan,
+    },
+    ChangeMovieNight {
+        night: u32,
+        plan: Plan,
+    },
+    CancelMovieNight {
+        night: u32,
+    },
+    /// Taken, or given back
+    HoldTicket {
+        night: u32,
+        is_held: bool,
+    },
     /// By the admin
     AnswerIdea {
         idea: u32,
@@ -854,6 +874,7 @@ enum ToVisitor<'a> {
         /// Same for the whiteboard. It's only sent to who asks for it: it's big
         has_whiteboard: bool,
         ideas: Vec<&'a Idea>,
+        movie_nights: Vec<&'a Night>,
         /// Same for what was said before
         has_chat_log: bool,
         /// Same for the secrets, which come from `/secrets`
@@ -902,6 +923,9 @@ enum ToVisitor<'a> {
         id: u32,
         /// `None` when it's gone
         idea: Option<&'a Idea>,
+    },
+    MovieNightsChanged {
+        movie_nights: Vec<&'a Night>,
     },
     /// Only to the admin, once connected
     CanAnswerIdeas,
@@ -1147,6 +1171,7 @@ impl Museum {
         chat_log: ChatLog,
         secrets: Secrets,
         ideas: Ideas,
+        movie_nights: MovieNights,
         admin_id: UserId,
     ) -> Self {
         let stations = Stations::default();
@@ -1194,6 +1219,7 @@ impl Museum {
                 chat_log,
                 secrets,
                 ideas,
+                movie_nights,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -1217,6 +1243,7 @@ impl Museum {
             best_laps_changed: Notify::new(),
             whiteboard_changed: Notify::new(),
             ideas_changed: Notify::new(),
+            movie_nights_changed: Notify::new(),
             admin_id,
             chat_log_changed: Notify::new(),
             secrets_changed: Notify::new(),
@@ -1299,6 +1326,21 @@ impl Museum {
     pub async fn changed_ideas(&self) -> Ideas {
         self.ideas_changed.notified().await;
         self.people.lock().ideas.clone()
+    }
+
+    /// Same for the movie nights
+    pub async fn changed_movie_nights(&self) -> MovieNights {
+        self.movie_nights_changed.notified().await;
+        self.people.lock().movie_nights.clone()
+    }
+
+    /// What there is to say on Discord by now
+    pub fn take_movie_posts(&self, now: u64) -> Vec<String> {
+        let (posts, has_changed) = self.people.lock().movie_nights.take_posts(now);
+        if has_changed {
+            self.movie_nights_changed.notify_one();
+        }
+        posts
     }
 
     /// Same for the drawing
@@ -2289,6 +2331,41 @@ impl Museum {
         self.whiteboard_changed.notify_one();
     }
 
+    fn plan_movies(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let nights = &mut people.movie_nights;
+        let (user_id, now) = (member.user_id, unix_now());
+        let is_admin = user_id == self.admin_id;
+        // Only once they're in the house
+        if !people.visitors.contains_key(&id) {
+            return;
+        }
+        let has_changed = match message {
+            FromVisitor::PlanMovieNight { plan } => nights.plan(member, plan, now),
+            FromVisitor::ChangeMovieNight { night, plan } => {
+                nights.change(user_id, is_admin, *night, plan, now)
+            }
+            FromVisitor::CancelMovieNight { night } => {
+                nights.cancel(user_id, is_admin, *night, now)
+            }
+            FromVisitor::HoldTicket { night, is_held } => {
+                nights.hold_ticket(member, *night, *is_held)
+            }
+            _ => return,
+        };
+        if has_changed {
+            self.movie_nights_changed.notify_one();
+            self.send(ToVisitor::MovieNightsChanged {
+                movie_nights: nights.all(now),
+            });
+        }
+    }
+
     fn hear_idea(
         &self,
         id: u64,
@@ -2470,6 +2547,7 @@ impl Museum {
             has_butler: true,
             has_whiteboard: true,
             ideas: people.ideas.all(ideas::now()),
+            movie_nights: people.movie_nights.all(unix_now()),
             has_chat_log: true,
             has_secrets: true,
             pets: people.pets.view(now),
@@ -2498,6 +2576,7 @@ impl Museum {
         self.serve(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
         self.hear_idea(id, member, &message, &mut people);
+        self.plan_movies(id, member, &message, &mut people);
         let People {
             visitors,
             screens,
@@ -2805,6 +2884,10 @@ impl Museum {
             | FromVisitor::CancelOrder
             | FromVisitor::BinOrder { .. }
             | FromVisitor::ShowWhiteboard
+            | FromVisitor::PlanMovieNight { .. }
+            | FromVisitor::ChangeMovieNight { .. }
+            | FromVisitor::CancelMovieNight { .. }
+            | FromVisitor::HoldTicket { .. }
             | FromVisitor::SuggestIdea { .. }
             | FromVisitor::RemoveIdea { .. }
             | FromVisitor::VoteIdea { .. }
@@ -3132,6 +3215,7 @@ mod tests {
             ChatLog::default(),
             Secrets::default(),
             Ideas::default(),
+            MovieNights::default(),
             UserId::new(1),
         )
     }
@@ -3690,6 +3774,28 @@ mod tests {
             message(json!({ "type": "remove_idea", "idea": 1 })),
         );
         assert!(parse(&messages.try_recv().unwrap())["idea"].is_null());
+    }
+
+    #[tokio::test]
+    async fn movie_nights_are_planned_in_the_house() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let starts_at = unix_now() + 3600;
+        let night = json!({ "type": "plan_movie_night", "plan": { "title": "The Bird", "note": "", "starts_at": starts_at } });
+        museum.receive(1, &member(), message(night.clone()));
+        assert!(messages.try_recv().is_err());
+        let moved = json!({ "type": "move", "pose": pose(0.0) });
+        museum.receive(1, &member(), message(moved));
+        messages.try_recv().unwrap();
+        museum.receive(1, &member(), message(night));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["type"], "movie_nights_changed");
+        assert_eq!(changed["movie_nights"][0]["starts_at"], starts_at);
+        assert_eq!(museum.take_movie_posts(unix_now()).len(), 1);
+        let cancel = json!({ "type": "cancel_movie_night", "night": 1 });
+        museum.receive(1, &member(), message(cancel));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["movie_nights"], json!([]));
     }
 
     #[tokio::test]

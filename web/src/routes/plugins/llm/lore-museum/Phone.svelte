@@ -1,5 +1,13 @@
 <script lang="ts" module>
-  export type PhoneApp = 'map' | 'people' | 'wallet' | 'doner' | 'music' | 'tv' | 'secrets';
+  export type PhoneApp =
+    | 'map'
+    | 'people'
+    | 'wallet'
+    | 'doner'
+    | 'music'
+    | 'tv'
+    | 'tickets'
+    | 'secrets';
 </script>
 
 <script lang="ts">
@@ -23,6 +31,7 @@
   import PhoneMap from './PhoneMap.svelte';
   import PhonePeople from './PhonePeople.svelte';
   import PhoneSecrets from './PhoneSecrets.svelte';
+  import PhoneTickets from './PhoneTickets.svelte';
   import PhoneTv from './PhoneTv.svelte';
   import PhoneWallet from './PhoneWallet.svelte';
   import type { createLoreMuseum, Destination } from './scene';
@@ -46,6 +55,8 @@
     ontravel: (to: Destination) => void;
     onmap: () => void;
     onmention: (username: string) => void;
+    /** To plan a movie night */
+    onmarquee: () => void;
     onputaway: () => void;
     /** The keyboard goes back to the house */
     onaction: () => void;
@@ -63,6 +74,7 @@
     ontravel,
     onmap,
     onmention,
+    onmarquee,
     onputaway,
     onaction
   }: Props = $props();
@@ -74,10 +86,16 @@
     { id: 'doner', name: 'Doner', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
     { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' },
     { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' },
+    { id: 'tickets', name: 'Tickets', icon: 'icon-[mdi--ticket]', color: 'bg-yellow-700' },
     { id: 'secrets', name: '???', icon: 'icon-[mdi--help]', color: 'bg-neutral-800' }
   ];
-  // Older plugins have no secrets
-  let apps = $derived(APPS.filter(({ id }) => id !== 'secrets' || visitors.hasSecrets));
+  // Older plugins have no movie nights
+  let apps = $derived(
+    APPS.filter(
+      ({ id }) =>
+        (id !== 'secrets' || visitors.hasSecrets) && (id !== 'tickets' || visitors.movieNights)
+    )
+  );
   $effect(() => {
     if (app === 'secrets') untrack(visitors.showSecrets);
   });
@@ -261,6 +279,13 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
           {:else}
             <p class="p-4 text-center text-gray-300">The jukebox doesn't answer.</p>
           {/if}
+        {:else if app === 'tickets'}
+          <PhoneTickets
+            nights={visitors.movieNights ?? []}
+            ownUserId={authStore.user?.user_id}
+            onhold={visitors.holdTicket}
+            {onmarquee}
+          />
         {:else if app === 'secrets'}
           <PhoneSecrets card={visitors.secrets} />
         {:else if app === 'tv'}

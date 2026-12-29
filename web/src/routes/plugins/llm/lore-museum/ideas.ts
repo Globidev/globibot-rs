@@ -8,7 +8,12 @@ import { IDEA_BOARD } from './house';
 
 /** By id, the version it came with. Added in the same commit as what was asked for. The page of the
  * admin tells the plugin, so they can go from here a while after */
-export const BUILT: Record<number, string> = { 1: '1.58.0', 5: '1.59.0', 8: '1.60.0' };
+export const BUILT: Record<number, string> = {
+  1: '1.58.0',
+  5: '1.59.0',
+  8: '1.60.0',
+  11: '1.64.0'
+};
 
 export type IdeaStatus = 'new' | 'planned' | 'declined' | 'done';
 /** Same as in the llm plugin */

@@ -28,6 +28,7 @@ mod karaoke;
 mod laser_tag;
 mod lore_emojis;
 mod message_search;
+mod movie_nights;
 mod museum;
 mod new_year;
 mod nightly_lore;
@@ -79,6 +80,7 @@ use grand_prix::{BEST_LAPS_KEY, BestLaps};
 use ideas::{IDEAS_KEY, Ideas};
 use image_generation::{DailyCounts, ImageSettings};
 use images::{Consent, MessageImages};
+use movie_nights::{MovieNights, NIGHTS_KEY};
 use museum::Museum;
 use openrouter::{
     ContentPart, Message as LlmMessage, Role, TextContentPart, ToolOutput, UrlCitation,
@@ -231,6 +233,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the ideas for the house")?
             .unwrap_or_default();
+        let movie_nights = storage
+            .get_opt::<MovieNights>(NIGHTS_KEY)
+            .await
+            .context("Failed to load the movie nights")?
+            .unwrap_or_default();
         let shooting_records = storage
             .get_opt::<shooting::Records>(SHOOTING_KEY)
             .await
@@ -278,6 +285,7 @@ async fn main() -> anyhow::Result<()> {
             chat_log,
             secrets,
             ideas,
+            movie_nights,
             storage.clone(),
         )
     })
@@ -293,6 +301,11 @@ async fn main() -> anyhow::Result<()> {
     let food = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone(), |plugin| {
         &plugin.food
     });
+    let movie_nights = movie_nights::run(
+        Arc::clone(&plugin.inner.museum),
+        plugin.inner.lounge_channel_id,
+        plugin.rpc.clone(),
+    );
     let new_year = new_year::call_everyone(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let nightly_lore = nightly_lore::run_every_night(Arc::clone(&plugin.inner), plugin.rpc.clone());
 
@@ -457,6 +470,19 @@ async fn main() -> anyhow::Result<()> {
                 let ideas = museum.changed_ideas().await;
                 if let Err(err) = storage.set(IDEAS_KEY, &ideas).await {
                     tracing::error!("Failed to save the ideas for the house: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_movie_nights = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let nights = museum.changed_movie_nights().await;
+                if let Err(err) = storage.set(NIGHTS_KEY, &nights).await {
+                    tracing::error!("Failed to save the movie nights: {err:?}");
                 }
             }
         }
@@ -652,6 +678,12 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_ideas => {
             tracing::info!("Idea saving task has shut down");
+        },
+        _ = save_movie_nights => {
+            tracing::info!("Movie night saving task has shut down");
+        },
+        _ = movie_nights => {
+            tracing::info!("Movie night task has shut down");
         },
         _ = save_whiteboard => {
             tracing::info!("Whiteboard saving task has shut down");
@@ -1923,6 +1955,7 @@ impl LlmPlugin {
         chat_log: ChatLog,
         secrets: Secrets,
         ideas: Ideas,
+        movie_nights: MovieNights,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -2028,6 +2061,7 @@ impl LlmPlugin {
                 chat_log,
                 secrets,
                 ideas,
+                movie_nights,
                 admin_id,
             )),
             bot_id,

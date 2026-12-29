@@ -14,6 +14,7 @@
   import { saveVisit, wasLongAway } from './last-visit';
   import type { LookMode } from './mouse-look';
   import Ideas from './Ideas.svelte';
+  import MovieNights from './MovieNights.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
@@ -586,6 +587,7 @@
     jukebox: false,
     cookbook: false,
     ideas: false,
+    marquee: false,
     guestbook: false,
     doorbell: null,
     remote: false,
@@ -978,6 +980,8 @@
   let leftOpenAt = $derived(food.find(({ id }) => id === visitors.cookbook) ?? null);
   let isReadingCookbook = $state(false);
   let isReadingIdeas = $state(false);
+  // The movie nights of the marquee
+  let isPlanning = $state(false);
   let ideas = $derived(sortIdeas(visitors.ideas ?? []));
   $effect(() => {
     if (!visitors.canAnswerIdeas) return;
@@ -1102,6 +1106,7 @@
             starredAt = target.type === 'starred' ? target : null;
             isReadingCookbook = target.type === 'cookbook';
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
+            isPlanning = target.type === 'marquee';
           },
           onenter: (userId) => {
             insideId = userId;
@@ -1154,6 +1159,7 @@
           takeButlerAnswer: visitors.takeButlerAnswer,
           takeSecretHint: visitors.takeSecretHint,
           ideas: () => ideas,
+          movieNights: () => visitors.movieNights,
           takeIdeaNews,
           hasSecrets: () => visitors.hasSecrets,
           onsecret: visitors.findSecret,
@@ -1575,6 +1581,7 @@
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
+    else if (isPlanning) isPlanning = false;
     else if (secretPanel) secretPanel = null;
     else if (isReadingGuestbook) isReadingGuestbook = false;
     else if (isChatting) isChatting = false;
@@ -1608,6 +1615,7 @@
       starred ||
       isReadingCookbook ||
       isReadingIdeas ||
+      isPlanning ||
       isReadingGuestbook
     )
       return null;
@@ -1624,6 +1632,7 @@
     !starred &&
     !isReadingCookbook &&
     !isReadingIdeas &&
+    !isPlanning &&
     !isReadingGuestbook &&
     !isChatting &&
     !isPickingSong &&
@@ -1938,6 +1947,14 @@
         icon: 'icon-[mdi--lightbulb-on-outline]',
         name: 'Pin an idea',
         run: () => (isReadingIdeas = true)
+      });
+    }
+    if (reach.marquee && visitors.movieNights) {
+      add({
+        use: 'marquee',
+        icon: 'icon-[mdi--ticket-confirmation-outline]',
+        name: visitors.movieNights.length > 0 ? 'Movie night tickets' : 'Plan a movie night',
+        run: () => (isPlanning = true)
       });
     }
     if (reach.cookbook) {
@@ -3417,6 +3434,7 @@
       ontravel={travel}
       onmap={openMap}
       onmention={mentionInChat}
+      onmarquee={() => (isPlanning = true)}
       onputaway={togglePhone}
       onaction={() => museumDialog.focus()}
     />
@@ -3462,6 +3480,19 @@
     <Telescope
       onfound={() => museum?.foundStar()}
       onclose={houseButton(() => (secretPanel = null))}
+    />
+  {/if}
+
+  {#if isPlanning && visitors.movieNights}
+    <MovieNights
+      nights={visitors.movieNights}
+      ownUserId={authStore.user?.user_id}
+      isAdmin={visitors.canAnswerIdeas}
+      onplan={visitors.planMovieNight}
+      onchange={visitors.changeMovieNight}
+      oncancel={visitors.cancelMovieNight}
+      onhold={visitors.holdTicket}
+      onclose={() => (isPlanning = false)}
     />
   {/if}
 

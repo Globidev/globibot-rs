@@ -120,6 +120,8 @@ function hangingSpots(): At[] {
     !(Math.abs(x - 9.3) < 2.5 && z < -10) &&
     !(Math.abs(x - STAGE_SPOT.x) < 2.6 && Math.abs(z - STAGE_SPOT.z) < 3.2) &&
     !(x > 20 && z < -2 && x < STUDIO.left) &&
+    // In front of the marquee, and behind it
+    !(Math.abs(x) < 4 && Math.abs(z) < 3) &&
     // The neon above the door
     !(Math.abs(x) < 4 && z > 8) &&
     // Whoever watches TV wants to see all of it
