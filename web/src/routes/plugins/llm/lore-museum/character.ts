@@ -7,6 +7,7 @@ import {
   IN_LEFT_HAND,
   IN_RIGHT_HAND,
   isWorn,
+  ON_TOP,
   PHONE,
   putOn,
   UMBRELLA_TILT
@@ -30,13 +31,14 @@ import {
   buildClothes,
   buildPrint,
   colorsIn,
-  hasBareArms,
-  hasBareLegs,
+  heelHeight,
+  paintIn,
   pinsAt,
   type Print
 } from './clothes';
-import { emojisIn, outfitChoice, type Outfit } from './outfits';
+import { emojisIn, outfitChoice, visibleIn, type Outfit } from './outfits';
 import { buildVehicle, KART, VEHICLES, type BuiltVehicle } from './vehicles';
+import { makeFoldable } from './tailoring';
 import type { TouchName } from './touches';
 import type { Rest } from './visitors.svelte';
 
@@ -69,6 +71,10 @@ const GESTURES: Record<string, { arms: [number, number]; swing: number }> = {
 const CROUCH_DEPTH = 0.34;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
+// Of what the legs swing, or they'd go through its hem
+const SKIRT_STEPS = 0.5;
+// For the name to be above buns and bows
+const HAIR_HEIGHT = 0.15;
 
 /** Of the clothes they have from the start, and of what they ride */
 export function colorsOf(userId: string) {
@@ -77,13 +83,17 @@ export function colorsOf(userId: string) {
   const color = (saturation: number, lightness: number) =>
     new THREE.Color().setHSL(hue, saturation, lightness).getHex();
   const trousers = color(0.25, 0.2);
+  const [shirt, jacket] = [color(0.5, 0.45), color(0.35, 0.3)];
   return {
-    shirt: color(0.5, 0.45),
+    shirt,
     trousers,
-    jacket: color(0.35, 0.3),
+    jacket,
     hair: trousers,
     skin: color(0.4, 0.75),
-    shoes: 0x4b5563
+    shoes: 0x4b5563,
+    dress: jacket,
+    inHair: shirt,
+    bag: jacket
   };
 }
 
@@ -197,6 +207,13 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const [leftLeg, rightLeg] = [-0.115, 0.115].map((x) =>
     limb([0.19, HIP_HEIGHT, 0.21], [x, HIP_HEIGHT, 0], trousers)
   );
+  // Turns with both legs. Empty without a skirt, a dress or a long coat
+  const skirt = new THREE.Group();
+  skirt.position.y = HIP_HEIGHT;
+  // Hair that hats hide, then only helmets, and what hangs straight down from the neck
+  const [hairTop, hairSides, tress] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  tress.position.y = -0.2;
+  head.add(hairTop, hairSides, tress);
   const name = buildName(username);
   // Instead of the name when they're seen from behind, on the back of the couch
   const badge = new THREE.Mesh(new THREE.CircleGeometry(0.24, 32), faceMaterial(avatar, own.skin));
@@ -208,7 +225,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const blanket = buildBlanket(shirt);
   blanket.visible = false;
   const pointer = buildPointer(shirt);
-  group.add(upper, leftLeg, rightLeg, pointer.group, blanket);
+  group.add(upper, leftLeg, rightLeg, skirt, pointer.group, blanket);
 
   let dressed: Outfit | null = null;
   let printed: Print | null = null;
@@ -264,8 +281,29 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // While they talk
   let speaker: THREE.Sprite | null = null;
 
+  /** What's on their head hides some of their hair, and their name goes above all of it */
+  function fitHair() {
+    hairTop.visible = !helmet && (worn & ON_TOP) === 0;
+    hairSides.visible = !helmet;
+    const isHigh = hairTop.visible && hairTop.children.length > 0;
+    hatHeight = Math.max(hatHeightOf(worn), isHigh ? HAIR_HEIGHT : 0);
+    name.position.y = NAME_HEIGHT + hatHeight;
+  }
+
+  function foldSkirt(isFolded: boolean) {
+    skirt.traverse((part) => {
+      if (part instanceof THREE.Mesh) part.morphTargetInfluences?.fill(Number(isFolded));
+    });
+  }
+
   function sit(hipHeight: number, posture: 'sitting' | 'astride' | 'standing') {
     upper.position.y = hipHeight - HIP_HEIGHT;
+    skirt.position.y = hipHeight;
+    skirt.rotation.x = { sitting: Math.PI / 2, astride: 0.25, standing: 0 }[posture];
+    // Flat on their legs, or over both sides of what they ride
+    foldSkirt(posture === 'sitting');
+    if (posture === 'sitting') skirt.scale.set(0.94, 1, 0.9);
+    else skirt.scale.set(posture === 'astride' ? 1.45 : 1, 1, 1);
     [leftLeg, rightLeg].forEach((leg, i) => {
       leg.position.y = hipHeight;
       leg.scale.y = 1;
@@ -341,7 +379,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         arm.scale.set(width, 1, width);
       }
       // Down to the floor, and not through the table
-      for (const leg of [leftLeg, rightLeg])
+      for (const leg of [leftLeg, rightLeg, skirt])
         if (isOurs && leg.rotation.x > 1.5) leg.rotation.x = 1.15;
       head.visible = above.visible = !isOurs;
       for (const part of [...carried, instrument?.held, riding?.vehicle.group])
@@ -401,22 +439,29 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const colors = colorsIn(outfit, own);
       const paint = (part: THREE.Object3D, color: number) =>
         ((part as THREE.Mesh).material as THREE.MeshBasicMaterial).color.set(color);
-      paint(chest, colors.shirt);
+      const { chest: onChest, arms, legs } = paintIn(visibleIn(outfit), colors);
+      paint(chest, onChest);
       for (const part of [skull, face, badge]) paint(part, colors.skin);
-      for (const arm of [leftArm, rightArm])
-        paint(arm.children[0], hasBareArms(outfit) ? colors.skin : colors.shirt);
-      for (const leg of [leftLeg, rightLeg])
-        paint(leg.children[0], hasBareLegs(outfit) ? colors.skin : colors.trousers);
+      for (const arm of [leftArm, rightArm]) paint(arm.children[0], arms);
+      const legLength = HIP_HEIGHT - heelHeight(outfit);
+      for (const { children } of [leftLeg, rightLeg]) {
+        paint(children[0], legs);
+        children[0].scale.y = legLength / HIP_HEIGHT;
+        children[0].position.y = -legLength / 2;
+      }
 
-      const on = { head, body: upper, leftArm, rightArm, leftLeg, rightLeg };
+      const limbs = { leftArm, rightArm, leftLeg, rightLeg, skirt };
+      const on = { body: upper, ...limbs, head, hairTop, hairSides, tress };
       // Whatever was sent: only emojis
       const pins = buildPins(emojisIn(outfit.emojis.join('')), pinsAt(outfit));
       clothes = [pins];
       upper.add(pins);
       for (const { part, clothes: piece } of buildClothes(outfit, colors)) {
+        if (part === 'skirt') makeFoldable(piece);
         on[part].add(piece);
         clothes.push(piece);
       }
+      fitHair();
       if (!print) return;
       const picture = buildPrint(outfit, print);
       upper.add(picture);
@@ -435,8 +480,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       heldThings = putOn(worn & HELD_THINGS, on);
       umbrella = heldThings.find(({ parent }) => parent === leftArm)?.children[0] ?? null;
       accessories = [...carried, ...heldThings, ...putOn(worn & ~IN_HANDS & ~HELD_THINGS, on)];
-      hatHeight = hatHeightOf(worn);
-      name.position.y = NAME_HEIGHT + hatHeight;
+      fitHair();
     },
     /** Index in `VEHICLES`, null to get off. Shiny ones reflect `surroundings` */
     ride(index: number | null, surroundings: THREE.Texture | null) {
@@ -458,6 +502,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       }
       helmet = wanted === KART ? buildHelmet(shirt) : null;
       if (helmet) head.add(helmet);
+      fitHair();
     },
     /** By index in `INSTRUMENTS`. The drums and the piano stay where they are */
     hold(index: number | null) {
@@ -527,12 +572,15 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       const wantedSwing = Math.min(state.speed / 4, 1) * 0.7;
       swing += (wantedSwing - swing) * (1 - Math.exp(-seconds * 12));
       const angle = riding ? 0 : Math.sin(stride) * swing;
-      leftLeg.rotation.x = angle;
+      const step = skirt.children.length > 0 ? angle * SKIRT_STEPS : angle;
+      leftLeg.rotation.x = step;
       // It turned every way if it was pointing
       const holdsSomething = (worn & IN_RIGHT_HAND) !== 0;
       const holdsLeft = (worn & IN_LEFT_HAND) !== 0;
       rightArm.rotation.set(holdsSomething ? HOLDING_ANGLE + angle * 0.1 : angle, 0, 0);
-      rightLeg.rotation.x = -angle;
+      rightLeg.rotation.x = -step;
+      // Sways a bit
+      skirt.rotation.x = step * 0.12;
       leftArm.rotation.x = holdsLeft ? HOLDING_ANGLE - angle * 0.1 : -angle;
       // Down at their phone
       head.rotation.x = state.pitch * 0.6 - (isWorn(worn, PHONE) ? 0.3 : 0);
@@ -544,6 +592,10 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         leg.scale.y = hipHeight / HIP_HEIGHT;
         leg.rotation.z = 0;
       }
+      skirt.position.y = hipHeight;
+      foldSkirt(false);
+      // Not through the blanket
+      skirt.scale.set(1, hipHeight / HIP_HEIGHT, state.rest ? 0.55 : 1);
       if (state.isSitting) {
         // Half a leg above the seat
         sit(SEAT_HEIGHT + 0.1, 'sitting');
@@ -656,6 +708,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         ? HEAD_HEIGHT + HEAD_SIZE / 2 + hatHeight
         : NAME_HEIGHT + 0.12 + hatHeight;
 
+      // Not all the way, to stay on the head
+      tress.rotation.set(-0.8 * head.rotation.x, 0, -0.8 * head.rotation.z);
       // They need their hands
       for (const held of heldThings) held.visible = !instrument && !riding && !isLying;
       if (umbrella) umbrella.rotation.x = UMBRELLA_TILT - leftArm.rotation.x;

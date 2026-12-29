@@ -206,7 +206,14 @@ const THINGS: Option[] = [
   { name: 'Kotatsu', emoji: '🍊' },
   { name: 'Zen garden', emoji: '🪨' },
   { name: 'Vending machine', emoji: '🥤' },
-  { name: 'Samurai armor', emoji: '👹' }
+  { name: 'Samurai armor', emoji: '👹' },
+  // Free again
+  { name: 'Vanity table', emoji: '💄' },
+  { name: 'Velvet armchair', emoji: '🪑' },
+  { name: 'Clothing rack', emoji: '👗' },
+  { name: 'Plant wall', emoji: '🌿' },
+  // From the mall
+  { name: 'Dollhouse', emoji: '🏡' }
 ];
 const POSTERS: Option[] = [
   NOTHING,
@@ -235,7 +242,11 @@ export const CHOICES = [
       { name: 'Terracotta', color: 0xa65a3e },
       { name: 'Rose', color: 0xb87c8a },
       { name: 'Sky', color: 0x6f98b8 },
-      { name: 'Cream', color: 0xd8c8ab }
+      { name: 'Cream', color: 0xd8c8ab },
+      { name: 'Sage', color: 0x93a78a },
+      { name: 'Lilac', color: 0xb3a2cf },
+      { name: 'Blush', color: 0xe0b8b0 },
+      { name: 'Butter', color: 0xe8d594 }
     ]
   },
   {
@@ -247,7 +258,9 @@ export const CHOICES = [
       { name: 'Walnut', color: 0x573a28 },
       { name: 'Grey carpet', color: 0x6b6f78 },
       { name: 'Checkers', emoji: '🏁' },
-      { name: 'Tatami floor', emoji: '🎍' }
+      { name: 'Tatami floor', emoji: '🎍' },
+      { name: 'Cream carpet', color: 0xd9cdb8 },
+      { name: 'Rose carpet', color: 0xc08f94 }
     ]
   },
   {
@@ -276,7 +289,8 @@ export const CHOICES = [
       { name: 'Four-poster', emoji: '👑' },
       { name: 'Mattress on the floor', emoji: '😴' },
       { name: 'Futon', emoji: '🎎' },
-      { name: 'Capsule bed', emoji: '🚀' }
+      { name: 'Capsule bed', emoji: '🚀' },
+      { name: 'Canopy bed', emoji: '✨' }
     ]
   },
   {
@@ -291,7 +305,11 @@ export const CHOICES = [
       { name: 'Blue', color: 0x3463b8 },
       { name: 'Purple', color: 0x7443b0 },
       { name: 'Pink', color: 0xd96a9f },
-      { name: 'White', color: 0xe6e2da }
+      { name: 'White', color: 0xe6e2da },
+      { name: 'Sage', color: 0x9db08c },
+      { name: 'Lilac', color: 0xb9a3da },
+      { name: 'Blush', color: 0xebb9b6 },
+      { name: 'Butter', color: 0xf0d88a }
     ]
   },
   {
@@ -302,7 +320,8 @@ export const CHOICES = [
       NOTHING,
       { name: 'Round', emoji: '⚪' },
       { name: 'Rectangle', emoji: '⬜' },
-      { name: 'Stripes', emoji: '🦓' }
+      { name: 'Stripes', emoji: '🦓' },
+      { name: 'Fluffy', emoji: '🐑' }
     ]
   },
   { key: 'window', name: 'By the window', usual: 1, options: THINGS },
@@ -350,7 +369,7 @@ const HALF_WIDTH = BEDROOM.width / 2;
 export const BED_SPOT: Spot = { x: -HALF_WIDTH, y: 0, z: -5.1, rotationY: Math.PI / 2 };
 export const BED = { width: 1.7, length: 2.2 };
 // From the ground to the top of the mattress, by what's picked for `bed`
-export const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24, 0.32, 0.62];
+export const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24, 0.32, 0.62, 0.62];
 
 /** How someone lies in a bed: where their feet are, what they lie on, and where they'd look to */
 export type BedPlace = { x: number; y: number; z: number; yaw: number };
@@ -401,6 +420,9 @@ export const BEDROOM_TV = {
 };
 /** Where people sit at what's called "Kotatsu", from where it stands */
 export const KOTATSU_CUSHIONS = [-0.33, 0.33].map((x) => ({ x, z: 1.06 }));
+/** Same at what's called "Vanity table", in front of its mirror, and "Velvet armchair" */
+export const VANITY_STOOL = { x: 0, z: 0.92, height: 0.46 };
+export const ARMCHAIR_SEAT = { x: -0.12, z: 0.46, height: 0.43 };
 const TV_REACH = 1.5;
 
 /** The one people watch, when there's one: the others are only for show */

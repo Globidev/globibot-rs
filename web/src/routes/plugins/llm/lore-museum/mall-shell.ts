@@ -36,6 +36,7 @@ import { buildBench } from './museum-hub';
 import { buildPhone, PHONE_CASES } from './phone-cases';
 import { DEFAULT_AVATAR } from './preview';
 import { COUNTERS, outfitGood, type Counter, type Wanted } from './shop';
+import { flare, strip } from './tailoring';
 import { buildTiles, buildVending, createStation, JAPANESE } from './train-models';
 
 type Lamp = [color: number, intensity: number, x: number, y: number, z: number];
@@ -232,7 +233,42 @@ const KIMONOS = [
   { cloth: 0xc02a4e, belt: 0x1c1917, trim: 0xf8d7dd },
   { cloth: 0xd9a521, belt: 0x7a1f2b, trim: 0xfff2c4 }
 ];
+/** In the evening gown, with the tiara and the bag */
+function buildGown(): THREE.Object3D[] {
+  const [SATIN, FOLD, SKIN] = [0x0f6b4f, 0x0a4f3a, 0xd8c4a0];
+  return [
+    cylinder(0.25, 0.28, 0.06, [0, 0.03, 0], BLACK),
+    flare([0.4, 0.24], [0.46, 0.36], 0.98, 0.55, SATIN),
+    flare([0.46, 0.36], [0.66, 0.6], 0.55, 0.07, SATIN),
+    ...[-0.12, 0, 0.12].flatMap((x) => [
+      strip([x, 0.98, 0.122], [x * 1.2, 0.55, 0.182], 0.012, 0.01, FOLD),
+      strip([x * 1.2, 0.55, 0.182], [x * 1.8, 0.07, 0.302], 0.012, 0.01, FOLD)
+    ]),
+    flare([0.42, 0.25], [0.36, 0.22], 1.34, 0.96, SATIN),
+    box([0.4, 0.2, 0.22], [0, 1.43, 0], SKIN),
+    strip([-0.17, 1.3, 0.118], [0.13, 1.53, 0.118], 0.13, 0.02, SATIN),
+    box([0.42, 0.05, 0.26], [0, 1.0, 0], FOLD),
+    mesh(new THREE.SphereGeometry(0.028, 10, 8), 0xe8f4ff, [-0.13, 1.0, 0.135]),
+    ...[-1, 1].map((side) =>
+      strip([side * 0.23, 1.5, 0], [side * 0.3, 0.95, 0.04], 0.075, 0.09, SKIN)
+    ),
+    box([0.2, 0.14, 0.07], [0.33, 0.74, 0.05], 0xf0bfc0),
+    ...[-0.07, 0.07].map((x) =>
+      strip([0.33 + x, 0.8, 0.05], [0.3, 0.95, 0.04], 0.012, 0.012, GOLD)
+    ),
+    cylinder(0.05, 0.05, 0.1, [0, 1.59, 0], SKIN),
+    mesh(new THREE.SphereGeometry(0.12, 14, 10), SKIN, [0, 1.73, 0]),
+    ...[-2, -1, 0, 1, 2].map((i) =>
+      flare([0.006, 0.01], [0.04, 0.014], 1.9 - Math.abs(i) * 0.02, 1.81, GOLD, [
+        i * 0.036,
+        0.085 - Math.abs(i) * 0.012
+      ])
+    )
+  ];
+}
+
 function buildMannequin(i: number): THREE.Object3D[] {
+  if (i === 1) return buildGown();
   const { cloth, belt, trim } = KIMONOS[i % KIMONOS.length];
   return [
     cylinder(0.25, 0.28, 0.06, [0, 0.03, 0], BLACK),

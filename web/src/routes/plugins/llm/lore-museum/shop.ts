@@ -1,7 +1,7 @@
 // What the mall sells for chips of the casino, and its bank. The plugin (`purse.rs`) has the prices,
 // what everyone owns and all the counting: the website only shows it, and asks
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { isWorn, toggleAccessory } from './accessories';
+import { isWorn, ON_TOP, toggleAccessory } from './accessories';
 import { THING_SPOTS, type ChoiceKey } from './bedrooms';
 import { PHONE_CASES } from './phone-cases';
 import { outfitName, withChoice, type Outfit, type OutfitKey } from './outfits';
@@ -60,6 +60,16 @@ export const GOODS: Good[] = [
   good('phones', 'case_transparent', 'Transparent', { outfit: 'phoneCase', option: 10 }),
   good('phones', 'case_neon', 'Neon', { outfit: 'phoneCase', option: 11 }),
   good('phones', 'case_gold', 'Solid gold', { outfit: 'phoneCase', option: 12 }),
+  good('clothes', 'evening_gown', 'Evening gown', { outfit: 'dress', option: 6 }),
+  good('clothes', 'gothic_dress', 'Gothic dress', { outfit: 'dress', option: 7 }),
+  good('clothes', 'tulle_skirt', 'Tulle skirt', { outfit: 'trousers', option: 11 }),
+  good('clothes', 'fur_coat', 'Faux fur coat', { outfit: 'jacket', option: 12 }),
+  good('accessories', 'flower_crown', 'Flower crown', { outfit: 'inHair', option: 2 }),
+  good('accessories', 'tiara', 'Tiara', { outfit: 'inHair', option: 3 }),
+  good('accessories', 'quilted_bag', 'Quilted bag', { outfit: 'bag', option: 2 }),
+  good('accessories', 'mermaid_waves', 'Mermaid waves', { outfit: 'hairstyle', option: 9 }),
+  good('furniture', 'canopy_bed', 'Canopy bed', { bedroom: 'bed', option: 7 }),
+  good('furniture', 'dollhouse', 'Dollhouse', { bedroom: 'window', option: 23 }),
   // Never sold, some people just have them
   good('accessories', 'secret_hat', 'Question mark hat', { accessory: 29 }),
   good('phones', 'case_secret', 'Question mark', { outfit: 'phoneCase', option: 13 })
@@ -179,13 +189,20 @@ export function tryOn(
   if (!('outfit' in unlocks)) return worn;
   let outfit = withChoice(worn.outfit, unlocks.outfit, unlocks.option);
   const isInSuit = outfitName(outfit, 'jacket') === 'Space suit';
-  if (unlocks.outfit === 'shirt' || (unlocks.outfit === 'trousers' && isInSuit))
+  // A dress goes over the shirt and the trousers, a hat over the hair
+  const isOnHead = unlocks.outfit === 'inHair' || unlocks.outfit === 'hairstyle';
+  const accessories = isOnHead ? worn.accessories & ~ON_TOP : worn.accessories;
+  if (unlocks.outfit === 'shirt' || unlocks.outfit === 'trousers')
+    outfit = withChoice(outfit, 'dress', 0);
+  const isUnderSuit = ['trousers', 'bag'].includes(unlocks.outfit) && isInSuit;
+  if (unlocks.outfit === 'shirt' || unlocks.outfit === 'dress' || isUnderSuit)
     outfit = withChoice(outfit, 'jacket', 0);
+  const goesOverRobe = ['Hakama', 'Tulle skirt'];
   const isInRobe = ['Kimono', 'Golden kimono'].includes(outfitName(outfit, 'shirt'));
-  // Hakama go over a kimono
-  if (unlocks.outfit === 'trousers' && isInRobe && outfitName(outfit, 'trousers') !== 'Hakama')
+  const trousers = outfitName(outfit, 'trousers');
+  if (unlocks.outfit === 'trousers' && isInRobe && !goesOverRobe.includes(trousers))
     outfit = withChoice(outfit, 'shirt', 0);
-  return { ...worn, outfit };
+  return { outfit, accessories };
 }
 
 /** The bank's, same as in the plugin */

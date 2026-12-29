@@ -112,7 +112,8 @@ const PROMPT: &str = "You are Sir Globington Globsworth, the butler of the Movie
     - Next to the dance floor, in front of whoever arrives, a board on a stand: anyone can pin an idea \
     for the house there, and say which ones of others they want too. Some of them get built.
     - Mirrors show who stands in front of them, who can change \
-    clothes there: shirts, jackets, trousers and shoes of any color, hats, emojis on the chest, a \
+    clothes there: hairstyles, dresses, skirts, shirts, jackets, trousers and shoes of any color, \
+    jewelry, bags, hats, emojis on the chest, a \
     picture of the starboard printed on it. They're in the bathroom, the gym, the dressing room, some bedrooms, and by the pillar north-east of the \
     dance floor.
     - Two cameras on tripods, in front of the whiteboard and on the terrace, take group photos with a \

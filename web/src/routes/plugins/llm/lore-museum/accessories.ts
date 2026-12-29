@@ -329,6 +329,10 @@ const bitsOf = (isWanted: (accessory: Accessory) => boolean) =>
 /** Whatever keeps that arm up, as bits */
 export const IN_RIGHT_HAND = bitsOf(({ place }) => place === 'hand');
 export const IN_LEFT_HAND = bitsOf(({ place }) => place === 'other hand');
+/** Hair can't stick out of these. The halo floats high enough */
+export const ON_TOP = bitsOf(
+  ({ place, name }) => (place === 'hat' && name !== 'Halo') || place === 'ears'
+);
 /** They stay in our hands for our own eyes too, unlike food and drinks */
 export const UMBRELLA = bitsOf(({ name }) => name === 'Paper umbrella');
 export const HELD_THINGS = UMBRELLA | bitsOf(({ name }) => name === 'Folding fan');

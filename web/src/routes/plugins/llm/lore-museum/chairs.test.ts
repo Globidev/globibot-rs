@@ -39,7 +39,10 @@ it('has seats in the bedrooms, for who has something to sit on', () => {
     [7, 4],
     [9, 4],
     // A kotatsu
-    [15, 8]
+    [15, 8],
+    // A vanity table, an armchair
+    [19, 4],
+    [20, 4]
   ]) {
     const choices = CHOICES.map(({ key }) => (spots.includes(key) ? thing : 0));
     for (const number of [0, 1, 6]) {

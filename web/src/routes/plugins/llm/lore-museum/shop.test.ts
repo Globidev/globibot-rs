@@ -35,6 +35,18 @@ it('sells what it says, as the plugin knows it by index', () => {
   expect(MATTRESS_HEIGHTS).toHaveLength(CHOICES.find(({ key }) => key === 'bed')!.options.length);
   // The plugin knows it by that index
   expect(OUTFIT_CHOICES[11].key).toBe('phoneCase');
+  expect(OUTFIT_CHOICES.map(({ key }) => key).slice(12)).toEqual([
+    'hairstyle',
+    'dress',
+    'dressColor',
+    'inHair',
+    'inHairColor',
+    'earrings',
+    'necklace',
+    'bag',
+    'bagColor',
+    'tights'
+  ]);
   // The plugin has as many
   expect(CAPSULES).toHaveLength(12);
 });
@@ -88,6 +100,21 @@ it('tries things on without changing what we wear', () => {
   expect(outfitName(tryOn(good('leather_trousers'), inKimono).outfit, 'shirt')).not.toBe('Kimono');
   expect(tryOn(good('futon'), worn)).toBe(worn);
   expect(JSON.stringify(worn)).toBe(before);
+});
+
+it('shows what was picked: without a dress over it, or a hat', () => {
+  const gown = tryOn(good('evening_gown'), {
+    outfit: withChoice(PLAIN_OUTFIT, 'jacket', 10),
+    accessories: toggleAccessory(0, 21) | (1 << 0)
+  });
+  expect(outfitName(gown.outfit, 'jacket')).toBe('No jacket');
+  expect(isWorn(gown.accessories, 21)).toBe(true);
+  const crowned = tryOn(good('tiara'), gown);
+  expect(outfitName(crowned.outfit, 'dress')).toBe('Evening gown');
+  // The Santa hat comes off, not the glasses
+  expect(crowned.accessories).toBe(1);
+  expect(outfitName(tryOn(good('kimono'), gown).outfit, 'dress')).toBe('No dress');
+  expect(outfitName(tryOn(good('tulle_skirt'), gown).outfit, 'dress')).toBe('No dress');
 });
 
 it('says what a loan costs', () => {

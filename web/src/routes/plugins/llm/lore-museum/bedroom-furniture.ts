@@ -2,7 +2,7 @@
 // z = 0 and faces +z
 import * as THREE from 'three';
 import { mesh } from './accessories';
-import { BED, BEDROOM_MIRROR, KOTATSU_CUSHIONS } from './bedrooms';
+import { ARMCHAIR_SEAT, BED, BEDROOM_MIRROR, KOTATSU_CUSHIONS, VANITY_STOOL } from './bedrooms';
 import { box, buildVoxelEmoji, canvasTexture, newCanvas, setTarget } from './furniture';
 import {
   buildBeanbag,
@@ -17,6 +17,8 @@ import {
   SCREEN,
   WOOD
 } from './living-room';
+import { madeOf } from './surfaces';
+import { flare, strip } from './tailoring';
 
 const BLACK = 0x18181b;
 const METAL = 0x9ca3af;
@@ -99,7 +101,12 @@ const THINGS: ((color: number) => Built)[] = [
   (color) => ({ solid: buildKotatsu(color) }),
   () => ({ solid: buildZenGarden() }),
   (color) => buildVendingMachine(color),
-  (color) => ({ solid: buildArmor(color) })
+  (color) => ({ solid: buildArmor(color) }),
+  (color) => buildVanity(color),
+  (color) => ({ solid: buildArmchair(color) }),
+  (color) => ({ solid: buildClothingRack(color) }),
+  () => ({ solid: buildPlantWall() }),
+  (color) => buildDollhouse(color)
 ];
 export const buildThing = (index: number, color: number): Built => THINGS[index]?.(color) ?? {};
 
@@ -480,6 +487,311 @@ function buildArmor(color: number): THREE.Object3D[] {
   ];
 }
 
+const IVORY = 0xf4ece0;
+const BLOSSOM = 0xe9a3b4;
+
+/** A table with drawers, and a mirror with bulbs around it: it only looks like one */
+function buildVanity(color: number): Built {
+  const glass = glow(new THREE.CircleGeometry(0.33, 32), { color: 0xdfe4ea });
+  glass.position.set(0, 1.28, 0.115);
+  // Something to see in it
+  const shine = glow(new THREE.PlaneGeometry(0.07, 0.42), { color: 0xf6f8fb });
+  shine.position.set(-0.08, 1.3, 0.117);
+  shine.rotation.z = -0.6;
+  const bulbs = Array.from({ length: 10 }, (_, i) => {
+    const angle = (i / 10) * 2 * Math.PI + Math.PI / 10;
+    const bulb = glow(new THREE.SphereGeometry(0.028, 10, 8), { color: 0xfff0cc });
+    bulb.position.set(0.385 * Math.sin(angle), 1.28 + 0.385 * Math.cos(angle), 0.13);
+    return bulb;
+  });
+  const ring = cylinder(0.43, 0.43, 0.05, [0, 1.28, 0.08], IVORY);
+  ring.rotation.x = Math.PI / 2;
+  const { x, z, height } = VANITY_STOOL;
+  const bottle = (at: number, high: number, tint: number) => [
+    cylinder(0.028, 0.034, high, [at, 0.79 + high / 2, 0.2], tint),
+    cylinder(0.012, 0.012, 0.03, [at, 0.8 + high, 0.2], GOLD)
+  ];
+  return {
+    solid: [
+      ring,
+      box([1.3, 0.05, 0.5], [0, 0.765, 0.27], IVORY),
+      // Room for knees between the drawers
+      ...[-1, 1].flatMap((side) => [
+        box([0.34, 0.32, 0.44], [side * 0.46, 0.59, 0.27], IVORY),
+        ...[0.51, 0.67].flatMap((y) => [
+          box([0.29, 0.125, 0.012], [side * 0.46, y, 0.493], 0xe6dacb),
+          mesh(new THREE.SphereGeometry(0.016, 10, 8), GOLD, [side * 0.46, y, 0.506])
+        ]),
+        ...[0.1, 0.44].map((leg) =>
+          cylinder(0.022, 0.012, 0.44, [side * (0.32 + 0.28), 0.22, leg], GOLD)
+        ),
+        cylinder(0.022, 0.012, 0.44, [side * 0.32, 0.22, 0.44], GOLD)
+      ]),
+      // Perfumes, lipsticks, a brush, and flowers
+      ...bottle(0.33, 0.09, BLOSSOM),
+      ...bottle(0.42, 0.13, 0xc9b3e6),
+      ...bottle(0.51, 0.07, 0xf2d58a),
+      ...[0.36, 0.41, 0.46].flatMap((at, i) => [
+        cylinder(0.011, 0.011, 0.05, [at, 0.815, 0.36], BLACK),
+        cylinder(0.008, 0.008, 0.02, [at, 0.85, 0.36], [0xb3263f, 0xd96a6a, 0x8f1f4a][i])
+      ]),
+      box([0.05, 0.02, 0.12], [-0.3, 0.8, 0.4], color),
+      box([0.02, 0.018, 0.12], [-0.3, 0.8, 0.29], color),
+      cylinder(0.05, 0.035, 0.13, [-0.5, 0.855, 0.2], WHITE),
+      ...[0, 1, 2, 3, 4].flatMap((i) => {
+        const angle = i * 1.26;
+        const [dx, dz] = [0.055 * Math.cos(angle), 0.055 * Math.sin(angle)];
+        return [
+          cylinder(0.005, 0.005, 0.14, [-0.5 + dx * 0.5, 0.96, 0.2 + dz * 0.5], 0x5f8f4e),
+          mesh(new THREE.SphereGeometry(0.036, 8, 6), i % 2 ? IVORY : BLOSSOM, [
+            -0.5 + dx,
+            1.04 + (i % 3) * 0.02,
+            0.2 + dz
+          ])
+        ];
+      }),
+      // A round stool
+      ...(madeOf('fabric', [
+        cylinder(0.21, 0.21, 0.09, [x, height - 0.045, z], color),
+        cylinder(0.217, 0.217, 0.02, [x, height - 0.06, z], IVORY)
+      ]) as THREE.Object3D[]),
+      ...[0, 1, 2, 3].map((i) => {
+        const angle = Math.PI / 4 + (i * Math.PI) / 2;
+        const [dx, dz] = [Math.cos(angle), Math.sin(angle)];
+        return strip(
+          [x + dx * 0.13, height - 0.09, z + dz * 0.13],
+          [x + dx * 0.19, 0, z + dz * 0.19],
+          0.024,
+          0.024,
+          GOLD
+        );
+      })
+    ],
+    apart: [glass, shine, ...bulbs]
+  };
+}
+
+/** With the back of a shell, and a small table for tea */
+function buildArmchair(color: number): THREE.Object3D[] {
+  const [light, dark] = [0.07, -0.07].map((by) =>
+    new THREE.Color(color).offsetHSL(0, 0, by).getHex()
+  );
+  const { x, z, height } = ARMCHAIR_SEAT;
+  // Petals of the shell, the ones in the middle the highest
+  const petals = Array.from({ length: 7 }, (_, i) => {
+    const angle = ((i - 3) / 3) * 0.95;
+    const high = 0.72 - Math.abs(i - 3) * 0.06;
+    const petal = mesh(
+      new THREE.CapsuleGeometry(0.085, high - 0.17, 4, 10),
+      i % 2 ? color : light,
+      [x + Math.sin(angle) * 0.4, height - 0.12 + high / 2, z + 0.03 - Math.cos(angle) * 0.36]
+    );
+    petal.rotation.set(-0.12 * Math.cos(angle), 0, -Math.sin(angle) * 0.16);
+    return petal;
+  });
+  return [
+    ...madeOf('fabric', [
+      ...petals,
+      box([0.68, 0.16, 0.6], [x, height - 0.1, z + 0.02], dark),
+      box([0.6, 0.1, 0.58], [x, height - 0.03, z + 0.05], color),
+      ...[-1, 1].map((side) => {
+        const arm = mesh(new THREE.CapsuleGeometry(0.075, 0.4, 4, 10), color, [
+          x + side * 0.37,
+          height + 0.12,
+          z + 0.06
+        ]);
+        arm.rotation.x = Math.PI / 2;
+        return arm;
+      }),
+      ...[-1, 1].map((side) =>
+        box([0.12, 0.3, 0.5], [x + side * 0.37, height - 0.03, z + 0.06], color)
+      )
+    ]),
+    ...[-1, 1].flatMap((side) =>
+      [-0.22, 0.26].map((dz) => cylinder(0.022, 0.012, 0.26, [x + side * 0.28, 0.13, z + dz], GOLD))
+    ),
+    cylinder(0.17, 0.17, 0.02, [0.56, 0.55, 0.42], IVORY),
+    cylinder(0.175, 0.175, 0.012, [0.56, 0.538, 0.42], GOLD),
+    cylinder(0.014, 0.014, 0.52, [0.56, 0.27, 0.42], GOLD),
+    cylinder(0.13, 0.14, 0.02, [0.56, 0.01, 0.42], GOLD),
+    cylinder(0.055, 0.055, 0.008, [0.53, 0.564, 0.45], WHITE),
+    cylinder(0.036, 0.026, 0.05, [0.53, 0.59, 0.45], WHITE),
+    cylinder(0.03, 0.03, 0.004, [0.53, 0.614, 0.45], 0x9a5a2c),
+    box([0.11, 0.022, 0.15], [0.62, 0.571, 0.36], BLOSSOM)
+  ];
+}
+
+/** Dresses and coats on their hangers, shoes and hat boxes under them */
+function buildClothingRack(color: number): THREE.Object3D[] {
+  const CLOTHES = [0xf3ead8, 0xe0a8a4, 0x9db08c, 0x232026, 0xb9a3da, 0xd6a457, color, 0x2f4a6b];
+  const Z = 0.34;
+  return [
+    ...[-0.66, 0.66].flatMap((x) => [
+      cylinder(0.016, 0.016, 1.62, [x, 0.81, Z], GOLD),
+      box([0.04, 0.03, 0.5], [x, 0.03, Z], GOLD)
+    ]),
+    box([1.36, 0.03, 0.03], [0, 1.62, Z], GOLD),
+    box([1.32, 0.03, 0.42], [0, 0.17, Z], WOOD),
+    ...CLOTHES.flatMap((cloth, i) => {
+      const x = -0.5 + i * 0.143;
+      const length = [0.95, 0.7, 1.05, 0.85, 0.75, 1.0, 0.8, 0.65][i];
+      const isDress = i % 2 === 0;
+      return [
+        box([0.008, 0.06, 0.008], [x, 1.59, Z], METAL),
+        strip([x, 1.56, Z], [x, 1.5, Z - 0.18], 0.012, 0.014, WOOD),
+        strip([x, 1.56, Z], [x, 1.5, Z + 0.18], 0.012, 0.014, WOOD),
+        // Seen from its side: shoulders, a waist, and wider below
+        ...madeOf('fabric', [
+          flare([0.05, 0.3], [0.06, isDress ? 0.22 : 0.36], 1.525, 1.2, cloth, [x, Z]),
+          flare(
+            [0.06, isDress ? 0.22 : 0.36],
+            [0.1, isDress ? 0.44 : 0.38],
+            1.2,
+            1.525 - length,
+            cloth,
+            [x, Z]
+          )
+        ])
+      ];
+    }),
+    ...[-0.5, -0.18].flatMap((x, i) =>
+      [-0.06, 0.06].flatMap((dx) => [
+        box([0.075, 0.05, 0.2], [x + dx, 0.21, Z + 0.02], [0xb3263f, BLACK][i]),
+        box(
+          [0.07, 0.07 + i * 0.12, 0.08],
+          [x + dx, 0.24 + i * 0.05, Z - 0.05],
+          [0xb3263f, BLACK][i]
+        )
+      ])
+    ),
+    cylinder(0.15, 0.15, 0.15, [0.4, 0.26, Z], color),
+    cylinder(0.157, 0.157, 0.035, [0.4, 0.35, Z], IVORY),
+    cylinder(0.12, 0.12, 0.11, [0.4, 0.42, Z], IVORY),
+    cylinder(0.126, 0.126, 0.03, [0.4, 0.485, Z], BLOSSOM)
+  ];
+}
+
+/** Shelves of plants that hang down, a monstera next to them */
+function buildPlantWall(): THREE.Object3D[] {
+  const GREENS = [0x4f7f46, 0x6f9e58, 0x3a6b45, 0x86ad6a];
+  const POTS = [0xf4ece0, 0xc2673f, 0xe0a8a4, 0x7f8f8a];
+  const shelves = [0.95, 1.4, 1.85];
+  const potted = shelves.flatMap((y, row) =>
+    [-0.44, -0.08, 0.3].flatMap((x, i) => {
+      const at = row * 3 + i;
+      const green = GREENS[at % GREENS.length];
+      const leaves = Array.from({ length: 7 }, (_, leaf) => {
+        const angle = leaf * 0.9 + at;
+        const [dx, dz] = [Math.cos(angle), Math.sin(angle)];
+        const part = mesh(new THREE.SphereGeometry(0.06, 7, 5), green, [
+          x + dx * 0.07,
+          y + 0.2 + (leaf % 3) * 0.04,
+          0.19 + dz * 0.06
+        ]);
+        part.scale.set(1, 0.55, 0.8);
+        return part;
+      });
+      // Every other one hangs over the edge
+      const vines =
+        at % 2 === 0
+          ? [-0.05, 0.02, 0.08].flatMap((dx, vine) =>
+              Array.from({ length: 4 + ((vine + at) % 3) }, (_, leaf) => {
+                const part = mesh(new THREE.SphereGeometry(0.032, 6, 4), GREENS[(at + leaf) % 4], [
+                  x + dx + (leaf % 2 ? 0.018 : -0.018),
+                  y + 0.13 - leaf * 0.062,
+                  0.33
+                ]);
+                part.scale.z = 0.5;
+                return part;
+              })
+            )
+          : [];
+      return [cylinder(0.085, 0.065, 0.14, [x, y + 0.09, 0.19], POTS[at % 4]), ...leaves, ...vines];
+    })
+  );
+  const monstera = Array.from({ length: 8 }, (_, i) => {
+    const angle = i * 2.4;
+    const out = 0.1 + (i % 3) * 0.05;
+    const top: [number, number, number] = [
+      0.55 + Math.cos(angle) * out,
+      0.62 + (i % 4) * 0.13,
+      0.42 + Math.sin(angle) * out
+    ];
+    const leaf = mesh(new THREE.SphereGeometry(0.13, 8, 5), GREENS[i % 3], top);
+    leaf.scale.set(1, 0.14, 0.8);
+    leaf.rotation.set(0.5 * Math.sin(angle), 0, -0.5 * Math.cos(angle));
+    return [strip([0.55, 0.3, 0.42], top, 0.012, 0.012, GREENS[2]), leaf];
+  }).flat();
+  return [
+    ...shelves.map((y) => box([1.2, 0.035, 0.28], [-0.08, y, 0.16], WOOD)),
+    ...[-0.6, 0.44].map((x) => box([0.025, 1.2, 0.025], [x, 1.42, 0.03], GOLD)),
+    ...potted,
+    cylinder(0.17, 0.13, 0.32, [0.55, 0.16, 0.42], IVORY),
+    ...monstera,
+    // And its watering can
+    cylinder(0.08, 0.095, 0.17, [-0.35, 0.085, 0.36], GOLD),
+    strip([-0.28, 0.06, 0.36], [-0.12, 0.2, 0.36], 0.025, 0.025, GOLD),
+    strip([-0.43, 0.04, 0.36], [-0.43, 0.2, 0.36], 0.018, 0.018, GOLD)
+  ];
+}
+
+/** Open in the front, with people's favorite kind of rooms: small ones */
+function buildDollhouse(color: number): Built {
+  const Z = 0.34;
+  const [FLOOR, ROOF] = [0.5, 0x6d5a78];
+  const rooms = [
+    { x: -0.3, y: 0.56, wall: 0xb9d0c0 },
+    { x: 0.3, y: 0.56, wall: 0xf0cfa8 },
+    { x: -0.3, y: 0.97, wall: 0xe7bcc6 },
+    { x: 0.3, y: 0.97, wall: 0xc4bbe0 }
+  ];
+  const windows = [-1, 1].map((side) => {
+    const lamp = glow(new THREE.SphereGeometry(0.022, 8, 6), { color: 0xffe2a0 });
+    lamp.position.set(side * 0.3, side < 0 ? 0.92 : 1.33, Z);
+    return lamp;
+  });
+  const slope = (side: number) => strip([side * 0.7, 1.34, Z], [0, 1.76, Z], 0.05, 0.6, ROOF);
+  return {
+    solid: [
+      // Its stand
+      box([1.36, 0.05, 0.56], [0, FLOOR - 0.03, Z], DARK_WOOD),
+      ...[-0.58, 0.58].flatMap((x) =>
+        [0.14, 0.54].map((z) => box([0.05, FLOOR - 0.05, 0.05], [x, 0.22, z], DARK_WOOD))
+      ),
+      ...rooms.map(({ x, y, wall }) => box([0.58, 0.4, 0.02], [x, y + 0.17, 0.12], wall)),
+      ...[FLOOR + 0.03, 0.95, 1.36].map((y) => box([1.24, 0.03, 0.46], [0, y, Z], IVORY)),
+      ...[-0.61, 0, 0.61].map((x) => box([0.03, 0.86, 0.46], [x, 0.94, Z], IVORY)),
+      // The attic, under its roof
+      flare([0.02, 0.02], [1.2, 0.02], 1.72, 1.36, color, [0, 0.13]),
+      slope(-1),
+      slope(1),
+      box([0.12, 0.26, 0.12], [0.38, 1.66, Z - 0.08], 0xb5654a),
+      // A kitchen, a bath, a bed and a piano
+      box([0.4, 0.13, 0.1], [-0.32, 0.61, 0.19], WHITE),
+      box([0.4, 0.015, 0.11], [-0.32, 0.683, 0.19], WOOD),
+      cylinder(0.075, 0.075, 0.012, [-0.24, 0.65, 0.42], WOOD),
+      cylinder(0.01, 0.01, 0.1, [-0.24, 0.6, 0.42], WOOD),
+      box([0.3, 0.1, 0.15], [0.32, 0.61, 0.24], WHITE),
+      box([0.26, 0.01, 0.11], [0.32, 0.662, 0.24], 0x8fd0e6),
+      box([0.24, 0.07, 0.3], [-0.36, 1.0, 0.3], WHITE),
+      box([0.245, 0.03, 0.2], [-0.36, 1.04, 0.35], color),
+      box([0.24, 0.16, 0.02], [-0.36, 1.06, 0.145], GOLD),
+      box([0.24, 0.17, 0.09], [0.32, 1.05, 0.19], BLACK),
+      box([0.24, 0.02, 0.06], [0.32, 1.05, 0.26], WHITE),
+      // Who lives there
+      ...[
+        { x: -0.1, y: 0.545, tint: 0xb3263f },
+        { x: 0.14, y: 0.965, tint: 0x3f6b8f }
+      ].flatMap(({ x, y, tint }) => [
+        cylinder(0.018, 0.045, 0.11, [x, y + 0.055, 0.44], tint),
+        mesh(new THREE.SphereGeometry(0.03, 8, 6), 0xeac0a0, [x, y + 0.135, 0.44]),
+        mesh(new THREE.SphereGeometry(0.032, 8, 6), 0x4a2f1f, [x, y + 0.144, 0.43])
+      ])
+    ],
+    apart: windows
+  };
+}
+
 /** With its headboard at z = 0 */
 export function buildBed(index: number, fabric: number): THREE.Object3D[] {
   const { width, length } = BED;
@@ -622,6 +934,61 @@ export function buildBed(index: number, fabric: number): THREE.Object3D[] {
       mesh(new THREE.SphereGeometry(0.035, 10, 8), 0xef4444, [-0.65, 1.98, 0.2])
     ];
   }
+  if (index === 7) {
+    const [TOP, SHEER] = [
+      2.25,
+      new THREE.Color(fabric).lerp(new THREE.Color(0xffffff), 0.7).getHex()
+    ];
+    const half = width / 2 - 0.03;
+    /** Tied to its post, wider above and below */
+    const drape = (side: number, z: number) => [
+      flare([0.05, 0.42], [0.07, 0.12], TOP, 1.15, SHEER, [side * half, z]),
+      flare([0.07, 0.12], [0.07, 0.26], 1.15, 0.12, SHEER, [side * half, z]),
+      box([0.09, 0.05, 0.14], [side * half, 1.15, z], fabric)
+    ];
+    return [
+      ...bedding(0.62),
+      box([width, 0.16, length], [0, 0.36, middle], IVORY),
+      // A padded headboard
+      ...[-3, -2, -1, 0, 1, 2, 3].map((i) =>
+        box(
+          [0.22, 1.35 - Math.abs(i) * 0.07, 0.09],
+          [i * 0.225, 0.675 - Math.abs(i) * 0.035, 0.05],
+          i % 2 ? fabric : SHEER
+        )
+      ),
+      ...[-1, 1].flatMap((side) => [
+        ...[0.05, length - 0.05].map((z) =>
+          box([0.045, TOP, 0.045], [side * half, TOP / 2, z], GOLD)
+        ),
+        box([0.045, 0.045, length], [side * half, TOP, middle], GOLD),
+        ...drape(side, 0.26),
+        ...drape(side, length - 0.24)
+      ]),
+      ...[0.05, length - 0.05].map((z) => box([width, 0.045, 0.045], [0, TOP, z], GOLD)),
+      // Cloth over the top, falling a bit between its bars
+      ...[0, 1, 2, 3].map((i) => {
+        const from = (i * length) / 4;
+        const [a, b] = i % 2 ? [TOP - 0.1, TOP + 0.02] : [TOP + 0.02, TOP - 0.1];
+        return strip([0, a, from], [0, b, from + length / 4], width - 0.08, 0.02, SHEER);
+      }),
+      // Fairy lights around it
+      ...Array.from({ length: 11 }, (_, i) => {
+        const share = (i / 10) * 2 - 1;
+        const bulb = [share * half, TOP - 0.05 - 0.07 * Math.abs(Math.sin(share * 2 * Math.PI))];
+        return mesh(new THREE.SphereGeometry(0.02, 8, 6), 0xffe9b0, [bulb[0], bulb[1], length]);
+      }),
+      ...[-1, 1].flatMap((side) =>
+        Array.from({ length: 13 }, (_, i) =>
+          mesh(new THREE.SphereGeometry(0.02, 8, 6), 0xffe9b0, [
+            side * (half + 0.035),
+            TOP - 0.05 - 0.07 * Math.abs(Math.sin((i / 4) * Math.PI)),
+            0.05 + (i / 12) * (length - 0.1)
+          ])
+        )
+      )
+    ];
+  }
   return [
     ...bedding(0.55),
     box([width + 0.06, 0.24, length], [0, 0.24, middle], WOOD),
@@ -649,6 +1016,22 @@ export function buildRug(index: number, fabric: number): THREE.Object3D[] {
     return Array.from({ length: 9 }, (_, i) =>
       box([2.3, 0.014, 0.35], [0, 0.014, -1.4 + i * 0.35], i % 2 === 0 ? fabric : WHITE)
     );
+  }
+  if (index === 4) {
+    // Tufts all over, not in rows
+    return [
+      cylinder(1.12, 1.16, 0.03, [0, 0.015, 0], fabric),
+      ...Array.from({ length: 110 }, (_, i) => {
+        const [angle, out] = [i * 2.39996, 1.14 * Math.sqrt((i + 0.5) / 110)];
+        const tuft = mesh(new THREE.SphereGeometry(0.13, 7, 4), i % 3 ? light : fabric, [
+          Math.cos(angle) * out,
+          0.022,
+          Math.sin(angle) * out
+        ]);
+        tuft.scale.y = 0.24 + (i % 4) * 0.03;
+        return tuft;
+      })
+    ];
   }
   return [];
 }

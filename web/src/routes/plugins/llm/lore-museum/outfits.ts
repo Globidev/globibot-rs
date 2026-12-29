@@ -32,7 +32,17 @@ const COLORS: OutfitOption[] = [
   { name: 'Purple', color: 0x7b45b8 },
   { name: 'Pink', color: 0xef7fb2 },
   { name: 'Beige', color: 0xd3bb92 },
-  { name: 'Brown', color: 0x6a4530 }
+  { name: 'Brown', color: 0x6a4530 },
+  { name: 'Cream', color: 0xf3e6cf },
+  { name: 'Butter', color: 0xf5dc8c },
+  { name: 'Honey', color: 0xd6a457 },
+  { name: 'Copper', color: 0xb4582c },
+  { name: 'Coral', color: 0xf0806a },
+  { name: 'Blush', color: 0xf0bfc0 },
+  { name: 'Dusty rose', color: 0xc07f88 },
+  { name: 'Lilac', color: 0xbba4dc },
+  { name: 'Sage', color: 0x9db08c },
+  { name: 'Emerald', color: 0x0f6b4f }
 ];
 const SKINS: OutfitOption[] = [
   OWN,
@@ -67,7 +77,10 @@ export const OUTFIT_CHOICES = [
       // From the mall, like the last ones of the others: see `GOODS`
       'Kimono',
       'Golden kimono',
-      'Judo gi'
+      'Judo gi',
+      // From here on free again, unless they're in `GOODS`
+      'Blouse',
+      'Crop cardigan'
     )
   },
   { key: 'shirtColor', name: 'Shirt color', options: COLORS },
@@ -85,7 +98,9 @@ export const OUTFIT_CHOICES = [
       'Happi coat',
       'Sukajan',
       'Tuxedo',
-      'Space suit'
+      'Space suit',
+      'Trench coat',
+      'Faux fur coat'
     )
   },
   { key: 'jacketColor', name: 'Jacket color', options: COLORS },
@@ -100,7 +115,11 @@ export const OUTFIT_CHOICES = [
       'Cargo pants',
       'Ripped jeans',
       'Hakama',
-      'Leather trousers'
+      'Leather trousers',
+      'Pleated skirt',
+      'Maxi skirt',
+      'Wide-leg trousers',
+      'Tulle skirt'
     )
   },
   { key: 'trousersColor', name: 'Trousers color', options: COLORS },
@@ -116,7 +135,11 @@ export const OUTFIT_CHOICES = [
       'Barefoot',
       'Geta',
       'Light-up sneakers',
-      'Golden sneakers'
+      'Golden sneakers',
+      'Mary Janes',
+      'Heels',
+      'Knee boots',
+      'Platform boots'
     )
   },
   { key: 'shoesColor', name: 'Shoes color', options: COLORS },
@@ -127,7 +150,63 @@ export const OUTFIT_CHOICES = [
     options: named('On the chest', 'All over the front', 'On the back')
   },
   // Of the phone in their hand
-  { key: 'phoneCase', name: 'Phone case', options: named(...PHONE_CASES.map(({ name }) => name)) }
+  { key: 'phoneCase', name: 'Phone case', options: named(...PHONE_CASES.map(({ name }) => name)) },
+  {
+    key: 'hairstyle',
+    name: 'Hairstyle',
+    options: named(
+      'Short',
+      'Bob',
+      'Long',
+      'Long with a fringe',
+      'Ponytail',
+      'Space buns',
+      'Braids',
+      'Curls',
+      'Afro',
+      'Mermaid waves'
+    )
+  },
+  // Instead of the shirt and the trousers, see `visibleIn`
+  {
+    key: 'dress',
+    name: 'Dress',
+    options: named(
+      'No dress',
+      'Summer dress',
+      'Cocktail dress',
+      'Cottage dress',
+      'Pinafore',
+      'Jumpsuit',
+      'Evening gown',
+      'Gothic dress'
+    )
+  },
+  { key: 'dressColor', name: 'Dress color', options: COLORS },
+  {
+    key: 'inHair',
+    name: 'In your hair',
+    options: named('Nothing', 'Bow', 'Flower crown', 'Tiara')
+  },
+  { key: 'inHairColor', name: 'Color of the ribbon', options: COLORS },
+  {
+    key: 'earrings',
+    name: 'Earrings',
+    options: named('No earrings', 'Gold hoops', 'Pearl earrings')
+  },
+  {
+    key: 'necklace',
+    name: 'Necklace',
+    options: named('No necklace', 'Pearl necklace', 'Choker')
+  },
+  { key: 'bag', name: 'Bag', options: named('No bag', 'Tote bag', 'Quilted bag') },
+  { key: 'bagColor', name: 'Bag color', options: COLORS },
+  // Only seen on bare legs
+  {
+    key: 'tights',
+    name: 'Tights and socks',
+    options: named('Bare legs', 'Black tights', 'Knee socks', 'Striped stockings')
+  }
 ] as const;
 export type OutfitKey = (typeof OUTFIT_CHOICES)[number]['key'];
 
@@ -153,6 +232,12 @@ export const withChoice = (outfit: Outfit, key: OutfitKey, option: number): Outf
 /** By name, for the code to say what it's about */
 export const outfitName = (outfit: Outfit, key: OutfitKey): string =>
   OUTFIT_CHOICES.find((choice) => choice.key === key)!.options[outfitChoice(outfit, key)].name;
+
+/** Without what a dress hides, for it to come back when the dress is taken off */
+export const visibleIn = (outfit: Outfit): Outfit =>
+  outfitName(outfit, 'dress') === 'No dress'
+    ? outfit
+    : withChoice(withChoice(outfit, 'shirt', 0), 'trousers', 0);
 
 /** Same limits in the plugin */
 export const MAX_EMOJIS = 4;

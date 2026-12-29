@@ -2,12 +2,14 @@
 // goes here. Nobody has to be told who sits: whoever is exactly at a chair does. From the ones in
 // front of a TV people can also watch it, that's in their pose. The ones of the train are in `train.ts`
 import {
+  ARMCHAIR_SEAT,
   BEDROOM_TV,
   inBedroom,
   inFrontOf,
   KOTATSU_CUSHIONS,
   spotsOf,
   tvSpot,
+  VANITY_STOOL,
   type Bedroom,
   type Bedrooms
 } from './bedrooms';
@@ -128,6 +130,8 @@ function chairsOf(number: number, bedroom: Bedroom): Chair[] {
     ...on('Gaming rig', RIG_CHAIR.x, RIG_CHAIR.z, RIG_CHAIR.yaw, 0.51),
     ...on('Piano', 0, 0.98, 0, 0.52),
     ...on('Beanbag', 0, 0.55, Math.PI, 0.42),
+    ...on('Vanity table', VANITY_STOOL.x, VANITY_STOOL.z, 0, VANITY_STOOL.height),
+    ...on('Velvet armchair', ARMCHAIR_SEAT.x, ARMCHAIR_SEAT.z, Math.PI, ARMCHAIR_SEAT.height),
     ...KOTATSU_CUSHIONS.flatMap(({ x, z }) => on('Kotatsu', x, z, 0, 0.14)),
     ...(tv
       ? BEDROOM_TV.poufs.map(({ x, z }, i) => ({

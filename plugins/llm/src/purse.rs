@@ -49,7 +49,7 @@ use Unlocks::{Accessory, Bedroom, Outfit as Wear};
 /// The choices of a bedroom that are places against a wall
 const WALLS: &[usize] = &[6, 7, 8, 9];
 
-const ITEMS: [(&str, u32, Unlocks); 33] = [
+const ITEMS: [(&str, u32, Unlocks); 43] = [
     ("kimono", 500, Wear(2, 6)),
     ("golden_kimono", 3000, Wear(2, 7)),
     ("judo_gi", 350, Wear(2, 8)),
@@ -83,6 +83,16 @@ const ITEMS: [(&str, u32, Unlocks); 33] = [
     ("case_transparent", 400, Wear(11, 10)),
     ("case_neon", 700, Wear(11, 11)),
     ("case_gold", 2500, Wear(11, 12)),
+    ("evening_gown", 900, Wear(13, 6)),
+    ("gothic_dress", 700, Wear(13, 7)),
+    ("tulle_skirt", 400, Wear(6, 11)),
+    ("fur_coat", 700, Wear(4, 12)),
+    ("flower_crown", 200, Wear(15, 2)),
+    ("tiara", 1200, Wear(15, 3)),
+    ("quilted_bag", 500, Wear(19, 2)),
+    ("mermaid_waves", 600, Wear(12, 9)),
+    ("canopy_bed", 800, Bedroom(&[3], 7)),
+    ("dollhouse", 450, Bedroom(WALLS, 23)),
 ];
 
 /// Not sold: only for who finds enough of the [`secrets`](crate::secrets)

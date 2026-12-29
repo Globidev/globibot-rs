@@ -2,53 +2,39 @@
 // is relative to what it moves with: the body from the ground, arms and legs from where they turn
 import * as THREE from 'three';
 import { mesh } from './accessories';
+import { DRESSES, dressOn, skirtOn, SKIRTS, wideLeg } from './dresses';
 import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
-import { outfitColor, outfitName, type Outfit } from './outfits';
+import { hairOf, inHairOf } from './hair';
+import { bagOn, earringsOf, necklaceOf } from './jewelry';
+import { outfitColor, outfitName, visibleIn, withChoice, type Outfit } from './outfits';
 import { fitIn } from './starboard';
 import { madeOf } from './surfaces';
+import {
+  DARK,
+  darker,
+  finished,
+  FINISHES,
+  flare,
+  flower,
+  GOLD,
+  hand,
+  shade,
+  sides,
+  SILVER,
+  strip,
+  tilted,
+  WHITE,
+  type BodyPart,
+  type Finish,
+  type OutfitColors
+} from './tailoring';
 
-export type BodyPart = 'body' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
-/** Of the body itself, under the clothes */
-export type OutfitColors = {
-  skin: number;
-  hair: number;
-  shirt: number;
-  jacket: number;
-  trousers: number;
-  shoes: number;
-};
 /** `texture` is the whole picture */
 export type Print = { texture: THREE.Texture; width: number; height: number };
 
-const WHITE = 0xeeeeea;
-const DARK = 0x1a1a1e;
-const SILVER = 0xc3c8d0;
-const GOLD = 0xe3b23c;
 const WOOD = 0x8a5a35;
-// Of the body, and how far its front is
-const [WIDTH, FRONT] = [0.44, 0.12];
-
-/** What isn't made of fabric, each in a mesh of its own */
-type Finish = 'gold' | 'leather' | 'light';
-const FINISHES: Record<Finish, THREE.MeshStandardMaterialParameters> = {
-  // Shines a bit by itself: there's nothing around to reflect
-  gold: { roughness: 0.2, metalness: 0.35, emissive: 0xc88a10, emissiveIntensity: 0.6 },
-  leather: { roughness: 0.22, metalness: 0.15 },
-  light: {}
-};
-const finished = (finish: Finish, parts: THREE.Mesh[]) => {
-  for (const part of parts) part.userData.finish = finish;
-  return parts;
-};
-/** On both sides, `build` gets -1 and 1 */
-const sides = (build: (side: number) => THREE.Mesh[]) => [-1, 1].flatMap(build);
-const tilted = (part: THREE.Mesh, angle: number) => {
-  part.rotation.z = angle;
-  return part;
-};
-
-const shade = (color: number, lightness: number) =>
-  new THREE.Color(color).offsetHSL(0, 0, lightness).getHex();
+// Of the body
+const WIDTH = 0.44;
 
 /** `own` are the ones they have without choosing any */
 export const colorsIn = (outfit: Outfit, own: OutfitColors): OutfitColors => ({
@@ -57,44 +43,80 @@ export const colorsIn = (outfit: Outfit, own: OutfitColors): OutfitColors => ({
   shirt: outfitColor(outfit, 'shirtColor') ?? own.shirt,
   jacket: outfitColor(outfit, 'jacketColor') ?? own.jacket,
   trousers: outfitColor(outfit, 'trousersColor') ?? own.trousers,
-  shoes: outfitColor(outfit, 'shoesColor') ?? own.shoes
+  shoes: outfitColor(outfit, 'shoesColor') ?? own.shoes,
+  dress: outfitColor(outfit, 'dressColor') ?? own.dress,
+  inHair: outfitColor(outfit, 'inHairColor') ?? own.inHair,
+  bag: outfitColor(outfit, 'bagColor') ?? own.bag
 });
 
-/** What's bare: the rest of it has the color of the clothes */
-export const hasBareArms = (outfit: Outfit) =>
-  ['T-shirt', 'Tank top', 'Polo shirt'].includes(outfitName(outfit, 'shirt'));
-export const hasBareLegs = (outfit: Outfit) =>
-  ['Shorts', 'Skirt'].includes(outfitName(outfit, 'trousers'));
+const hasDress = (outfit: Outfit) => outfitName(outfit, 'dress') !== 'No dress';
+const BARE_ARMS = ['T-shirt', 'Tank top', 'Polo shirt'];
+const BARE_LEGS = ['Shorts', 'Skirt', ...SKIRTS];
+const STRIPES = 0x201c24;
+
+/** Legs that no trousers cover: skin, or what they wear on them */
+function legsIn(outfit: Outfit, { skin }: OutfitColors): number {
+  const tights = outfitName(outfit, 'tights');
+  return { 'Black tights': 0x232026, 'Striped stockings': STRIPES }[tights] ?? skin;
+}
+const hasBareLegs = (outfit: Outfit) =>
+  hasDress(outfit)
+    ? !DRESSES[outfitName(outfit, 'dress')].hasTrousers
+    : BARE_LEGS.includes(outfitName(outfit, 'trousers'));
+
+/** Of the body itself: the rest of what's bare has the color of the clothes */
+export function paintIn(outfit: Outfit, colors: OutfitColors) {
+  const { skin, shirt, trousers, dress } = colors;
+  const bare = legsIn(outfit, colors);
+  if (hasDress(outfit)) {
+    const { chest, arms, hasTrousers } = DRESSES[outfitName(outfit, 'dress')];
+    const under = { skin, dress, shirt, dark: 0x1b1720 };
+    return { chest: under[chest], arms: under[arms], legs: hasTrousers ? dress : bare };
+  }
+  return {
+    chest: shirt,
+    arms: BARE_ARMS.includes(outfitName(outfit, 'shirt')) ? skin : shirt,
+    legs: hasBareLegs(outfit) ? bare : trousers
+  };
+}
+
+/** How far their legs end above the ground, for soles and heels to be under them */
+const HEELS: Record<string, number> = {
+  'Mary Janes': 0.02,
+  Heels: 0.07,
+  'Knee boots': 0.03,
+  'Platform boots': 0.03
+};
+export const heelHeight = (outfit: Outfit) => HEELS[outfitName(outfit, 'shoes')] ?? 0;
 
 /** How far from the middle their front and their back are, for what's on it */
 const thicknessOf = (outfit: Outfit) => {
   const jacket = outfitName(outfit, 'jacket');
-  if (jacket === 'No jacket') return isRobe(outfitName(outfit, 'shirt')) ? 0.146 : 0.1275;
-  return { 'Puffer jacket': 0.163, Hoodie: 0.138, 'Space suit': 0.172 }[jacket] ?? 0.143;
+  if (jacket === 'No jacket') {
+    if (hasDress(outfit)) return 0.136;
+    const shirt = outfitName(outfit, 'shirt');
+    return isRobe(shirt) ? 0.146 : shirt === 'Crop cardigan' ? 0.137 : 0.1275;
+  }
+  const thick = { 'Puffer jacket': 0.163, Hoodie: 0.138, 'Space suit': 0.172 };
+  return { ...thick, 'Faux fur coat': 0.19 }[jacket] ?? 0.143;
+};
+/** Same in the middle of the front, where most jackets are open */
+const middleOf = (outfit: Outfit) => {
+  const jacket = outfitName(outfit, 'jacket');
+  if (['No jacket', 'Hoodie', 'Puffer jacket', 'Space suit'].includes(jacket))
+    return thicknessOf(outfit);
+  if (isRobe(outfitName(outfit, 'shirt')) || jacket === 'Tuxedo') return 0.146;
+  return thicknessOf(withChoice(outfit, 'jacket', 0));
 };
 /** It covers their legs too */
 const isInSuit = (outfit: Outfit) => outfitName(outfit, 'jacket') === 'Space suit';
 /** Folded over the chest, with a belt */
 const isRobe = (shirt: string) => ['Kimono', 'Golden kimono', 'Judo gi'].includes(shirt);
 /** Of the emojis, which are pinned on the jacket if there's one */
-export const pinsAt = (outfit: Outfit) => -thicknessOf(outfit) - 0.005;
+export const pinsAt = (outfit: Outfit) => -thicknessOf(visibleIn(outfit)) - 0.005;
 
 const isLeg = (part: BodyPart) => part === 'leftLeg' || part === 'rightLeg';
 
-/** Petals, for a pattern. `z` is how far the front is */
-const flower = (x: number, y: number, z: number, color: number, size = 1) => {
-  const petal = 0.022 * size;
-  const at = [
-    [0, petal],
-    [petal, 0],
-    [0, -petal],
-    [-petal, 0]
-  ];
-  return [
-    ...at.map(([dx, dy]) => box([petal, petal, 0.004], [x + dx, y + dy, z], color)),
-    box([petal, petal, 0.006], [x, y, z], GOLD)
-  ];
-};
 /** One side over the other, from the shoulders to the belt */
 const folds = (color: number, z: number, width = 0.045) => [
   tilted(box([width, 0.4, 0.008], [0.062, 1.15, z], color), -0.42),
@@ -114,7 +136,8 @@ function robeOn(part: BodyPart, outfit: Outfit, { shirt, skin }: OutfitColors): 
 
   if (isLeg(part)) {
     // Down to the ankles, unless trousers are worn over it
-    const isCovered = outfitName(outfit, 'trousers') === 'Hakama' || isInSuit(outfit);
+    const over = ['Hakama', ...SKIRTS].includes(outfitName(outfit, 'trousers'));
+    const isCovered = over || isInSuit(outfit);
     if (isGi || isCovered) return [];
     return [
       ...dress([box([0.226, 0.57, 0.256], [outside * 0.002, -0.28, 0], cloth)]),
@@ -126,16 +149,15 @@ function robeOn(part: BodyPart, outfit: Outfit, { shirt, skin }: OutfitColors): 
     ];
   }
   if (part !== 'body') {
-    const hand = box([0.136, 0.09, 0.166], [0, -0.542, 0], skin);
-    if (hasJacket) return [hand];
+    if (hasJacket) return [hand(skin)];
     if (isGi)
       return [
-        hand,
+        hand(skin),
         box([0.152, 0.4, 0.186], [0, -0.2, 0], cloth),
         box([0.156, 0.025, 0.19], [0, -0.39, 0], shade(WHITE, -0.1))
       ];
     return [
-      hand,
+      hand(skin),
       ...dress([
         box([0.148, 0.24, 0.182], [0, -0.12, 0], cloth),
         // Its sleeves hang behind the hand
@@ -188,9 +210,36 @@ function robeOn(part: BodyPart, outfit: Outfit, { shirt, skin }: OutfitColors): 
 function shirtOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Mesh[] {
   const { shirt, skin } = colors;
   const name = outfitName(outfit, 'shirt');
+  const light = shade(shirt, 0.08);
+  if (part === 'skirt') return [];
   if (isRobe(name)) return robeOn(part, outfit, colors);
   if (isLeg(part)) return [];
+  const hasJacket = outfitName(outfit, 'jacket') !== 'No jacket';
   if (part === 'body') {
+    if (name === 'Blouse')
+      return [
+        // Tied at the neck
+        box([0.3, 0.05, 0.262], [0, 1.315, 0], light),
+        box([0.045, 0.045, 0.024], [0, 1.29, -0.134], shade(shirt, -0.05)),
+        ...sides((side) => [
+          tilted(box([0.12, 0.06, 0.018], [side * 0.07, 1.295, -0.132], light), side * 0.25),
+          strip([side * 0.01, 1.28, -0.13], [side * 0.05, 1.07, -0.13], 0.045, 0.012, light)
+        ]),
+        ...[1.02, 0.94, 0.86, 0.78].map((y) => box([0.016, 0.016, 0.008], [0, y, -0.123], light))
+      ];
+    if (name === 'Crop cardigan')
+      return [
+        // Over a plain top
+        box([0.448, 0.2, 0.248], [0, 0.78, 0], CREAM),
+        flare([0.2, 0.008], [0.03, 0.008], 1.324, 1.13, CREAM, [0, -0.1335]),
+        box([0.464, 0.44, 0.264], [0, 1.1, 0], shirt),
+        box([0.47, 0.045, 0.27], [0, 0.885, 0], light),
+        box([0.035, 0.25, 0.01], [0, 1.0, -0.134], light),
+        ...sides((side) => [
+          strip([side * 0.11, 1.32, -0.136], [0, 1.12, -0.136], 0.03, 0.012, light)
+        ]),
+        ...[1.07, 0.99, 0.91].map((y) => box([0.024, 0.024, 0.012], [0, y, -0.14], GOLD))
+      ];
     if (name === 'Tank top') return [box([0.2, 0.09, 0.246], [0, 1.277, 0], skin)];
     if (name === 'Striped shirt') return [0.78, 0.94, 1.1, 1.26].map((y) => stripe(y));
     if (name === 'Polo shirt')
@@ -207,17 +256,35 @@ function shirtOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Me
     return [];
   }
   const sleeve = box([0.146, 0.22, 0.176], [0, -0.105, 0], shirt);
-  const hand = box([0.136, 0.09, 0.166], [0, -0.542, 0], skin);
   if (name === 'T-shirt') return [sleeve];
+  if (name === 'Blouse' && !hasJacket)
+    return [
+      hand(skin),
+      // Full, and gathered at the wrist
+      flare([0.146, 0.176], [0.2, 0.23], 0.005, -0.33, shirt),
+      flare([0.2, 0.23], [0.144, 0.174], -0.33, -0.43, shirt),
+      box([0.148, 0.05, 0.178], [0, -0.455, 0], light)
+    ];
+  if (name === 'Crop cardigan')
+    return [
+      hand(skin),
+      ...(hasJacket
+        ? []
+        : [
+            box([0.15, 0.42, 0.18], [0, -0.215, 0], shirt),
+            box([0.156, 0.06, 0.186], [0, -0.455, 0], light)
+          ])
+    ];
   if (name === 'Polo shirt') return [sleeve, box([0.15, 0.025, 0.18], [0, -0.215, 0], WHITE)];
   if (name === 'Tank top') return [];
   if (name === 'Striped shirt')
     return [
-      hand,
+      hand(skin),
       ...[-0.06, -0.22, -0.38].map((y) => box([0.134, 0.055, 0.164], [0, y, 0], WHITE))
     ];
-  return [hand];
+  return [hand(skin)];
 }
+const CREAM = 0xf3ead8;
 const stripe = (y: number) => box([WIDTH + 0.004, 0.055, 0.244], [0, y, 0], WHITE);
 
 /** The last of them come from the mall */
@@ -358,10 +425,91 @@ function premiumJacketOn(part: BodyPart, name: string, { jacket }: OutfitColors)
   ];
 }
 
+/** Long ones. What's below the hips moves with the skirt */
+function coatOn(part: BodyPart, name: string, { jacket }: OutfitColors): THREE.Mesh[] {
+  const [dark, light] = [darker(jacket), shade(jacket, 0.08)];
+  const isArm = part === 'leftArm' || part === 'rightArm';
+  if (name === 'Faux fur coat') {
+    const deep = shade(jacket, -0.03);
+    // As thick as it's soft: rows of it, not all as wide
+    const fur = (parts: THREE.Mesh[]) => madeOf('carpet', parts) as THREE.Mesh[];
+    if (isArm)
+      return fur(
+        [-0.05, -0.17, -0.29, -0.41].map((y, i) =>
+          box(
+            [0.2 + (i % 2) * 0.012, 0.13, 0.225 + (i % 2) * 0.012],
+            [0, y, 0],
+            i % 2 ? deep : jacket
+          )
+        )
+      );
+    if (part !== 'body') return [];
+    return [
+      ...fur([
+        ...[1.24, 1.12, 1.0, 0.88, 0.76, 0.66].flatMap((y, i) => {
+          const [out, color] = [(i % 2) * 0.01, i % 2 ? deep : jacket];
+          return [
+            box([0.51 + out, 0.13, 0.06], [0, y, 0.155 + out], color),
+            ...sides((side) => [
+              box([0.04, 0.13, 0.33], [side * (0.24 + out / 2), y, 0], color),
+              box([0.14, 0.13, 0.05], [side * 0.18, y, -0.16 - out], color)
+            ])
+          ];
+        }),
+        // Its large collar
+        box([0.44, 0.12, 0.11], [0, 1.31, 0.16], light),
+        ...sides((side) => [
+          box([0.11, 0.1, 0.32], [side * 0.18, 1.33, 0.01], light),
+          strip([side * 0.16, 1.35, -0.175], [side * 0.13, 1.06, -0.185], 0.1, 0.05, light)
+        ])
+      ])
+    ];
+  }
+  if (isArm)
+    return [
+      box([0.156, 0.49, 0.188], [0, -0.245, 0], jacket),
+      box([0.164, 0.03, 0.196], [0, -0.4, 0], dark),
+      box([0.024, 0.036, 0.012], [0, -0.4, -0.1], 0x4a2f1f),
+      // On its shoulder
+      box([0.13, 0.014, 0.05], [0, 0.006, 0], light)
+    ];
+  if (part === 'skirt')
+    return [
+      strip([0, 0.02, 0.142], [0, -0.42, 0.262], 0.52, 0.018, jacket),
+      strip([0, -0.08, 0.182], [0, -0.42, 0.274], 0.01, 0.01, dark),
+      ...sides((side) => [
+        strip([side * 0.24, 0.02, 0], [side * 0.29, -0.42, 0], 0.018, 0.42, jacket),
+        strip([side * 0.175, 0.02, -0.142], [side * 0.21, -0.42, -0.232], 0.13, 0.018, jacket)
+      ])
+    ];
+  if (part !== 'body') return [];
+  const BUCKLE = 0x4a2f1f;
+  return [
+    box([0.48, 0.68, 0.022], [0, 0.99, 0.133], jacket),
+    // A second layer over the shoulders
+    box([0.486, 0.2, 0.026], [0, 1.225, 0.137], light),
+    ...sides((side) => [
+      box([0.018, 0.68, 0.284], [side * 0.236, 0.99, 0], jacket),
+      box([0.13, 0.68, 0.022], [side * 0.178, 0.99, -0.133], jacket),
+      box([0.12, 0.02, 0.29], [side * 0.185, 1.332, 0], light),
+      tilted(box([0.075, 0.24, 0.014], [side * 0.135, 1.2, -0.147], light), side * 0.18),
+      ...[1.02, 0.92].map((y) => box([0.022, 0.022, 0.01], [side * 0.18, y, -0.148], BUCKLE)),
+      // The belt hangs from its loops
+      box([0.14, 0.045, 0.03], [side * 0.178, 0.82, -0.135], dark),
+      strip([side * 0.118, 0.82, -0.15], [side * 0.105, 0.6, -0.185], 0.036, 0.012, dark)
+    ]),
+    box([0.492, 0.045, 0.03], [0, 0.82, 0.138], dark),
+    ...sides((side) => [box([0.012, 0.045, 0.29], [side * 0.247, 0.82, 0], dark)]),
+    box([0.3, 0.07, 0.06], [0, 1.34, 0.125], light)
+  ];
+}
+
 const PREMIUM_JACKETS = ['Happi coat', 'Sukajan', 'Tuxedo', 'Space suit'];
 
 function jacketOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Mesh[] {
   const name = outfitName(outfit, 'jacket');
+  if (name === 'Trench coat' || name === 'Faux fur coat') return coatOn(part, name, colors);
+  if (part === 'skirt') return [];
   if (PREMIUM_JACKETS.includes(name)) return premiumJacketOn(part, name, colors);
   const { jacket } = colors;
   if (name === 'No jacket' || isLeg(part)) return [];
@@ -428,7 +576,9 @@ function trousersOn(
   outfit: Outfit,
   { trousers, skin }: OutfitColors
 ): THREE.Mesh[] {
-  if (part === 'body' && outfitName(outfit, 'trousers') === 'Hakama')
+  const name = outfitName(outfit, 'trousers');
+  if (SKIRTS.includes(name)) return isInSuit(outfit) ? [] : skirtOn(name, part, trousers);
+  if (part === 'body' && name === 'Hakama')
     return [
       box([0.476, 0.11, 0.28], [0, 0.74, 0], trousers),
       box([0.48, 0.03, 0.284], [0, 0.775, 0], shade(trousers, 0.12)),
@@ -438,7 +588,7 @@ function trousersOn(
   if (part === 'body') return [box([0.446, 0.05, 0.246], [0, 0.7, 0], shade(trousers, -0.05))];
   if (!isLeg(part) || isInSuit(outfit)) return [];
   const outside = part === 'leftLeg' ? -1 : 1;
-  switch (outfitName(outfit, 'trousers')) {
+  switch (name) {
     case 'Shorts':
       return [box([0.212, 0.32, 0.232], [outside * 0.004, -0.15, 0], trousers)];
     case 'Skirt':
@@ -448,6 +598,8 @@ function trousersOn(
         box([0.246, 0.17, 0.3], [outside * 0.007, -0.22, 0], trousers),
         box([0.25, 0.02, 0.304], [outside * 0.007, -0.295, 0], shade(trousers, 0.12))
       ];
+    case 'Wide-leg trousers':
+      return wideLeg(part, trousers);
     case 'Track pants':
       return [-0.03, 0.03].map((z) =>
         box([0.006, 0.66, 0.022], [outside * 0.097, -0.33, z], WHITE)
@@ -493,8 +645,12 @@ const sneaker = (upper: number, laces: number) => [
 ];
 const SOLE = [0.212, 0.035, 0.316] as [number, number, number];
 
-function shoesOn(part: BodyPart, outfit: Outfit, { shoes, skin }: OutfitColors): THREE.Mesh[] {
+function shoesOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Mesh[] {
   if (!isLeg(part)) return [];
+  const { shoes } = colors;
+  const outside = part === 'leftLeg' ? -1 : 1;
+  const hasSocks = outfitName(outfit, 'tights') === 'Knee socks';
+  const skin = !hasBareLegs(outfit) ? colors.skin : hasSocks ? WHITE : legsIn(outfit, colors);
   const foot = box([0.18, 0.06, 0.29], [0, -0.64, -0.035], skin);
   switch (outfitName(outfit, 'shoes')) {
     case 'Boots':
@@ -561,20 +717,89 @@ function shoesOn(part: BodyPart, outfit: Outfit, { shoes, skin }: OutfitColors):
         box(SOLE, [0, -0.663, -0.04], WHITE),
         ...finished('gold', [box([0.216, 0.01, 0.32], [0, -0.655, -0.04], GOLD)])
       ];
+    case 'Mary Janes':
+      return [
+        box([0.18, 0.05, 0.24], [0, -0.605, -0.05], skin),
+        ...finished('leather', [
+          box([0.202, 0.05, 0.226], [0, -0.64, 0], shoes),
+          box([0.19, 0.06, 0.1], [0, -0.638, -0.15], shoes),
+          box([0.206, 0.026, 0.04], [0, -0.59, -0.09], shoes),
+          ...sides((side) => [box([0.012, 0.05, 0.04], [side * 0.098, -0.61, -0.09], shoes)])
+        ]),
+        box([0.208, 0.02, 0.32], [0, -0.67, -0.045], DARK),
+        box([0.01, 0.024, 0.024], [outside * 0.108, -0.592, -0.09], SILVER)
+      ];
+    case 'Heels':
+      return [
+        // Down from the heel to the toes
+        strip([0, -0.6, 0.06], [0, -0.645, -0.14], 0.16, 0.035, skin),
+        ...finished('leather', [
+          strip([0, -0.612, 0.105], [0, -0.665, -0.1], 0.184, 0.02, shoes),
+          box([0.18, 0.04, 0.12], [0, -0.66, -0.155], shoes),
+          flare([0.12, 0.02], [0.18, 0.02], -0.64, -0.68, shoes, [0, -0.22]),
+          box([0.2, 0.055, 0.03], [0, -0.592, 0.1], shoes),
+          flare([0.07, 0.05], [0.03, 0.03], -0.61, -0.68, shoes, [0, 0.085])
+        ])
+      ];
+    case 'Knee boots':
+      return [
+        ...finished('leather', [
+          flare([0.222, 0.242], [0.208, 0.228], -0.2, -0.6, shoes),
+          box([0.21, 0.09, 0.232], [0, -0.62, 0], shoes),
+          box([0.196, 0.075, 0.13], [0, -0.625, -0.16], shoes)
+        ]),
+        box([0.226, 0.022, 0.246], [0, -0.21, 0], shade(shoes, 0.08)),
+        box([0.006, 0.34, 0.012], [-outside * 0.111, -0.41, 0.05], GOLD),
+        box([0.21, 0.022, 0.12], [0, -0.669, -0.17], DARK),
+        box([0.2, 0.04, 0.1], [0, -0.66, 0.07], DARK)
+      ];
+    case 'Platform boots':
+      return [
+        ...finished('leather', [
+          box([0.214, 0.27, 0.234], [0, -0.45, 0], shoes),
+          box([0.214, 0.09, 0.14], [0, -0.54, -0.135], shoes)
+        ]),
+        box([0.226, 0.095, 0.35], [0, -0.6325, -0.045], DARK),
+        box([0.23, 0.014, 0.354], [0, -0.6, -0.045], shade(shoes, 0.15)),
+        ...[-0.36, -0.43, -0.5].flatMap((y) => [
+          box([0.22, 0.026, 0.24], [0, y, 0], shade(shoes, -0.06)),
+          box([0.03, 0.034, 0.012], [outside * 0.05, y, -0.122], SILVER)
+        ])
+      ];
     default:
       return [...sneaker(shoes, WHITE), box(SOLE, [0, -0.663, -0.04], WHITE)];
   }
 }
 
-/** Short, on the top and the back of the head. Thin enough for hats to go over it */
-const buildHair = (hair: number) =>
-  mergeBoxes(
-    madeOf('fabric', [
-      box([0.447, 0.1, 0.4435], [0, 0.1735, 0.0018], hair),
-      box([0.447, 0.2, 0.2], [0, 0.1235, 0.1235], hair),
-      box([0.447, 0.34, 0.1], [0, 0.0535, 0.1735], hair)
-    ])
-  );
+/** On bare legs, above any shoes */
+function socksOn(part: BodyPart, outfit: Outfit): THREE.Mesh[] {
+  if (!isLeg(part) || !hasBareLegs(outfit) || isInSuit(outfit)) return [];
+  switch (outfitName(outfit, 'tights')) {
+    case 'Knee socks':
+      return [
+        box([0.196, 0.34, 0.216], [0, -0.43, 0], WHITE),
+        box([0.204, 0.035, 0.224], [0, -0.265, 0], shade(WHITE, -0.05))
+      ];
+    case 'Striped stockings':
+      return [-0.1, -0.2, -0.3, -0.4, -0.5].map((y) => box([0.194, 0.05, 0.214], [0, y, 0], WHITE));
+    default:
+      return [];
+  }
+}
+
+/** What isn't clothes, some of it with colors of its own */
+function jewelryOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Mesh[] {
+  if (part !== 'body' || isInSuit(outfit)) return [];
+  // Around everything, a belt included
+  const around = Math.max(thicknessOf(outfit), 0.143);
+  return [
+    ...necklaceOf(outfitName(outfit, 'necklace'), middleOf(outfit)),
+    ...bagOn(outfitName(outfit, 'bag'), part, around, colors)
+  ];
+}
+
+const DRESSED: BodyPart[] = ['body', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg', 'skirt'];
+const ON_HEAD: BodyPart[] = ['head', 'hairTop', 'hairSides', 'tress'];
 
 /** Sewn on the back of some jackets. Drawn once, for everyone */
 const emblems = new Map<string, THREE.Texture>();
@@ -639,6 +864,11 @@ function buildEmblem(outfit: Outfit): THREE.Mesh | null {
 /** Fabric in one mesh, and one for each finish */
 function sew(boxes: THREE.Mesh[]): THREE.Mesh[] {
   const fabric = boxes.filter(({ userData }) => !userData.finish);
+  // Unless they say what they're made of
+  madeOf(
+    'fabric',
+    fabric.filter(({ userData }) => !userData.surface)
+  );
   const others = (Object.keys(FINISHES) as Finish[]).flatMap((finish) => {
     const parts = boxes.filter(({ userData }) => userData.finish === finish);
     if (parts.length === 0) return [];
@@ -655,20 +885,39 @@ function sew(boxes: THREE.Mesh[]): THREE.Mesh[] {
       material.emissive.copy(material.color);
     return parts;
   });
-  return [...(fabric.length > 0 ? [mergeBoxes(madeOf('fabric', fabric))] : []), ...others];
+  return [...(fabric.length > 0 ? [mergeBoxes(fabric)] : []), ...others];
 }
 
 /** For each part of the body, as few meshes as there can be */
-export function buildClothes(outfit: Outfit, colors: OutfitColors) {
-  const parts: BodyPart[] = ['body', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
-  const dressed = parts.flatMap((part) => {
-    const boxes = [shirtOn, jacketOn, trousersOn, shoesOn].flatMap((on) =>
-      on(part, outfit, colors)
-    );
+export function buildClothes(chosen: Outfit, colors: OutfitColors) {
+  const outfit = visibleIn(chosen);
+  const [dress, hairstyle] = [outfitName(outfit, 'dress'), outfitName(outfit, 'hairstyle')];
+  const hair = hairOf(hairstyle, colors.hair, colors.inHair);
+  const ornaments = inHairOf(outfitName(outfit, 'inHair'), hairstyle, colors);
+  const dressed = DRESSED.flatMap((part) => {
+    const isHidden = isInSuit(outfit) && (isLeg(part) || part === 'skirt');
+    const under = hasDress(outfit)
+      ? dressOn(dress, part, colors)
+      : [...shirtOn(part, outfit, colors), ...trousersOn(part, outfit, colors)];
+    const boxes = [
+      ...(isHidden ? [] : under),
+      ...jacketOn(part, outfit, colors),
+      ...socksOn(part, outfit),
+      ...shoesOn(part, outfit, colors),
+      ...jewelryOn(part, outfit, colors)
+    ];
     const emblem = part === 'body' ? buildEmblem(outfit) : null;
     return [...sew(boxes), ...(emblem ? [emblem] : [])].map((clothes) => ({ part, clothes }));
   });
-  return [...dressed, { part: 'head' as const, clothes: buildHair(colors.hair) }];
+  const onHead = ON_HEAD.flatMap((part) => {
+    const boxes = [
+      ...(hair[part] ?? []),
+      ...(part === 'hairTop' ? ornaments : []),
+      ...(part === 'hairSides' ? earringsOf(outfitName(outfit, 'earrings')) : [])
+    ];
+    return sew(boxes).map((clothes) => ({ part, clothes }));
+  });
+  return [...dressed, ...onHead];
 }
 
 /** What sticks out there: a knot, or air to breathe */
@@ -680,7 +929,8 @@ const backOf = (outfit: Outfit) => {
 };
 
 /** On the body. The front is towards -z */
-export function buildPrint(outfit: Outfit, { texture, width, height }: Print): THREE.Mesh {
+export function buildPrint(chosen: Outfit, { texture, width, height }: Print): THREE.Mesh {
+  const outfit = visibleIn(chosen);
   const place = outfitName(outfit, 'print');
   const isAllOver = place === 'All over the front';
   const isBehind = place === 'On the back';
@@ -701,12 +951,7 @@ export function buildPrint(outfit: Outfit, { texture, width, height }: Print): T
     new THREE.MeshStandardMaterial({ map: texture, roughness: 0.8, alphaTest: 0.5 })
   );
   // On the shirt under an open jacket, but on the back of any
-  const jacket = outfitName(outfit, 'jacket');
-  const isOpen = !['No jacket', 'Hoodie', 'Puffer jacket', 'Space suit'].includes(jacket);
-  const inFront =
-    isRobe(outfitName(outfit, 'shirt')) || jacket === 'Tuxedo' ? 0.146 : FRONT + 0.0075;
-  const away =
-    isOpen && !isBehind ? inFront : thicknessOf(outfit) + (isBehind ? backOf(outfit) : 0);
+  const away = isBehind ? thicknessOf(outfit) + backOf(outfit) : middleOf(outfit);
   print.position.set(0, isAllOver ? 1.0 : isBehind ? 1.02 : 1.1, isBehind ? away : -away);
   if (!isBehind) print.rotation.y = Math.PI;
   return print;
