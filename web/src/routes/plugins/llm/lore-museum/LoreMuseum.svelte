@@ -19,7 +19,7 @@
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
   import { DISHES } from './orders';
-  import { authStore } from '../../../../lib/stores/auth.svelte';
+  import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import BankPanel from './BankPanel.svelte';
   import BedroomPanel from './BedroomPanel.svelte';
   import CapsulePanel from './CapsulePanel.svelte';
@@ -97,9 +97,10 @@
     suggestEmojis
   } from './chat-emojis';
   import {
-    callsButler,
     completeMention,
     hasMention,
+    hostFor,
+    type Host,
     isOneOf,
     splitMentions,
     endsWithMention,
@@ -294,8 +295,16 @@
   let arrivedAt = $state<string | null>(null);
   let isChatting = $state(false);
   // Since we started writing: people are told before he hears them
-  let isButlerListening = $state(false);
+  // Who of the butler and the bossman hears us, the closest first
+  let hostsNear = $state.raw<Host[]>([]);
   let chatText = $state('');
+  let lastHost = $state<Host | null>(null);
+  let botMember = $state.raw<DiscordMember | null>(null);
+  // Who of them it's for
+  let listener = $derived.by(() => {
+    const host = hostFor(chatText, hostsNear, lastHost, botMember?.username ?? null);
+    return host && visitors.hosts.includes(host) ? host : null;
+  });
   let chatInput = $state<HTMLInputElement>();
   let chatPanel = $state<ChatPanel>();
   // Who can be called, the closest to us first
@@ -304,6 +313,7 @@
     // Not reactive, but who sits down has just said something
     ...visitors.loungers().map(({ member }) => member),
     BUTLER,
+    ...(botMember ? [botMember] : []),
     ...visitors.messages.map(({ member }) => member).toReversed()
   ]);
   let knownPeople = $derived([
@@ -1179,10 +1189,13 @@
           onsecretpanel: (panel) => (secretPanel = panel),
           takeSecretNews: visitors.takeSecretNews,
           honoured: () => visitors.secrets?.honoured ?? [],
-          // The parrot wouldn't dare to repeat the butler
+          // The parrot wouldn't dare to repeat the butler, nor the bossman
           lastSaid: () =>
             visitors.messages.findLast(
-              ({ discordId, member }) => discordId === null && member !== BUTLER
+              ({ discordId, member }) =>
+                discordId === null &&
+                member !== BUTLER &&
+                member.user_id !== visitors.bot()?.member.user_id
             ) ?? null,
           guestbookNews: () => roomNews,
           orders: () => visitors.orders,
@@ -1474,7 +1487,9 @@
   function startChatting() {
     museum?.stopWalking();
     isChatting = true;
-    isButlerListening = visitors.hasButler && (museum?.isHeardByButler() ?? false);
+    hostsNear = (museum?.hostsNear() ?? []).filter((host) => visitors.hosts.includes(host));
+    lastHost = visitors.lastHost();
+    botMember = visitors.bot()?.member ?? null;
   }
 
   function complete({ completed }: Suggestion) {
@@ -1504,7 +1519,7 @@
 
   function sendChat() {
     if (chatText.trim()) {
-      visitors.say(chatText, isButlerListening || callsButler(chatText));
+      visitors.say(chatText, listener);
       museum?.heardUs(chatText);
     }
     chatText = '';
@@ -2296,8 +2311,8 @@
       maxlength={MAX_CHAT_CHARS}
       enterkeyhint="send"
       autocomplete="off"
-      placeholder={isButlerListening
-        ? 'The butler (an AI) can hear you…'
+      placeholder={listener
+        ? `The ${listener} (an AI) can hear you…`
         : 'Say something to everyone here…'}
       aria-label="Chat message"
       class="min-w-0 flex-1 rounded-full border border-gray-600 bg-black/80 px-4 py-2 outline-none focus:border-amber-400"

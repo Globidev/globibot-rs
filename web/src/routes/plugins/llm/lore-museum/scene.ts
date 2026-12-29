@@ -245,6 +245,7 @@ import { GAMES } from './arcade-games';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createMarquee, isAtMarquee, nightOnSign, type MovieNight } from './movie-nights';
 import { createIdeaBoard, isAtIdeas, type Idea } from './ideas';
+import type { Host } from './chat-mentions';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
 import { createBowling, type BowlingAim, type BowlingGame, type BowlingThrow } from './bowling';
@@ -606,7 +607,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.71.1';
+const MUSEUM_VERSION = '1.72.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -4727,7 +4728,27 @@ export function createLoreMuseum(
     sawUs: secrets.emoted,
     unlockCloset: secrets.unlockCloset,
     foundStar: secrets.foundStar,
-    isHeardByButler: () => insideId === null && isNearButler(HEARING_DISTANCE),
+    /** Who of the butler and the bossman can hear us, the closest first */
+    hostsNear(): Host[] {
+      if (insideId !== null) return [];
+      const hosts: [Host, THREE.Object3D | undefined][] = [
+        ['butler', butler.group],
+        ['bossman', bossman?.group]
+      ];
+      return hosts
+        .map(([host, group]) => ({
+          host,
+          distance: group
+            ? Math.hypot(
+                group.position.x - visitor.position.x,
+                group.position.z - visitor.position.z
+              )
+            : Infinity
+        }))
+        .filter(({ distance }) => distance < HEARING_DISTANCE)
+        .toSorted((a, b) => a.distance - b.distance)
+        .map(({ host }) => host);
+    },
     pet: petIt,
     throwItem,
     /** Null when we don't drive a lap */

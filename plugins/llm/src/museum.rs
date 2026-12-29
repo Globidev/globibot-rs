@@ -44,7 +44,7 @@ use crate::{
     billiards::{self, Billiards},
     bowling,
     boxing::{self, Boxing},
-    butler::{Butler, Situation},
+    butler::{Host, Listener, Situation},
     casino::{self, Casino},
     chat_log::{self, ChatLog},
     claw::{self, Claw, Plushie},
@@ -131,7 +131,8 @@ pub struct Museum {
     casino_changed: Notify,
     purses_changed: Notify,
     trivia_started: Notify,
-    butler_heard: Notify,
+    /// By `Host`
+    host_heard: [Notify; 2],
     /// It started, or something ended early
     race_changed: Notify,
     /// Another one is on, or how long it is. Also for the music
@@ -251,7 +252,8 @@ struct People {
     // ponytail: not saved, it's at its cover after a restart
     cookbook: Option<MessageId>,
     instruments: Instruments,
-    butler: Butler,
+    /// By `Host`
+    listeners: [Listener; 2],
     whiteboard: Whiteboard,
     ideas: Ideas,
     movie_nights: MovieNights,
@@ -485,6 +487,9 @@ enum FromVisitor {
         /// Close enough to the butler, who walks on the website. Older ones don't say so
         #[serde(default)]
         is_near_butler: bool,
+        /// Same for the bossman, one of them at most
+        #[serde(default)]
+        is_near_bossman: bool,
     },
     /// Changes the channel of a TV for everyone, empty to turn it off. `screen` is which TV, in all of
     /// these: older pages only know the first one
@@ -872,6 +877,8 @@ enum ToVisitor<'a> {
         orders: orders::View<'a>,
         /// This version has a butler who listens
         has_butler: bool,
+        /// And a bossman
+        has_bossman: bool,
         /// Same for the whiteboard. It's only sent to who asks for it: it's big
         has_whiteboard: bool,
         ideas: Vec<&'a Idea>,
@@ -1125,10 +1132,10 @@ enum ToVisitor<'a> {
         /// The ones in the text, which can be from other servers
         emojis: &'a Emojis,
     },
-    /// The bot did, in the same channel
+    /// The bot did, in the same channel. Or in the house, as the bossman, without a `message_id`
     BotSaid {
         said_at: u64,
-        message_id: MessageId,
+        message_id: Option<MessageId>,
         member: &'a DiscordProfile,
         text: &'a str,
         emojis: &'a Emojis,
@@ -1220,7 +1227,7 @@ impl Museum {
                 pets: Pets::default(),
                 cookbook: None,
                 instruments: Instruments::default(),
-                butler: Butler::default(),
+                listeners: [Host::Butler, Host::Bossman].map(Listener::new),
                 whiteboard,
                 chat_log,
                 secrets,
@@ -1244,7 +1251,7 @@ impl Museum {
             casino_changed: Notify::new(),
             purses_changed: Notify::new(),
             trivia_started: Notify::new(),
-            butler_heard: Notify::new(),
+            host_heard: Default::default(),
             race_changed: Notify::new(),
             clips_changed: Notify::new(),
             best_laps_changed: Notify::new(),
@@ -1562,15 +1569,16 @@ impl Museum {
         self.clips_changed.notify_one();
     }
 
-    /// Someone wrote something close to the butler
-    pub async fn butler_heard(&self) {
-        self.butler_heard.notified().await;
+    /// Someone wrote something close to `host`
+    pub async fn host_heard(&self, host: Host) {
+        self.host_heard[host as usize].notified().await;
     }
 
     /// What he has to say something about, `None` when that's nothing new
-    pub fn ask_butler(&self) -> Option<Situation> {
+    pub fn ask_host(&self, host: Host) -> Option<Situation> {
         let people = &mut *self.people.lock();
-        let transcript = people.butler.transcript(Instant::now(), claw::today())?;
+        let transcript =
+            people.listeners[host as usize].transcript(Instant::now(), claw::today())?;
         let screens = ["the TV of the cinema", "the TV of the studio"];
         let on_screens =
             people
@@ -1630,8 +1638,15 @@ impl Museum {
                 .trivia
                 .is_some()
                 .then(|| "The lore trivia is being played".to_string()),
+            Some(people.orders.customers().join(", "))
+                .filter(|names| !names.is_empty())
+                .map(|names| {
+                    format!("Doner orders the bossman is on, the first one first: {names}")
+                }),
         ];
         Some(Situation {
+            host,
+            nickname: (host == Host::Bossman).then(|| people.bot.username.clone()),
             transcript,
             people: people.visitors.values().map(|v| v.member.clone()).collect(),
             news: on_screens
@@ -1641,12 +1656,23 @@ impl Museum {
         })
     }
 
-    pub fn say_as_butler(&self, text: &str) {
+    pub fn say_as(&self, host: Host, text: &str) {
         let people = &mut *self.people.lock();
-        people.butler.say(text, Instant::now());
-        let said_at = people.chat_log.add(None, text, &Emojis::new(), None);
+        people.listeners[host as usize].say(text, Instant::now());
+        let member = (host == Host::Bossman).then(|| people.bot.clone());
+        let emojis = &Emojis::new();
+        let said_at = people.chat_log.add(member, text, emojis, None);
         self.chat_log_changed.notify_one();
-        self.send(ToVisitor::ButlerSaid { said_at, text });
+        self.send(match host {
+            Host::Butler => ToVisitor::ButlerSaid { said_at, text },
+            Host::Bossman => ToVisitor::BotSaid {
+                said_at,
+                message_id: None,
+                member: &people.bot,
+                text,
+                emojis,
+            },
+        });
     }
 
     pub async fn trivia_wanted(&self) {
@@ -2480,7 +2506,7 @@ impl Museum {
         people.bot = bot;
         self.send(ToVisitor::BotSaid {
             said_at,
-            message_id,
+            message_id: Some(message_id),
             member: &people.bot,
             text,
             emojis,
@@ -2567,6 +2593,7 @@ impl Museum {
             best_laps: people.best_laps.view(),
             orders: people.orders.view(now),
             has_butler: true,
+            has_bossman: true,
             has_whiteboard: true,
             ideas: people.ideas.all(ideas::now()),
             movie_nights: people.movie_nights.all(unix_now()),
@@ -2611,7 +2638,7 @@ impl Museum {
             pets,
             cookbook,
             instruments,
-            butler,
+            listeners,
             chat_log,
             casino,
             secrets,
@@ -2778,6 +2805,7 @@ impl Museum {
             FromVisitor::Say {
                 text,
                 is_near_butler,
+                is_near_bossman,
             } => {
                 // One line, whatever was sent
                 let text = text.split_whitespace().join(" ");
@@ -2793,9 +2821,13 @@ impl Museum {
                         text: &text,
                         emojis: &emojis,
                     });
-                    if is_near_butler {
-                        butler.hear(&member.username, &text, Instant::now());
-                        self.butler_heard.notify_one();
+                    let hosts = [
+                        (Host::Butler, is_near_butler),
+                        (Host::Bossman, is_near_bossman),
+                    ];
+                    for (host, _) in hosts.into_iter().filter(|(_, is_near)| *is_near) {
+                        listeners[host as usize].hear(&member.username, &text, Instant::now());
+                        self.host_heard[host as usize].notify_one();
                     }
                 }
             }
@@ -3878,23 +3910,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_butler_hears_who_is_close() {
+    async fn hosts_hear_who_is_close() {
         let museum = museum();
         let send = |json: Value| museum.receive(1, &member(), message(json));
         send(json!({ "type": "move", "pose": pose(0.0) }));
         send(json!({ "type": "say", "text": "psst" }));
-        assert!(museum.ask_butler().is_none());
+        assert!(museum.ask_host(Host::Butler).is_none());
         send(json!({ "type": "say", "text": "good  evening", "is_near_butler": true }));
-        museum.butler_heard().await;
-        let situation = museum.ask_butler().unwrap();
+        museum.host_heard(Host::Butler).await;
+        let situation = museum.ask_host(Host::Butler).unwrap();
         assert_eq!(situation.transcript, "Alice: good evening");
         assert_eq!(situation.people.len(), 1);
         let (_, mut messages) = museum.join(9);
-        museum.say_as_butler("Is it?");
+        museum.say_as(Host::Butler, "Is it?");
         let mut said = parse(&messages.try_recv().unwrap());
         assert!(said["said_at"].take().is_u64());
         let expected = json!({ "type": "butler_said", "said_at": null, "text": "Is it?" });
         assert_eq!(said, expected);
+        // The bossman heard nothing of that
+        assert!(museum.ask_host(Host::Bossman).is_none());
+
+        send(json!({ "type": "say", "text": "hungry", "is_near_bossman": true }));
+        messages.try_recv().unwrap();
+        museum.host_heard(Host::Bossman).await;
+        let situation = museum.ask_host(Host::Bossman).unwrap();
+        assert_eq!(situation.transcript, "Alice: hungry");
+        assert_eq!(situation.nickname.as_deref(), Some("Globibot"));
+        assert!(museum.ask_host(Host::Butler).is_none());
+        museum.say_as(Host::Bossman, "SALAD, boss?");
+        let said = parse(&messages.try_recv().unwrap());
+        assert_eq!(
+            (
+                &said["type"],
+                &said["member"]["username"],
+                &said["message_id"]
+            ),
+            (&json!("bot_said"), &json!("Globibot"), &Value::Null)
+        );
     }
 
     #[test]
@@ -3916,7 +3968,7 @@ mod tests {
         );
         messages.try_recv().unwrap();
         say("hi  there");
-        museum.say_as_butler("Good evening");
+        museum.say_as(Host::Butler, "Good evening");
         let emojis = discord_emojis("<:dance:4>");
         museum.discord_said(MessageId::new(5), member(), ":dance:", &emojis);
         museum.discord_said(MessageId::new(6), member(), "oops", &Emojis::new());

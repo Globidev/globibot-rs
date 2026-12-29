@@ -36,6 +36,7 @@ import {
   type Spin
 } from './casino';
 import { type Emojis, withEmojis } from './chat-emojis';
+import type { Host } from './chat-mentions';
 import { addMessage, mergeLog, type ChatMessage } from './chat-log';
 import { loadSecrets, type SecretNews, type SecretsCard } from './secrets-card';
 import type { Mall, MallAction, MallMessage, Wallet } from './shop';
@@ -194,6 +195,7 @@ type ServerMessage =
       cookbook?: string | null;
       instruments?: Players;
       has_butler?: boolean;
+      has_bossman?: boolean;
       has_whiteboard?: boolean;
       ideas?: Idea[];
       movie_nights?: MovieNight[];
@@ -270,7 +272,8 @@ type ServerMessage =
   | {
       type: 'bot_said';
       said_at?: number;
-      message_id: string;
+      /** None for what he says in the house, as the bossman */
+      message_id: string | null;
       member: DiscordMember;
       text: string;
       emojis?: Emojis;
@@ -279,6 +282,9 @@ type ServerMessage =
   | { type: 'lore_changed' };
 
 /** In the chat, he isn't on Discord */
+// For whoever answered last to go on, when both can hear us
+const SAME_TALK_MS = 60_000;
+
 export const BUTLER: DiscordMember = {
   user_id: 'butler',
   username: 'Sir Globington',
@@ -389,6 +395,9 @@ export function connectVisitors(onlorechange: () => void) {
   let knownTouches = $state.raw<TouchName[]>([]);
   // Whether he hears what's written close to him
   let hasButler = $state(false);
+  let hasBossman = $state(false);
+  // Who of them answered last, and when
+  let lastHost: { host: Host; at: number } | null = null;
   // Whether the plugin knows about it
   let hasWhiteboard = $state(false);
   // Undefined when the plugin doesn't know about them
@@ -509,6 +518,7 @@ export function connectVisitors(onlorechange: () => void) {
       hasTrivia = false;
       knownTouches = [];
       hasButler = false;
+      hasBossman = false;
       hasWhiteboard = false;
       ideas = undefined;
       movieNights = undefined;
@@ -561,6 +571,7 @@ export function connectVisitors(onlorechange: () => void) {
       trivia = untilNow(message.trivia ?? null);
       knownTouches = message.touches ?? (message.has_touches ? ['slap', 'tuck_in'] : []);
       hasButler = message.has_butler ?? false;
+      hasBossman = message.has_bossman ?? false;
       hasWhiteboard = message.has_whiteboard ?? false;
       ideas = message.ideas;
       movieNights = message.movie_nights;
@@ -605,6 +616,7 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'bot_said') {
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
       bot = { member: message.member, said: text };
+      if (message.message_id === null) lastHost = { host: 'bossman', at: Date.now() };
       keepMessage(message.said_at, message.member, text, message.message_id);
     } else if (message.type === 'discord_deleted') {
       const deleted = messages.find(({ discordId }) => discordId === message.message_id);
@@ -637,6 +649,7 @@ export function connectVisitors(onlorechange: () => void) {
       foosball = message.foosball;
     } else if (message.type === 'butler_said') {
       butlerAnswer = message.text;
+      lastHost = { host: 'butler', at: Date.now() };
       keepMessage(message.said_at, BUTLER, message.text, null);
     } else if (message.type === 'chat_log') {
       const log = message.lines.map(({ said_at, member, text, emojis: own, message_id }) => ({
@@ -999,11 +1012,23 @@ export function connectVisitors(onlorechange: () => void) {
       touches = [];
       return taken;
     },
-    say: (text: string, isNearButler: boolean) =>
-      send({ type: 'say', text, is_near_butler: isNearButler }),
-    get hasButler() {
-      return hasButler;
+    /** `host` is who it's for, among `hosts` */
+    say: (text: string, host: Host | null) =>
+      send({
+        type: 'say',
+        text,
+        is_near_butler: host === 'butler',
+        is_near_bossman: host === 'bossman'
+      }),
+    /** The ones who listen, in this version of the plugin */
+    get hosts(): Host[] {
+      return [
+        ...(hasButler ? ['butler' as const] : []),
+        ...(hasBossman ? ['bossman' as const] : [])
+      ];
     },
+    /** Who answered last, if that's still the same conversation */
+    lastHost: () => (lastHost && Date.now() - lastHost.at < SAME_TALK_MS ? lastHost.host : null),
     /** Only once */
     takeButlerAnswer() {
       const answer = butlerAnswer;

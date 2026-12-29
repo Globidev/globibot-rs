@@ -32,9 +32,37 @@ export const isOneOf = (name: string, names: string[]) => names.some((some) => i
 export const hasMention = (text: string, wanted: string[], names: string[]) =>
   splitMentions(text, names).some((part) => typeof part !== 'string' && isOneOf(part.name, wanted));
 
-/** Whether it's for Sir Globington, with or without an @: he answers from anywhere */
-export const callsButler = (text: string) =>
-  /(?<![\p{L}\p{N}_])globington(?![\p{L}\p{N}_])/iu.test(text);
+/** The ones who answer in the house: Sir Globington and the bossman */
+export type Host = 'butler' | 'bossman';
+
+/** Who a line is for, one of them at most: whoever is called by their name, with or without an @ and
+ * from anywhere, then who of the ones `near` (the closest first) answered last, then the closest.
+ * `botName` is how the bossman is called on Discord these days */
+export function hostFor(
+  text: string,
+  near: Host[],
+  last: Host | null,
+  botName: string | null
+): Host | null {
+  const names: [string, Host][] = [
+    ['globington', 'butler'],
+    ['bossman', 'bossman'],
+    ['boss man', 'bossman'],
+    ['globibot', 'bossman'],
+    [botName?.toLowerCase() ?? '', 'bossman']
+  ];
+  const lower = text.toLowerCase();
+  const called = names
+    .filter(([name]) => name !== '')
+    .flatMap(([name, host]) => {
+      for (let at = lower.indexOf(name); at !== -1; at = lower.indexOf(name, at + 1)) {
+        if (!isInWord(lower[at - 1]) && !isInWord(lower[at + name.length])) return [{ at, host }];
+      }
+      return [];
+    })
+    .toSorted((a, b) => a.at - b.at);
+  return called[0]?.host ?? near.find((host) => host === last) ?? near[0] ?? null;
+}
 
 /** Whether `text` ends with a whole name: there's nothing left to complete, even if longer names start
  * the same way */

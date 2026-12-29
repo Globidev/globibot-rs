@@ -569,26 +569,26 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let butler = {
+    let [butler, bossman] = [butler::Host::Butler, butler::Host::Bossman].map(|host| {
         let museum = &museum;
         let llm_plugin = Arc::clone(&plugin.inner);
         async move {
             loop {
-                museum.butler_heard().await;
+                museum.host_heard(host).await;
                 tokio::time::sleep(butler::LISTEN_FOR).await;
-                let Some(situation) = museum.ask_butler() else {
+                let Some(situation) = museum.ask_host(host) else {
                     continue;
                 };
                 let lore = llm_plugin.lore_book.read().known_facts(&situation);
                 match butler::answer(&llm_plugin.llm_client, &situation, &lore).await {
-                    Ok(Some(answer)) => museum.say_as_butler(&answer),
+                    Ok(Some(answer)) => museum.say_as(host, &answer),
                     Ok(None) => {}
-                    Err(err) => tracing::error!("The butler is speechless: {err:?}"),
+                    Err(err) => tracing::error!("{host:?} is speechless: {err:?}"),
                 }
                 tokio::time::sleep(butler::PAUSE).await;
             }
         }
-    };
+    });
 
     let emojis = {
         let museum = &museum;
@@ -668,6 +668,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = butler => {
             tracing::info!("Butler task has shut down");
+        },
+        _ = bossman => {
+            tracing::info!("Bossman task has shut down");
         },
         _ = emojis => {
             tracing::info!("Emoji task has shut down");
@@ -1450,7 +1453,7 @@ impl LoreBook {
         prompt
     }
 
-    /// Of the ones the butler thinks of, by name
+    /// Of the ones the butler or the bossman thinks of, by name
     fn known_facts(&self, situation: &butler::Situation) -> Vec<(String, Vec<String>)> {
         self.lore_by_user
             .values()

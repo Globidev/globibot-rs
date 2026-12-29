@@ -42,7 +42,7 @@
     { id: 'nightly_lore', name: 'Nightly lore and emojis', color: '#e66767' },
     // Past the palette's 8 categorical slots: neutral grays. Fold any further kind in with them.
     { id: 'chime_in_check', name: 'Chime-in checks', color: '#8a8a85' },
-    { id: 'butler', name: 'The butler', color: '#c9c9c2' }
+    { id: 'butler', name: 'The butler and the bossman', color: '#c9c9c2' }
   ];
   const HIT_RATE_COLOR = '#9085e9';
   const KIND_NAMES = Object.fromEntries(KINDS.map((k) => [k.id, k.name])) as Record<Kind, string>;

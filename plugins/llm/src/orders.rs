@@ -55,6 +55,13 @@ impl Orders {
         }
     }
 
+    /// Whose turn it is comes first
+    pub fn customers(&self) -> impl Iterator<Item = &str> {
+        self.queue
+            .iter()
+            .map(|order| order.member.username.as_str())
+    }
+
     pub fn view(&self, now: Instant) -> View<'_> {
         View {
             queue: &self.queue,

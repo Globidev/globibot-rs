@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import {
-  callsButler,
   completeMention,
   endsWithMention,
   hasMention,
+  hostFor,
   splitMentions,
   suggestMentions
 } from './chat-mentions';
@@ -27,10 +27,22 @@ it('finds the names it knows, the longest first', () => {
   expect(splitMentions('@', [''])).toEqual(['@']);
 });
 
-it('knows when the butler is called', () => {
-  const calls = ['@Sir Globington where is the pool?', 'thanks globington!', 'Globington?'];
-  expect(calls.every(callsButler)).toBe(true);
-  expect(['globi', 'hey @Globi', 'the butler', 'globingtons'].some(callsButler)).toBe(false);
+it('knows who of the butler and the bossman a line is for', () => {
+  const called = (text: string) => hostFor(text, [], null, 'Döner Dave');
+  for (const text of ['@Sir Globington where is the pool?', 'thanks globington!', 'Globington?']) {
+    expect(called(text)).toBe('butler');
+  }
+  for (const text of ['yo bossman', 'BOSS MAN!', '@döner dave hi', 'globibot?']) {
+    expect(called(text)).toBe('bossman');
+  }
+  for (const text of ['', 'globi', 'hey @Globi', 'the butler', 'globingtons', 'boss', 'dave']) {
+    expect(called(text)).toBe(null);
+  }
+  // Whoever is called first, even when the other one is close
+  expect(hostFor('bossman, feed globington', ['butler'], 'butler', null)).toBe('bossman');
+  expect(hostFor('hi', ['bossman', 'butler'], null, null)).toBe('bossman');
+  expect(hostFor('hi', ['bossman', 'butler'], 'butler', null)).toBe('butler');
+  expect(hostFor('hi', ['bossman'], 'butler', null)).toBe('bossman');
 });
 
 it('knows who is mentioned', () => {
