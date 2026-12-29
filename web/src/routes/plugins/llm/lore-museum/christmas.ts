@@ -28,17 +28,17 @@ const LIGHTS = [0xff4d4d, 0xffc53d, 0x4ade80, 0x60a5fa, 0xff7ad9];
 const BAUBLES = [0xc81e32, 0xe0b03c, 0x2f7de1, 0x159a62, 0xe8edf5];
 
 /** The same for everyone, from 0 to 1 */
-const pick = (n: number) => {
+export const pick = (n: number) => {
   const mixed = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return mixed - Math.floor(mixed);
 };
 type At = THREE.Vector3;
-const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const range = <T>(count: number, make: (i: number) => T) =>
+export const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+export const range = <T>(count: number, make: (i: number) => T) =>
   Array.from({ length: count }, (_, i) => make(i));
 
 /** Many of the same thing, not in the way of clicks */
-function instances(
+export function instances(
   geometry: THREE.BufferGeometry,
   material: THREE.Material,
   things: { at: At; color: number; size?: number; turn?: THREE.Euler }[]
@@ -76,7 +76,7 @@ const STUDIO_ROWS = [2, 7, 12];
 const MUSIC_ROWS = [4.4, 8.2, 14.5];
 const UNDER_BEAMS = HOUSE_HEIGHT - 0.34;
 
-function garlands(): THREE.Curve<At>[] {
+export function garlands(): THREE.Curve<At>[] {
   const spans = (z: number, from: number, count: number) =>
     range(count, (i) =>
       swag(at(from + i * 4, UNDER_BEAMS, z), at(from + i * 4 + 4, UNDER_BEAMS, z), 0.38)
@@ -113,7 +113,7 @@ function garlands(): THREE.Curve<At>[] {
 }
 
 /** Everywhere below the ceiling, but where something else already hangs */
-function hangingSpots(): At[] {
+export function hangingSpots(): At[] {
   const isFree = ({ x, z }: At) =>
     // The wall of the LAN hall, the elevator, the stage and the shop of the bossman
     !(Math.abs(x + 8.5) < 1 && z < -4) &&
@@ -461,10 +461,18 @@ function buildSnowCover(): THREE.Object3D[] {
 }
 
 const SNOW_HEIGHT = 9;
-const FLAKES = 2600;
 
+/** On the terrace. `draw` paints a flake, on 32 by 32 pixels */
+type Falling = {
+  count: number;
+  // Not at the same places as others that fall
+  seed: number;
+  color: number;
+  size: number;
+  draw: (context: CanvasRenderingContext2D) => void;
+};
 /** Twice the same flakes, one above the other, for them to fall forever. The floor hides the rest */
-function createSnow(): Moving {
+export function createFalling({ count, seed, color, size, draw }: Falling): Moving {
   // Not on the pub nor the station, which have a roof but no snow in it
   const [west, east, north, south] = [
     TERRACE.left + 0.4,
@@ -472,27 +480,24 @@ function createSnow(): Moving {
     HOUSE.south + 1,
     TERRACE.south + 10
   ];
-  const flakes = range(FLAKES, (i) =>
+  const flakes = range(count, (i) =>
     at(
-      west + pick(i) * (east - west),
-      pick(i + 0.33) * SNOW_HEIGHT,
-      north + pick(i + 0.66) * (south - north)
+      west + pick(seed + i) * (east - west),
+      pick(seed + i + 0.33) * SNOW_HEIGHT,
+      north + pick(seed + i + 0.66) * (south - north)
     )
   );
   const { canvas, context } = newCanvas(32, 32);
-  const gradient = context.createRadialGradient(16, 16, 4, 16, 16, 16);
-  gradient.addColorStop(0, 'white');
-  gradient.addColorStop(1, 'transparent');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 32, 32);
+  context.fillStyle = 'white';
+  draw(context);
   const points = new THREE.Points(
     new THREE.BufferGeometry().setFromPoints([
       ...flakes,
       ...flakes.map((flake) => flake.clone().setY(flake.y + SNOW_HEIGHT))
     ]),
     new THREE.PointsMaterial({
-      color: 0xe8f0fa,
-      size: 0.09,
+      color,
+      size,
       map: canvasTexture(canvas),
       transparent: true,
       opacity: 0.85,
@@ -509,6 +514,21 @@ function createSnow(): Moving {
     }
   };
 }
+
+const createSnow = () =>
+  createFalling({
+    count: 2600,
+    seed: 0,
+    color: 0xe8f0fa,
+    size: 0.09,
+    draw(context) {
+      const gradient = context.createRadialGradient(16, 16, 4, 16, 16, 16);
+      gradient.addColorStop(0, 'white');
+      gradient.addColorStop(1, 'transparent');
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 32, 32);
+    }
+  });
 
 export function createChristmas(): Moving {
   const curves = garlands();

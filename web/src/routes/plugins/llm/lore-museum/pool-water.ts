@@ -1,6 +1,7 @@
 // What the pool looks like: its water, what floats on it, its slide and its board, and the splashes
 // of whoever falls in it
 import * as THREE from 'three';
+import { isSlopOff } from './slop-off';
 import { mesh } from './accessories';
 import {
   box,
@@ -45,8 +46,8 @@ export function createPool(onsplash: (size: number, at: THREE.Vector3) => void) 
   const water = new THREE.Mesh(
     flatGeometry(POOLS, 5),
     new THREE.MeshStandardMaterial({
-      color: 0x2bb8d6,
-      emissive: 0x39c6e0,
+      color: isSlopOff(Date.now()) ? 0xc026d3 : 0x2bb8d6,
+      emissive: isSlopOff(Date.now()) ? 0xe04fff : 0x39c6e0,
       emissiveIntensity: 0.55,
       emissiveMap: light,
       transparent: true,
@@ -62,7 +63,7 @@ export function createPool(onsplash: (size: number, at: THREE.Vector3) => void) 
   const bottomLight = light.clone();
   const bottom = glow(flatGeometry([...POOLS, BRIDGE], 4), {
     map: bottomLight,
-    color: 0x2f7f92,
+    color: isSlopOff(Date.now()) ? 0x8a2f92 : 0x2f7f92,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending
@@ -73,7 +74,7 @@ export function createPool(onsplash: (size: number, at: THREE.Vector3) => void) 
 
   // All around our eyes while they're under water
   const tint = glow(new THREE.SphereGeometry(0.3, 12, 8), {
-    color: 0x0b6f8c,
+    color: isSlopOff(Date.now()) ? 0x7a0b8c : 0x0b6f8c,
     transparent: true,
     opacity: 0.45,
     depthTest: false,
@@ -254,7 +255,7 @@ function buildBasin() {
     ])
   );
   // Lit from inside
-  basin.material.emissive.set(0x0d5063);
+  basin.material.emissive.set(isSlopOff(Date.now()) ? 0x4a0d63 : 0x0d5063);
   return basin;
 }
 

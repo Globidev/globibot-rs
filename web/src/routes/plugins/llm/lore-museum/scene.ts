@@ -285,6 +285,8 @@ import {
 } from './whiteboard';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
+import { createSlopDecor } from './slop-decor';
+import { isSlopOff } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
@@ -604,7 +606,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.69.0';
+const MUSEUM_VERSION = '1.70.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -972,8 +974,12 @@ export function createLoreMuseum(
   scene.add(level);
   const house = createLivingRoom();
   scene.add(house.group);
-  const christmas = isChristmas(Date.now()) ? createChristmas() : null;
-  if (christmas) house.group.add(christmas.group);
+  const decor = isSlopOff(Date.now())
+    ? createSlopDecor()
+    : isChristmas(Date.now())
+      ? createChristmas()
+      : null;
+  if (decor) house.group.add(decor.group);
   const stream = createStream(renderer, (userId) => {
     const onTv = callbacks.screens()[0]?.onTv;
     return onTv?.site === 'house' && onTv.member.user_id === userId;
@@ -4549,7 +4555,7 @@ export function createLoreMuseum(
     updateReflections(seconds);
     updateMapBoard();
     house.update(reducedMotion.matches ? 0 : now, positions());
-    christmas?.update(reducedMotion.matches ? 0 : now / 1000, []);
+    decor?.update(reducedMotion.matches ? 0 : now / 1000, positions());
     museumHub.update(reducedMotion.matches ? 0 : now / 1000, []);
     arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
     city.update(reducedMotion.matches ? 0 : Date.now() / 1000, cityNews());

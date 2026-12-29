@@ -36,7 +36,7 @@ import { buildPendant, createLamps, createShell } from './house-shell';
 import { buildStandingMirror } from './bedroom-furniture';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
-import { isSlopOffSoon } from './slop-off';
+import { isSlopOffSoon, signText } from './slop-off';
 import slopOffPoster from '$lib/assets/slop-off.webp';
 import type { Clip } from './clips';
 import type { StreamProblem } from './stream';
@@ -219,7 +219,7 @@ export function buildNeon(text: string, width: number, color: string, core: stri
     context.shadowBlur = blur;
     context.lineWidth = line;
     context.strokeStyle = stroke;
-    context.strokeText(text, 704, 112, 1280);
+    context.strokeText(signText(text), 704, 112, 1280);
   }
   return glow(new THREE.PlaneGeometry(width, (width * 220) / 1408), {
     map: canvasTexture(canvas),
@@ -281,7 +281,7 @@ export function buildPoster({ emoji, title, tagline, colors }: Poster): THREE.Ob
   context.font = '260px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
   context.fillText(emoji, 256, 300);
   context.font = '800 62px system-ui, sans-serif';
-  context.fillText(title, 256, 560, 460);
+  context.fillText(signText(title), 256, 560, 460);
   context.font = 'italic 30px Georgia, serif';
   context.fillText(tagline, 256, 625, 460);
   context.font = '600 22px system-ui, sans-serif';

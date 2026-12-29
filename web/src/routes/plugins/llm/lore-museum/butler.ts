@@ -12,7 +12,8 @@ import { cylinder } from './living-room';
 import { buildSantaHat, mesh } from './accessories';
 import { isChristmas } from './house';
 import { cityLines } from './city-life';
-import { isSlopOffSoon, SLOP_OFF_LINES } from './slop-off';
+import { buildLargeGlove, buildWizardHat } from './slop-decor';
+import { isSlopOff, isSlopOffSoon, SLOP_DAY_LINES, SLOP_OFF_LINES } from './slop-off';
 
 const WALK_SPEED = 1.3;
 /** On New Year's Eve he stays on the terrace, next to the way out of the house */
@@ -255,7 +256,10 @@ type Person = { id: number | null; x: number; z: number; username: string };
 export function createButler() {
   const character = createCharacter('0', 'Sir Globington', buildFace());
   const { head, body, leftArm, rightArm } = character.parts;
-  head.add(mergeBoxes([...buildHair(), ...(isChristmas(Date.now()) ? buildSantaHat() : [])]));
+  const isSlopDay = isSlopOff(Date.now());
+  const hat = isSlopDay ? buildWizardHat() : isChristmas(Date.now()) ? buildSantaHat() : [];
+  head.add(mergeBoxes([...buildHair(), ...hat]));
+  if (isSlopDay) rightArm.add(mergeBoxes(buildLargeGlove()));
   body.add(mergeBoxes(buildTails()));
   const tray = mergeBoxes(buildTray());
   // At the end of the arm, which he holds in front of him
@@ -352,7 +356,11 @@ export function createButler() {
         } else if (lines && stop !== spokeAt) {
           // Every other time about what goes on
           const decorated = isChristmas(now.getTime()) ? CHRISTMAS_LINES : [];
-          const ads = isSlopOffSoon(now.getTime()) ? SLOP_OFF_LINES : [];
+          const ads = isSlopOff(now.getTime())
+            ? SLOP_DAY_LINES
+            : isSlopOffSoon(now.getTime())
+              ? SLOP_OFF_LINES
+              : [];
           const said = (round + stop!) % 2 === 0 ? [...newsLines(news), ...ads, ...decorated] : [];
           const denied = cityLines(now.getTime() / 1000);
           const options = denied.length > 0 ? denied : said.length > 0 ? said : lines;

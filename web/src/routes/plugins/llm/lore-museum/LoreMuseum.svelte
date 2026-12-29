@@ -1332,7 +1332,7 @@
     () =>
       'floor' in startAt &&
       startAt.floor === 'house' &&
-      !new URLSearchParams(location.search).has('newyear') &&
+      !['newyear', 'slopoff'].some((key) => new URLSearchParams(location.search).has(key)) &&
       wasLongAway()
   );
   $effect(() => {

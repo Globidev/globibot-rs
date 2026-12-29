@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { buildBubble, buildEmote } from './character';
 import { box, mergeBoxes, setTarget } from './furniture';
 import { FIRE_SPOT, isChristmas, PERCH_SPOT } from './house';
+import { isSlopOff } from './slop-off';
 import { createRound, type RoutePoint } from './rounds';
 import { createWalker, findWay } from './way';
 
@@ -464,8 +465,14 @@ function buildAnimal({
   head.add(mergeBoxes(face));
   tail.position.set(0, 0.1, 0.33);
   tail.add(mergeBoxes(tailParts));
+  const isSlopDay = isSlopOff(Date.now());
+  if (isSlopDay) {
+    const other = tail.children[0].clone();
+    other.rotation.y = 0.9;
+    tail.add(other);
+  }
   const legs = [-1, 1].flatMap((side) =>
-    [-0.25, 0.25].map((z) => {
+    (isSlopDay ? [-0.25, 0, 0.25] : [-0.25, 0.25]).map((z) => {
       const leg = new THREE.Group();
       leg.position.set(side * 0.09, 0.32, z);
       leg.add(

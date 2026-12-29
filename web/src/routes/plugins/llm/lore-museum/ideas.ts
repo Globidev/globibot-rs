@@ -12,7 +12,8 @@ export const BUILT: Record<number, string> = {
   1: '1.58.0',
   5: '1.59.0',
   8: '1.60.0',
-  11: '1.64.0'
+  11: '1.64.0',
+  17: '1.70.0'
 };
 
 export type IdeaStatus = 'new' | 'planned' | 'declined' | 'done';

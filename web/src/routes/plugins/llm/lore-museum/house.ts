@@ -9,6 +9,7 @@
 import { around, BODY, footprint, type Rect } from './city';
 import type { Spot } from './geometry';
 import type { Mirror } from './mirrors';
+import { isSlopOff } from './slop-off';
 
 export const HOUSE: Rect = { left: -24, right: 24, north: -15, south: 15 };
 export const HOUSE_HEIGHT = 5.2;
@@ -267,14 +268,15 @@ export const TRIPODS: Tripod[] = [
   // With the pools behind, and the fireworks. The slide is just out of the picture
   { name: 'on the terrace', x: -4.5, z: 17.5, yaw: Math.PI + 0.55 }
 ];
-/** Until the Epiphany. `now` is in milliseconds, on the clock of each visitor */
+/** Until the Epiphany, but not during the Slop-Off. `now` is in milliseconds, on the clock of each visitor */
 export function isChristmas(now: number): boolean {
   const date = new Date(now);
+  if (isSlopOff(now)) return false;
   return date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() <= 6);
 }
-/** Only at Christmas, west of the dance floor. Its train goes around it */
+/** Only at Christmas (or the trophy of the Slop-Off), west of the dance floor. Its train goes around it */
 export const TREE = { x: -6, z: 4.2, radius: 1.15 };
-/** Only at Christmas, on the terrace */
+/** Only at Christmas (or the wizard of the Slop-Off), on the terrace */
 export const SNOWMAN = { x: 8.5, z: 16.9, yaw: Math.PI + 0.5 };
 export const CHRISTMAS_FURNITURE: Rect[] = [
   around(TREE, 2 * TREE.radius, 2 * TREE.radius),
@@ -397,7 +399,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...STATION_PILLARS.map((spot) => around(spot, 0.3, 0.3)),
   ...STATION_BENCHES.map((spot) => ({ ...around(spot, 1.7, 0.6), top: 0.48 })),
   footprint(STATION_VENDING, 1.1, 0.8),
-  ...(isChristmas(Date.now()) ? CHRISTMAS_FURNITURE : [])
+  ...(isChristmas(Date.now()) || isSlopOff(Date.now()) ? CHRISTMAS_FURNITURE : [])
 ];
 
 /**
