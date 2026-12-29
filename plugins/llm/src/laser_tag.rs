@@ -810,7 +810,7 @@ impl Light {
             self.angle + way * random_range(0.7..3.2),
             random_range(0.9..2.9),
         ];
-        self.speed = random_range(0.7..2.2);
+        self.speed = random_range(1.4..4.4);
     }
 
     fn at(&self, team: usize) -> [f32; 3] {
@@ -1541,7 +1541,7 @@ mod tests {
             let at = light.at(0);
             let moved = (0..3).map(|i| (at[i] - before[i]).powi(2)).sum::<f32>();
             // Not so fast that nobody hits it
-            assert!(moved.sqrt() < 7.0 * STEP, "{moved}");
+            assert!(moved.sqrt() < 14.0 * STEP, "{moved}");
             assert!((0.8..3.0).contains(&at[1]));
             assert!(distance(flat(at), BASES[0]) > 1.2);
             quarters[usize::from(at[0] > BASES[0][0]) + 2 * usize::from(at[2] > BASES[0][1])] += 1;
