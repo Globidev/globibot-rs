@@ -21,6 +21,7 @@ import {
   isFromStarboard,
   LANDING,
   optionOf,
+  ownersOn,
   placedFrom,
   POSTER_KEYS,
   roomRect,
@@ -43,6 +44,7 @@ import {
   buildNamePlate,
   buildVoxelEmoji,
   avatarMaterial,
+  canvasTexture,
   DETAILS_LAYER,
   disposeGroup,
   flatGeometry,
@@ -101,6 +103,9 @@ export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
   let bedrooms: Bedrooms = {};
   let count = 0;
   let corridor = new THREE.Group();
+  // Who lives where, next to the ways in
+  let owners = new THREE.Group();
+  let ownersJson = '';
   const rooms = new Map<number, Room>();
   // Null until someone is close
   const sharedRooms: (THREE.Group | null)[] = SHARED_ROOMS.map(() => null);
@@ -140,6 +145,13 @@ export function createUpstairs(loadTexture: (url: string) => THREE.Texture) {
     setCapsules: (newCapsules: typeof capsules) => void (capsules = newCapsules),
     show(newBedrooms: Bedrooms) {
       bedrooms = newBedrooms;
+      const json = JSON.stringify(Object.entries(bedrooms).map(([n, { member }]) => [n, member]));
+      if (json !== ownersJson) {
+        ownersJson = json;
+        remove(owners);
+        owners = buildOwners(bedrooms, keepTexture);
+        group.add(owners);
+      }
       const newCount = bedroomCount(bedrooms);
       if (newCount === count) return;
       count = newCount;
@@ -373,6 +385,67 @@ function buildCorridors(count: number): THREE.Group {
     ])
   );
   return result;
+}
+
+const OWNERS_PER_ROW = 2;
+// Under the ceiling: smaller with more of them
+const MAX_OWNER_ROWS = 3;
+const OWNER = { picture: 0.5, name: 0.66, across: 0.74, down: 0.76 };
+
+/**
+ * In the hall, on both sides of the way into each wing: the pictures of who has a door on that side,
+ * from the closest one to the furthest
+ */
+function buildOwners(bedrooms: Bedrooms, loadTexture: (url: string) => THREE.Texture): THREE.Group {
+  const result = new THREE.Group();
+  const frames: THREE.Object3D[] = [];
+  WINGS.forEach(({ spot }, wing) => {
+    for (const side of [-1, 1] as const) {
+      const members = ownersOn(bedrooms, wing, side);
+      const rows = Math.ceil(members.length / OWNERS_PER_ROW);
+      const scale = Math.min(1, MAX_OWNER_ROWS / rows);
+      const [across, down] = [OWNER.across * scale, OWNER.down * scale];
+      const top = 1.9 + ((rows - 1) * down) / 2;
+      members.forEach(({ username, avatar_url }, i) => {
+        const at = {
+          x: side * (CORRIDOR_WIDTH / 2 + 0.5 + (i % OWNERS_PER_ROW) * across),
+          y: top - Math.floor(i / OWNERS_PER_ROW) * down,
+          // The front of the wall
+          z: -0.02,
+          rotationY: Math.PI
+        };
+        const size = OWNER.picture * scale;
+        const picture = new THREE.Mesh(
+          new THREE.PlaneGeometry(size, size),
+          avatarMaterial(loadTexture(avatar_url ?? DEFAULT_AVATAR))
+        );
+        picture.position.z = 0.045;
+        const name = buildOwnerName(OWNER.name * scale, username);
+        name.position.set(0, -size / 2 - 0.08 * scale, 0.05);
+        const hung = placedFrom(spot, at);
+        frames.push(place(hung, [box([size + 0.06, size + 0.06, 0.04], [0, 0, 0.02], WOOD)]));
+        result.add(place(hung, [picture, name]));
+      });
+    }
+  });
+  if (frames.length > 0) result.add(mergeBoxes(frames));
+  return result;
+}
+
+/** Larger letters than on the plates of doors */
+function buildOwnerName(width: number, username: string): THREE.Mesh {
+  const { canvas, context } = newCanvas(384, 80);
+  context.fillStyle = '#b8862f';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#231509';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = '600 52px Georgia, serif';
+  context.fillText(username, canvas.width / 2, canvas.height / 2 + 2, canvas.width - 24);
+  return new THREE.Mesh(
+    new THREE.PlaneGeometry(width, (width * canvas.height) / canvas.width),
+    new THREE.MeshBasicMaterial({ map: canvasTexture(canvas) })
+  );
 }
 
 /** Along the corridor of a wing */

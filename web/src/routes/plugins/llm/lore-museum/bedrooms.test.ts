@@ -11,11 +11,14 @@ import {
   corridorsOf,
   doorOf,
   inBedroom,
+  inFrontOf,
   isNearBed,
   LANDING,
   MAX_BEDROOMS,
+  ownersOn,
   roomRect,
   SHARED_WIDTH,
+  WINGS,
   type Bedroom
 } from './bedrooms';
 import { canStandOnFloors, floorAt, inFrontOfCabin, isFurnitureAt } from './floors';
@@ -149,4 +152,29 @@ it('finds the closest mirror, from its front only', () => {
   const further = { ...mirror, x: 1 };
   expect(closestMirror([further, mirror], { x: 4, z: 0 }, 5)?.mirror).toBe(mirror);
   expect(closestMirror([mirror], { x: 9, z: 0 }, 5)).toBeUndefined();
+});
+
+it('lists who has a bedroom next to the way in, on the side of their door, the closest first', () => {
+  const taken = Object.fromEntries(
+    [0, 1, 4, 6, 7, 12, 13, 39].map((number) => [
+      number,
+      { ...bedroom([]), member: { user_id: `${number}`, username: '', avatar_url: null } }
+    ])
+  );
+  const listed = WINGS.flatMap(({ spot }, wing) =>
+    ([-1, 1] as const).flatMap((side) => {
+      const numbers = ownersOn(taken, wing, side).map(({ user_id }) => Number(user_id));
+      const from = ({ x, z }: { x: number; z: number }) => Math.hypot(x - spot.x, z - spot.z);
+      const wall = inFrontOf(spot, side * 3, 0);
+      const other = inFrontOf(spot, side * -3, 0);
+      for (const number of numbers) {
+        const door = doorOf(number);
+        const to = (at: typeof wall) => Math.hypot(at.x - door.x, at.z - door.z);
+        expect(to(wall)).toBeLessThan(to(other));
+      }
+      expect(numbers).toEqual(numbers.toSorted((a, b) => from(doorOf(a)) - from(doorOf(b))));
+      return numbers;
+    })
+  );
+  expect(listed.toSorted((a, b) => a - b)).toEqual([0, 1, 4, 6, 7, 12, 13, 39]);
 });

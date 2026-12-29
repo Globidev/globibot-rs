@@ -110,11 +110,21 @@ export const doorIn = (wing: number, side: number, along: number): Spot =>
 
 /** Pairs facing each other go to one wing after the other */
 export function doorOf(number: number): Spot {
-  const pair = Math.floor(number / 2);
-  const place = Math.floor(pair / WINGS.length);
+  const place = Math.floor(number / 2 / WINGS.length);
   const along = SHARED_LENGTH + (place + 0.5) * DOOR_EVERY;
-  return doorIn(pair % WINGS.length, number % 2 === 0 ? -1 : 1, along);
+  return doorIn(wingOf(number), sideOf(number), along);
 }
+const wingOf = (number: number) => Math.floor(number / 2) % WINGS.length;
+/** Of its corridor, as x from where that starts */
+const sideOf = (number: number): -1 | 1 => (number % 2 === 0 ? -1 : 1);
+
+/** Whose doors are on that side of a corridor, the first ones first */
+export const ownersOn = (bedrooms: Bedrooms, wing: number, side: -1 | 1): DiscordMember[] =>
+  numbersOf(bedroomCount(bedrooms)).flatMap((number) =>
+    bedrooms[number] && wingOf(number) === wing && sideOf(number) === side
+      ? [bedrooms[number].member]
+      : []
+  );
 
 /** From a spot as seen from its door */
 export const inBedroom = (number: number, spot: Spot): Spot => placedFrom(doorOf(number), spot);
