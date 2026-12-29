@@ -1,4 +1,8 @@
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures::{Stream, StreamExt};
 use globibot_core::rpc::{
@@ -98,7 +102,8 @@ where
     while let Some(request_result) = requests.next().await {
         debug!("Handling RPC request");
         let request = request_result?;
-        request.execute(serve.clone()).await;
+        // Not one after the other: a search that waits for its turn would hold up the replies
+        tokio::spawn(request.execute(serve.clone()));
     }
 
     Ok(())
@@ -639,16 +644,14 @@ impl Protocol for Server {
         query.extend(channel_ids.iter().map(|id| ("channel_id", id.to_string())));
 
         // Serenity doesn't have this endpoint yet
-        let response = reqwest::Client::new()
+        let request = reqwest::Client::new()
             .get(format!(
                 "https://discord.com/api/v10/guilds/{guild_id}/messages/search"
             ))
             .header("Authorization", self.discord_http.token())
             .header("User-Agent", "DiscordBot (https://globibot.com, 1.0)")
-            .query(&query)
-            .send()
-            .await
-            .map_err(|err| DiscordApiError(err.to_string()))?;
+            .query(&query);
+        let response = search_in_turn(request).await?;
 
         let status = response.status();
         if status == reqwest::StatusCode::ACCEPTED {
@@ -685,6 +688,59 @@ impl Protocol for Server {
                 .collect(),
         })
     }
+}
+
+/// Sends a search when it's its turn: they're limited together, whoever asks, to a few at once and
+/// then about one per second
+async fn search_in_turn(request: reqwest::RequestBuilder) -> DiscordApiResult<reqwest::Response> {
+    /// When the next one can be sent
+    static NEXT: tokio::sync::Mutex<Option<Instant>> = tokio::sync::Mutex::const_new(None);
+    const TRIES: usize = 3;
+    /// Whoever asks has given up after 10 seconds
+    const MAX_WAIT: Duration = Duration::from_secs(6);
+
+    let mut next = NEXT.lock().await;
+    for tries_left in (0..TRIES).rev() {
+        let wait = next.map_or(Duration::ZERO, |next| {
+            next.saturating_duration_since(Instant::now())
+        });
+        if wait > MAX_WAIT {
+            return Err(DiscordApiError(format!(
+                "Discord limits searches, try again in {} seconds",
+                wait.as_secs() + 1
+            )));
+        }
+        tokio::time::sleep(wait).await;
+
+        let response = request
+            .try_clone()
+            .ok_or("This search can't be sent")?
+            .send()
+            .await
+            .map_err(|err| DiscordApiError(err.to_string()))?;
+        let is_limited = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
+        *next = pause_after(is_limited, |name| {
+            response.headers().get(name)?.to_str().ok()?.parse().ok()
+        })
+        .map(|pause| Instant::now() + pause);
+        if !is_limited || tries_left == 0 {
+            return Ok(response);
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+/// How long to wait before the next request, from the headers of an answer of Discord
+fn pause_after(is_limited: bool, header: impl Fn(&str) -> Option<f64>) -> Option<Duration> {
+    let seconds = if is_limited {
+        header("retry-after").unwrap_or(2.)
+    } else {
+        // Until there's one more. The last one is kept: what they say comes a bit late
+        let remaining = header("x-ratelimit-remaining").filter(|remaining| *remaining <= 1.)?;
+        let used = (header("x-ratelimit-limit")? - remaining).max(1.);
+        header("x-ratelimit-reset-after")? / used
+    };
+    Duration::try_from_secs_f64(seconds).ok()
 }
 
 /// The text channels and active public threads of `guild` that `member` can read, leaving out
@@ -796,6 +852,26 @@ fn same_json(ours: &serde_json::Value, theirs: &serde_json::Value, strict: bool)
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn searches_wait_for_what_discord_says() {
+        let pause = |is_limited, headers: &[(&str, f64)]| {
+            let header = |name: &str| headers.iter().find(|(key, _)| *key == name).map(|h| h.1);
+            pause_after(is_limited, header).map(|pause| pause.as_secs_f64())
+        };
+        let left = |remaining| {
+            [
+                ("x-ratelimit-limit", 6.),
+                ("x-ratelimit-remaining", remaining),
+                ("x-ratelimit-reset-after", 5.),
+            ]
+        };
+        assert_eq!(pause(false, &left(3.)), None);
+        assert_eq!(pause(false, &left(1.)), Some(1.));
+        assert_eq!(pause(true, &[("retry-after", 3.)]), Some(3.));
+        assert_eq!(pause(true, &[]), Some(2.));
+        assert_eq!(pause(false, &[]), None);
+    }
 
     /// Other bots post Components V2 messages (containers, sections): serenity < 0.12.5 failed
     /// to parse them, which broke whole message searches
