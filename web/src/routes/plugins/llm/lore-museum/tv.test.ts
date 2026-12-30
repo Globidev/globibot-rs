@@ -79,6 +79,11 @@ it('gives the player nearly the whole page in theater mode, with the rest beside
       if (chat) expect(chat.height).toBeGreaterThan(300);
     }
   }
+  // The chat of the house is only there in theater mode
+  for (const wantsTheater of [true, false]) {
+    const options = { wantsChat: false, wantsHouseChat: true, wantsTheater };
+    expect(watchLayout(1280, 720, options).chat !== null).toBe(wantsTheater);
+  }
   // It would be smaller than Twitch wants
   expect(watchLayout(900, 640, { wantsChat: true, wantsTheater: true }).column).toBeNull();
 });

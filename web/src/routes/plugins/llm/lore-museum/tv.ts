@@ -44,12 +44,19 @@ export const watchOptions = (
       isWorn(settings.accessories, PHONE) ||
       (settings.hasClipQueue && screen?.clips != null) ||
       (settings.hasTwitchChat && onTv?.site === 'twitch' && !onTv.isClip),
+    wantsHouseChat: onTv !== null && (onTv.site !== 'twitch' || onTv.isClip),
     wantsTheater: settings.isTheater && onTv !== null,
     isOnYoutube: onTv?.site === 'youtube'
   };
 };
 
-type WatchOptions = { wantsChat: boolean; wantsTheater: boolean; isOnYoutube?: boolean };
+type WatchOptions = {
+  wantsChat: boolean;
+  wantsTheater: boolean;
+  // Nothing of Twitch has a chat then: in theater mode, the one of the house is there
+  wantsHouseChat?: boolean;
+  isOnYoutube?: boolean;
+};
 
 type Seen = { player: PageRect; audience: PageRect; fits: boolean };
 
@@ -63,19 +70,19 @@ export type PageRect = { left: number; top: number; width: number; height: numbe
 /**
  * Where the screen of the TV is on the page of someone who watches it: as big as possible. The
  * camera goes where it's right behind the player. `fits` is whether Twitch would play there. `chat`
- * is Twitch's or the queue of clips, null when there's no room for both. `audience` is for the people who watch with us
+ * is Twitch's, the queue of clips or the one of the house, null when there's no room for both. `audience` is for the people who watch with us
  */
 export function watchLayout(
   pageWidth: number,
   pageHeight: number,
-  { wantsChat, wantsTheater, isOnYoutube = false }: WatchOptions
+  { wantsChat, wantsTheater, wantsHouseChat = false, isOnYoutube = false }: WatchOptions
 ): Seen & {
   chat: PageRect | null;
   // Where everything that isn't the player is in theater mode, null when it's off or doesn't fit
   column: { left: number; width: number } | null;
 } {
   if (wantsTheater) {
-    const theater = theaterLayout(pageWidth, pageHeight, wantsChat);
+    const theater = theaterLayout(pageWidth, pageHeight, wantsChat || wantsHouseChat);
     if (theater) return theater;
   }
   const { top, side } = PLAYER_MARGINS;

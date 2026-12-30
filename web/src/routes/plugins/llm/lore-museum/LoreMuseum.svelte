@@ -403,7 +403,15 @@
   const hasMouse = window.matchMedia('(pointer: fine)').matches;
   let hasChatCorner = $derived(hasMouse && !isWatching && pageWidth >= MIN_WIDTH_FOR_CHAT);
   let isChatInCorner = $derived(hasChatCorner && (settings.hasChat || isChatting));
-  let isChatShown = $derived(isChatInCorner || isChatting);
+  // In theater mode, where the one of Twitch would be. Under the queue of clips while it's open
+  let houseChat = $derived.by(() => {
+    const { chat } = layout;
+    if (!column || !chat || isPhoneShown) return null;
+    if (!watchOptions(settings, screen).wantsHouseChat) return null;
+    const share = screen?.clips && settings.hasClipQueue ? 0.5 : 0;
+    return { ...chat, top: chat.top + chat.height * share, height: chat.height * (1 - share) };
+  });
+  let isChatShown = $derived(isChatInCorner || isChatting || houseChat !== null);
   // Someone mentions us. The chat may not be there to show it
   const MENTION_SOUND_EVERY_MS = 5000;
   // The click that brought us here counts
@@ -2938,11 +2946,13 @@
     {@const clip = screen?.clips?.playing?.clip}
     <!-- Over the audience when there's no room beside the player. The buttons are above it, or under -->
     {@const { audience } = layout}
-    {@const queueRect = chat ?? {
-      ...audience,
-      top: audience.top + (fits ? 0 : controlsHeight + 12),
-      height: audience.height - (fits ? Math.max(controlsHeight - 36, 0) : controlsHeight + 12)
-    }}
+    {@const queueRect = chat
+      ? { ...chat, height: chat.height - (houseChat ? houseChat.height + 4 : 0) }
+      : {
+          ...audience,
+          top: audience.top + (fits ? 0 : controlsHeight + 12),
+          height: audience.height - (fits ? Math.max(controlsHeight - 36, 0) : controlsHeight + 12)
+        }}
     {#if fits}
       <TvPlayer {visitors} tv={watchedTv} rect={player} />
     {/if}
@@ -3199,14 +3209,19 @@
       {@const { audience } = layout}
       <section
         aria-label="Chat"
-        style:left={isWatching ? `${audience.left}px` : undefined}
-        style:top={isWatching ? `${audience.top}px` : undefined}
-        style:width={isWatching ? `${Math.min(audience.width, 384)}px` : undefined}
-        style:max-height={isWatching
-          ? `${Math.min(audience.height, pageHeight - audience.top - bottomHeight - 20)}px`
-          : isChatInCorner && !isChatting && ownPhoto
-            ? `${bottomHeight}px`
-            : undefined}
+        style:left={isWatching ? `${(houseChat ?? audience).left}px` : undefined}
+        style:top={isWatching ? `${(houseChat ?? audience).top}px` : undefined}
+        style:width={isWatching
+          ? `${houseChat?.width ?? Math.min(audience.width, 384)}px`
+          : undefined}
+        style:height={houseChat && `${houseChat.height}px`}
+        style:max-height={houseChat
+          ? undefined
+          : isWatching
+            ? `${Math.min(audience.height, pageHeight - audience.top - bottomHeight - 20)}px`
+            : isChatInCorner && !isChatting && ownPhoto
+              ? `${bottomHeight}px`
+              : undefined}
         class="group absolute flex flex-col rounded-lg text-sm {isWatching
           ? // Under the player, instead of its buttons
             'bg-black/80'
@@ -3214,7 +3229,13 @@
             ? `bottom-3 left-3 w-76 ${isChatting ? `bg-black/75 ${hasKaraoke || isTriviaShown ? 'max-h-52' : 'max-h-[60dvh]'}` : 'max-h-42 bg-black/60'}`
             : 'inset-x-3 bottom-[calc(var(--bottom)+0.5rem)] mx-auto max-h-[45dvh] max-w-lg bg-black/75'}"
       >
-        <ChatPanel bind:this={chatPanel} messages={visitors.messages} line={chatLine} {isForUs} />
+        <ChatPanel
+          bind:this={chatPanel}
+          messages={visitors.messages}
+          line={chatLine}
+          {isForUs}
+          class={houseChat ? 'grow' : ''}
+        />
         {#if isChatInCorner}
           {#if isChatting}
             <div class="flex flex-col gap-2 p-2">{@render chatForm()}</div>
