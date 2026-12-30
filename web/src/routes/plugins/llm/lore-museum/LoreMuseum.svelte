@@ -23,7 +23,7 @@
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
-  import { COOKS, dishOf } from './orders';
+  import { COOKS, dishOf, emojiOfDish, orderedBy, presentFor } from './orders';
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import BankPanel from './BankPanel.svelte';
   import BedroomPanel from './BedroomPanel.svelte';
@@ -224,7 +224,7 @@
     ['Other letters', 'What the buttons above the emotes say'],
     [
       'P',
-      'Take out your phone, or put it away: a map, who is here, your chips, music, and food that is brought to you'
+      'Take out your phone, or put it away: a map, who is here, your chips, music, and food that is brought to you, or to someone else'
     ],
     ['B', 'Ask the butler'],
     [`1 to ${ELEVATOR_FLOORS.length}`, 'In the elevator: pick a floor'],
@@ -737,6 +737,8 @@
     if (canJoinRace) visitors.joinRace(KART);
   }
   let isOrdering = $state(false);
+  // On its way to us, from someone else
+  let present = $derived(presentFor(visitors.orders?.queue ?? [], visitors.ownId));
   let heldDoners = $derived(
     [DONER, SECOND_DONER].filter((doner) => isWorn(settings.accessories, doner)).length
   );
@@ -2436,7 +2438,7 @@
       playedCabinet !== null ||
       playedTable !== null ||
       // Not while he cooks
-      (isOrdering && !visitors.orders?.queue.some(({ customer }) => customer === visitors.ownId)) ||
+      (isOrdering && !orderedBy(visitors.orders?.queue ?? [], visitors.ownId)) ||
       // Someone has to start, or to leave
       (isRacing && visitors.race?.phase === 'ready') ||
       (boxingSide !== null && ['waiting', 'over'].includes(visitors.boxing?.phase ?? ''))
@@ -3076,6 +3078,11 @@
         </span>
       {:else if actNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{actNotice}</span>
+      {:else if present}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">
+          {emojiOfDish(present)}
+          {present.from?.username} sends you: {dishOf(present).name}
+        </span>
       {:else if photoNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{photoNotice}</span
         >

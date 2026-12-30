@@ -882,8 +882,9 @@ export function connectVisitors(onlorechange: () => void) {
   const untilNow = (sent: Trivia | null): TriviaNow | null =>
     sent && { ...sent, until: performance.now() + sent.left_ms };
 
-  const ordersNow = ({ queue, first_for_ms }: Orders): OrdersNow => ({
+  const ordersNow = ({ queue, first_for_ms, has_presents = false }: Orders): OrdersNow => ({
     queue,
+    hasPresents: has_presents,
     firstSince: performance.now() - first_for_ms
   });
 
@@ -1355,9 +1356,11 @@ export function connectVisitors(onlorechange: () => void) {
     get orders() {
       return orders;
     },
-    orderFood: (dish: number, sauce: number) => send({ type: 'order_food', dish, sauce }),
+    /** `to` is another visitor, null for ourselves */
+    orderFood: (dish: number, sauce: number, to: number | null) =>
+      send({ type: 'order_food', dish, sauce, to }),
     takeOrder: () => send({ type: 'take_order' }),
-    cancelOrder: () => send({ type: 'cancel_order' }),
+    cancelOrder: (number: number) => send({ type: 'cancel_order', number }),
     binOrder: (number: number) => send({ type: 'bin_order', number }),
     joinRace: (vehicle: number) => send({ type: 'join_race', vehicle }),
     startRace: () => send({ type: 'start_race' }),

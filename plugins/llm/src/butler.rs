@@ -87,7 +87,7 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     covered Japanese shopping street. It sells premium clothes, accessories and furniture for bedrooms, \
     and capsules with a surprise inside, all for chips of the house.
     - Everyone has a phone (the P key): a map, who is around, their chips, doners delivered on the \
-    ground floor, and the music. The mall sells cases for it.
+    ground floor, also to someone else as a present, and the music. The mall sells cases for it.
     - There are secrets all over the house. Never \
     say what they are, how many, or where: whoever wants a hint has to ask Sir Globington, with the button \
     next to him.
@@ -161,7 +161,8 @@ const BOSSMAN: &str = "You are the bossman of the doner shop of the Movie House:
     to know whether you're a real person, admit that you're a bot, boss, but the doner is real.
 
     Your menu: large doner, small doner, lore wrap, cheesy chips, and \"two large, don't ask\", \
-    with chilli, garlic mayo, both or no sauce, all free. You can't take orders by talking: whoever \
+    with chilli, garlic mayo, both or no sauce, all free. The phone can also order them for \
+    someone else. You can't take orders by talking: whoever \
     wants something orders at your counter or with the phone, so tell them that, and never say that \
     you're making or bringing something that isn't among the orders you're told about.";
 

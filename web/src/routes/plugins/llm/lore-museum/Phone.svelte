@@ -22,7 +22,7 @@
   import { floorAt } from './floors';
   import type { Door } from './furniture';
   import { MALL_ZONES } from './mall';
-  import type { Rooms } from './minimap';
+  import { closestFirst, type Rooms } from './minimap';
   import EventCards from './EventCards.svelte';
   import MoodPicker from './MoodPicker.svelte';
   import MusicNow from './MusicNow.svelte';
@@ -252,7 +252,10 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
             </p>
             {#if isTooFar}
               <p class="text-amber-200">
-                They only deliver on the ground floor and the terrace. Order from there.
+                They only deliver on the ground floor and the terrace.
+                {visitors.orders.hasPresents
+                  ? 'From here, you can order for people who are there.'
+                  : 'Order from there.'}
               </p>
             {/if}
             <OrderPanel
@@ -260,6 +263,9 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
               {queue}
               ownId={visitors.ownId}
               {isTooFar}
+              others={visitors.orders.hasPresents
+                ? closestFirst(seen.people[0], seen.people.slice(1))
+                : []}
               onorder={visitors.orderFood}
               oncancel={visitors.cancelOrder}
               ongiveback={null}

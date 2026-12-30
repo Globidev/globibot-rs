@@ -321,7 +321,7 @@ function createThirdDoner({ find, say }: Tools): Secret {
       now = state;
       const { orders, ownId, own, bossman } = state;
       hasOrdered ||= (orders?.queue ?? []).some(
-        ({ customer, dish }) => customer === ownId && dish === TWO_LARGE
+        ({ customer, from, dish }) => customer === ownId && !from && dish === TWO_LARGE
       );
       const before = age;
       age += seconds;

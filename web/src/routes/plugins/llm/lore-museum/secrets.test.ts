@@ -156,7 +156,7 @@ it('lets people find each of them, on foot', () => {
   expect(found.at(-1)).toBe(4);
   const member = { user_id: '1', username: 'Someone', avatar_url: null };
   const order = { number: 1, customer: 1, member, dish: 4, sauce: 0 } as never;
-  state.orders = { queue: [order], firstSince: 0 };
+  state.orders = { queue: [order], firstSince: 0, hasPresents: true };
   wait(0.1);
   secrets.heard('Why two?');
   wait(10);

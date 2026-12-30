@@ -169,6 +169,7 @@ const ADVICE = [
   'There is a gentleman from New York on the terrace, past the pub. He gives pizza to everyone, and advice to those who did not ask.',
   'The lava lamp by the couches changes the lights of the whole lounge. I am told it is called a mood. I have one. It does not change.',
   'Mind what you write near the parrot. It has no discretion whatsoever.',
+  'The telephone can order food for somebody else, on the ground floor. It arrives with your name on it. Choose wisely, or choose cheesy chips.',
   'One orders from the couch now, with the telephone. The bossman, Sal or I will bring it. Do not get up. We will find you.',
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',
   'The casino has opened, in the Arena. A hundred free chips a day. I disapprove, for the record.',

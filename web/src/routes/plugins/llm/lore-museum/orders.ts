@@ -8,17 +8,31 @@ import { PIZZERIA, PIZZERIA_SPOT } from './house';
 import { createWalker, findWay } from './way';
 
 /** Same as `View` in `orders.rs` of the llm plugin */
-export type Orders = { queue: Order[]; first_for_ms: number };
+export type Orders = { queue: Order[]; first_for_ms: number; has_presents?: boolean };
 export type Order = {
   number: number;
-  // A visitor
+  // The visitor who gets it
   customer: number;
   member: DiscordMember;
+  // The visitor who ordered it, and who they are when it's for someone else. Older plugins only had
+  // people order for themselves
+  by?: number;
+  from?: DiscordMember | null;
   dish: number;
   sauce: number;
 };
 /** By the clock of the page */
-export type OrdersNow = { queue: Order[]; firstSince: number };
+export type OrdersNow = { queue: Order[]; firstSince: number; hasPresents: boolean };
+
+/** What they ordered, for themselves or someone else. One at a time */
+export const orderedBy = (queue: Order[], id: number | null) =>
+  queue.find(({ by, customer }) => (by ?? customer) === id);
+/** What someone sends them. One at a time too */
+export const presentFor = (queue: Order[], id: number | null) =>
+  queue.find(({ customer, from }) => customer === id && from);
+
+export const emojiOfDish = (order: Order) =>
+  COOKS.find(({ cook }) => cook === dishOf(order).cook)!.emoji;
 
 /** Who makes it, and brings it */
 export type Cook = 'bossman' | 'sal' | 'butler';
@@ -54,24 +68,35 @@ export const BIN_MS = 90_000;
 export function errandLine(doing: Doing, order: Order | null): string | null {
   if (doing === 'returning' || !order) return null;
   const { username } = order.member;
+  const from = order.from?.username;
   const lines: Record<Cook, Record<Exclude<Doing, 'returning'>, string>> = {
     bossman: {
-      cooking: `COMING UP, ${username.toUpperCase()}!`,
+      cooking: from
+        ? `ONE FOR ${username.toUpperCase()}, FROM ${from.toUpperCase()}! COMING UP!`
+        : `COMING UP, ${username.toUpperCase()}!`,
       bringing: orderShout(order),
       waiting: orderShout(order),
-      serving: 'THERE YOU GO, BOSS!'
+      serving: from ? `FROM ${from.toUpperCase()}, BOSS!` : 'THERE YOU GO, BOSS!'
     },
     sal: {
-      cooking: `One slice for ${username}! Sit, sit, I'll come to you!`,
+      cooking: from
+        ? `One slice for ${username}, from ${from}! What a mensch!`
+        : `One slice for ${username}! Sit, sit, I'll come to you!`,
       bringing: `Hot slice, comin' through! ${username}!`,
       waiting: `Where'd ${username} go? It's gettin' cold!`,
-      serving: 'There you go, sweetheart. Fold it!'
+      serving: from
+        ? `That's from ${from}, sweetheart. Say thank you!`
+        : 'There you go, sweetheart. Fold it!'
     },
     butler: {
-      cooking: `A glass for ${username}. Naturally.`,
+      cooking: from
+        ? `A glass for ${username}, on behalf of ${from}. How very civilised.`
+        : `A glass for ${username}. Naturally.`,
       bringing: `Champagne for ${username}. Do not get up.`,
       waiting: `${username} appears to have left. I shall wait. I am good at it.`,
-      serving: 'Your champagne. Do mind the upholstery.'
+      serving: from
+        ? `Champagne, with the compliments of ${from}.`
+        : 'Your champagne. Do mind the upholstery.'
     }
   };
   return lines[dishOf(order).cook][doing];
@@ -88,9 +113,10 @@ export function binLine(order: Order): string {
 }
 
 export function orderShout(order: Order): string {
-  const { number, sauce, member } = order;
+  const { number, sauce, member, from } = order;
+  const sender = from ? `, FROM ${from.username.toUpperCase()}` : '';
   const name = dishOf(order).name.toUpperCase();
-  return `NUMBER ${number}! ${name}, ${SAUCE_SHOUTS[sauce] ?? SAUCE_SHOUTS[0]}, FOR ${member.username.toUpperCase()}!`;
+  return `NUMBER ${number}! ${name}, ${SAUCE_SHOUTS[sauce] ?? SAUCE_SHOUTS[0]}, FOR ${member.username.toUpperCase()}${sender}!`;
 }
 
 /** On the phones. `first` is the order that's being made or brought, null without any */

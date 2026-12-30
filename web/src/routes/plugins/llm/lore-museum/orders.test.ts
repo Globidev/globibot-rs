@@ -7,7 +7,9 @@ import {
   DISHES,
   errandLine,
   KITCHENS,
+  orderedBy,
   orderShout,
+  presentFor,
   statusLine,
   type Order
 } from './orders';
@@ -129,4 +131,20 @@ it('says who makes what', () => {
   expect(errandLine('serving', champagne)).toContain('champagne');
   // From someone's newer version
   expect(errandLine('serving', { ...order, dish: 15 })).toBe('THERE YOU GO, BOSS!');
+});
+
+it('tells orders for someone else from our own', () => {
+  const from = { user_id: '2', username: 'Bob' } as Order['member'];
+  // To Zelda (1) from Bob (2), then one of an older plugin
+  const present: Order = { ...order, by: 2, from };
+  const own: Order = { ...order, number: 48, customer: 3 };
+  const queue = [present, own];
+  expect(orderedBy(queue, 2)).toBe(present);
+  expect(orderedBy(queue, 1)).toBeUndefined();
+  expect(orderedBy(queue, 3)).toBe(own);
+  expect(presentFor(queue, 1)).toBe(present);
+  expect(presentFor(queue, 3)).toBeUndefined();
+  expect(orderShout(present)).toContain('FOR ZELDA, FROM BOB!');
+  for (const dish of [0, 5, 6])
+    expect(errandLine('serving', { ...present, dish })!.toLowerCase()).toContain('bob');
 });

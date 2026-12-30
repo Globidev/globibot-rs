@@ -771,10 +771,16 @@ enum FromVisitor {
     OrderFood {
         dish: u8,
         sauce: u8,
+        /// Another visitor, for them
+        #[serde(default)]
+        to: Option<u64>,
     },
     /// He's in front of them with it
     TakeOrder,
-    CancelOrder,
+    CancelOrder {
+        #[serde(default)]
+        number: Option<u32>,
+    },
     /// Nobody came for it
     BinOrder {
         number: u32,
@@ -1726,7 +1732,7 @@ impl Museum {
             Some(people.orders.customers().join(", "))
                 .filter(|names| !names.is_empty())
                 .map(|names| {
-                    format!("People waiting for food or champagne they ordered, the first one first: {names}")
+                    format!("People waiting for food or champagne, the first one first: {names}")
                 }),
         ];
         Some(Situation {
@@ -2231,17 +2237,25 @@ impl Museum {
         } = people;
         let now = Instant::now();
         let has_changed = match message {
-            FromVisitor::OrderFood { dish, sauce } => {
-                let is_ordered =
-                    visitors.contains_key(&id) && orders.order(id, member, (*dish, *sauce), now);
-                if is_ordered {
+            FromVisitor::OrderFood { dish, sauce, to } => {
+                let to = to.unwrap_or(id);
+                // Both have to be there
+                let customer = visitors
+                    .get(&to)
+                    .filter(|_| visitors.contains_key(&id))
+                    .map(|visitor| &visitor.member);
+                let is_ordered = customer.is_some_and(|customer| {
+                    orders.order((id, member), (to, customer), (*dish, *sauce), now)
+                });
+                if is_ordered && to == id {
                     secrets.ordered(member.user_id, *dish);
                 }
                 is_ordered
             }
             FromVisitor::TakeOrder => orders.take(id, now).is_some(),
             FromVisitor::BinOrder { number } => orders.bin(*number, now).is_some(),
-            FromVisitor::CancelOrder | FromVisitor::Leave => orders.cancel(id, now),
+            FromVisitor::CancelOrder { number } => orders.cancel(id, *number, now),
+            FromVisitor::Leave => orders.leave(id, now),
             _ => false,
         };
         if has_changed {
@@ -3070,7 +3084,7 @@ impl Museum {
             | FromVisitor::LeaveRace
             | FromVisitor::OrderFood { .. }
             | FromVisitor::TakeOrder
-            | FromVisitor::CancelOrder
+            | FromVisitor::CancelOrder { .. }
             | FromVisitor::BinOrder { .. }
             | FromVisitor::ShowWhiteboard
             | FromVisitor::PlanMovieNight { .. }
@@ -4199,11 +4213,18 @@ mod tests {
         assert!(messages.try_recv().is_err());
         send(json!({ "type": "move", "pose": pose(0.0) }));
         messages.try_recv().unwrap();
-        send(order);
+        send(order.clone());
         let changed = parse(&messages.try_recv().unwrap());
         assert_eq!(changed["orders"]["queue"][0]["customer"], 1);
         let everyone = parse(&museum.join(3).0);
         assert_eq!(everyone["orders"]["queue"], changed["orders"]["queue"]);
+        // Nobody to bring it to
+        send(json!({ "type": "cancel_order" }));
+        messages.try_recv().unwrap();
+        send(json!({ "type": "order_food", "dish": 0, "sauce": 0, "to": 7 }));
+        assert!(messages.try_recv().is_err());
+        send(order);
+        messages.try_recv().unwrap();
         // He didn't even start
         send(json!({ "type": "take_order" }));
         assert!(messages.try_recv().is_err());
