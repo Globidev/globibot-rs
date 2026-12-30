@@ -246,7 +246,8 @@ export const ARENA_ZONES: HouseZone[] = [
   { name: 'Laser tag', ...seenBy(LASER_DOOR)(0, 2), yaw: LASER_DOOR.rotationY },
   { name: 'Casino', ...fromCasino(0, 2), yaw: CASINO.rotationY },
   { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
-  { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI }
+  { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI },
+  { name: 'Parkour practice', x: 28.5, z: ARENA_Z + 21, yaw: Math.PI }
 ];
 
 export const ARENA_FURNITURE: Rect[] = [

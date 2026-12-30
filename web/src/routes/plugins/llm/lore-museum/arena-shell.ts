@@ -326,8 +326,8 @@ function buildAroundCircuit(): THREE.Object3D[] {
     ),
     // Trees, where nobody drives
     ...[
-      [24.5, 43],
-      [31.5, 43],
+      [24, 50],
+      [29, 62],
       [24.5, 64],
       [3, 64],
       [8.5, 64],

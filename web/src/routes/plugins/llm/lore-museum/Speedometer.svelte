@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Of our kart. Its needle goes all the way around but for the bottom of the dial
+  // Of our kart, or of us on the parkour. Its needle goes all the way around but for the bottom of the dial
   type Props = {
-    /** In meters per second, with every frame. Null when we're not on a kart */
+    /** In meters per second, with every frame. Null when there's none */
     read: () => { speed: number; isBoosted: boolean } | null;
   };
   const { read }: Props = $props();

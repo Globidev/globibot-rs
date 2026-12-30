@@ -8,6 +8,9 @@ export type Height = { height: number; speed: number };
 export const STEP = 0.25;
 const GRAVITY = 12;
 export const JUMP_SPEED = 4.4;
+/** In seconds: how long after an edge people can still jump, and how early before they land */
+export const COYOTE = 0.12;
+export const EARLY = 0.12;
 /** The highest that people get on from the floor */
 export const MAX_CLIMB = JUMP_SPEED ** 2 / (2 * GRAVITY) + STEP;
 
@@ -29,13 +32,16 @@ export function fall(
   { height, speed }: Height,
   ground: number,
   seconds: number,
-  most = Infinity
+  most = Infinity,
+  gravity = GRAVITY
 ): Height {
   if (speed === 0 && height - ground <= STEP) return { height: ground, speed: 0 };
-  const next = Math.min(height + speed * seconds, most);
+  // As high with any number of frames per second
+  const next = Math.min(height + speed * seconds - (gravity * seconds ** 2) / 2, most);
   // They don't stay up there
   const upwards = next === most ? Math.min(speed, 0) : speed;
+  // Never exactly 0 in the air: that's for who stands
   return next > ground
-    ? { height: next, speed: upwards - GRAVITY * seconds }
+    ? { height: next, speed: upwards - gravity * seconds || -1e-6 }
     : { height: ground, speed: 0 };
 }

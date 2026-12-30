@@ -292,6 +292,7 @@
   let isMenuOpen = $state(false);
   let isMapOpen = $state(false);
   let isRiding = $state(false);
+  let isOnParkour = $state(false);
   // On a couch, with its TV in full view
   let isWatching = $state(false);
   // By index in `TVS`, also right after
@@ -1530,6 +1531,7 @@
           onelevator: (newCabin) => (cabin = newCabin),
           onstopwriting: () => (isWriting = false),
           onride: (riding) => (isRiding = riding),
+          onparkour: (isOnIt) => (isOnParkour = isOnIt),
           own: visitors.own,
           ownMember: visitors.ownMember,
           outfits: () => shownOutfits,
@@ -3306,6 +3308,8 @@
   {/if}
   {#if isRiding && !isPhoneShown}
     <Speedometer read={() => museum?.kartSpeed() ?? null} />
+  {:else if isOnParkour && !isPhoneShown}
+    <Speedometer read={() => museum?.parkourSpeed() ?? null} />
   {/if}
 
   {#if visitors.race && (isRacing || isNearStart) && !isWatching}
