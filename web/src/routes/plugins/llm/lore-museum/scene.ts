@@ -644,7 +644,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.100.0';
+const MUSEUM_VERSION = '1.100.1';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -868,6 +868,25 @@ export function createLoreMuseum(
       lamp.distance = distance;
     });
     moveLamp(house.lamps.at(-1)!, eye);
+  }
+  /** To draw what someone else sees. Returns what puts ours back as they were, with the mood of the lounge */
+  function borrowLights() {
+    const groundColor = sky.groundColor.clone();
+    const before = [sky, sun, ...house.lamps].map((one) => ({
+      one,
+      color: one.color.clone(),
+      intensity: one.intensity,
+      position: one.position.clone()
+    }));
+    return () => {
+      light('house', camera.position);
+      sky.groundColor.copy(groundColor);
+      for (const { one, color, intensity, position } of before) {
+        one.color.copy(color);
+        one.intensity = intensity;
+        one.position.copy(position);
+      }
+    };
   }
   /** In the train between two stops. It's lit by itself, the lamps are for who is in it */
   function lightRide({ x, z }: { x: number; z: number }) {
@@ -4324,10 +4343,11 @@ export function createLoreMuseum(
     for (const object of hidden) object.visible = false;
     ownCharacter.group.visible = ownVanishing <= 0;
     renderer.setRenderTarget(picture);
+    const giveLightsBack = borrowLights();
     light(floor, group.position);
     upstairs.group.updateMatrixWorld();
     renderer.render(scene, screenCamera);
-    light('house', camera.position);
+    giveLightsBack();
     renderer.setRenderTarget(null);
     for (const object of hidden) object.visible = true;
     ownCharacter.group.visible = false;
