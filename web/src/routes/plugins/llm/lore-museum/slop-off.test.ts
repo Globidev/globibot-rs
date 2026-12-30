@@ -8,7 +8,15 @@ import {
   oddsOf,
   type SlopOff
 } from './slop-live.svelte';
-import { checkInOf, isSlopOff, isVoteOpen, SLOP_STEPS, shiftTo, slopStep } from './slop-off';
+import {
+  callsSwarm,
+  checkInOf,
+  isSlopOff,
+  isVoteOpen,
+  SLOP_STEPS,
+  shiftTo,
+  slopStep
+} from './slop-off';
 
 const [ELEMENT, , , , , , VOTE, WINNER] = SLOP_STEPS.map(({ at }) => at);
 const slop = (winner: SlopOff['winner'] = null): SlopOff => ({
@@ -84,6 +92,11 @@ it('waits for the admin to announce what games must have', () => {
   expect(nextStep(told(banana, null), SLOP_STEPS[2].at)?.name).toBe('The curveball');
   expect(awaitedRule(told(banana, null), SLOP_STEPS[3].at)?.name).toBe('The curveball');
   expect(awaitedRule(told(banana, banana), SLOP_STEPS[3].at)).toBeNull();
+});
+
+it('hears who calls the swarm', () => {
+  const texts = ['Swarm it!', 'just SWARM', 'swarming time', 'warm it', 'a doner please'];
+  expect(texts.map(callsSwarm)).toEqual([true, true, true, false, false]);
 });
 
 it('knows where a game can be played', () => {

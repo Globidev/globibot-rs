@@ -49,6 +49,7 @@
   } from './scene';
   import { loadArts, type Art } from './art';
   import {
+    callsSwarm,
     isSlopOff,
     isVoteOpen,
     RULES,
@@ -438,6 +439,7 @@
     // From before we came
     if (!newMessage || Date.now() - newMessage.at > 1000) return;
     untrack(() => {
+      if (callsSwarm(newMessage.text)) museum?.swarm(newMessage.member.user_id);
       if (!isForUs(newMessage)) return;
       if (document.hidden) missedMentions++;
       if (!isChatShown) {

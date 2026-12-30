@@ -587,8 +587,9 @@ export function buildHeldPictures(
 
 const AGENTS = 34;
 
-/** Small robots that fly around the dance floor together, and get nothing done */
-function createSwarm(): Moving {
+/** Small robots that fly around the dance floor together, and get nothing done. Or around whoever
+ * called them */
+function createSwarm() {
   const DARK = 0x23232b;
   const robot = mergeBoxes([
     box([0.13, 0.1, 0.11], [0, 0, 0], 0xe9ecf5),
@@ -613,12 +614,40 @@ function createSwarm(): Moving {
       8.4 + 2 * Math.sin(way) + 0.6 * Math.cos(buzz * 0.8)
     );
   };
+  // Each on its own circle, above eyes and heads
+  const aroundThem = (seconds: number, i: number) => {
+    const way = seconds * (0.9 + 0.7 * pick(i + 400)) * (i % 2 ? 1 : -1) + i * 2.4;
+    const reach = 1.3 + 1.1 * pick(i + 500);
+    return at(
+      them.x + reach * Math.cos(way),
+      them.y + 2.2 + 0.7 * (pick(i + 600) - 0.5) + 0.15 * Math.sin(seconds * 3 + i),
+      them.z + reach * Math.sin(way)
+    );
+  };
+  let caller: THREE.Vector3 | null = null;
+  const them = at(0, 0, 0);
+  // 0 is all of them at the dance floor, 1 all of them there
+  let pull = 0;
+  let last: number | undefined;
+  const flyAt = (seconds: number, i: number) => {
+    // Some are a bit late here too
+    const way = THREE.MathUtils.smoothstep(pull * 1.4 - pick(i + 700) * 0.4, 0, 1);
+    return whereAt(seconds, i).lerp(aroundThem(seconds, i), way);
+  };
   return {
     group: place({ x: 0, y: 0, z: 0, rotationY: 0 }, [swarm]),
-    update(seconds) {
+    /** Null for nobody */
+    follow(place: THREE.Vector3 | null) {
+      caller = place;
+    },
+    update(seconds: number) {
+      const passed = Math.min(Math.max(seconds - (last ?? seconds), 0), 0.1);
+      last = seconds;
+      if (caller) them.lerp(caller, pull === 0 ? 1 : 1 - Math.exp(-passed * 3));
+      pull = THREE.MathUtils.clamp(pull + (caller ? passed : -passed) / 2.5, 0, 1);
       for (let i = 0; i < AGENTS; i++) {
-        thing.position.copy(whereAt(seconds, i));
-        thing.lookAt(whereAt(seconds + 0.3, i));
+        thing.position.copy(flyAt(seconds, i));
+        thing.lookAt(flyAt(seconds + 0.3, i));
         thing.updateMatrix();
         swarm.setMatrixAt(i, thing.matrix);
       }
@@ -627,7 +656,7 @@ function createSwarm(): Moving {
   };
 }
 
-export function createSlopDecor(): Moving {
+export function createSlopDecor() {
   const { solid: noodles, bulbs } = buildNoodles();
   const lights = instances(
     new THREE.SphereGeometry(0.04, 8, 6),
@@ -704,7 +733,8 @@ export function createSlopDecor(): Moving {
     return place({ x, y: 0.42, z, rotationY: Math.atan2(-Math.sign(x), -Math.sign(z)) }, [plate]);
   });
   const trophy = createTrophy();
-  const moving = [createHanging(), createSwarm(), trophy, dashes, sparkles];
+  const swarm = createSwarm();
+  const moving: Moving[] = [createHanging(), swarm, trophy, dashes, sparkles];
   for (const part of [noodles, lights, wizard, trough, slop]) part.raycast = () => {};
   // Too small for the mirror on the floor
   for (const part of [noodles, dashes.group, sparkles.group]) setLayer(part, DETAILS_LAYER);
@@ -726,7 +756,8 @@ export function createSlopDecor(): Moving {
       ...plates,
       ...moving.map((part) => part.group)
     ]),
-    update(seconds, people) {
+    swarmTo: swarm.follow,
+    update(seconds: number, people: { x: number; z: number }[]) {
       for (const part of moving) part.update(seconds, people);
       bulbs.forEach(({ x, z }, i) =>
         lights.setColorAt(i, color.setHSL((((x + z) * 0.04 - seconds * 0.15) % 1) + 1, 1, 0.6))

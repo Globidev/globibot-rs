@@ -134,6 +134,10 @@ export const SLOP_OFF_LINES = [
   'One hears the Slop-Off of January the second may be shown on our television. I have asked it to be brave.'
 ];
 
+/** Whoever writes it gets the small robots of the house around them for a while */
+export const callsSwarm = (text: string) => /\bswarm/i.test(text);
+export const SWARM_SECONDS = 25;
+
 /** On the blimp */
 export const SLOP_NEWS = [
   'Limits reset in 5 hours',

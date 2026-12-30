@@ -297,7 +297,7 @@ import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
 import { createWheel, isAtWheel, isCovered } from './slop-wheel';
 import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
-import { isSlopOff, SLOP_NEWS, slopNow } from './slop-off';
+import { isSlopOff, SLOP_NEWS, slopNow, SWARM_SECONDS } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
@@ -628,7 +628,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.82.0';
+const MUSEUM_VERSION = '1.83.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1003,11 +1003,10 @@ export function createLoreMuseum(
   scene.add(level);
   const house = createLivingRoom();
   scene.add(house.group);
-  const decor = isSlopOff(Date.now())
-    ? createSlopDecor()
-    : isChristmas(Date.now())
-      ? createChristmas()
-      : null;
+  const slopDecor = isSlopOff(Date.now()) ? createSlopDecor() : null;
+  const decor = slopDecor ?? (isChristmas(Date.now()) ? createChristmas() : null);
+  // Who called the small robots of the Slop-Off. `until` is by the clock of the page
+  let swarmed: { userId: string; until: number } | null = null;
   if (decor) house.group.add(decor.group);
   const slopBoard = isSlopOff(Date.now()) ? createSlopBoard() : null;
   if (slopBoard) house.group.add(slopBoard.group);
@@ -3375,6 +3374,17 @@ export function createLoreMuseum(
   }
 
   /** Everyone here, for the maps. We're the first, without an id */
+  /** Where someone is on the ground floor, also from Discord on a couch */
+  function placeInHouse(userId: string): THREE.Vector3 | null {
+    const { x, z } = visitor.position;
+    const other = [...characters.values()].find((one) => one.userId === userId);
+    const place =
+      callbacks.own()?.member.user_id === userId
+        ? new THREE.Vector3(x, jump.height, z)
+        : (other ?? seated.get(userId))?.group.position;
+    return place && floorAt(place) === 'house' ? place : null;
+  }
+
   function positions(): Position[] {
     const { x, z } = visitor.position;
     const others = callbacks.others().flatMap(({ id, member, pose }) => {
@@ -4662,6 +4672,8 @@ export function createLoreMuseum(
     updateReflections(seconds);
     updateMapBoard();
     house.update(reducedMotion.matches ? 0 : now, positions());
+    if (swarmed && swarmed.until < performance.now()) swarmed = null;
+    slopDecor?.swarmTo(swarmed && placeInHouse(swarmed.userId));
     decor?.update(reducedMotion.matches ? 0 : now / 1000, positions());
     museumHub.update(reducedMotion.matches ? 0 : now / 1000, []);
     arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
@@ -4932,6 +4944,10 @@ export function createLoreMuseum(
     leaveChair,
     sitDown: () => sitDown(closeTv()),
     vanish,
+    /** Those of the Slop-Off, around that one for a while */
+    swarm(userId: string) {
+      swarmed = { userId, until: performance.now() + SWARM_SECONDS * 1000 };
+    },
     orderDrink: () => orderDrink(pumpAt(visitor.position)),
     standUp,
     leaveRoom() {
