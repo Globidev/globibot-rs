@@ -42,6 +42,8 @@ export type Settings = {
   hasArcadeSounds: boolean;
   // When someone mentions us in the chat
   hasMentionSound: boolean;
+  // From a few steps away, while we dance and the like
+  seesActs: boolean;
   // What was said, at the bottom left. Without it, only what's new shows up for a moment
   hasChat: boolean;
 };
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hasAnnouncer: true,
   hasArcadeSounds: true,
   hasMentionSound: true,
+  seesActs: true,
   hasChat: true
 };
 

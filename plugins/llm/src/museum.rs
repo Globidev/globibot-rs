@@ -468,6 +468,9 @@ struct Pose {
     /// In a bed
     #[serde(default)]
     rest: Option<Rest>,
+    /// A dance, sitting on the floor..., by index in the website's list
+    #[serde(default)]
+    act: Option<u8>,
 }
 
 impl Pose {
@@ -3423,7 +3426,7 @@ mod tests {
     }
 
     fn pose(x: f32) -> Value {
-        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null, "going_to": 1, "rest": null })
+        json!({ "place": "42", "x": x, "y": 0.5, "z": -2.5, "yaw": 0.0, "pitch": 0.0, "door": null, "is_writing": false, "is_crouching": true, "accessories": 5, "vehicle": 2, "point": [1.0, 0.5, -3.5], "seat": null, "going_to": 1, "rest": null, "act": 3 })
     }
 
     fn parse(json: &Utf8Bytes) -> Value {

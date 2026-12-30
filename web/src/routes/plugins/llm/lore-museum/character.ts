@@ -1,3 +1,4 @@
+import { ACTS, ARM_LENGTH, beatAt, HIP_HEIGHT, SHOULDER_HEIGHT, stanceOf } from './acts';
 import * as THREE from 'three';
 import {
   hatHeightOf,
@@ -44,9 +45,6 @@ import type { Rest } from './visitors.svelte';
 
 const HEAD_SIZE = 0.44;
 const HEAD_HEIGHT = 1.58;
-const SHOULDER_HEIGHT = 1.28;
-const HIP_HEIGHT = 0.68;
-export const ARM_LENGTH = 0.58;
 const OWN_ARM_WIDTH = 0.65;
 const DOWN = new THREE.Vector3(0, -1, 0);
 const NAME_HEIGHT = 2.02;
@@ -69,6 +67,12 @@ const GESTURES: Record<string, { arms: [number, number]; swing: number }> = {
   '👎': { arms: [0, 0.85], swing: 0.2 }
 };
 const CROUCH_DEPTH = 0.34;
+// From standing to what they do, and back
+const ACT_EASE_SECONDS = 0.25;
+// Of the legs, from the middle
+const HIP_WIDTH = 0.115;
+// Half of how thick they are, on their back
+const LYING_HEIGHT = 0.14;
 // Swings of the legs per meter walked, in radians
 const STRIDE = 2.6;
 // Of what the legs swing, or they'd go through its hem
@@ -208,7 +212,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   const [leftArm, rightArm] = [-0.29, 0.29].map((x) =>
     limb([0.13, ARM_LENGTH, 0.16], [x, SHOULDER_HEIGHT, 0], shirt)
   );
-  const [leftLeg, rightLeg] = [-0.115, 0.115].map((x) =>
+  const [leftLeg, rightLeg] = [-HIP_WIDTH, HIP_WIDTH].map((x) =>
     limb([0.19, HIP_HEIGHT, 0.21], [x, HIP_HEIGHT, 0], trousers)
   );
   // Turns with both legs. Empty without a skirt, a dress or a long coat
@@ -277,6 +281,9 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let hitAge = Infinity;
   // The other things people do to each other
   let touch: { name: TouchName; isOurs: boolean; age: number } | null = null;
+  // By index in `ACTS`, also a moment after. `share` is how much of it shows, from 0 to 1
+  let act: { index: number; age: number; share: number } | null = null;
+  const [hips, folded] = [new THREE.Vector3(), new THREE.Vector3()];
   let audience: Watching | null = null;
   // What they do on the couch while nobody talks
   const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -356,6 +363,69 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     } else if (name === 'poke') {
       rightArm.rotation.set((ahead - 0.45 * Math.abs(Math.cos(age * 7))) * share, 0, -0.2 * share);
     }
+  }
+
+  /** Over how they stand. `wanted` is by index in `ACTS` */
+  function showAct(seconds: number, wanted: number | null) {
+    const isKnown = wanted !== null && ACTS[wanted] !== undefined;
+    if (isKnown && act?.index !== wanted) act = { index: wanted, age: 0, share: act?.share ?? 0 };
+    if (act) {
+      act.age += seconds;
+      const isOver = !isKnown || act.age > (ACTS[act.index].seconds ?? Infinity);
+      const change = seconds / ACT_EASE_SECONDS;
+      act.share = THREE.MathUtils.clamp(act.share + (isOver ? -change : change), 0, 1);
+      // Kept while it's wanted: it would start again
+      if (act.share === 0 && !isKnown) act = null;
+    }
+    for (const part of [upper, leftLeg, rightLeg, skirt]) part.position.x = part.position.z = 0;
+    leftLeg.position.x = -HIP_WIDTH;
+    rightLeg.position.x = HIP_WIDTH;
+    if (!act || act.share === 0) return;
+
+    const { share } = act;
+    const { canHold } = ACTS[act.index];
+    const stance = stanceOf(act.index, isStill ? 0.5 : beatAt(Date.now()));
+    const mix = (from: number, to: number) => THREE.MathUtils.lerp(from, to, share);
+    const pose = (part: THREE.Group, [x, y, z]: [number, number, number]) => {
+      const { rotation } = part;
+      rotation.set(mix(rotation.x, x), mix(rotation.y, y), mix(rotation.z, z));
+    };
+    const keeps = (bits: number) => canHold && (instrument !== null || (worn & bits) !== 0);
+    if (!keeps(IN_LEFT_HAND)) pose(leftArm, [stance.leftArm[0], 0, -stance.leftArm[1]]);
+    if (!keeps(IN_RIGHT_HAND)) pose(rightArm, [stance.rightArm[0], 0, stance.rightArm[1]]);
+    pose(head, stance.head);
+    pose(upper, stance.body);
+    group.rotation.x = mix(group.rotation.x, stance.tilt);
+
+    const hip = mix(leftLeg.position.y, stance.hip);
+    const sway = stance.sway * share;
+    const length = stance.isSeated ? 1 : hip / HIP_HEIGHT;
+    // Back to where the feet were
+    const lean = stance.sway / stance.hip;
+    pose(leftLeg, [stance.leftLeg[0], 0, -stance.leftLeg[1] - lean]);
+    pose(rightLeg, [stance.rightLeg[0], 0, stance.rightLeg[1] - lean]);
+    for (const leg of [leftLeg, rightLeg]) {
+      leg.position.y = hip;
+      leg.position.x += sway;
+      leg.scale.y = mix(leg.scale.y, length);
+    }
+    skirt.position.set(sway, hip, 0);
+    if (stance.isSeated && share > 0.5) {
+      skirt.rotation.x = Math.PI / 2;
+      skirt.scale.set(1.2, 1, 0.9);
+      foldSkirt(true);
+    } else skirt.scale.y = leftLeg.scale.y;
+    // It turns around the hips, not the feet
+    folded.set(0, HIP_HEIGHT, 0).applyEuler(upper.rotation);
+    upper.position.copy(hips.set(sway, hip, 0).sub(folded));
+
+    const { x: tilt } = group.rotation;
+    // On the floor instead of halfway through it
+    const rise = Math.max(0, Math.sin(tilt)) * LYING_HEIGHT;
+    for (const part of [upper, leftLeg, rightLeg, skirt]) part.position.z -= rise;
+    // Their name stays right above their head
+    above.rotation.x = -tilt;
+    above.position.set(0, HEAD_HEIGHT * (1 - Math.cos(tilt)), HEAD_HEIGHT * Math.sin(tilt));
   }
 
   function removeSprite(sprite: THREE.Sprite | undefined) {
@@ -577,6 +647,8 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         isAsleep?: boolean;
         // In a bed
         rest?: Rest | null;
+        // By index in `ACTS`
+        act?: number | null;
         // To nod along
         isTvOn?: boolean;
         // In the scene, like the eye of who sees it
@@ -724,10 +796,12 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         ? HEAD_HEIGHT + HEAD_SIZE / 2 + hatHeight
         : NAME_HEIGHT + 0.12 + hatHeight;
 
+      showAct(seconds, state.act ?? null);
       // Not all the way, to stay on the head
       locks.rotation.set(-0.8 * head.rotation.x, 0, -0.8 * head.rotation.z);
       // They need their hands
-      for (const held of heldThings) held.visible = !instrument && !riding && !isLying;
+      const isActing = act !== null && act.share > 0.3 && !ACTS[act.index].canHold;
+      for (const held of heldThings) held.visible = !instrument && !riding && !isLying && !isActing;
       if (umbrella) umbrella.rotation.x = UMBRELLA_TILT - leftArm.rotation.x;
 
       const shoulder = rightArm.position.clone().add(upper.position);

@@ -147,8 +147,9 @@
   import Speedometer from './Speedometer.svelte';
   import { KART, VEHICLES } from './vehicles';
   import { VANISH } from './vanish';
-  import TouchWheel from './TouchWheel.svelte';
-  import { TOUCHES, WHEEL, WHEEL_RADIUS, type TouchName } from './touches';
+  import { ACTS, actOf, suggestCommands } from './acts';
+  import PickWheel from './PickWheel.svelte';
+  import { radiusOf, TOUCHES, WHEEL, type TouchName } from './touches';
   import { BUTLER, EMOTES, MAX_CHAT_CHARS, SAL, type VisitorConnection } from './visitors.svelte';
 
   type Props = {
@@ -233,6 +234,10 @@
       'The train leaves from the terrace, or use the map. E at a counter: spend the chips of the casino on clothes, accessories, phone cases, furniture and capsules, or go to the bank. There are 100 free ones every day'
     ],
     [`1 to ${EMOTES.length}`, 'React'],
+    [
+      'Y',
+      'Dance, or do the last one again. Hold it to choose: sit, lie down, bow... Also /dance and others in the chat. Walk, or press it again, to stop'
+    ],
     ['G', 'Slap whoever is in front of you. Hold it to hug, high five and more'],
     ['T, Enter', 'Chat with everyone here. :name: for an emoji, @name to call someone'],
     ['Page Up, Page Down', 'Read what was said before'],
@@ -386,7 +391,13 @@
   );
   const isForUs = ({ member, text }: ChatMessage) =>
     member.user_id !== ownUserId && hasMention(text, ownNames, knownNames);
-  type Suggestion = { name: string; emoji: ShownEmoji | null; completed: string };
+  type Suggestion = {
+    name: string;
+    emoji: ShownEmoji | null;
+    completed: string;
+    /** Done at once, there's nothing to add */
+    isCommand?: boolean;
+  };
   let suggested = $derived.by((): Suggestion[] => {
     const emojis = suggestEmojis(chatText, visitors.emojis).map((emoji) => ({
       name: emoji.name,
@@ -400,7 +411,15 @@
       emoji: null,
       completed: completeMention(chatText, name)
     }));
-    return [...emojis, ...mentions].filter(({ completed }) => completed.length <= MAX_CHAT_CHARS);
+    const commands = suggestCommands(chatText).map((command) => ({
+      name: `/${command}`,
+      emoji: null,
+      completed: `/${command}`,
+      isCommand: true
+    }));
+    return [...commands, ...emojis, ...mentions].filter(
+      ({ completed }) => completed.length <= MAX_CHAT_CHARS
+    );
   });
   // By index in `suggested`: the first one again after each letter
   let picked = $derived.by(() => {
@@ -1615,25 +1634,37 @@
     museumDialog.focus();
   };
 
-  // What G does: the last one, or a wheel to choose from while it's held
+  // What G does to others and Y with our body: the last one, or a wheel to choose from while it's held
+  type WheelName = 'touch' | 'act';
   const WHEEL_AFTER_MS = 180;
   let wheelTouches = $derived(WHEEL.filter((touch) => visitors.knownTouches.includes(touch)));
   let lastTouch = $state<TouchName>('slap');
-  let wheel = $state.raw<{ x: number; y: number } | null>(null);
+  let lastAct = $state(0);
+  let wheel = $state.raw<{ name: WheelName; x: number; y: number } | null>(null);
+  let wheelOptions = $derived(
+    wheel?.name === 'act'
+      ? ACTS.map(({ emoji, name }) => ({ emoji, name, label: name }))
+      : wheelTouches.map((touch) => {
+          const { emoji, name, label } = TOUCHES[touch];
+          return { emoji, name, label: label(reach.slap ?? '') };
+        })
+  );
   let wheelPicked = $state<number | null>(null);
   let wheelTimer: ReturnType<typeof setTimeout> | undefined;
   let mouse: { x: number; y: number } | null = null;
 
   /** Around the mouse, or in the middle of the page */
-  function openWheel(at: { x: number; y: number } | null) {
+  function openWheel(name: WheelName, at: { x: number; y: number } | null) {
+    const count = name === 'act' ? ACTS.length : wheelTouches.length;
     // Not over the player on our phone, nor under it
     const isBeside = phonePicture !== null && pageWidth >= 640;
     const width = isBeside ? pageWidth - phonePicture!.width - 32 : pageWidth;
     const inside = (value: number, size: number) => {
-      const margin = Math.min(WHEEL_RADIUS + 50, size / 2);
+      const margin = Math.min(radiusOf(count) + 50, size / 2);
       return Math.min(Math.max(value, margin), size - margin);
     };
     wheel = {
+      name,
       x: inside(at?.x ?? width / 2, width),
       y: inside(at?.y ?? pageHeight / 2, pageHeight)
     };
@@ -1649,7 +1680,7 @@
   }
   // They walked away
   $effect(() => {
-    if (!reach.slap) closeWheel();
+    if (!reach.slap && wheel?.name === 'touch') closeWheel();
   });
 
   function pickTouch(touch: TouchName | null) {
@@ -1660,19 +1691,42 @@
     museum?.touch(touch);
   }
 
-  function pressTouchKey() {
-    if (!reach.slap || wheelTouches.length === 0) return;
+  let actNotice = $state<string | null>(null);
+  let actNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** By index in `ACTS` */
+  function act(index: number | null) {
     closeWheel();
-    if (wheelTouches.length === 1) return pickTouch(wheelTouches[0]);
+    museumDialog.focus();
+    if (index === null || !museum) return;
+    lastAct = index;
+    clearTimeout(actNoticeTimer);
+    actNotice = museum.act(index)
+      ? null
+      : 'Not here: you have to stand, with both feet on the floor';
+    actNoticeTimer = setTimeout(() => (actNotice = null), 4000);
+  }
+
+  function pickOnWheel(index: number | null) {
+    if (wheel?.name === 'act') act(index);
+    else pickTouch(wheelTouches[index ?? -1] ?? null);
+  }
+
+  function pressWheelKey(name: WheelName) {
+    if (name === 'touch' && (!reach.slap || wheelTouches.length === 0)) return;
+    closeWheel();
+    if (name === 'touch' && wheelTouches.length === 1) return pickTouch(wheelTouches[0]);
     wheelTimer = setTimeout(() => {
       wheelTimer = undefined;
-      openWheel(mouse);
+      openWheel(name, mouse);
     }, WHEEL_AFTER_MS);
   }
 
-  function releaseTouchKey() {
-    if (wheelTimer !== undefined) pickTouch(lastTouch);
-    else if (wheel) pickTouch(wheelTouches[wheelPicked ?? -1] ?? null);
+  function releaseWheelKey(name: WheelName) {
+    if (wheelTimer !== undefined) {
+      if (name === 'touch') pickTouch(lastTouch);
+      else if (museum?.stopActing()) closeWheel();
+      else act(lastAct);
+    } else if (wheel?.name === name) pickOnWheel(wheelPicked);
   }
 
   /** The free one we're in. We decorate it right away */
@@ -1718,8 +1772,9 @@
     botMember = visitors.bot()?.member ?? null;
   }
 
-  function complete({ completed }: Suggestion) {
+  function complete({ completed, isCommand }: Suggestion) {
     chatText = completed;
+    if (isCommand) return sendChat();
     chatInput?.focus();
   }
 
@@ -1744,7 +1799,9 @@
   }
 
   function sendChat() {
-    if (chatText.trim()) {
+    const command = actOf(chatText);
+    if (command !== null) act(command);
+    else if (chatText.trim()) {
       visitors.say(chatText, listener);
       museum?.heardUs(chatText);
     }
@@ -2100,7 +2157,7 @@
         run: houseButton(() => museum?.touch(lastTouch)),
         // Holding it does more, see `pressTouchKey`
         own: 'G',
-        more: wheelTouches.length > 1 ? houseButton(() => openWheel(null)) : undefined
+        more: wheelTouches.length > 1 ? houseButton(() => openWheel('touch', null)) : undefined
       });
     }
     if (isInOwnBedroom && !isWatching && !isDecorating) {
@@ -2493,13 +2550,14 @@
       if (!event.repeat) voices.toggleOpen();
       return;
     }
-    if (event.code === 'KeyG') {
-      if (!event.repeat) pressTouchKey();
+    if (event.code === 'KeyG' || event.code === 'KeyY') {
+      if (!event.repeat) pressWheelKey(event.code === 'KeyG' ? 'touch' : 'act');
       return;
     }
     const digit = /^Digit(\d)$/.exec(event.code);
     if (wheel && digit) {
-      pickTouch(wheelTouches[Number(digit[1]) - 1] ?? null);
+      const index = (Number(digit[1]) + 9) % 10;
+      pickOnWheel(index < wheelOptions.length ? index : null);
       return;
     }
     const floor = cabin && ELEVATOR_FLOORS[Number(digit?.[1]) - 1];
@@ -2832,7 +2890,8 @@
     museum?.keyUp(event.code);
     instrumentPanel?.keyUp(event.code);
     if (event.code === 'KeyF') voices.stopTalking();
-    if (event.code === 'KeyG') releaseTouchKey();
+    if (event.code === 'KeyG') releaseWheelKey('touch');
+    if (event.code === 'KeyY') releaseWheelKey('act');
     if (event.key === 'Alt' && alt) {
       event.preventDefault();
       releaseAlt();
@@ -3015,6 +3074,8 @@
           {TRIPODS[tripod]?.name ?? 'in the house'}, for the general channel:
           {photoSeconds > 0 ? `${photoSeconds} s` : 'cheese!'}
         </span>
+      {:else if actNotice}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{actNotice}</span>
       {:else if photoNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{photoNotice}</span
         >
@@ -3715,6 +3776,16 @@
                 {emoji}
               </button>
             {/each}
+            {#if !isRiding && !isWatching && !isPlayingDarts && !playedTable && playedCabinet === null}
+              <button
+                onclick={() => openWheel('act', null)}
+                aria-label="Dance, sit down and more"
+                title="{ACTS[lastAct].name} (Y). Hold it to choose"
+                class="ml-1 size-9 cursor-pointer rounded-full bg-white/10 text-xl hover:bg-white/20"
+              >
+                💃
+              </button>
+            {/if}
             {#if !insideId && !isWatching && !isPlayingDarts && !playedTable && playedCabinet === null}
               {@const vehicle = VEHICLES[settings.vehicle] ?? VEHICLES[0]}
               <button
@@ -3815,14 +3886,15 @@
       onaction={() => museumDialog.focus()}
     />
   {/if}
-  {#if wheel && reach.slap}
-    <TouchWheel
-      options={wheelTouches}
-      username={reach.slap}
+  {#if wheel}
+    <PickWheel
+      options={wheelOptions}
+      title={wheel.name === 'act' ? 'Dance or…' : (reach.slap ?? '')}
+      label={wheel.name === 'act' ? 'What to do' : `What to do to ${reach.slap}`}
       x={wheel.x}
       y={wheel.y}
       bind:picked={wheelPicked}
-      onpick={pickTouch}
+      onpick={pickOnWheel}
     />
   {/if}
 
@@ -4103,6 +4175,14 @@
                 <input
                   type="checkbox"
                   bind:checked={settings.hasMentionSound}
+                  class="size-4 accent-amber-400"
+                />
+              </label>
+              <label class="flex cursor-pointer items-center justify-between gap-3">
+                See yourself while you dance, sit on the floor...
+                <input
+                  type="checkbox"
+                  bind:checked={settings.seesActs}
                   class="size-4 accent-amber-400"
                 />
               </label>

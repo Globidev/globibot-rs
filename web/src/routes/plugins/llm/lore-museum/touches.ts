@@ -77,8 +77,8 @@ export const TOUCHES: Record<TouchName, TouchInfo> = {
 /** From the top, clockwise. Tucking in has its own button, for who lies in a bed */
 export const WHEEL: TouchName[] = ['slap', 'high_five', 'hug', 'kiss', 'pat', 'poke'];
 
-/** In pixels */
-export const WHEEL_RADIUS = 112;
+/** In pixels. Further out when there are many, for them not to touch */
+export const radiusOf = (count: number) => Math.max(112, count * 14);
 const DEAD_ZONE = 36;
 
 /** The one in that direction from the center of a wheel of `count`. Null in its middle */
@@ -90,5 +90,6 @@ export function wheelIndexAt(dx: number, dy: number, count: number): number | nu
 
 export function placeOnWheel(index: number, count: number): { x: number; y: number } {
   const angle = (index / count) * 2 * Math.PI;
-  return { x: WHEEL_RADIUS * Math.sin(angle), y: -WHEEL_RADIUS * Math.cos(angle) };
+  const radius = radiusOf(count);
+  return { x: radius * Math.sin(angle), y: -radius * Math.cos(angle) };
 }

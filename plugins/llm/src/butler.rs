@@ -129,7 +129,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     - A guard dog naps next to the elevator, between patrols. There's also a \
     parrot, who repeats what people write, and a cat who naps by the fire.
     - Keys: E to use what's close, G to slap someone (held, it opens a wheel to hug \
-    them, high five them, blow a kiss, pat or poke them instead), R to eat or drink what's in \
+    them, high five them, blow a kiss, pat or poke them instead), Y to dance (held, it opens a wheel to sit on the floor, lie down, \
+    bow, shrug and more, also with /dance, /sit... in the chat), R to eat or drink what's in \
     one's hands, M for the map, Escape for the menu.";
 
 const BUTLER: &str = "You are Sir Globington Globsworth, the butler of the Movie House: \

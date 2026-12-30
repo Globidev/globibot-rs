@@ -3,8 +3,9 @@
 // with the targets towards -z
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { ARM_LENGTH } from './acts';
 import { fromRange, isInFrontOfRange, RANGE, standAt } from './arena';
-import { ARM_LENGTH, colorsOf, type createCharacter } from './character';
+import { colorsOf, type createCharacter } from './character';
 import { canvasTexture, disposeGroup, newCanvas } from './furniture';
 import { glow } from './living-room';
 import { AIM_Z, buildBlaster, createGallery, createTargets } from './shooting-gallery';

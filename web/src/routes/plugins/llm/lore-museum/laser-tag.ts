@@ -2,11 +2,12 @@
 // round, the points, whose vest is dark, and moves the bots. The website moves people, says who
 // their shots hit, and shows all of it
 import * as THREE from 'three';
+import { ARM_LENGTH } from './acts';
 import { LASER_DOOR } from './arena';
 import { createBriefingRoom } from './laser-briefing';
 import { buildPosters } from './laser-decor';
 import type { StarboardPost } from './starboard';
-import { ARM_LENGTH, createCharacter } from './character';
+import { createCharacter } from './character';
 import { disposeGroup } from './furniture';
 import {
   BASE_LIGHT,

@@ -1,9 +1,10 @@
 // The boxing ring of the arena. The plugin (`boxing.rs`) decides what hits and who wins, and moves
 // the bot. The website moves who fights, sends what they do, and shows it
 import * as THREE from 'three';
+import { ARM_LENGTH } from './acts';
 import { HALF_RING, RING } from './arena';
 import { createRingLooks, CORNER_COLORS } from './boxing-ring';
-import { ARM_LENGTH, createCharacter } from './character';
+import { createCharacter } from './character';
 import { box, disposeGroup } from './furniture';
 import { beep, playSlap } from './sounds';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';

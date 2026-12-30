@@ -2,6 +2,7 @@
 import { wrapText } from './geometry';
 import { LANES, laneX, secondsLeft, type Trivia, type TriviaNow } from './trivia';
 import * as THREE from 'three';
+import { beatAt } from './acts';
 import { mesh } from './accessories';
 import { DINING_CHAIRS, RIG_CHAIR } from './chairs';
 import {
@@ -188,7 +189,7 @@ export function createLivingRoom() {
     tvs,
     showTrivia: danceFloor.showTrivia,
     /** `people` are the ones in the house, us included */
-    update(now: number, people: { x: number; z: number }[]) {
+    update(now: number, people: Dancer[]) {
       const seconds = now / 1000;
       for (const part of moving) part.update(seconds, people);
       for (const [i, { light }] of screens.entries()) {
@@ -321,9 +322,11 @@ function buildRugs(): THREE.Object3D[] {
   ];
 }
 
+/** Whoever is around */
+type Dancer = { x: number; z: number; isDancing?: boolean };
 export type Moving = {
   group: THREE.Group;
-  update: (seconds: number, people: { x: number; z: number }[]) => void;
+  update: (seconds: number, people: Dancer[]) => void;
 };
 
 export function place({ x, y, z, rotationY }: Spot, parts: THREE.Object3D[]): THREE.Group {
@@ -1054,11 +1057,14 @@ function createDanceFloor(): Moving & { showTrivia: (trivia: Trivia | null) => v
         gone[lane] = THREE.MathUtils.clamp(share + (isGone ? change : -change), 0, 1);
       });
       ball.rotation.y = seconds * 0.5;
+      // Goes out from who dances, with the beat
+      const pulse = seconds === 0 ? 0 : 1 - (beatAt(Date.now()) % 1);
       spots.forEach((spot, i) => {
-        const distances = people.map((person) =>
-          Math.hypot(person.x - x - spot.x, person.z - z - spot.z)
-        );
-        const near = Math.max(0, 1 - Math.min(...distances) / 1.6);
+        const lit = people.map((person) => {
+          const reach = person.isDancing ? 1.6 + 1.4 * pulse ** 2 : 1.6;
+          return 1 - Math.hypot(person.x - x - spot.x, person.z - z - spot.z) / reach;
+        });
+        const near = Math.max(0, ...lit);
         // Slow waves, nothing that flashes
         const wave = Math.sin(seconds * 0.8 + spot.column * 0.7 + Math.sin(spot.row * 1.3));
         const hue = (0.72 + seconds * 0.03 + spot.column * 0.035 + spot.row * 0.05) % 1;

@@ -75,6 +75,8 @@ export type Pose = {
   // In a bed: `x` and `z` are where their feet are, `y` is what they lie on. Older versions don't
   // send it
   rest?: Rest | null;
+  // What they do with their whole body, by index in `ACTS`. Older versions don't send it
+  act?: number | null;
 };
 
 export type Rest = 'lying' | 'tucked_in';

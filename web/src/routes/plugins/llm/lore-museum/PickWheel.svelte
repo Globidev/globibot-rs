@@ -1,17 +1,19 @@
 <script lang="ts">
-  import { placeOnWheel, TOUCHES, wheelIndexAt, type TouchName } from './touches';
+  import { placeOnWheel, radiusOf, wheelIndexAt } from './touches';
 
   type Props = {
-    options: TouchName[];
-    username: string;
+    options: { emoji: string; name: string; label: string }[];
+    /** In its middle, before anything is picked */
+    title: string;
+    label: string;
     /** Of its center, on the page */
     x: number;
     y: number;
     picked: number | null;
     /** Null closes it */
-    onpick: (touch: TouchName | null) => void;
+    onpick: (index: number | null) => void;
   };
-  let { options, username, x, y, picked = $bindable(), onpick }: Props = $props();
+  let { options, title, label, x, y, picked = $bindable(), onpick }: Props = $props();
 </script>
 
 <svelte:window
@@ -25,43 +27,41 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="absolute inset-0 z-10 touch-none select-none"
-  onclick={(event) =>
-    onpick(
-      options[wheelIndexAt(event.clientX - x, event.clientY - y, options.length) ?? -1] ?? null
-    )}
+  onclick={(event) => onpick(wheelIndexAt(event.clientX - x, event.clientY - y, options.length))}
 >
   <div
     class="wheel absolute size-0"
     style:left="{x}px"
     style:top="{y}px"
     role="group"
-    aria-label="What to do to {username}"
+    aria-label={label}
   >
     <div
-      class="absolute size-80 -translate-1/2 rounded-full bg-black/80 ring-1 ring-white/15"
+      style:width="{2 * radiusOf(options.length) + 96}px"
+      class="absolute aspect-square -translate-1/2 rounded-full bg-black/80 ring-1 ring-white/15"
     ></div>
     <p class="absolute w-24 -translate-1/2 truncate text-center text-sm font-semibold">
-      {picked === null ? username : TOUCHES[options[picked]].name}
+      {options[picked ?? -1]?.name ?? title}
     </p>
-    {#each options as touch, i (touch)}
+    {#each options as option, i (option.name)}
       {@const place = placeOnWheel(i, options.length)}
       <button
         onclick={(event) => {
           event.stopPropagation();
-          onpick(touch);
+          onpick(i);
         }}
         style:left="{place.x}px"
         style:top="{place.y}px"
-        aria-label={TOUCHES[touch].label(username)}
+        aria-label={option.label}
         class="absolute flex size-20 -translate-1/2 cursor-pointer flex-col items-center justify-center rounded-full text-3xl transition-transform {picked ===
         i
           ? 'scale-115 bg-amber-400 text-amber-950'
           : 'bg-white/10'}"
       >
-        {TOUCHES[touch].emoji}
+        {option.emoji}
         <span class="text-[0.65rem] leading-tight font-semibold">
-          {TOUCHES[touch].name}
-          <kbd class="opacity-60 pointer-coarse:hidden">{i + 1}</kbd>
+          {option.name}
+          <kbd class="opacity-60 pointer-coarse:hidden">{(i + 1) % 10}</kbd>
         </span>
       </button>
     {/each}

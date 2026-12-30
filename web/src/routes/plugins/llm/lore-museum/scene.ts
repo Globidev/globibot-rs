@@ -1,6 +1,7 @@
 import { TOUCHES } from './touches';
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { ACTS } from './acts';
 import { buildBlanket, buildPointer, colorsOf, createCharacter } from './character';
 import {
   citySigns,
@@ -632,13 +633,14 @@ export type Position = {
   avatarUrl: string;
   // The button they pressed in the elevator
   goingTo: Floor | null;
+  isDancing: boolean;
 };
 
 /**
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.90.0';
+const MUSEUM_VERSION = '1.91.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -735,6 +737,11 @@ const TELEPORT_DISTANCE = 8;
 const OWN_LAYER = 2;
 // Closer to our eyes than this they'd fill the view
 const TOO_CLOSE = 0.6;
+// How far away we see ourselves dance, and how long it takes to get there
+const ACT_DISTANCE = 3;
+const ACT_VIEW_SECONDS = 0.5;
+// Of the camera, from behind us: almost in front, otherwise from the side
+const ACT_SIDES = [2.5, -2.5, 1.6, -1.6, 0];
 // Of who brings something to the couch: from how close to the TV on, and how long it takes them to
 // get in front of who ordered, to stay there once it's theirs, and to leave
 const PASS_DISTANCE = 14;
@@ -961,6 +968,7 @@ export function createLoreMuseum(
   function updateOwnDoner() {
     const isShown =
       deskView === 0 &&
+      actView === 0 &&
       tvView === 0 &&
       dartsView === 0 &&
       arcadeView === 0 &&
@@ -2213,7 +2221,7 @@ export function createLoreMuseum(
     playedNoteAgo += seconds;
     const move = Math.exp(-playedNoteAgo * 12) * (reducedMotion.matches ? 0 : 1);
     for (const [index, held] of ownHeld) {
-      held.visible = index === own;
+      held.visible = index === own && actView === 0;
       const isSaxophone = index === SAXOPHONE;
       // Next to its keys on the page
       const halfWidth = 0.8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
@@ -2625,7 +2633,7 @@ export function createLoreMuseum(
     const change = reducedMotion.matches ? 1 : seconds / BED_VIEW_SECONDS;
     bedView = THREE.MathUtils.clamp(bedView + (ownBed ? change : -change), 0, 1);
     if (bedView > 0) camera.position.lerp(pillow, THREE.MathUtils.smoothstep(bedView, 0, 1));
-    if (shove.isHit && shove.age < 1 && !reducedMotion.matches) {
+    if (shove.isHit && shove.age < 1 && !reducedMotion.matches && actView === 0) {
       const hit = Math.exp(-shove.age * 5);
       camera.rotation.set(visitor.pitch, visitor.yaw + 0.5 * hit, 0.3 * hit);
     }
@@ -3416,14 +3424,16 @@ export function createLoreMuseum(
               z: at.z,
               username,
               avatarUrl: avatar_url ?? DEFAULT_AVATAR,
-              goingTo: FLOORS[pose.going_to ?? -1] ?? null
+              goingTo: FLOORS[pose.going_to ?? -1] ?? null,
+              isDancing: ACTS[pose.act ?? -1]?.isDance ?? false
             }
           ]
         : [];
     });
     const avatarUrl = callbacks.ownMember()?.avatar_url ?? DEFAULT_AVATAR;
     const { goingTo } = elevatorRide;
-    return [{ id: null, x, z, username: 'You', avatarUrl, goingTo }, ...others];
+    const isDancing = (ownAct && ACTS[ownAct.index].isDance) ?? false;
+    return [{ id: null, x, z, username: 'You', avatarUrl, goingTo, isDancing }, ...others];
   }
 
   function updatePool(seconds: number, now: number) {
@@ -3753,6 +3763,7 @@ export function createLoreMuseum(
           pose.seat != null || (pose.place === null && chairAt(pose, chairs) !== undefined),
         isTvOn: pose.seat != null && onTvAt(tvOfSeat(pose.seat)) !== null,
         rest: pose.rest,
+        act: pose.act,
         point: at ? { at, eye: camera.position } : null
       });
 
@@ -4042,6 +4053,7 @@ export function createLoreMuseum(
       isWriting: false,
       isCrouching: isCrouching(),
       isSitting: ownChair !== null,
+      act: ownAct?.index ?? null,
       point: pointing && { at: pointing.at, eye }
     });
     character.group.updateMatrixWorld();
@@ -4066,6 +4078,10 @@ export function createLoreMuseum(
 
     isBodyShown = true;
     const { group, parts } = character;
+    if (actView > 0 && camera.position.distanceTo(actMiddle) > TOO_CLOSE) {
+      group.visible = true;
+      return;
+    }
     character.seeAsOurs(true);
     group.visible = true;
     if (ownBed) {
@@ -4077,7 +4093,7 @@ export function createLoreMuseum(
       group.position.x += Math.sin(group.rotation.y) * back;
       group.position.z += Math.cos(group.rotation.y) * back;
       // On a step, not above our eyes
-      if (!ride && !ownChair) group.position.y += Math.min(extraHeight, 0);
+      if (!ride && !ownChair && !ownAct) group.position.y += Math.min(extraHeight, 0);
     }
     const { leftArm, rightArm } = parts;
     if (ride && VEHICLES[ride.index].posture !== 'standing') {
@@ -4284,6 +4300,8 @@ export function createLoreMuseum(
   let sentAt = 0;
   /** On a chair, only our head would turn that far */
   function bodyYaw() {
+    // We look around ourselves, not with our body
+    if (ownAct) return ownAct.yaw;
     if (!ownChair) return visitor.yaw;
     const { yaw } = ownChair.chair;
     return yaw + THREE.MathUtils.clamp(angleBetween(yaw, visitor.yaw), -0.6, 0.6);
@@ -4334,7 +4352,8 @@ export function createLoreMuseum(
       point,
       seat: ownSeat?.seat ?? null,
       going_to: elevatorRide.goingTo && FLOORS.indexOf(elevatorRide.goingTo),
-      rest: ownBed?.rest ?? null
+      rest: ownBed?.rest ?? null,
+      act: ownAct?.index ?? null
     };
     const json = JSON.stringify(pose);
     if (json === sentPose) return;
@@ -4366,6 +4385,94 @@ export function createLoreMuseum(
     callbacks.onenter(insideId);
   }
 
+  // What we do with our whole body, until we walk away. We face the same way meanwhile
+  let ownAct: { index: number; yaw: number; age: number } | null = null;
+  // From 0, our own eyes, to 1, a few steps away
+  let actView = 0;
+  let actSide = 0;
+  let actDistance = 0;
+  // Of our body
+  const actMiddle = new THREE.Vector3();
+
+  const canAct = () =>
+    !ride &&
+    !ownBed &&
+    !isWatching &&
+    !isWriting &&
+    !isPlaying() &&
+    !isSwimming &&
+    !isOnGrid &&
+    !attraction &&
+    !isInLaser() &&
+    fallAge === null &&
+    jump.speed === 0 &&
+    !isCrouching();
+
+  /** Ends with the first step, a jump, or anything else to do */
+  function updateAct(seconds: number) {
+    if (!ownAct) return;
+    ownAct.age += seconds;
+    const [right, forward] = moveKeys();
+    const isWalking = right !== 0 || forward !== 0 || path.length > 0;
+    const isOver = ownAct.age > (ACTS[ownAct.index].seconds ?? Infinity);
+    if (isOver || isWalking || ownChair || !canAct()) ownAct = null;
+  }
+
+  const behind = (yaw: number, pitch: number) =>
+    new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(pitch),
+      -Math.sin(pitch),
+      Math.cos(yaw) * Math.cos(pitch)
+    );
+  /** How far the camera can go from us, before a wall or furniture */
+  function roomTowards(direction: THREE.Vector3) {
+    let distance = 0;
+    while (distance < ACT_DISTANCE) {
+      const next = actMiddle.clone().addScaledVector(direction, distance + 0.2);
+      const isInside = topsAt(next).some(
+        ({ bottom, top }) => bottom < next.y && next.y < top + 0.2
+      );
+      if (isInside || !canStand(next.x, next.z)) break;
+      distance += 0.2;
+    }
+    return distance;
+  }
+
+  function updateActView(seconds: number) {
+    const change = reducedMotion.matches ? 1 : seconds / ACT_VIEW_SECONDS;
+    const isSeen = ownAct !== null && settings.seesActs;
+    const before = actView;
+    actView = THREE.MathUtils.clamp(actView + (isSeen ? change : -change), 0, 1);
+    if (actView === 0) return;
+    if (ownAct) {
+      const { yaw, index } = ownAct;
+      const { middle = 0, eyes = EYE_HEIGHT } = ACTS[index];
+      const { x, z } = visitor.position;
+      const y = jump.height + eyes * 0.65;
+      actMiddle.set(x - Math.sin(yaw) * middle, y, z - Math.cos(yaw) * middle);
+      if (before === 0) {
+        const rooms = ACT_SIDES.map((side) => roomTowards(behind(yaw + side, 0)));
+        const enough = Math.min(2.2, Math.max(...rooms));
+        actSide = ACT_SIDES[rooms.findIndex((room) => room >= enough)];
+        actDistance = ACT_DISTANCE;
+      }
+    }
+    const share = THREE.MathUtils.smoothstep(actView, 0, 1);
+    const yaw = visitor.yaw + actSide * share;
+    // From higher when we're on the floor
+    const above = actMiddle.y - jump.height < 0.8 ? 0.45 : 0.15;
+    const seenFrom = THREE.MathUtils.clamp(visitor.pitch - above, -1.2, 0.3);
+    const pitch = THREE.MathUtils.lerp(visitor.pitch, seenFrom, share);
+    const direction = behind(yaw, pitch);
+    const room = roomTowards(direction);
+    // Never through a wall, and back without a jump
+    actDistance = Math.min(room, actDistance + (room - actDistance) * (1 - Math.exp(-6 * seconds)));
+    const seen = actMiddle.clone().addScaledVector(direction, actDistance);
+    seen.y = THREE.MathUtils.clamp(seen.y, jump.height + 0.2, jump.height + 2.6);
+    camera.position.lerp(seen, share);
+    camera.rotation.set(pitch, yaw, 0);
+  }
+
   function updateCamera(seconds: number) {
     const change = reducedMotion.matches ? 1 : seconds / DESK_VIEW_SECONDS;
     const room = insideId === null ? undefined : rooms.get(insideId);
@@ -4373,7 +4480,10 @@ export function createLoreMuseum(
     deskView = THREE.MathUtils.clamp(deskView + (isAtDesk ? change : -change), 0, 1);
     camera.position.copy(visitor.position);
     const sittingHeight = ownChair && EYE_HEIGHT - 0.2 + ownChair.chair.height - SEAT_HEIGHT;
-    const eyeHeight = ride ? VEHICLES[ride.index].eyeHeight : (sittingHeight ?? EYE_HEIGHT);
+    const actHeight = ownAct && ACTS[ownAct.index].eyes;
+    const eyeHeight = ride
+      ? VEHICLES[ride.index].eyeHeight
+      : (sittingHeight ?? actHeight ?? EYE_HEIGHT);
     const rise = reducedMotion.matches ? 1 : 1 - Math.exp(-10 * seconds);
     extraHeight += (eyeHeight - EYE_HEIGHT - extraHeight) * rise;
     camera.position.y += extraHeight + jump.height - crouch * CROUCH_DEPTH;
@@ -4386,6 +4496,7 @@ export function createLoreMuseum(
     const deskFov = DEFAULT_SETTINGS.fov + extraFov;
     camera.fov = THREE.MathUtils.lerp(settings.fov + extraFov, deskFov, share);
     camera.updateProjectionMatrix();
+    updateActView(seconds);
     updateTvView(seconds);
     updateDartsView(seconds);
     updateArcadeView(seconds);
@@ -4713,6 +4824,7 @@ export function createLoreMuseum(
     updateElevator(seconds, now);
     updateTrain();
     updateHeight(seconds);
+    updateAct(seconds);
     updateTrivia(seconds);
     updateInside();
     updatePlace();
@@ -4788,6 +4900,23 @@ export function createLoreMuseum(
   return {
     show,
     takePhoto,
+    /** By index in `ACTS`. False when it can't be done here */
+    act(index: number): boolean {
+      const { canHold } = ACTS[index];
+      // It takes both hands, or a seat
+      if (ownInstrument() !== null && (!canHold || ownChair)) return false;
+      if (!canAct()) return false;
+      leaveChair();
+      path = [];
+      ownAct = { index, yaw: ownAct?.yaw ?? visitor.yaw, age: 0 };
+      return true;
+    },
+    /** Whether there was something to stop */
+    stopActing() {
+      const wasActing = ownAct !== null;
+      ownAct = null;
+      return wasActing;
+    },
     /** Once */
     showArts(arts: Art[]) {
       artsToHang = arts;
