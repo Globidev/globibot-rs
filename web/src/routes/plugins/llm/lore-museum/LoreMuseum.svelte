@@ -3,12 +3,12 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import {
     DONER,
-    FIRST_SNACK,
     heldSnack,
     IN_RIGHT_HAND,
     isWorn,
     PHONE,
     SECOND_DONER,
+    SNACK_ACCESSORIES,
     toggleAccessory
   } from './accessories';
   import { saveVisit, wasLongAway } from './last-visit';
@@ -18,7 +18,7 @@
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
-  import { DISHES } from './orders';
+  import { COOKS, dishOf } from './orders';
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import BankPanel from './BankPanel.svelte';
   import BedroomPanel from './BedroomPanel.svelte';
@@ -82,7 +82,14 @@
   import RemotePanel from './RemotePanel.svelte';
   import { clipOf, clipUrl, lookUpClip, MAX_CLIPS, MAX_CLIPS_EACH, type ClipLink } from './clips';
   import { createRadio, DUCKED, loudnessAt } from './radio';
-  import { CONTROLS_BOTTOM, parseChannel, phonePlayer, watchLayout, watchOptions } from './tv';
+  import {
+    CONTROLS_BOTTOM,
+    parseChannel,
+    phoneBeside,
+    phonePlayer,
+    watchLayout,
+    watchOptions
+  } from './tv';
   import TvPlayer from './TvPlayer.svelte';
   import { FIRST_BEDROOM_TV } from './house';
   import { STAND_COUNT } from './arena';
@@ -188,7 +195,10 @@
     ],
     ['X', 'Sit down, or get up'],
     ['Other letters', 'What the buttons above the emotes say'],
-    ['P', 'Take out your phone, or put it away: a map, who is here, your chips, doner and music'],
+    [
+      'P',
+      'Take out your phone, or put it away: a map, who is here, your chips, music, and food that is brought to you'
+    ],
     ['B', 'Ask the butler'],
     [`1 to ${ELEVATOR_FLOORS.length}`, 'In the elevator: pick a floor'],
     ['M', 'Map, to travel anywhere'],
@@ -944,9 +954,13 @@
   let setAside = $state(0);
   let phoneApp = $state<PhoneApp | null>(null);
   let isTypingOnPhone = $state(false);
+  // On the couches it's next to the player, or under it
+  let phonePlace = $derived(
+    isWatching ? phoneBeside(pageWidth, pageHeight, watchOptions(settings, screen)) : null
+  );
   // It leaves its place to everything else on the right, and to what takes both hands
   let hasRoomForPhone = $derived(
-    !isWatching &&
+    (!isWatching || phonePlace !== null) &&
       !selected &&
       !isWriting &&
       !isDecorating &&
@@ -1192,7 +1206,10 @@
             // Putting something in a hand takes out what was there
             const changed = snack ?? held;
             if (changed === null || (changed === held && snack !== null)) return;
-            settings.accessories = toggleAccessory(settings.accessories, FIRST_SNACK + changed);
+            settings.accessories = toggleAccessory(
+              settings.accessories,
+              SNACK_ACCESSORIES[changed]
+            );
           },
           onfinishdoner: () => {
             holdDoners(heldDoners - 1);
@@ -1220,10 +1237,15 @@
             ) ?? null,
           guestbookNews: () => roomNews,
           orders: () => visitors.orders,
-          ontakeorder: ({ dish }) => {
+          ontakeorder: (order) => {
             visitors.takeOrder();
             isOrdering = false;
-            holdDoners(DISHES[dish]?.count ?? 1);
+            const { count, snack } = dishOf(order);
+            if (snack === null) holdDoners(count);
+            else if (heldSnack(settings.accessories) !== snack) {
+              const accessory = SNACK_ACCESSORIES[snack];
+              settings.accessories = toggleAccessory(settings.accessories, accessory);
+            }
           },
           onbinorder: visitors.binOrder,
           takeTouches: visitors.takeTouches,
@@ -1303,6 +1325,8 @@
           onwatch: (tv) => {
             isWatching = tv !== null;
             if (tv !== null) watchedTv = tv;
+            // What's on is right there
+            if (isWatching && phoneApp === 'tv') phoneApp = null;
             wakeControls();
             channelText = '';
             channelHint = '';
@@ -1618,6 +1642,12 @@
     travels++;
   }
 
+  function putPhoneAway() {
+    if (phoneApp) phoneApp = null;
+    else togglePhone();
+    museumDialog.focus();
+  }
+
   /** Goes back one step. The house is only left from the menu */
   function goBack() {
     // Some browsers also tell us about the Escape that frees the mouse
@@ -1636,6 +1666,7 @@
     else if (isReadingGuestbook) isReadingGuestbook = false;
     else if (isChatting) isChatting = false;
     else if (isPickingSong) isPickingSong = false;
+    else if (isWatching && isPhoneShown) putPhoneAway();
     else if (isWatching) museum?.standUp();
     else if (selected || isWriting) closePanel();
     else if (isDecorating) wantsToDecorate = false;
@@ -1643,11 +1674,8 @@
     else if (counter) wantsCounter = false;
     else if (isPickingMusic) wantsMusic = false;
     else if (isDrawing) wantsToDraw = false;
-    else if (isPhoneShown) {
-      if (phoneApp) phoneApp = null;
-      else togglePhone();
-      museumDialog.focus();
-    } else if (ownInstrument !== null) putDownInstrument();
+    else if (isPhoneShown) putPhoneAway();
+    else if (ownInstrument !== null) putDownInstrument();
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
     else if (playedTable) leaveTable(playedTable);
@@ -1858,7 +1886,8 @@
       const names: Record<string, string> = {
         Doner: '🥙 Take a bite',
         'Pizza slice': '🍕 Take a bite',
-        Tea: '🍵 Take a sip'
+        Tea: '🍵 Take a sip',
+        Champagne: '🥂 Take a sip'
       };
       add({
         name: names[reach.snack] ?? '🍺 Take a sip',
@@ -2846,6 +2875,7 @@
 
   {#if isOrdering && visitors.orders && !isWatching && !isTriviaShown}
     <OrderPanel
+      cooks={COOKS.slice(0, 1)}
       queue={visitors.orders.queue}
       ownId={visitors.ownId}
       onorder={visitors.orderFood}
@@ -2916,7 +2946,8 @@
     {#if fits}
       <TvPlayer {visitors} tv={watchedTv} rect={player} />
     {/if}
-    {#if screen?.clips && settings.hasClipQueue}
+    <!-- Our phone is there instead while it's out -->
+    {#if screen?.clips && settings.hasClipQueue && !isPhoneShown}
       <ClipQueue
         {visitors}
         tv={watchedTv}
@@ -2927,7 +2958,7 @@
         onaction={() => museumDialog.focus()}
         onclose={houseButton(() => (settings.hasClipQueue = false))}
       />
-    {:else if screen?.tv && !clip && chat}
+    {:else if screen?.tv && !clip && chat && settings.hasTwitchChat && !(screen.clips && settings.hasClipQueue)}
       <iframe
         title="Twitch chat of {screen?.tv.channel}"
         src="https://www.twitch.tv/embed/{screen?.tv.channel}/chat?{new URLSearchParams({
@@ -2937,7 +2968,7 @@
         style:top="{chat.top}px"
         style:width="{chat.width}px"
         style:height="{chat.height}px"
-        class="absolute rounded bg-[#18181b]"
+        class="absolute rounded bg-[#18181b] {isPhoneShown ? 'invisible' : ''}"
       ></iframe>
     {/if}
     <div
@@ -3496,6 +3527,7 @@
       {visitors}
       {museum}
       tvPicture={phonePicture}
+      place={phonePlace}
       doors={content.doors}
       phoneCase={outfitChoice(ownOutfit, 'phoneCase')}
       {hasRadioProblem}

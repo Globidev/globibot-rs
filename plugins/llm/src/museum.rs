@@ -1656,7 +1656,7 @@ impl Museum {
             Some(people.orders.customers().join(", "))
                 .filter(|names| !names.is_empty())
                 .map(|names| {
-                    format!("Doner orders the bossman is on, the first one first: {names}")
+                    format!("People waiting for food or champagne they ordered, the first one first: {names}")
                 }),
         ];
         Some(Situation {

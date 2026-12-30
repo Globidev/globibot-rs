@@ -91,13 +91,17 @@ import {
 import { createAudience } from './audience';
 import { createSecrets, type SecretPanel } from './secrets';
 import type { SecretNews } from './secrets-card';
-import { bossmanAt, createBossman, createShop, deliveryAt } from './bossman';
+import { createBossman, createShop } from './bossman';
 import {
   BIN_MS,
+  binLine,
+  type Cook,
+  COOKS,
   createErrand,
-  DISHES,
-  errandLine,
   type Doing,
+  dishOf,
+  errandLine,
+  KITCHENS,
   type Order,
   type OrdersNow
 } from './orders';
@@ -609,7 +613,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.73.2';
+const MUSEUM_VERSION = '1.74.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -706,6 +710,11 @@ const TELEPORT_DISTANCE = 8;
 const OWN_LAYER = 2;
 // Closer to our eyes than this they'd fill the view
 const TOO_CLOSE = 0.6;
+// Of who brings something to the couch: from how close to the TV on, and how long it takes them to
+// get in front of who ordered, to stay there once it's theirs, and to leave
+const PASS_DISTANCE = 14;
+const PASS_SECONDS = 2.5;
+const SERVED_SECONDS = 1.5;
 // From the eye, of who watches the TV with us
 const AUDIENCE_DISTANCE = 1.2;
 // Bubbles under the TV: the rest is in the chat
@@ -1266,13 +1275,11 @@ export function createLoreMuseum(
   let tvEye = new THREE.Vector3();
   const cinema = createCinemaLights(sky, sun, house.lamps, stream.smallPicture);
   scene.add(cinema.group);
-  // Who has the last doner of the bossman, while we watch
-  let served: { round: number; userId: string; hasIt: boolean } | null = null;
-  const donerOf = (userId: string) => (served?.hasIt && served.userId === userId ? 1 << DONER : 0);
+  // Who's in front of the couch with an order for someone. `way` goes from -1, on the left of
+  // everyone, to 0, in front of them, and to 1, on the right
+  let pass: { cook: Cook; order: Order; way: number; heldFor: number } | null = null;
   const audience = createAudience();
   aroundTv.add(audience.group);
-  // The last one he shouted about
-  let deliveredRound = -1;
   const crowd = createCrowd();
   // Who's there, and where the others see them
   let inAudience: { person: Person; yaw: number }[] = [];
@@ -3613,7 +3620,7 @@ export function createLoreMuseum(
 
       const { group } = character;
       dress(character, member.user_id);
-      character.wear(pose.accessories | donerOf(member.user_id));
+      character.wear(pose.accessories);
       const instrument = callbacks.instruments()?.indexOf(id) ?? -1;
       character.hold(instrument === -1 ? null : instrument);
       character.ride(pose.vehicle ?? null, surroundings?.texture ?? null);
@@ -3692,7 +3699,6 @@ export function createLoreMuseum(
       character.group.position.set(spot.x, spot.y, spot.z);
       character.group.rotation.y = spot.rotationY;
       dress(character, user_id);
-      character.wear(donerOf(user_id));
       if (lounger.said !== null)
         character.say(watchesWithUs(lounger.seat) ? shorten(lounger.said) : lounger.said);
       if (lounger.said) lookAt(user_id);
@@ -3712,22 +3718,32 @@ export function createLoreMuseum(
 
   let bossman: (ReturnType<typeof createBossman> & { avatarUrl: string }) | null = null;
 
-  const errand = createErrand();
-  // Null while there are no orders
+  const errands = {
+    bossman: createErrand('bossman'),
+    sal: createErrand('sal'),
+    butler: createErrand('butler')
+  };
+  // With the first order. Null while there are none
   let errandDoing: Doing | null = null;
   // To say or send it only once
-  let errandStep = '';
+  const errandSteps: Partial<Record<Cook, string>> = {};
   let takenOrder: number | null = null;
   let binnedOrder: number | null = null;
 
-  /** Where the bossman is with the orders. Null when there are none */
-  function bringOrders(seconds: number) {
+  /** Where one of them is with the orders. Null when that's where they are without any: `usual` */
+  function bringOrders(
+    cook: Cook,
+    seconds: number,
+    usual: { x: number; z: number } | null,
+    say: (text: string) => void
+  ) {
     const orders = callbacks.orders();
-    const order = orders?.queue[0] ?? null;
+    const first = orders?.queue[0] ?? null;
+    const order = first && dishOf(first).cook === cook ? first : null;
     const now = performance.now();
     const isOurs = order !== null && order.customer === callbacks.ownId();
     const customer = order && positions().find(({ id }) => id === (isOurs ? null : order.customer));
-    const state = errand.update(
+    const state = errands[cook].update(
       seconds,
       now,
       order && {
@@ -3735,26 +3751,27 @@ export function createLoreMuseum(
         firstSince: orders!.firstSince,
         customer: customer && floorAt(customer) === 'house' ? customer : null
       },
-      bossmanAt(Date.now() / 1000)
+      usual
     );
-    errandDoing = state?.doing ?? null;
+    if (order) errandDoing = state?.doing ?? null;
+    else if (!first) errandDoing = null;
     const step = state ? `${order?.number} ${state.doing}` : '';
-    if (state && step !== errandStep) {
+    if (state && step !== errandSteps[cook]) {
       const line = errandLine(state.doing, order);
-      if (line) bossman?.say(line, true);
+      if (line) say(line);
     }
-    errandStep = step;
+    errandSteps[cook] = step;
     if (order && isOurs && state?.doing === 'serving' && takenOrder !== order.number) {
       takenOrder = order.number;
+      if (dishOf(order).snack !== null) snacking.fill();
       callbacks.ontakeorder(order);
     }
     if (order && now - orders!.firstSince > BIN_MS && binnedOrder !== order.number) {
       binnedOrder = order.number;
-      bossman?.say(`NUMBER ${order.number} IS IN THE BIN!`, true);
+      say(binLine(order));
       callbacks.onbinorder(order.number);
     }
-    const isCarrying = state && state.doing !== 'cooking' && state.doing !== 'returning';
-    return state && { ...state, count: isCarrying ? (DISHES[order!.dish]?.count ?? 1) : 0 };
+    return state;
   }
 
   function updateBossman(seconds: number) {
@@ -3772,9 +3789,12 @@ export function createLoreMuseum(
     }
     if (bot.said !== null) bossman.say(bot.said);
     bot.said = null;
-    bossman.update(seconds, positions(), bringOrders(seconds));
-    // Until `deliver`
-    bossman.group.matrixAutoUpdate = true;
+    const { say } = bossman;
+    bossman.update(
+      seconds,
+      positions(),
+      bringOrders('bossman', seconds, KITCHENS.bossman.counter.at, (text) => say(text, true))
+    );
     const { x, z } = bossman.group.position;
     bossman.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
   }
@@ -3872,12 +3892,15 @@ export function createLoreMuseum(
       newYear && butlerLine(newYear),
       callbacks.guestbookNews(),
       callbacks.takeIdeaNews,
-      callbacks.honoured()
+      callbacks.honoured(),
+      bringOrders('butler', seconds, butler.usual(newYear !== null), butler.say)
     );
     const answer = callbacks.takeButlerAnswer();
     if (answer) butler.say(answer);
     const { x, z } = butler.group.position;
-    butler.group.visible = Math.hypot(x - camera.position.x, z - camera.position.z) > TOO_CLOSE;
+    const distance = Math.hypot(x - camera.position.x, z - camera.position.z);
+    // Always on their way past the couch, see `deliver`
+    butler.group.visible = distance > TOO_CLOSE || !butler.group.matrixAutoUpdate;
   }
 
   const view = new THREE.Frustum();
@@ -4394,16 +4417,12 @@ export function createLoreMuseum(
     if (ownCharacter) ownCharacter.group.visible = false;
     if (!isShown) {
       audience.stopEffect();
-      served = null;
-      bossman?.watch(null);
+      endPass();
       return;
     }
 
     if (ownCharacter && isWatching) {
-      ownCharacter.wear(
-        settings.accessories |
-          donerOf(people.find(({ person }) => person === ownCharacter)?.userId ?? '')
-      );
+      ownCharacter.wear(settings.accessories);
       ownCharacter.ride(null, null);
       ownCharacter.speak(callbacks.isTalking());
       ownCharacter.update(seconds, {
@@ -4440,40 +4459,54 @@ export function createLoreMuseum(
         room: audience.roomAt(i)
       });
     });
-    deliver(people);
-    // Not while he walks past the real TV
-    if (column && bossman?.group.matrixAutoUpdate) bossman.group.visible = false;
+    deliver(people, seconds);
+    // Not while they walk past the real TV
+    for (const cook of cooks()) {
+      if (column && cook.group.matrixAutoUpdate) cook.group.visible = false;
+    }
   }
 
-  /** The bossman comes by with a doner for someone, while the TV is on */
-  function deliver(people: ReturnType<typeof watchers>) {
-    if (!bossman || errandDoing || people.length === 0 || onTvAt(watchedTv) === null) {
-      served = null;
-      bossman?.watch(null);
-      return;
-    }
-    const { round, seat, way, isServed } = deliveryAt(Date.now() / 1000, people.length);
-    // It stays theirs when people come and go
-    if (served?.round !== round) served = { round, userId: people[seat].userId, hasIt: false };
-    const index = people.findIndex(({ userId }) => userId === served?.userId);
-    if (way === null || index === -1) {
-      bossman.watch(null);
-      if (isServed) served.hasIt = true;
-      return;
-    }
-    const { userId, username, person } = people[index];
-    const room = audience.walkPast(bossman.group, index, way);
-    bossman.watch({ gaze: 0, cheer: 0, room });
-    if (way === 0 && deliveredRound !== round) {
-      deliveredRound = round;
-      bossman.say(`LARGE DONER FOR ${username.toUpperCase()}!`);
-      lookAt(userId);
-    }
-    if (isServed && !served.hasIt) {
-      served.hasIt = true;
-      person.showEmote('🥙');
-    }
+  const cookOf = (cook: Cook) =>
+    ({
+      bossman,
+      sal: { group: pizzeria.sal, watch: pizzeria.watch },
+      butler
+    })[cook];
+  const cooks = () => COOKS.flatMap(({ cook }) => cookOf(cook) ?? []);
+
+  /** Back where the others see them */
+  function endPass() {
+    if (pass) cookOf(pass.cook)?.watch(null);
+    pass = null;
+    for (const { group } of cooks()) group.matrixAutoUpdate = true;
+    pizzeria.sal.visible = true;
   }
+
+  /** Whoever brings an order to someone on this couch squeezes past the others, once */
+  function deliver(people: ReturnType<typeof watchers>, seconds: number) {
+    const first = callbacks.orders()?.queue[0];
+    const isComing = errandDoing === 'bringing' || errandDoing === 'serving';
+    if (!pass && first && isComing) {
+      const { cook } = dishOf(first);
+      const at = cookOf(cook)?.group.position;
+      const isClose =
+        at && Math.hypot(at.x - watchedPlace.x, at.z - watchedPlace.z) < PASS_DISTANCE;
+      if (isClose) pass = { cook, order: first, way: -1, heldFor: 0 };
+    }
+    const userId = pass?.order.member.user_id;
+    const index = people.findIndex((one) => one.userId === userId);
+    const cook = pass && cookOf(pass.cook);
+    if (!pass || !cook || index === -1 || pass.way >= 1) return endPass();
+    if (pass.way < 0) {
+      pass.way = Math.min(pass.way + seconds / PASS_SECONDS, 0);
+      if (pass.way === 0) people[index].person.showEmote(emojiOf(pass.cook));
+    } else if (first?.number !== pass.order.number) {
+      pass.heldFor += seconds;
+      if (pass.heldFor > SERVED_SECONDS) pass.way += seconds / PASS_SECONDS;
+    }
+    cook.watch({ gaze: 0, cheer: 0, room: audience.walkPast(cook.group, index, pass.way) });
+  }
+  const emojiOf = (cook: Cook) => COOKS.find((one) => one.cook === cook)!.emoji;
 
   const lookAt = (userId: string) => (looked = { userId, at: performance.now() });
   const shorten = (text: string) =>
@@ -4614,7 +4647,12 @@ export function createLoreMuseum(
     updateTripods();
     updatePool(seconds, now);
     pub.update(seconds, reducedMotion.matches ? 0 : now, visitor.position);
-    pizzeria.update(seconds, reducedMotion.matches ? 0 : now, positions());
+    pizzeria.update(
+      seconds,
+      reducedMotion.matches ? 0 : now,
+      positions(),
+      bringOrders('sal', seconds, KITCHENS.sal.counter.at, pizzeria.say)
+    );
     const salAnswer = callbacks.takeSalAnswer();
     if (salAnswer) pizzeria.say(salAnswer);
     updateOwnDoner();

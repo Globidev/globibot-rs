@@ -172,7 +172,7 @@ export function createAudience() {
       });
       group.updateMatrixWorld();
     },
-    /** Someone who squeezes past, see `deliveryAt`. Gives the room for their bubble */
+    /** Someone who squeezes past, see `deliver` in `scene.ts`. Gives the room for their bubble */
     walkPast(person: THREE.Group, seat: number, way: number) {
       const { row, x: seatX } = placeOf(seat);
       const edge = (width / 2 + 0.5) * Math.sign(way);

@@ -1,8 +1,16 @@
 import { expect, it } from 'vitest';
-import { bossmanAt, ROUND_SECONDS } from './bossman';
-import { canStandOnFloors, isFurnitureAt } from './floors';
+import { butlerAt, ROUND_SECONDS } from './butler';
+import { canStandOnFloors, floorAt, isFurnitureAt } from './floors';
 import { HOUSE_ZONES } from './house';
-import { createErrand, orderShout, statusLine, type Order } from './orders';
+import {
+  createErrand,
+  DISHES,
+  errandLine,
+  KITCHENS,
+  orderShout,
+  statusLine,
+  type Order
+} from './orders';
 import { findWay } from './way';
 
 const order: Order = {
@@ -43,37 +51,64 @@ it('finds a way from everywhere to everywhere in the house', () => {
   // Slow on a busy computer
 }, 20_000);
 
-it('cooks, brings it wherever they are, and goes back to his round', () => {
-  for (const [start, zone] of HOUSE_ZONES.entries()) {
-    const errand = createErrand();
-    // From different parts of his round
-    let clock = (start / HOUSE_ZONES.length) * ROUND_SECONDS;
-    const doing: string[] = [];
-    let seconds = 0;
-    const step = (isOrdered: boolean, customer: { x: number; z: number } | null) => {
-      seconds += 0.05;
-      clock += 0.05;
-      const delivery = isOrdered ? { order, firstSince: 0, customer } : null;
-      const state = errand.update(0.05, seconds * 1000, delivery, bossmanAt(clock));
-      if (state && doing.at(-1) !== state.doing) doing.push(state.doing);
-      return state;
-    };
-    while (step(true, zone)?.doing !== 'serving' && seconds < 60) /* on his way */ ;
-    expect([zone.name, doing.at(-1), seconds < 35]).toEqual([zone.name, 'serving', true]);
-    while (step(false, null) && seconds < 120) /* back */ ;
-    expect([zone.name, seconds < 120]).toEqual([zone.name, true]);
+it('has each of them bring it wherever people are, and go back', () => {
+  for (const [dish, { cook }] of DISHES.entries()) {
+    const kitchen = KITCHENS[cook];
+    const ordered = { ...order, dish };
+    for (const [start, zone] of HOUSE_ZONES.entries()) {
+      const errand = createErrand(cook);
+      // The butler from different parts of his round, also upstairs
+      let clock = (start / HOUSE_ZONES.length) * ROUND_SECONDS;
+      const usual = () => {
+        if (kitchen.counter) return kitchen.counter.at;
+        const at = butlerAt(clock);
+        return floorAt(at) === 'house' ? at : null;
+      };
+      let seconds = 0;
+      let before: { x: number; z: number } | null = null;
+      const jumps: unknown[] = [];
+      const step = (isOrdered: boolean, customer: { x: number; z: number } | null) => {
+        seconds += 0.05;
+        clock += 0.05;
+        const delivery = isOrdered ? { order: ordered, firstSince: 0, customer } : null;
+        const state = errand.update(0.05, seconds * 1000, delivery, usual());
+        if (state && before && Math.hypot(state.x - before.x, state.z - before.z) > 0.3)
+          jumps.push(state);
+        before = state;
+        return state;
+      };
+      const found = [cook, zone.name];
+      let state = step(true, zone);
+      while (state?.doing !== 'serving' && seconds < 60) state = step(true, zone);
+      expect([...found, state?.doing, state?.count]).toEqual([
+        ...found,
+        'serving',
+        DISHES[dish].count
+      ]);
+      const servedAt = seconds;
+      while (step(false, null) && seconds < servedAt + 90) /* back */ ;
+      expect([...found, seconds < servedAt + 90, jumps]).toEqual([...found, true, []]);
+    }
+  }
+}, 30_000);
+
+it('lets them out from behind their counter', () => {
+  for (const { counter } of [KITCHENS.bossman, KITCHENS.sal]) {
+    expect(counter.isBehind(counter.at)).toBe(true);
+    const { x, z } = counter.out.at(-1)!;
+    expect([x, z, canStandOnFloors([], x, z), isFurnitureAt(x, z)]).toEqual([x, z, true, false]);
   }
 });
 
 it('waits at the shop for someone who left the house', () => {
-  const errand = createErrand();
+  const errand = createErrand('bossman');
   let state;
   for (let i = 0; i < 800; i++) {
     state = errand.update(
       0.05,
       i * 50,
       { order, firstSince: 0, customer: null },
-      { x: 0, z: 17.6 }
+      KITCHENS.bossman.counter.at
     );
   }
   expect(state).toMatchObject({ doing: 'waiting', yaw: null });
@@ -81,8 +116,17 @@ it('waits at the shop for someone who left the house', () => {
 });
 
 it('tells on the phone what he is doing, and for whom', () => {
-  expect(statusLine(null, null, 1)).toContain('Nothing');
-  expect(statusLine('cooking', order, 2)).toBe("He's making number 47, for Zelda.");
+  expect(statusLine(null, null, 1)).toContain('Nobody');
+  expect(statusLine('cooking', order, 2)).toBe('The bossman is making number 47, for Zelda.');
   expect(statusLine('bringing', order, 1)).toBe('Number 47 is on its way to you.');
   expect(statusLine('waiting', order, 1)).toContain('Go back');
+});
+
+it('says who makes what', () => {
+  const pizza = { ...order, dish: 5 };
+  const champagne = { ...order, dish: 6 };
+  expect(statusLine('cooking', pizza, 2)).toBe('Sal is making number 47, for Zelda.');
+  expect(errandLine('serving', champagne)).toContain('champagne');
+  // From someone's newer version
+  expect(errandLine('serving', { ...order, dish: 15 })).toBe('THERE YOU GO, BOSS!');
 });

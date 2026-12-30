@@ -4,6 +4,7 @@ import {
   bottomMargin,
   CONTROLS_BOTTOM,
   parseChannel,
+  phoneBeside,
   phonePlayer,
   PLAYER_MARGINS,
   watchLayout
@@ -106,4 +107,30 @@ it('is as big on our phone as the players want, or not there', () => {
   expect(phonePlayer(844, 390, 90, 'youtube')).toBeNull();
   expect(phonePlayer(844, 390, 90, 'house')?.height).toBeCloseTo(120);
   expect(phonePlayer(700, 250, 90, 'house')).toBeNull();
+});
+
+it('puts our phone next to the player or under it, never over it', () => {
+  for (const [width, height] of [
+    [1920, 1080],
+    [1280, 720],
+    [900, 640],
+    [390, 800],
+    [480, 1000],
+    [844, 390]
+  ]) {
+    for (const wantsTheater of [false, true]) {
+      const options = { wantsChat: true, wantsTheater };
+      const phone = phoneBeside(width, height, options);
+      if (height === 390) {
+        expect(phone).toBeNull();
+        continue;
+      }
+      const { player } = watchLayout(width, height, options);
+      const isBeside = phone!.left >= player.left + player.width;
+      const isUnder = phone!.top >= player.top + player.height;
+      expect([width, height, isBeside || isUnder]).toEqual([width, height, true]);
+      expect(phone!.left + phone!.width).toBeLessThanOrEqual(width);
+      expect(phone!.top + phone!.height).toBeLessThanOrEqual(height);
+    }
+  }
 });

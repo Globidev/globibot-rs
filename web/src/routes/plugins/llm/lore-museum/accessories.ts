@@ -50,9 +50,15 @@ export const DRINKS = [
 /** From the dining table, after the drinks in `SNACKS` */
 export const PIZZA = DRINKS.length;
 /** What gets less with every sip or bite */
-export const SNACKS = [...DRINKS, { name: 'Pizza slice', isStrong: false }];
+export const SNACKS = [
+  ...DRINKS,
+  { name: 'Pizza slice', isStrong: false },
+  { name: 'Champagne', isStrong: true }
+];
+/** Only the butler has it */
+export const CHAMPAGNE = PIZZA + 1;
 
-/** Sent as bits, by index: add new ones at the end */
+/** Sent as bits, by index: add new ones at the end. There's no bit left for another one */
 export const ACCESSORIES: Accessory[] = [
   {
     name: 'Glasses',
@@ -194,19 +200,7 @@ export const ACCESSORIES: Accessory[] = [
       return [doner];
     }
   },
-  ...SNACKS.map(
-    ({ name }, i): Accessory => ({
-      name,
-      place: 'hand',
-      on: 'rightArm',
-      build: () => {
-        const { group } = buildSnack(i);
-        group.position.set(0, -0.56, 0);
-        group.rotation.x = -HOLDING_ANGLE;
-        return [group];
-      }
-    })
-  ),
+  ...SNACKS.slice(0, CHAMPAGNE).map((_, i) => heldAs(i)),
   {
     name: 'Quarter-zip',
     place: 'top',
@@ -303,27 +297,36 @@ export const ACCESSORIES: Accessory[] = [
     }
   },
   // Never sold: see `secret_hat`
-  { name: 'Question mark hat', place: 'hat', on: 'head', build: () => buildQuestionHat() }
+  { name: 'Question mark hat', place: 'hat', on: 'head', build: () => buildQuestionHat() },
+  heldAs(CHAMPAGNE)
 ];
+
+function heldAs(snack: number): Accessory {
+  return {
+    name: SNACKS[snack].name,
+    place: 'hand',
+    on: 'rightArm',
+    build: () => [inHand([buildSnack(snack).group], -HOLDING_ANGLE)]
+  };
+}
 
 /** From the bossman's shop, or the menu */
 export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
 /** For who ordered two */
 export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second doner');
-/** Only from the pub and the dining table, not in the menu */
-export const FIRST_SNACK = ACCESSORIES.findIndex(({ name }) => name === SNACKS[0].name);
+/** By index in `SNACKS`. Only from who serves them, not in the menu */
+export const SNACK_ACCESSORIES = SNACKS.map((snack) =>
+  ACCESSORIES.findIndex(({ name }) => name === snack.name)
+);
 /** The phone isn't in the menu either: it has its key */
-export const isSnack = (index: number) =>
-  (index >= FIRST_SNACK && index < FIRST_SNACK + SNACKS.length) || index === PHONE;
+export const isSnack = (index: number) => SNACK_ACCESSORIES.includes(index) || index === PHONE;
 /** While the one of the page is out, see `Phone.svelte`. Never saved */
 export const PHONE = ACCESSORIES.findIndex(({ name }) => name === 'Phone');
 /** Whatever people hold in their hands, as bits */
-export const IN_HANDS = [
-  DONER,
-  SECOND_DONER,
-  PHONE,
-  ...SNACKS.map((_, i) => FIRST_SNACK + i)
-].reduce((bits, index) => bits | (1 << index), 0);
+export const IN_HANDS = [DONER, SECOND_DONER, PHONE, ...SNACK_ACCESSORIES].reduce(
+  (bits, index) => bits | (1 << index),
+  0
+);
 const bitsOf = (isWanted: (accessory: Accessory) => boolean) =>
   ACCESSORIES.reduce((bits, accessory, i) => (isWanted(accessory) ? bits | (1 << i) : bits), 0);
 /** Whatever keeps that arm up, as bits */
@@ -338,7 +341,7 @@ export const UMBRELLA = bitsOf(({ name }) => name === 'Paper umbrella');
 export const HELD_THINGS = UMBRELLA | bitsOf(({ name }) => name === 'Folding fan');
 /** By index in `SNACKS` */
 export function heldSnack(worn: number): number | null {
-  const snack = SNACKS.findIndex((_, i) => isWorn(worn, FIRST_SNACK + i));
+  const snack = SNACK_ACCESSORIES.findIndex((accessory) => isWorn(worn, accessory));
   return snack < 0 ? null : snack;
 }
 /** Of the arm that holds something up */
@@ -571,7 +574,41 @@ export function buildDoner(): THREE.Group {
 }
 
 /** By index in `SNACKS`, held from around its middle. `fill` goes from 0 to 1 */
-export const buildSnack = (snack: number) => (snack === PIZZA ? buildSlice() : buildDrink(snack));
+export const buildSnack = (snack: number) =>
+  snack === PIZZA ? buildSlice() : snack === CHAMPAGNE ? buildFlute() : buildDrink(snack);
+
+function buildFlute() {
+  const GLASS = 0xdfe7ee;
+  const group = new THREE.Group();
+  const content = new THREE.Group();
+  content.position.y = 0.02;
+  content.add(
+    mesh(new THREE.CylinderGeometry(0.034, 0.018, 0.15, 14), 0xf2c14e, [0, 0.075, 0]),
+    mesh(new THREE.CylinderGeometry(0.035, 0.034, 0.012, 14), 0xfff4d2, [0, 0.156, 0])
+  );
+  const side = mesh(
+    new THREE.CylinderGeometry(0.041, 0.021, 0.2, 14, 1, true),
+    GLASS,
+    [0, 0.115, 0]
+  );
+  side.material.transparent = true;
+  side.material.opacity = 0.28;
+  side.material.side = THREE.DoubleSide;
+  side.material.depthWrite = false;
+  group.add(
+    content,
+    side,
+    mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.13, 8), GLASS, [0, -0.05, 0]),
+    mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.008, 16), GLASS, [0, -0.115, 0])
+  );
+  return {
+    group,
+    fill(level: number) {
+      content.visible = level > 0;
+      content.scale.y = Math.max(level, 0.01);
+    }
+  };
+}
 
 /** Eaten crust first, as it should be. Its tip is up */
 function buildSlice() {

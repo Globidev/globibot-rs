@@ -5,11 +5,12 @@
 import * as THREE from 'three';
 import { createCharacter } from './character';
 import { LANDING } from './bedrooms';
-import { cabinAt, CABINS, inFrontOfCabin, RIDES } from './floors';
+import { cabinAt, CABINS, floorAt, inFrontOfCabin, RIDES } from './floors';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { createRound, type RoutePoint } from './rounds';
 import { cylinder } from './living-room';
 import { buildSantaHat, mesh } from './accessories';
+import { KITCHENS, type Errand } from './orders';
 import { isChristmas } from './house';
 import { cityLines } from './city-life';
 import { buildLargeGlove, buildWizardHat } from './slop-decor';
@@ -159,14 +160,14 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 
 /** When someone asks him, one after the other */
 const ADVICE = [
-  'Everyone has a telephone now. Press P for yours. It has a map, your chips, and the bossman, who delivers. I am not in the contacts.',
+  'Everyone has a telephone now. Press P for yours. It has a map, your chips, and food: doner, pizza, or a glass from my own tray. I was not consulted.',
   'The telephone also shows what is on in the cinema, from any floor. One may now ignore the others in person.',
   'A train leaves from the terrace, across from the pub. It goes to a mall, where chips buy kimonos. The bank there is run by a pigeon. I keep mine under the mattress.',
   'The guard dog patrols the house, between naps by the elevator. Pet him, and he will guard you instead, for half a minute.',
   'Write an @ in the chat, then a name, and that person hears a chime. Use it sparingly. Nobody else does.',
   'There is a gentleman from New York on the terrace, past the pub. He gives pizza to everyone, and advice to those who did not ask.',
   'Mind what you write near the parrot. It has no discretion whatsoever.',
-  'One orders at the counter of the bossman, and he brings it wherever one is. Do not run. He will find you.',
+  'One orders from the couch now, with the telephone. The bossman, Sal or I will bring it. Do not get up. We will find you.',
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',
   'The casino has opened, in the Arena. A hundred free chips a day. I disapprove, for the record.',
   'The shooting range is open, in the Arena. Ducks, not pigeons. The pigeons have a lawyer.',
@@ -296,6 +297,12 @@ export function createButler() {
     },
     /** What the plugin makes him say, instead of his own lines */
     say: character.say,
+    watch: character.watch,
+    /** Without an order to bring. Null on another floor */
+    usual(isParty: boolean) {
+      const { x, z } = isParty ? PARTY_SPOT : butlerAt(Date.now() / 1000);
+      return floorAt({ x, z }) === 'house' ? { x, z } : null;
+    },
     /** Someone wants to know what there is to do. Every other time he lets slip what he shouldn't:
      * `takeHint` has it, or null */
     ask(takeHint: () => string | null) {
@@ -314,14 +321,17 @@ export function createButler() {
       newYearLine: string | null,
       guestbook: string | null,
       takeIdeaNews: () => string | null,
-      honoured: string[]
+      honoured: string[],
+      errand: Errand | null
     ) {
       const { group } = character;
       const now = new Date(Date.now());
       const isParty = newYearLine !== null;
-      const { x, z, yaw, round, stop } = isParty
-        ? { ...PARTY_SPOT, yaw: null, round: 0, stop: null }
-        : butlerAt(now.getTime() / 1000);
+      const { x, z, yaw, round, stop } = errand
+        ? { ...errand, round: 0, stop: null }
+        : isParty
+          ? { ...PARTY_SPOT, yaw: null, round: 0, stop: null }
+          : butlerAt(now.getTime() / 1000);
       group.position.set(x, 0, z);
       const cabin = cabinAt({ x, z });
       door = cabin && stop === null ? inFrontOfCabin(cabin) : null;
@@ -337,7 +347,9 @@ export function createButler() {
       const turn = wanted - group.rotation.y;
       group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-4 * seconds));
 
-      if (isParty) {
+      if (errand) {
+        // `errandLine` has what he says
+      } else if (isParty) {
         if (newYearLine !== partyLine) character.say(newYearLine);
       } else if (!character.isTalking()) {
         const newcomer = near.find(({ id }) => !greeted.has(id));
@@ -370,10 +382,10 @@ export function createButler() {
         }
       }
       if (stop === null) spokeAt = null;
-      partyLine = newYearLine;
+      if (!errand) partyLine = newYearLine;
 
       character.update(seconds, {
-        speed: yaw === null ? 0 : WALK_SPEED,
+        speed: yaw === null ? 0 : errand ? KITCHENS.butler.speed : WALK_SPEED,
         pitch: 0,
         isWriting: false,
         isCrouching: false,

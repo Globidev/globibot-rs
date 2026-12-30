@@ -1,5 +1,5 @@
-//! The orders of the bossman's shop in the Movie House. The website walks him to whoever ordered,
-//! this has the queue and the numbers.
+//! The orders of food in the Movie House. The website walks who makes it (the bossman, Sal or the
+//! butler, by dish) to whoever ordered, this has the queue and the numbers.
 
 use std::{
     collections::VecDeque,
@@ -22,7 +22,7 @@ const BIN_AFTER: Duration = Duration::from_secs(90);
 // ponytail: not saved, a restart loses the orders
 #[derive(Debug)]
 pub struct Orders {
-    /// He makes them one by one
+    /// Made one by one, whoever makes them
     queue: VecDeque<Order>,
     first_since: Instant,
     next_number: u32,

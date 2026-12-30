@@ -1,5 +1,4 @@
 import { expect, it } from 'vitest';
-import { bossmanAt, ROUND_SECONDS as BOSSMAN_ROUND } from './bossman';
 import { butlerAt, ROUND_SECONDS as BUTLER_ROUND } from './butler';
 import { CHRISTMAS_FURNITURE, DANCE_FLOOR, HOUSE_ZONES, isChristmas } from './house';
 import { isSlopOff, slopPicks } from './slop-off';
@@ -50,8 +49,7 @@ it('puts the tree and the snowman in the way of nobody, whatever the season of t
       ({ left, right, north, south }) =>
         x > left - 0.3 && x < right + 0.3 && z > north - 0.3 && z < south + 0.3
     );
-  for (let seconds = 0; seconds <= Math.max(BOSSMAN_ROUND, BUTLER_ROUND); seconds += 0.1) {
-    expect(isIn(bossmanAt(seconds))).toBe(false);
+  for (let seconds = 0; seconds <= BUTLER_ROUND; seconds += 0.1) {
     expect(isIn(butlerAt(seconds))).toBe(false);
   }
   expect(HOUSE_ZONES.filter(isIn)).toEqual([]);

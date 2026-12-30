@@ -677,7 +677,7 @@ export function buildDoor(
   rim.position.set(0, 3.27, 0.02);
   const avatar = new THREE.Mesh(new THREE.CircleGeometry(0.4, 40), avatarMaterial(avatarTexture));
   avatar.position.set(0, 3.27, 0.03);
-  group.add(frame, leaf, plate, rim, avatar);
+  group.add(frame, leaf, plate, rim, avatar, ...buildCharms(emojis));
 
   if (pendingCount > 0) {
     frame.material.emissive.set(0xc97a00);
@@ -697,8 +697,6 @@ export function buildDoor(
     glow.raycast = () => {};
     group.add(glow);
   }
-
-  group.add(...buildCharms(emojis));
 
   setTarget(group, { type: 'door', userId });
   const panes = buildPanes();

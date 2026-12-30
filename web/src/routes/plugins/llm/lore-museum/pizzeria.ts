@@ -1,11 +1,13 @@
-// Sal's, the pizza stand of the terrace: free slices, New York style. He never leaves his counter
+// Sal's, the pizza stand of the terrace: free slices, New York style. He only leaves his counter to
+// bring one to who ordered it
 import * as THREE from 'three';
-import { buildSantaHat, mesh } from './accessories';
+import { buildSantaHat, mesh, PIZZA, SNACK_ACCESSORIES } from './accessories';
 import { createCharacter } from './character';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { inFrontOf } from './bedrooms';
 import { isChristmas, PIZZERIA, PIZZERIA_SPOT } from './house';
 import { cylinder, glow, place } from './living-room';
+import { KITCHENS, type Errand } from './orders';
 import { madeOf } from './surfaces';
 
 const GREEN = 0x15803d;
@@ -26,7 +28,7 @@ const TOSS_SECONDS = 2.2;
 
 type Point = { x: number; z: number };
 const COUNTER = inFrontOf(PIZZERIA_SPOT, 0, PIZZERIA.depth + 0.6);
-const SAL = inFrontOf(PIZZERIA_SPOT, 0, 1.2);
+const SAL = KITCHENS.sal.counter.at;
 const distanceTo = (spot: Point, { x, z }: Point) => Math.hypot(x - spot.x, z - spot.z);
 export const isAtPizzeria = (point: Point) => distanceTo(COUNTER, point) < 2.4;
 
@@ -56,12 +58,13 @@ export function createPizzeria() {
     group,
     sal: sal.group,
     say: sal.say,
+    watch: sal.watch,
     /** Someone took a slice */
     serve: () => sal.say(SERVED[Math.floor(Math.random() * SERVED.length)]),
     /** `now` is in milliseconds, 0 for nothing to move by itself. `people` includes us, the first */
-    update(seconds: number, now: number, people: Point[]) {
+    update(seconds: number, now: number, people: Point[], errand: Errand | null) {
       stand.update(now / 1000);
-      sal.update(seconds, now / 1000, people);
+      sal.update(seconds, now / 1000, people, errand);
     }
   };
 }
@@ -105,7 +108,6 @@ function createSal() {
   const dough = glow(new THREE.CylinderGeometry(0.27, 0.24, 0.035, 20), { color: 0xd9c49c });
   dough.position.set(0.5, 0, -0.42);
   character.group.add(dough);
-  character.group.position.set(SAL.x, 0, SAL.z);
   // Characters look towards -z, the stand towards its +z
   const ahead = PIZZERIA_SPOT.rotationY + Math.PI;
   character.group.rotation.y = ahead;
@@ -114,14 +116,34 @@ function createSal() {
   return {
     group: character.group,
     say: (text: string) => character.say(text),
-    update(seconds: number, at: number, people: Point[]) {
+    watch: character.watch,
+    update(seconds: number, at: number, people: Point[], errand: Errand | null) {
       const { group } = character;
+      group.position.set(errand?.x ?? SAL.x, 0, errand?.z ?? SAL.z);
+      dough.visible = !errand;
+      character.wear(errand?.count ? 1 << SNACK_ACCESSORIES[PIZZA] : 0);
+      if (errand) {
+        const turn = (errand.yaw ?? group.rotation.y) - group.rotation.y;
+        group.rotation.y +=
+          Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * seconds));
+        character.update(seconds, {
+          speed: errand.yaw === null ? 0 : KITCHENS.sal.speed,
+          pitch: 0,
+          isWriting: false,
+          isCrouching: false,
+          isSitting: false,
+          point: null
+        });
+        return;
+      }
       const closest = people.toSorted((a, b) => distanceTo(SAL, a) - distanceTo(SAL, b))[0];
       const isSeen = closest && distanceTo(SAL, closest) < NOTICE_DISTANCE;
       let turn = isSeen ? Math.atan2(SAL.x - closest.x, SAL.z - closest.z) - ahead : 0;
       // Never his back to the counter
       turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -0.9, 0.9);
-      group.rotation.y += (ahead + turn - group.rotation.y) * (1 - Math.exp(-6 * seconds));
+      const wanted = ahead + turn - group.rotation.y;
+      group.rotation.y +=
+        Math.atan2(Math.sin(wanted), Math.cos(wanted)) * (1 - Math.exp(-6 * seconds));
 
       const shout = Math.floor(Date.now() / 1000 / SHOUT_EVERY_SECONDS);
       if (shout !== shoutedAt && isSeen && !character.isTalking()) {

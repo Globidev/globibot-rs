@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
-import { bossmanAt, ROUND_SECONDS as BOSSMAN_ROUND } from './bossman';
 import { butlerAt, ROUND_SECONDS as BUTLER_ROUND } from './butler';
 import {
   canStandOnFloors,
@@ -229,9 +228,9 @@ it('has nothing to do without the plugin, only a shut cupboard and a shut closet
 it('is in the way of nobody', () => {
   const posts = [...SIGNS, TILE].filter((spot) => floorAt(spot) === 'house');
   const { dog, cat } = createRounds();
-  const last = Math.max(BOSSMAN_ROUND, BUTLER_ROUND, dog.roundSeconds, cat.roundSeconds);
+  const last = Math.max(BUTLER_ROUND, dog.roundSeconds, cat.roundSeconds);
   for (let seconds = 0; seconds < last; seconds += 0.1) {
-    for (const walker of [bossmanAt(seconds), butlerAt(seconds), dog.at(seconds), cat.at(seconds)])
+    for (const walker of [butlerAt(seconds), dog.at(seconds), cat.at(seconds)])
       expect(posts.some((post) => isClose(post, walker, 0.35))).toBe(false);
   }
   for (const sign of SIGNS) expect([sign, isFree(sign)]).toEqual([sign, true]);

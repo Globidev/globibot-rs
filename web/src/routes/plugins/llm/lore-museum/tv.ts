@@ -1,5 +1,6 @@
 // The TVs of the house, see `TVS`: what they show, and where Twitch's player goes when someone watches one
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { isWorn, PHONE } from './accessories';
 
 const ASPECT = 16 / 9;
 
@@ -28,12 +29,19 @@ export type OnTv = {
 };
 
 export const watchOptions = (
-  settings: { hasTwitchChat: boolean; hasClipQueue: boolean; isTheater: boolean },
+  settings: {
+    hasTwitchChat: boolean;
+    hasClipQueue: boolean;
+    isTheater: boolean;
+    accessories: number;
+  },
   screen: { clips: unknown; onTv: OnTv | null } | undefined
 ): WatchOptions => {
   const onTv = screen?.onTv ?? null;
   return {
     wantsChat:
+      // Our phone is there instead
+      isWorn(settings.accessories, PHONE) ||
       (settings.hasClipQueue && screen?.clips != null) ||
       (settings.hasTwitchChat && onTv?.site === 'twitch' && !onTv.isClip),
     wantsTheater: settings.isTheater && onTv !== null,
@@ -159,6 +167,27 @@ export function phonePlayer(
   const width = Math.min(maxWidth, Math.max(maxHeight * ASPECT, min.width));
   const height = Math.max(width / ASPECT, min.height);
   return width >= min.width && height <= maxHeight ? { width, height } : null;
+}
+
+// Less isn't worth it
+const MIN_PHONE_HEIGHT = 200;
+
+/** Where our phone goes while we watch: instead of the chat, or under the player when there's no
+ * room beside it. Null when there's none at all: nothing can be over the player */
+export function phoneBeside(pageWidth: number, pageHeight: number, options: WatchOptions) {
+  const { chat, player } = watchLayout(pageWidth, pageHeight, { ...options, wantsChat: true });
+  const top = player.top + player.height + 4;
+  const { side } = PLAYER_MARGINS;
+  const room = chat ?? { left: side, top, width: pageWidth - 2 * side, height: pageHeight - top };
+  if (room.height < MIN_PHONE_HEIGHT) return null;
+  const width = Math.min(room.width, chat ? 270 : 360);
+  const height = Math.min(room.height, 540);
+  return {
+    left: room.left + (room.width - width) / 2,
+    top: room.top + room.height - height,
+    width,
+    height
+  };
 }
 
 /** From a name or the link of a channel, null when it's neither. Same limits in the llm plugin */

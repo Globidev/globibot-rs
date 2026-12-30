@@ -3,7 +3,7 @@
     | 'map'
     | 'people'
     | 'wallet'
-    | 'doner'
+    | 'food'
     | 'music'
     | 'tv'
     | 'tickets'
@@ -26,7 +26,7 @@
   import MusicPicker from './MusicPicker.svelte';
   import { FLOOR_NAMES } from './floors';
   import OrderPanel from './OrderPanel.svelte';
-  import { statusLine } from './orders';
+  import { COOKS, statusLine } from './orders';
   import { PHONE_CASES } from './phone-cases';
   import PhoneMap from './PhoneMap.svelte';
   import PhonePeople from './PhonePeople.svelte';
@@ -36,6 +36,7 @@
   import PhoneWallet from './PhoneWallet.svelte';
   import type { createLoreMuseum, Destination } from './scene';
   import type { Settings } from './settings';
+  import type { PageRect } from './tv';
   import type { VisitorConnection } from './visitors.svelte';
 
   type Props = {
@@ -48,6 +49,8 @@
     museum: ReturnType<typeof createLoreMuseum>;
     /** Of what's on the TV, when its app plays it: the phone is on its side then */
     tvPicture: { width: number; height: number } | null;
+    /** On the page while we watch a TV, whose app isn't there then. Null for its usual one */
+    place: PageRect | null;
     doors: Door[];
     /** By index in `PHONE_CASES` */
     phoneCase: number;
@@ -68,6 +71,7 @@
     visitors,
     museum,
     tvPicture,
+    place,
     doors,
     phoneCase,
     hasRadioProblem,
@@ -83,7 +87,7 @@
     { id: 'map', name: 'Map', icon: 'icon-[mdi--map-marker]', color: 'bg-emerald-600' },
     { id: 'people', name: 'People', icon: 'icon-[mdi--account-group]', color: 'bg-sky-600' },
     { id: 'wallet', name: 'Wallet', icon: 'icon-[mdi--wallet]', color: 'bg-amber-600' },
-    { id: 'doner', name: 'Doner', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
+    { id: 'food', name: 'Food', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
     { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' },
     { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' },
     { id: 'tickets', name: 'Tickets', icon: 'icon-[mdi--ticket]', color: 'bg-yellow-700' },
@@ -93,7 +97,9 @@
   let apps = $derived(
     APPS.filter(
       ({ id }) =>
-        (id !== 'secrets' || visitors.hasSecrets) && (id !== 'tickets' || visitors.movieNights)
+        (id !== 'tv' || !place) &&
+        (id !== 'secrets' || visitors.hasSecrets) &&
+        (id !== 'tickets' || visitors.movieNights)
     )
   );
   $effect(() => {
@@ -103,7 +109,7 @@
 
   // Where everyone is, for the apps that say so
   const POSITIONS_MS = 250;
-  let needsPositions = $derived(app === 'map' || app === 'people' || app === 'doner');
+  let needsPositions = $derived(app === 'map' || app === 'people' || app === 'food');
   const look = () => ({
     people: museum.positions(),
     staff: museum.staff(),
@@ -162,9 +168,17 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
   {@attach watchKeyboard}
   transition:fly={{ y: 600, duration: prefersReducedMotion.current || app === 'tv' ? 0 : 250 }}
   style:background={casing}
-  class="absolute mx-auto p-1.5 pb-0 text-xs text-white shadow-2xl ring-1 ring-white/25 sm:right-3 sm:bottom-[calc(var(--bottom)+0.5rem)] sm:left-auto sm:mx-0 sm:pb-1.5 {tvPicture
-    ? 'sideways inset-x-0 bottom-0 w-fit rounded-t-2xl min-[1750px]:bottom-3 sm:rounded-2xl'
-    : 'inset-x-3 bottom-0 h-[min(50dvh,calc(100dvh-25rem))] min-h-60 max-w-90 rounded-t-[2.5rem] sm:h-[min(540px,calc(100dvh-var(--bottom)-5.5rem))] sm:w-67.5 sm:rounded-[2.5rem] xl:bottom-3 xl:h-[min(540px,calc(100dvh-5.5rem))]'}"
+  style:left={place && `${place.left}px`}
+  style:top={place && `${place.top}px`}
+  style:width={place && `${place.width}px`}
+  style:height={place && `${place.height}px`}
+  class="absolute p-1.5 text-xs text-white shadow-2xl ring-1 ring-white/25 {place
+    ? 'rounded-[2.5rem]'
+    : 'mx-auto pb-0 sm:right-3 sm:bottom-[calc(var(--bottom)+0.5rem)] sm:left-auto sm:mx-0 sm:pb-1.5'} {place
+    ? ''
+    : tvPicture
+      ? 'sideways inset-x-0 bottom-0 w-fit rounded-t-2xl min-[1750px]:bottom-3 sm:rounded-2xl'
+      : 'inset-x-3 bottom-0 h-[min(50dvh,calc(100dvh-25rem))] min-h-60 max-w-90 rounded-t-[2.5rem] sm:h-[min(540px,calc(100dvh-var(--bottom)-5.5rem))] sm:w-67.5 sm:rounded-[2.5rem] xl:bottom-3 xl:h-[min(540px,calc(100dvh-5.5rem))]'}"
 >
   <!-- The buttons on its sides -->
   {#each tvPicture ? ['-top-0.75 right-20 h-0.75 w-7', '-top-0.75 right-30 h-0.75 w-7'] : ['-left-0.75 top-20 h-7 w-0.75', '-left-0.75 top-30 h-7 w-0.75', '-right-0.75 top-24 h-12 w-0.75'] as place (place)}
@@ -223,7 +237,7 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
             capsuleCount={Object.keys(ownCapsules).length}
             onbank={() => bank && ontravel({ zone: bank })}
           />
-        {:else if app === 'doner'}
+        {:else if app === 'food'}
           {#if visitors.orders}
             {@const { queue } = visitors.orders}
             {@const isTooFar = floorAt(seen.people[0]) !== 'house'}
@@ -233,10 +247,11 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
             </p>
             {#if isTooFar}
               <p class="text-amber-200">
-                He only delivers on the ground floor and the terrace. Order from there.
+                They only deliver on the ground floor and the terrace. Order from there.
               </p>
             {/if}
             <OrderPanel
+              cooks={COOKS}
               {queue}
               ownId={visitors.ownId}
               {isTooFar}

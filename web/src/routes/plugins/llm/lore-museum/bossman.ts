@@ -6,14 +6,12 @@ import * as THREE from 'three';
 import { madeOf } from './surfaces';
 import { buildSantaHat, DONER, SECOND_DONER, mesh } from './accessories';
 import { createCharacter } from './character';
-import { HURRY, type Doing } from './orders';
-import { createRound, type RoutePoint } from './rounds';
+import { KITCHENS, type Errand } from './orders';
 import { isSlopOff } from './slop-off';
 import { isChristmas, SHOP_DEPTH, SHOP_SPOT, SHOP_WIDTH } from './house';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { cylinder, glow, place, type Moving } from './living-room';
 
-const WALK_SPEED = 1.7;
 // How close someone has to be for him to turn to them
 const NOTICE_DISTANCE = 5;
 const SHOP_SHOUTS = [
@@ -22,77 +20,6 @@ const SHOP_SHOUTS = [
   'OPEN OR WRAPPED, BOSS?',
   'CHILLI SAUCE? BIT OF GARLIC MAYO?'
 ];
-const DELIVERY_SHOUTS = [
-  'WHO HAD THE LARGE DONER?!',
-  'LARGE DONER, EXTRA CHILLI! WHOSE IS IT?!',
-  "IT'S GETTING COLD, BOSS!",
-  'WHO HAD THE LARGE DONER?!',
-  'SOMEONE ORDERED A DONER, YEAH?!',
-  'NUMBER 47! LARGE DONER!'
-];
-
-const ROUTE: RoutePoint[] = [
-  // Behind the counter
-  { x: 22.9, z: -8.6, seconds: 24 },
-  { x: 22.9, z: -6.2 },
-  { x: 20.2, z: -5.9 },
-  { x: 14, z: -1.4 },
-  // The couches
-  { x: 6.7, z: -4.2, seconds: 9 },
-  { x: 5.6, z: -0.8 },
-  { x: 0, z: -0.8, seconds: 8 },
-  { x: -9.8, z: -2.2 },
-  // The LAN party
-  { x: -10.6, z: -6.4, seconds: 9 },
-  { x: -10.4, z: -1.4 },
-  // The arcade
-  { x: -14.8, z: 3.6, seconds: 8 },
-  { x: -6, z: 7 },
-  // Where visitors arrive
-  { x: 1.8, z: 9, seconds: 9 },
-  { x: 0, z: 13 },
-  { x: 0, z: 17.6 },
-  // The terrace
-  { x: -4, z: 21, seconds: 8 },
-  { x: 0, z: 17.6 },
-  { x: 0, z: 13 },
-  // Behind the board of ideas
-  { x: 7.3, z: 9.6 },
-  { x: 7.3, z: -1 },
-  { x: 13, z: -0.6 },
-  { x: 20.2, z: -5.9 },
-  { x: 22.9, z: -6.2 }
-];
-export const { roundSeconds: ROUND_SECONDS, at: bossmanAt } = createRound(ROUTE, WALK_SPEED);
-
-// Of doners to the ones who watch the TV
-const DELIVERY_EVERY_SECONDS = 90;
-const COMING_SECONDS = 4;
-const SERVING_SECONDS = 5;
-const LEAVING_SECONDS = 4;
-
-/**
- * Also depends on the time only, and on how many `people` are on the couch. `way` goes from -1, on
- * the left of everyone, to 0, at `seat`, and to 1, on the right. Null when he's not there
- */
-export function deliveryAt(seconds: number, people: number) {
-  const round = Math.floor(seconds / DELIVERY_EVERY_SECONDS);
-  const at = seconds - round * DELIVERY_EVERY_SECONDS;
-  // Looks random, but it's the same for everyone
-  let mixed = Math.imul(round ^ (round >>> 15), 0x2c1b3c6d);
-  mixed = Math.imul(mixed ^ (mixed >>> 12), 0x297a2d39);
-  const seat = ((mixed ^ (mixed >>> 15)) >>> 0) % Math.max(people, 1);
-  const leavesAt = COMING_SECONDS + SERVING_SECONDS;
-  let way: number | null = 0;
-  if (at < COMING_SECONDS) way = at / COMING_SECONDS - 1;
-  else if (at > leavesAt + LEAVING_SECONDS) way = null;
-  else if (at > leavesAt) way = (at - leavesAt) / LEAVING_SECONDS;
-  return { round, seat, way, isServed: at > COMING_SECONDS + 1.5 };
-}
-
-/** He's bringing an order. `count` is how many doners he has in his hands */
-type Errand = { x: number; z: number; yaw: number | null; doing: Doing; count: number };
-
 export function createBossman(userId: string, avatar: THREE.Texture) {
   const character = createCharacter(userId, 'The bossman', avatar);
   const { head, body, leftArm } = character.parts;
@@ -111,23 +38,23 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
   const tongs = buildTongs();
   leftArm.add(tongs.group);
 
-  // Where he shouted last
-  let shouted: number | null = null;
+  // Someone is at his counter
+  let hasGuest = false;
+  let shouts = 0;
   let clicked = 0;
 
   return {
     group: character.group,
     say: character.say,
     watch: character.watch,
-    /** `people` are the ones in the museum, us included */
+    /** `people` are the ones in the museum, us included. Without an `errand` he's behind his counter */
     update(seconds: number, people: { x: number; z: number }[], errand: Errand | null) {
       const { group } = character;
-      const usual = bossmanAt(Date.now() / 1000);
-      const { round } = usual;
-      const { x, z, yaw } = errand ?? usual;
-      const stop = errand ? null : usual.stop;
-      const isStill = errand ? yaw === null : stop !== null;
-      const isInShop = stop === 0 || errand?.doing === 'cooking';
+      const { speed, counter } = KITCHENS.bossman;
+      const { x, z } = errand ?? counter.at;
+      const yaw = errand?.yaw ?? null;
+      const isStill = yaw === null;
+      const isInShop = !errand || errand.doing === 'cooking';
       group.position.set(x, 0, z);
 
       const [closest] = people
@@ -141,18 +68,18 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
       group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * seconds));
 
       // What the bot says on Discord goes first
-      if (stop !== null && stop !== shouted && !character.isTalking()) {
-        const shouts = isInShop ? SHOP_SHOUTS : DELIVERY_SHOUTS;
-        character.say(shouts[(round * 5 + stop) % shouts.length], true);
+      const isGuestClose = !errand && closest !== undefined && closest.distance < NOTICE_DISTANCE;
+      if (isGuestClose && !hasGuest && !character.isTalking()) {
+        character.say(SHOP_SHOUTS[shouts++ % SHOP_SHOUTS.length], true);
       }
-      if (!errand) shouted = stop;
+      hasGuest = isGuestClose;
 
-      const isCarrying = errand ? errand.count > 0 : !isInShop;
+      const isCarrying = errand !== null && errand.count > 0;
       const hasTwo = errand?.count === 2;
       character.wear((isCarrying ? 1 << DONER : 0) | (hasTwo ? 1 << SECOND_DONER : 0));
       tongs.group.visible = !hasTwo;
       character.update(seconds, {
-        speed: isStill ? 0 : errand ? HURRY : WALK_SPEED,
+        speed: isStill ? 0 : speed,
         pitch: 0,
         isWriting: false,
         isCrouching: false,
