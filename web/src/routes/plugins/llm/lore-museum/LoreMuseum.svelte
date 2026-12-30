@@ -18,7 +18,7 @@
   import SlopBoard from './SlopBoard.svelte';
   import WheelPanel from './WheelPanel.svelte';
   import { SPIN_MS } from './slop-wheel';
-  import { followSlopOff, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
+  import { followSlopOff, gameOf, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
@@ -2150,7 +2150,9 @@
     }
     if (reach.slop) {
       const { game } = reach.slop;
-      const player = slopLive?.slop?.entries.find(({ member }) => member.user_id === game)?.member;
+      const entry = slopLive?.slop?.entries.find(({ member }) => member.user_id === game);
+      const player = entry?.member;
+      const link = entry && gameOf(entry);
       add({
         use: 'slop',
         icon: 'icon-[mdi--trophy-outline]',
@@ -2164,6 +2166,10 @@
             run: houseButton(() => void slopLive?.throwAt(player.user_id, kind))
           })
         );
+      }
+      // Last, for the keys of what's thrown to stay the same
+      if (link) {
+        add({ name: '🎮 Play it', run: () => window.open(link, '_blank', 'noopener,noreferrer') });
       }
     }
     if (reach.wheel) {

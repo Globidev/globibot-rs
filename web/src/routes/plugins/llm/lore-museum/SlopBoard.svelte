@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import {
     awaitedRule,
+    gameOf,
     nextStep,
     playersOf,
     rulesOf,
@@ -16,6 +17,7 @@
   } from './slop-live.svelte';
   import {
     checkInOf,
+    hostOf,
     isVoteOpen,
     isVoteOver,
     MAX_RULE_LENGTH,
@@ -90,7 +92,6 @@
   async function hide({ member, is_hidden }: SlopEntry) {
     problem = (await live.hide(member.user_id, !is_hidden)) ? '' : "That didn't work. Try again.";
   }
-  const hostOf = (link: string) => new URL(link).hostname.replace(/^www\./, '');
   const pictureOf = ({ posts }: SlopEntry) =>
     posts.findLast(({ media }) => media.length > 0)?.media[0] ?? null;
 </script>
@@ -116,6 +117,20 @@
 
 {#snippet actions(entry: SlopEntry)}
   {@const id = entry.member.user_id}
+  {@const game = gameOf(entry)}
+  {#if game}
+    <!-- eslint-disable svelte/no-navigation-without-resolve -->
+    <a
+      href={game}
+      target="_blank"
+      rel="external noopener noreferrer"
+      title={game}
+      class="truncate rounded bg-fuchsia-500 px-3 py-1.5 text-center font-semibold hover:bg-fuchsia-400"
+    >
+      🎮 Play it on {hostOf(game)}
+    </a>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+  {/if}
   <div class="flex flex-wrap items-center gap-2">
     {#each THROWS as emoji, kind (emoji)}
       <button

@@ -116,6 +116,8 @@ export function checkInOf(at: number): string {
   return 'The game';
 }
 
+export const hostOf = (link: string) => new URL(link).hostname.replace(/^www\./, '');
+
 /** `now` is in milliseconds */
 export const isSlopOffSoon = (now: number) => now < ENDS_AT;
 

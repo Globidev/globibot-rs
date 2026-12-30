@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { cardsFor, SLOP_BOARD, slopSign, spotOnBoard } from './slop-board';
-import { awaitedRule, ceremonySeconds, nextStep, type SlopOff } from './slop-live.svelte';
+import { awaitedRule, ceremonySeconds, gameOf, nextStep, type SlopOff } from './slop-live.svelte';
 import { checkInOf, isSlopOff, isVoteOpen, SLOP_STEPS, shiftTo, slopStep } from './slop-off';
 
 const [ELEMENT, , , , , , VOTE, WINNER] = SLOP_STEPS.map(({ at }) => at);
@@ -77,6 +77,22 @@ it('waits for the admin to announce what games must have', () => {
   expect(nextStep(told(banana, null), SLOP_STEPS[2].at)?.name).toBe('The curveball');
   expect(awaitedRule(told(banana, null), SLOP_STEPS[3].at)?.name).toBe('The curveball');
   expect(awaitedRule(told(banana, banana), SLOP_STEPS[3].at)).toBeNull();
+});
+
+it('knows where a game can be played', () => {
+  const post = (...links: string[]) => ({
+    ...{ id: '1', at: 1, text: '', media: [], has_file: false, link: '' },
+    links
+  });
+  const [entry] = slop().entries;
+  const old = post('https://old.example/');
+  expect(gameOf(entry)).toBeNull();
+  // Theirs only
+  const local = post('http://localhost:3000/', 'http://127.0.0.1:8080/');
+  expect(gameOf({ ...entry, posts: [local] })).toBeNull();
+  const latest = post('http://localhost:5173/', 'https://www.example.com/game');
+  expect(gameOf({ ...entry, posts: [old, latest, post()] })).toBe('https://www.example.com/game');
+  expect(gameOf({ ...entry, posts: [old, local] })).toBe('https://old.example/');
 });
 
 it('has a place for every game, apart from the others', () => {

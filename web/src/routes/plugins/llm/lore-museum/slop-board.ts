@@ -9,6 +9,7 @@ import { countdown } from './movie-nights';
 import {
   awaitedRule,
   ceremonySeconds,
+  gameOf,
   nextStep,
   playersOf,
   rulesOf,
@@ -263,20 +264,21 @@ export function createSlopBoard() {
       text(shown ? '⏳' : '🎮', x + width / 2, y + 8 + frame.height / 2, frame.width, 120);
     }
     context.textAlign = 'left';
-    const tag = (label: string, color: string, atRight: boolean) => {
+    const tag = (label: string, color: string, atRight: boolean, top = 14) => {
       context.font = `800 34px ${FONT}`;
       const wide = context.measureText(label).width + 28;
       const left = atRight ? x + width - wide - 14 : x + 14;
       context.fillStyle = color;
       context.beginPath();
-      context.roundRect(left, y + 14, wide, 50, 12);
+      context.roundRect(left, y + top, wide, 50, 12);
       context.fill();
       context.fillStyle = '#ffffff';
-      context.fillText(label, left + 14, y + 40);
+      context.fillText(label, left + 14, y + top + 26);
     };
     tag(`${shown?.is_video ? '▶ ' : ''}${checkInOf(latest.at)}`, 'rgb(24 12 44 / 0.85)', false);
     if (isWinner) tag('🏆 WINNER', '#d97706', true);
     else if (now - latest.at < NEW_SECONDS) tag('NEW', '#db2777', true);
+    if (gameOf(entry)) tag('🎮 PLAY IT', '#7c3aed', false, height - CAPTION - 62);
     const middle = y + height - CAPTION / 2 - 2;
     const counts = THROWS.map((emoji, i) => `${emoji}${entry.thrown[i]}`).join(' ');
     context.font = `800 38px ${FONT}`;

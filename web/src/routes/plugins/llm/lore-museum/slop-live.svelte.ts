@@ -1,7 +1,7 @@
 // The Slop-Off as it goes: what its players posted, what was thrown at it, and who won. The llm
 // plugin (`slop_off.rs`) has it all. The board (`slop-board.ts`) and its panel show it
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { RULES, SLOP_STEPS, slopStep } from './slop-off';
+import { hostOf, RULES, SLOP_STEPS, slopStep } from './slop-off';
 
 /** Same as in the llm plugin, like all of these */
 export type SlopMedia = { id: string; is_video: boolean; width: number; height: number };
@@ -63,6 +63,14 @@ export const slopVideo = ({ id }: SlopMedia) => `${API}/video?id=${id}`;
 /** Of the players only */
 export const playersOf = (slop: SlopOff | null) =>
   slop?.entries.filter(({ is_hidden }) => !is_hidden) ?? [];
+
+/** Where to play someone's game: the first link of their latest post that has one. Null when there's
+ * none, or only on their own computer */
+export function gameOf({ posts }: SlopEntry): string | null {
+  const isOnline = (link: string) => !/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(hostOf(link));
+  const links = posts.toReversed().flatMap((post) => post.links);
+  return links.find(isOnline) ?? null;
+}
 
 export const winnerOf = (slop: SlopOff | null): SlopEntry | null =>
   slop?.entries.find(({ member }) => member.user_id === slop.winner?.user_id) ?? null;
