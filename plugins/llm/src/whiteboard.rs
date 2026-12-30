@@ -17,8 +17,11 @@ const COLORS: u8 = 12;
 const MAX_LINE_WIDTH: u8 = 100;
 /// Longer ones go on as another stroke, for the oldest ones to be able to go one by one
 const MAX_STROKE_POINTS: usize = 1_000;
-/// Of the whole board: the oldest strokes go to make space for new ones. About 400 kB of JSON
-const MAX_POINTS: usize = 40_000;
+/// Of the whole board: the oldest strokes go to make space for new ones. Less than 2 MB of JSON,
+/// which is what limits it: pages load it whole, and draw it all again when something is erased
+const MAX_POINTS: usize = 200_000;
+/// How much space is made at once, for pages not to draw it all again with every line
+const FREED_POINTS: usize = 2_000;
 /// What a stroke takes besides its points, in points
 const STROKE_POINTS: usize = 10;
 /// How many times it can be brought back as it was
@@ -169,12 +172,18 @@ impl Whiteboard {
         };
 
         // ponytail: counted again with every line, a few thousand strokes at most
-        let mut excess = self.strokes.iter().map(Stroke::weight).sum::<usize>();
+        let total = self.strokes.iter().map(Stroke::weight).sum::<usize>();
+        let kept = if total > MAX_POINTS {
+            MAX_POINTS - FREED_POINTS
+        } else {
+            MAX_POINTS
+        };
+        let mut excess = total;
         let gone = self
             .strokes
             .iter()
             .take_while(|stroke| {
-                let is_gone = excess > MAX_POINTS;
+                let is_gone = excess > kept;
                 excess = excess.saturating_sub(stroke.weight());
                 is_gone
             })
@@ -310,7 +319,8 @@ mod tests {
         for _ in 0..MAX_POINTS / 40 {
             gone.extend(board.draw(10, &member(1), &line(false, &points)).unwrap().1);
         }
-        assert_eq!(gone, [1]);
+        // Several at once, not one with every line
+        assert_eq!(gone, [1, 2, 3, 4]);
         // Long ones are cut, without a gap
         assert!(board.strokes.len() > 30);
         assert!(board.strokes.iter().map(Stroke::weight).sum::<usize>() <= MAX_POINTS);
