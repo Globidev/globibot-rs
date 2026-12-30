@@ -108,7 +108,9 @@ export type Target =
   | { type: 'starred'; board: Board; id: string }
   | { type: 'cookbook' }
   // To pin ours on the board, or say which ones we want too
-  | { type: 'ideas' };
+  | { type: 'ideas' }
+  // To see it up close, and vote
+  | { type: 'slop' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

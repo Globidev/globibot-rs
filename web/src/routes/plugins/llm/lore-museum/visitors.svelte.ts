@@ -18,6 +18,7 @@ import type { Jukebox, Radio, Station } from './radio';
 import { heardFloor, OPEN_FLOORS, type OpenFloor } from './floors';
 import type { Idea, IdeaStatus } from './ideas';
 import type { MovieNight, Plan } from './movie-nights';
+import type { SlopNews } from './slop-live.svelte';
 import type { ItemKind } from './kart-items';
 import { KART } from './vehicles';
 import type { BestLaps, Lap, LapEvent, Race, RaceNow } from './grand-prix';
@@ -217,6 +218,7 @@ type ServerMessage =
   | { type: 'idea_changed'; id: number; idea: Idea | null }
   | { type: 'can_answer_ideas' }
   | { type: 'movie_nights_changed'; movie_nights: MovieNight[] }
+  | SlopNews
   | { type: 'butler_said'; said_at?: number; text: string }
   | { type: 'cookbook_opened'; post: string }
   | { type: 'petted'; pet: number; id: number }
@@ -408,6 +410,7 @@ export function connectVisitors(onlorechange: () => void) {
   let ideas = $state.raw<Idea[] | undefined>(undefined);
   let canAnswerIdeas = $state(false);
   // Undefined with an older plugin
+  let onslop: ((news: SlopNews) => void) | null = null;
   let movieNights = $state.raw<MovieNight[] | undefined>(undefined);
   let hasScreenSharing = $state(false);
   // It's big: only once we're in the house
@@ -493,7 +496,11 @@ export function connectVisitors(onlorechange: () => void) {
     socket.onopen = () => {
       if (ownPose) send({ type: 'move', pose: ownPose });
       // It may have changed while we were away
-      if (hasConnected) onlorechange();
+      if (hasConnected) {
+        onlorechange();
+        // Something may have happened meanwhile
+        onslop?.({ type: 'slop_off_changed' });
+      }
       hasConnected = true;
     };
     socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
@@ -786,6 +793,8 @@ export function connectVisitors(onlorechange: () => void) {
       photos = photosNow(message.photos);
     } else if (message.type === 'outfit_changed') {
       outfits = { ...outfits, [message.user_id]: message.outfit };
+    } else if (message.type === 'slop_off_changed' || message.type === 'slop_thrown') {
+      onslop?.(message);
     } else if (message.type === 'lore_changed') {
       onlorechange();
     } else if (message.type === 'touched') {
@@ -1218,6 +1227,10 @@ export function connectVisitors(onlorechange: () => void) {
     /** Whether they can have one */
     get hasFilmLinks() {
       return hasFilmLinks;
+    },
+    /** On the day of the Slop-Off */
+    listenToSlop(listener: (news: SlopNews) => void) {
+      onslop = listener;
     },
     planMovieNight: (plan: Plan) => send({ type: 'plan_movie_night', plan }),
     changeMovieNight: (night: number, plan: Plan) =>

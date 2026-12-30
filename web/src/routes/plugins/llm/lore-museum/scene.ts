@@ -292,7 +292,9 @@ import {
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
 import { buildHeldPictures, createSlopDecor } from './slop-decor';
-import { isSlopOff } from './slop-off';
+import { createSlopBoard, slopSign } from './slop-board';
+import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
+import { isSlopOff, slopNow } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
@@ -372,6 +374,10 @@ type Callbacks = {
   takeSecretHint: () => string | null;
   /** Sorted */
   ideas: () => Idea[];
+  /** Null without it */
+  slop: () => SlopOff | null;
+  /** Once each */
+  takeSlopThrows: () => SlopThrow[];
   /** Undefined with an older plugin */
   movieNights: () => MovieNight[] | undefined;
   /** What the butler tells us about one of ours that's built, once */
@@ -539,6 +545,8 @@ export type Reach = {
   cookbook: boolean;
   ideas: boolean;
   marquee: boolean;
+  /** The board of the Slop-Off is what we look at, `game` is whose, by user */
+  slop: { game: string | null } | null;
   guestbook: boolean;
   /** The bedroom whose doorbell is in front of us */
   doorbell: number | null;
@@ -583,6 +591,7 @@ export type Use =
   | 'cookbook'
   | 'ideas'
   | 'marquee'
+  | 'slop'
   | 'guestbook'
   | 'doorbell'
   | 'darts'
@@ -613,7 +622,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.75.0';
+const MUSEUM_VERSION = '1.76.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -994,6 +1003,25 @@ export function createLoreMuseum(
       ? createChristmas()
       : null;
   if (decor) house.group.add(decor.group);
+  const slopBoard = isSlopOff(Date.now()) ? createSlopBoard() : null;
+  if (slopBoard) house.group.add(slopBoard.group);
+  const lookedAtSlop = () => {
+    if (!slopBoard || insideId !== null || floorAt(visitor.position) !== 'house') return null;
+    const direction = camera.getWorldDirection(new THREE.Vector3());
+    const entry = slopBoard.lookedAt(camera.position, direction);
+    return entry === undefined ? null : { game: entry?.member.user_id ?? null };
+  };
+  function updateSlop(seconds: number) {
+    if (!slopBoard) return;
+    const by = (userId: string) => {
+      if (userId === callbacks.ownMember()?.user_id) return camera.position;
+      const pose = callbacks.others().find(({ member }) => member.user_id === userId)?.pose;
+      const at = pose && toScene(pose)?.position;
+      return at && floorAt(at) === 'house' ? { x: at.x, y: 1.5, z: at.z } : null;
+    };
+    for (const thrown of callbacks.takeSlopThrows()) slopBoard.throwAt(thrown, by(thrown.by));
+    slopBoard.update(callbacks.slop(), slopNow(), Date.now(), seconds, reducedMotion.matches);
+  }
   const stream = createStream(renderer, (userId) => {
     const onTv = callbacks.screens()[0]?.onTv;
     return onTv?.site === 'house' && onTv.member.user_id === userId;
@@ -2418,6 +2446,7 @@ export function createLoreMuseum(
       cookbook: isFree && isAtCookbook(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
       marquee: isFree && insideId === null && isAtMarquee(visitor.position),
+      slop: isFree ? lookedAtSlop() : null,
       guestbook: isFree && isAtOwnedGuestbook(),
       doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
@@ -2467,6 +2496,8 @@ export function createLoreMuseum(
     if (inReach.bed) return 'bed';
     // Before the couches: some are right behind them
     if (secrets.reach(visitor.position) !== null) return 'thing';
+    // It's seen from the couches
+    if (lookedAtSlop()) return 'slop';
     if (closeTv() !== -1) return 'couch';
     if (isAtOwnedGuestbook()) return 'guestbook';
     if (doorToRing() !== null) return 'doorbell';
@@ -2529,6 +2560,7 @@ export function createLoreMuseum(
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
     else if (use === 'marquee') callbacks.onselect({ type: 'marquee' });
+    else if (use === 'slop') callbacks.onselect({ type: 'slop' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });
@@ -3870,7 +3902,10 @@ export function createLoreMuseum(
     const screens = callbacks.screens().slice(0, FIRST_BEDROOM_TV);
     const channel = screens.find(({ onTv }) => onTv && !onTv.isClip)?.onTv?.name;
     const isOn = newYear !== null && isCelebrating(newYear) && !reducedMotion.matches;
-    fireworks.update(isOn ? newYear.latest!.seconds : null);
+    const ceremony = reducedMotion.matches
+      ? null
+      : ceremonySeconds(callbacks.slop(), Date.now() / 1000);
+    fireworks.update(isOn ? newYear.latest!.seconds : ceremony);
     // Around whichever windows we look through
     const isUpstairs = floorAt(visitor.position) === 'bedrooms';
     fireworks.points.position.set(0, isUpstairs ? -4 : 0, isUpstairs ? visitor.position.z : 0);
@@ -4583,7 +4618,9 @@ export function createLoreMuseum(
     updateInstruments(seconds);
     updateWhiteboard(now);
     ideaBoard.show(callbacks.ideas());
-    marquee.update(callbacks.movieNights(), Date.now(), now);
+    const slopLines = slopBoard ? slopSign(callbacks.slop(), slopNow() / 1000) : null;
+    marquee.update(callbacks.movieNights(), Date.now(), now, slopLines);
+    updateSlop(seconds);
     updateChair();
     updateRace(now);
     updateTouches(seconds);
@@ -4693,6 +4730,8 @@ export function createLoreMuseum(
       house.group.add(gallery);
       upstairs.setPosts(posts);
     },
+    /** By the butler, wherever he is */
+    announce: (line: string) => butler.say(line),
     /** On the poster of the bank */
     showWanted: mall.showWanted,
     /** Open at a page, or at its cover */

@@ -44,6 +44,7 @@ mod reminders;
 mod secrets;
 mod settings;
 mod shooting;
+mod slop_off;
 mod starboard;
 mod stream;
 mod tool;
@@ -239,6 +240,15 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the movie nights")?
             .unwrap_or_default();
+        // Not worth staying down for either
+        let slop_off = storage
+            .get_opt::<slop_off::Saved>(slop_off::SLOP_OFF_KEY)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::error!("Failed to load the Slop-Off: {err:?}");
+                None
+            })
+            .unwrap_or_default();
         let shooting_records = storage
             .get_opt::<shooting::Records>(SHOOTING_KEY)
             .await
@@ -293,6 +303,7 @@ async fn main() -> anyhow::Result<()> {
             secrets,
             ideas,
             movie_nights,
+            slop_off,
             storage.clone(),
         )
     })
@@ -311,6 +322,11 @@ async fn main() -> anyhow::Result<()> {
     let slop = starboard::keep_fresh(Arc::clone(&plugin.inner), plugin.rpc.clone(), |plugin| {
         &plugin.slop
     });
+    let slop_off = slop_off::run(
+        Arc::clone(&plugin.inner),
+        plugin.rpc.clone(),
+        storage.clone(),
+    );
     let movie_nights = movie_nights::run(
         Arc::clone(&plugin.inner.museum),
         plugin.inner.lounge_channel_id,
@@ -714,6 +730,9 @@ async fn main() -> anyhow::Result<()> {
         _ = save_movie_nights => {
             tracing::info!("Movie night saving task has shut down");
         },
+        _ = slop_off => {
+            tracing::error!("The Slop-Off exited unexpectedly");
+        }
         _ = movie_nights => {
             tracing::info!("Movie night task has shut down");
         },
@@ -859,6 +878,13 @@ impl WebServer {
             .route("/food/image", axum::routing::get(food::web_image))
             .route("/slop", axum::routing::get(food::web_slop_list))
             .route("/slop/image", axum::routing::get(food::web_slop_image))
+            .route("/slop-off", axum::routing::get(slop_off::web_show))
+            .route("/slop-off/image", axum::routing::get(slop_off::web_image))
+            .route("/slop-off/video", axum::routing::get(slop_off::web_video))
+            .route("/slop-off/vote", axum::routing::post(slop_off::web_vote))
+            .route("/slop-off/throw", axum::routing::post(slop_off::web_throw))
+            .route("/slop-off/crown", axum::routing::post(slop_off::web_crown))
+            .route("/slop-off/hide", axum::routing::post(slop_off::web_hide))
             .route("/secrets", axum::routing::get(secrets::web_show))
             .route("/art", axum::routing::get(art::web_list))
             .route("/art/image", axum::routing::get(art::web_image))
@@ -1295,6 +1321,7 @@ struct LlmPlugin {
     food: Starboard,
     /// The ones of the channel about AI, for the day of the Slop-Off
     slop: Starboard,
+    slop_off: slop_off::SlopOff,
     /// For the walls of the museum. Empty without `ART_IMG_PATH`
     arts: Vec<art::Art>,
     /// Where MediaMTX runs, for live streams. There are none without it
@@ -1996,6 +2023,7 @@ impl LlmPlugin {
         secrets: Secrets,
         ideas: Ideas,
         movie_nights: MovieNights,
+        slop_off: slop_off::Saved,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -2126,6 +2154,7 @@ impl LlmPlugin {
                 Some("image"),
                 food::read_photos,
             ),
+            slop_off: slop_off::SlopOff::from_env(slop_off)?,
             arts,
             media_host: optional_env("LLM_MEDIA_HOST")?,
             starboard_comment_channel_id,
@@ -2971,6 +3000,19 @@ impl HandleEvents for LlmPlugin {
                     board.changed();
                 }
             }
+        }
+
+        match &event {
+            Event::MessageCreate { message } | Event::MessageEdit { message }
+                if self.slop_off.is_in(message.channel_id) =>
+            {
+                self.read_submission(&rpc, message).await;
+            }
+            Event::MessageDelete {
+                channel_id,
+                message_id,
+            } if self.slop_off.is_in(*channel_id) => self.forget_submission(*message_id),
+            _ => {}
         }
 
         match event {

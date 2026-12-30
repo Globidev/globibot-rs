@@ -36,7 +36,7 @@ import { buildPendant, createLamps, createShell } from './house-shell';
 import { buildStandingMirror } from './bedroom-furniture';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
-import { isSlopOffSoon, signText } from './slop-off';
+import { isSlopOff, isSlopOffSoon, signText } from './slop-off';
 import slopOffPoster from '$lib/assets/slop-off.webp';
 import type { Clip } from './clips';
 import type { StreamProblem } from './stream';
@@ -102,8 +102,10 @@ export function createLivingRoom() {
   const pizzas = mergeBoxes([place(TABLE_SPOT, buildPizzas())]);
   setTarget(pizzas, { type: 'pizza' });
   const poster = isSlopOffSoon(Date.now()) ? new THREE.TextureLoader().load(slopOffPoster) : null;
-  if (poster) {
-    poster.colorSpace = THREE.SRGBColorSpace;
+  if (poster) poster.colorSpace = THREE.SRGBColorSpace;
+  // Its board hangs there on the day itself
+  const hasSlopBoard = isSlopOff(Date.now());
+  if (poster && !hasSlopBoard) {
     // Above the other ones, towards the cinema
     const spot = {
       x: DIVIDER.x + 0.11,
@@ -149,12 +151,13 @@ export function createLivingRoom() {
     place({ x: -16.8, y: 3.4, z: HOUSE.north + 0.05, rotationY: 0 }, [
       buildNeon('LAN PARTY', 4, '#8b5cf6', '#ede6ff')
     ]),
-    ...POSTERS.map((poster, i) => {
+    ...POSTERS.flatMap((poster, i) => {
       // On both sides of the wall between the LAN hall and the cinema
       const side = i % 2 === 0 ? 1 : -1;
+      if (side === 1 && hasSlopBoard) return [];
       const z = DIVIDER.north + 3 + Math.floor(i / 2) * 2.5;
       const spot = { x: DIVIDER.x + side * 0.11, y: 1.9, z, rotationY: (side * Math.PI) / 2 };
-      return place(spot, buildPoster(poster));
+      return [place(spot, buildPoster(poster))];
     })
   );
 

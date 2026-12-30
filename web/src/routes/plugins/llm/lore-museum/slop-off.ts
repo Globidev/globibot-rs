@@ -1,6 +1,7 @@
 // The vibe coding game jam of January 2, 2027: advertised in the house until it's over, which it
 // takes over on the day itself (`slop-decor.ts`)
-// ponytail: only for this one, delete it afterwards with `slop-decor.ts` and `slop-off.webp`
+// ponytail: only for this one, delete it afterwards with `slop-decor.ts`, `slop-board.ts`,
+// `slop-live.svelte.ts`, `SlopBoard.svelte` and `slop-off.webp`
 
 import type { StarboardPost } from './starboard';
 
@@ -9,9 +10,93 @@ const STARTS_AT = Date.UTC(2027, 0, 1, 23);
 /** The morning after, in Paris */
 const ENDS_AT = Date.UTC(2027, 0, 3, 5);
 
-// `?slopoff` shows the decor before it's time, only to us
-const isPreview =
-  typeof location !== 'undefined' && new URLSearchParams(location.search).has('slopoff');
+// `?slopoff` shows the decor before it's time, only to us, and `?slopoff=21:10` the evening as it is
+// at that time in Paris
+const preview =
+  typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('slopoff');
+const isPreview = preview !== null;
+const previewShift = shiftTo(preview ?? '', Date.now());
+
+/** How far it is from `now` to that time of the evening, or of the night after it */
+export function shiftTo(time: string, now: number): number {
+  const [, hours, minutes] = /^(\d\d):(\d\d)$/.exec(time) ?? [];
+  if (!hours) return 0;
+  const day = +hours < 6 ? 24 : 0;
+  return STARTS_AT + ((+hours + day) * 60 + +minutes) * 60_000 - now;
+}
+
+/** In milliseconds, like `Date.now()` */
+export const slopNow = () => Date.now() + previewShift;
+
+/** What happens on the evening, in seconds since 1970. `line` is what the butler says then */
+export const SLOP_STEPS = [
+  {
+    at: 1_798_912_800,
+    name: 'The key element',
+    todo: 'Every game must have it. Then vibe coding begins',
+    line: 'The key element has been revealed. Please begin not writing code.'
+  },
+  {
+    at: 1_798_916_400,
+    name: 'Check-in 1',
+    todo: 'Players post 4 screenshots or 1 video',
+    line: 'The first check-in. Present your slop, please. On a tray, if you can.'
+  },
+  {
+    at: 1_798_920_000,
+    name: 'Check-in 2',
+    todo: 'Players post 4 screenshots or 1 video',
+    line: 'The second check-in. One has seen things on the board that cannot be unseen.'
+  },
+  {
+    at: 1_798_920_900,
+    name: 'The curveball',
+    todo: 'One more thing that every game must have',
+    line: 'A curveball has been thrown. It has gone through a window. Kindly work it into your game.'
+  },
+  {
+    at: 1_798_923_600,
+    name: 'Final check-in',
+    todo: 'Players post 4 screenshots or 1 video',
+    line: 'The final check-in. An hour remains. I suggest removing features.'
+  },
+  {
+    at: 1_798_927_200,
+    name: 'Games are in',
+    todo: 'Everything has to be uploaded, and ready to play',
+    line: 'Hands off your agents. The games are in. Some of them even start.'
+  },
+  {
+    at: 1_798_928_100,
+    name: 'The vote',
+    todo: 'Play them, and vote at the board of the cinema',
+    line: 'Voting is open, at the board in the cinema. Bribes may be left with me.'
+  },
+  {
+    at: 1_798_931_700,
+    name: 'The winner',
+    todo: 'Who made the finest slop of all?',
+    line: 'The vote is over. I shall now count very slowly, for the drama.'
+  }
+];
+const VOTE = 6;
+const WINNER = 7;
+
+/** The last one that has begun, -1 before all of them. `now` is in seconds */
+export const slopStep = (now: number) => SLOP_STEPS.findLastIndex(({ at }) => now >= at);
+export const isVoteOpen = (now: number) => slopStep(now) === VOTE;
+export const isVoteOver = (now: number) => slopStep(now) >= WINNER;
+
+/** When something posted then was for */
+export function checkInOf(at: number): string {
+  // Half an hour late is still late for that one
+  const until = (step: number) => SLOP_STEPS[step].at + 1800;
+  if (at < SLOP_STEPS[0].at) return 'Warm-up';
+  if (at < until(1)) return 'Check-in 1';
+  if (at < until(2)) return 'Check-in 2';
+  if (at < until(4)) return 'Final check-in';
+  return 'The game';
+}
 
 /** `now` is in milliseconds */
 export const isSlopOffSoon = (now: number) => now < ENDS_AT;

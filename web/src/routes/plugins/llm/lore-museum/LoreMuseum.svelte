@@ -15,6 +15,8 @@
   import type { LookMode } from './mouse-look';
   import Ideas from './Ideas.svelte';
   import MovieNights from './MovieNights.svelte';
+  import SlopBoard from './SlopBoard.svelte';
+  import { followSlopOff, THROWS, winnerOf } from './slop-live.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
@@ -44,7 +46,7 @@
     type Use
   } from './scene';
   import { loadArts, type Art } from './art';
-  import { isSlopOff, slopPicks } from './slop-off';
+  import { isSlopOff, isVoteOpen, SLOP_STEPS, slopNow, slopPicks, slopStep } from './slop-off';
   import { loadPosts, type Board, type StarboardPost } from './starboard';
   import type { FoodPost } from './food';
   import ChatPanel from './ChatPanel.svelte';
@@ -53,7 +55,7 @@
   import Guestbook from './Guestbook.svelte';
   import { doorOf } from './bedrooms';
   import { guestbookNews, newNotes } from './guestbook';
-  import { playDoorbell, playMention, wakeSounds } from './sounds';
+  import { playDoorbell, playFanfare, playGong, playMention, wakeSounds } from './sounds';
   import StarredView from './StarredView.svelte';
   import { lockOf, tryOn, type Counter, type Good } from './shop';
   import ShopPanel from './ShopPanel.svelte';
@@ -500,7 +502,7 @@
       newNotes(ownBedroom).at(-1)!.id > dismissedNote
   );
   // Someone rang, or what we hear after we did. `room` is where to go to answer
-  let doorNews = $state.raw<{ text: string; room: number | null } | null>(null);
+  let doorNews = $state.raw<{ text: string; room: number | null; icon?: string } | null>(null);
   $effect(() => {
     const { ring } = visitors;
     // From before we came
@@ -640,6 +642,7 @@
     cookbook: false,
     ideas: false,
     marquee: false,
+    slop: null,
     guestbook: false,
     doorbell: null,
     remote: false,
@@ -1020,6 +1023,50 @@
   loadPosts('starboard').then((posts) => (starboard = posts));
   let slop = $state.raw<StarboardPost[]>([]);
   if (isSlopOff(Date.now())) loadPosts('slop').then((posts) => (slop = slopPicks(posts)));
+  // What goes on during the Slop-Off
+  const slopLive = isSlopOff(Date.now()) ? followSlopOff() : null;
+  // Whose game its panel starts with, by user. Undefined while it's closed
+  let shownSlop = $state<string | null>();
+  let canVoteSlop = $state(false);
+  $effect(() => {
+    if (!slopLive) return;
+    visitors.listenToSlop(slopLive.hear);
+    return slopLive.stop;
+  });
+  $effect(() => {
+    if (!slopLive) return;
+    let step = slopStep(slopNow() / 1000);
+    const update = () => {
+      const now = slopNow() / 1000;
+      canVoteSlop = isVoteOpen(now) && slopLive.slop?.winner === null;
+      if (slopStep(now) === step) return;
+      step = slopStep(now);
+      const { name, todo, line } = SLOP_STEPS[step];
+      playGong();
+      museum?.announce(line);
+      doorNews = { text: `${name}! ${todo}.`, room: null, icon: '📣' };
+    };
+    untrack(update);
+    const interval = setInterval(update, 1000);
+    return () => clearInterval(interval);
+  });
+  // Undefined until we know whether there's one already
+  let toldWinner: string | null | undefined;
+  $effect(() => {
+    if (!slopLive?.slop) return;
+    const winner = winnerOf(slopLive.slop)?.member ?? null;
+    const isNew = toldWinner !== undefined && winner !== null && winner.user_id !== toldWinner;
+    toldWinner = winner?.user_id ?? null;
+    if (!isNew) return;
+    untrack(() => {
+      playGong();
+      playFanfare();
+      museum?.announce(
+        `Ladies and gentlemen, the champion of slop: ${winner.username}! I have never been so proud, nor so confused.`
+      );
+      doorNews = { text: `${winner.username} wins the Slop-Off!`, room: null, icon: '🏆' };
+    });
+  });
   // Same as the starboard
   let food = $state.raw<FoodPost[]>([]);
   loadPosts<FoodPost>('food').then((posts) => (food = posts));
@@ -1167,6 +1214,7 @@
             isReadingCookbook = target.type === 'cookbook';
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
             isPlanning = target.type === 'marquee';
+            shownSlop = target.type === 'slop' ? (reach.slop?.game ?? null) : undefined;
           },
           onenter: (userId) => {
             insideId = userId;
@@ -1227,6 +1275,8 @@
           takeSalAnswer: visitors.takeSalAnswer,
           takeSecretHint: visitors.takeSecretHint,
           ideas: () => ideas,
+          slop: () => slopLive?.slop ?? null,
+          takeSlopThrows: () => slopLive?.takeThrows() ?? [],
           movieNights: () => visitors.movieNights,
           takeIdeaNews,
           hasSecrets: () => visitors.hasSecrets,
@@ -1669,6 +1719,7 @@
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
+    else if (shownSlop !== undefined) shownSlop = undefined;
     else if (isPlanning) isPlanning = false;
     else if (secretPanel) secretPanel = null;
     else if (isReadingGuestbook) isReadingGuestbook = false;
@@ -1701,6 +1752,7 @@
       starred ||
       isReadingCookbook ||
       isReadingIdeas ||
+      shownSlop !== undefined ||
       isPlanning ||
       isReadingGuestbook
     )
@@ -1718,6 +1770,7 @@
     !starred &&
     !isReadingCookbook &&
     !isReadingIdeas &&
+    shownSlop === undefined &&
     !isPlanning &&
     !isReadingGuestbook &&
     !isChatting &&
@@ -2043,6 +2096,27 @@
         name: visitors.movieNights.length > 0 ? 'Movie night tickets' : 'Plan a movie night',
         run: () => (isPlanning = true)
       });
+    }
+    if (reach.slop) {
+      const { game } = reach.slop;
+      const player = slopLive?.slop?.entries.find(({ member }) => member.user_id === game)?.member;
+      add({
+        use: 'slop',
+        icon: 'icon-[mdi--trophy-outline]',
+        name: player ? `See the game of ${player.username}` : 'See the Slop-Off',
+        run: () => (shownSlop = game)
+      });
+      if (player) {
+        THROWS.forEach((emoji, kind) =>
+          add({
+            name: `${emoji} Throw one`,
+            run: houseButton(() => void slopLive?.throwAt(player.user_id, kind))
+          })
+        );
+      }
+    }
+    if (canVoteSlop && slopLive?.slop?.own_vote === null && !reach.slop) {
+      add({ name: '🗳️ Vote for the Slop-Off', run: () => (shownSlop = null) });
     }
     if (reach.cookbook) {
       add({
@@ -3311,7 +3385,7 @@
         {/if}
         {#if doorNews}
           {@render news(
-            `🔔 ${doorNews.text}`,
+            `${doorNews.icon ?? '🔔'} ${doorNews.text}`,
             doorNews.room === null || doorNews.room === bedroomNumber ? null : openDoor,
             'Open the door',
             () => (doorNews = null)
@@ -3623,6 +3697,15 @@
       oncancel={visitors.cancelMovieNight}
       onhold={visitors.holdTicket}
       onclose={() => (isPlanning = false)}
+    />
+  {/if}
+
+  {#if slopLive && shownSlop !== undefined}
+    <SlopBoard
+      live={slopLive}
+      ownUserId={authStore.user?.user_id}
+      first={shownSlop}
+      onclose={() => (shownSlop = undefined)}
     />
   {/if}
 

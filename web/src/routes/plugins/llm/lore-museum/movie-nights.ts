@@ -66,7 +66,7 @@ export function nightOnSign(nights: MovieNight[], now: number): MovieNight | nul
 export const hasTicket = ({ tickets }: MovieNight, userId: string | undefined) =>
   tickets.some(({ user_id }) => user_id === userId);
 
-export function countdown(night: MovieNight, now: number): string {
+export function countdown(night: Pick<MovieNight, 'starts_at'>, now: number): string {
   const left = Math.ceil(night.starts_at - now);
   if (left <= 0) return 'Now showing';
   const [hours, minutes] = [Math.floor(left / 3600), Math.floor((left % 3600) / 60)];
@@ -183,17 +183,18 @@ export function createMarquee() {
 
   return {
     group,
-    /** `now` is in milliseconds, `clock` too, but still for who wants less motion */
-    update(nights: MovieNight[] | undefined, now: number, clock: number) {
-      group.visible = nights !== undefined;
-      if (!nights) return;
+    /** `now` is in milliseconds, `clock` too, but still for who wants less motion. `other` is what
+     * it says instead of the nights */
+    update(nights: MovieNight[] | undefined, now: number, clock: number, other: string[] | null) {
+      group.visible = nights !== undefined || other !== null;
+      if (!group.visible) return;
       bulbs.update(clock);
-      const night = nightOnSign(nights, now / 1000);
-      const lines = signLines(night, now / 1000);
+      const night = nightOnSign(nights ?? [], now / 1000);
+      const lines = other ?? signLines(night, now / 1000);
       const key = lines.join('\n');
       if (key === shown) return;
       shown = key;
-      draw(lines, night !== null && isShowing(night, now / 1000));
+      draw(lines, other !== null || (night !== null && isShowing(night, now / 1000)));
     }
   };
 }

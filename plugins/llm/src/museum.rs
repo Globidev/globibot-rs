@@ -1162,6 +1162,15 @@ enum ToVisitor<'a> {
     },
     /// The lore book is worth loading again
     LoreChanged,
+    /// Pages ask for it again, see [`slop_off`](crate::slop_off)
+    SlopOffChanged,
+    /// At a game, both by user. `count` is how many it got
+    SlopThrown {
+        by: UserId,
+        entry: UserId,
+        kind: usize,
+        count: u32,
+    },
 }
 
 impl ToVisitor<'_> {
@@ -2513,6 +2522,19 @@ impl Museum {
         let people = self.people.lock();
         let whiteboard = people.whiteboard.view();
         ToVisitor::Whiteboard { whiteboard }.to_json()
+    }
+
+    pub fn slop_off_changed(&self) {
+        self.send(ToVisitor::SlopOffChanged);
+    }
+
+    pub fn slop_thrown(&self, by: UserId, entry: UserId, kind: usize, count: u32) {
+        self.send(ToVisitor::SlopThrown {
+            by,
+            entry,
+            kind,
+            count,
+        });
     }
 
     pub fn lore_changed(&self) {

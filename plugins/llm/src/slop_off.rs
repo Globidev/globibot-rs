@@ -1,0 +1,740 @@
+//! The Slop-Off of January 2, 2027, live in the Movie House: what its players post in
+//! `LLM_SLOP_SUBMISSIONS_CHANNEL_ID` is on a board, a few seconds later. Everyone throws things at
+//! the games and votes for one, and the admin names the winner.
+//!
+//! Messages are read as they come, not with Discord's search, which only knows them later. It's only
+//! for what was posted while we were down.
+// ponytail: only for that day, delete it afterwards with the board of the website
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use axum::{
+    Extension, Json,
+    extract::{Query, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Redirect, Response},
+};
+use globibot_core::{
+    rpc::{self, MessageSearch},
+    serenity::all::{AttachmentId, ChannelId, GuildId, Message, MessageId, UserId},
+    storage::{self, DiscordProfile, RedisStorage, StorageValue},
+};
+use itertools::Itertools;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::{sync::Notify, time::Instant};
+
+use crate::{
+    LlmPlugin, images, museum::without_spoilers, optional_env, starboard::without_links, unix_now,
+};
+
+pub const SLOP_OFF_KEY: &str = "latest";
+
+/// Votes, in seconds since 1970. Same on the website
+const VOTES_FROM: u64 = 1_798_928_100;
+const VOTES_UNTIL: u64 = 1_798_931_700;
+
+/// What can be thrown at a game: a flame, or a tomato. Same on the website
+const THROWS: usize = 2;
+const THROW_EVERY: Duration = Duration::from_millis(250);
+
+const MAX_TEXT_CHARS: usize = 300;
+const MAX_LINKS: usize = 3;
+/// On the board. The full ones are for up close
+const SMALL_SIDE: u32 = 640;
+/// Discord needs a bit of time for the first picture of a video
+const STILL_TRIES: usize = 4;
+const STILL_EVERY: Duration = Duration::from_secs(2);
+const SAVE_AFTER: Duration = Duration::from_secs(2);
+const POSTS_PER_PAGE: u8 = 25;
+const MAX_PAGES: u32 = 12;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Media {
+    id: AttachmentId,
+    is_video: bool,
+    url: String,
+    proxy_url: String,
+    width: u32,
+    height: u32,
+}
+
+/// A message with something to see, or to play
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Post {
+    id: MessageId,
+    at: u64,
+    text: String,
+    links: Vec<String>,
+    media: Vec<Media>,
+    /// Any other one, like a game in a zip
+    has_file: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Entry {
+    member: DiscordProfile,
+    /// The oldest first
+    posts: Vec<Post>,
+    thrown: [u32; THROWS],
+    /// Posted there without being a player
+    is_hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Winner {
+    user_id: UserId,
+    at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Saved {
+    /// In the order they first posted
+    entries: Vec<Entry>,
+    /// Who voted, and for whom
+    votes: Vec<(UserId, UserId)>,
+    winner: Option<Winner>,
+}
+
+impl StorageValue for Saved {
+    type Format = storage::JsonFormat;
+
+    const REDIS_NS: &'static str = "llm_slop_off";
+}
+
+#[derive(Debug)]
+pub struct SlopOff {
+    channel_id: Option<ChannelId>,
+    /// Next to the one of the plugin
+    admin_id: Option<UserId>,
+    saved: Mutex<Saved>,
+    threw_at: Mutex<HashMap<UserId, Instant>>,
+    changed: Notify,
+}
+
+#[derive(Debug, Serialize)]
+struct MediaView {
+    id: AttachmentId,
+    is_video: bool,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct PostView<'a> {
+    id: MessageId,
+    at: u64,
+    text: &'a str,
+    links: &'a [String],
+    media: Vec<MediaView>,
+    has_file: bool,
+    /// To the message
+    link: String,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryView<'a> {
+    member: &'a DiscordProfile,
+    posts: Vec<PostView<'a>>,
+    thrown: [u32; THROWS],
+    is_hidden: bool,
+    /// `None` as long as they're a secret
+    votes: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct View<'a> {
+    entries: Vec<EntryView<'a>>,
+    votes: usize,
+    own_vote: Option<UserId>,
+    winner: Option<&'a Winner>,
+    is_admin: bool,
+}
+
+/// Without the brackets and the like around them
+fn links_in(text: &str) -> Vec<String> {
+    let starts = text.match_indices("http").map(|(at, _)| &text[at..]);
+    let links = starts.filter_map(|rest| {
+        let is_end = |c: char| c.is_whitespace() || "<>()[]\"|`".contains(c);
+        let link = rest.split(is_end).next()?.trim_end_matches(['.', ',', '!']);
+        let url = reqwest::Url::parse(link).ok()?;
+        let host = url.host_str()?;
+        // Reactions, and other messages
+        let is_other = ["tenor.com", "giphy.com", "discord.com", "discordapp.com"]
+            .iter()
+            .any(|other| host == *other || host.ends_with(&format!(".{other}")));
+        (["http", "https"].contains(&url.scheme()) && !is_other).then(|| url.to_string())
+    });
+    links.unique().take(MAX_LINKS).collect()
+}
+
+/// `None` when there's nothing to see or to play
+fn read(message: &Message) -> Option<Post> {
+    if message.author.bot {
+        return None;
+    }
+    let content = without_spoilers(&message.content);
+    let is_shown = |name: &str| !images::is_spoiler(name);
+    let files = message
+        .attachments
+        .iter()
+        .filter(|it| is_shown(&it.filename));
+    let (media, others): (Vec<_>, Vec<_>) = files.partition_map(|file| {
+        let kind = file.content_type.as_deref().unwrap_or_default();
+        let is_video = kind.starts_with("video/");
+        match file.dimensions() {
+            Some((width, height)) if is_video || kind.starts_with("image/") => {
+                itertools::Either::Left(Media {
+                    id: file.id,
+                    is_video,
+                    url: file.url.clone(),
+                    proxy_url: file.proxy_url.clone(),
+                    width,
+                    height,
+                })
+            }
+            _ => itertools::Either::Right(()),
+        }
+    });
+    let links = links_in(&content);
+    let has_file = !others.is_empty();
+    let is_post = !media.is_empty() || !links.is_empty() || has_file;
+    is_post.then(|| Post {
+        id: message.id,
+        at: message.timestamp.unix_timestamp().unsigned_abs(),
+        text: without_links(&content)
+            .chars()
+            .take(MAX_TEXT_CHARS)
+            .collect(),
+        links,
+        media,
+        has_file,
+    })
+}
+
+impl Saved {
+    fn entry(&mut self, user_id: UserId) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.member.user_id == user_id)
+    }
+
+    /// Whether they can be voted for
+    fn is_player(&self, user_id: UserId) -> bool {
+        self.entries.iter().any(|entry| {
+            entry.member.user_id == user_id && !entry.is_hidden && !entry.posts.is_empty()
+        })
+    }
+
+    fn add(&mut self, member: DiscordProfile, post: Post) {
+        let Some(entry) = self.entry(member.user_id) else {
+            self.entries.push(Entry {
+                member,
+                posts: vec![post],
+                thrown: [0; THROWS],
+                is_hidden: false,
+            });
+            return;
+        };
+        entry.member = member;
+        entry.posts.retain(|other| other.id != post.id);
+        entry.posts.push(post);
+        entry.posts.sort_by_key(|post| post.id);
+    }
+
+    fn remove(&mut self, id: MessageId) -> bool {
+        self.entries.iter_mut().any(|entry| {
+            let before = entry.posts.len();
+            entry.posts.retain(|post| post.id != id);
+            entry.posts.len() != before
+        })
+    }
+
+    /// Again for another one, until the end
+    fn vote(&mut self, by: UserId, entry: UserId, now: u64) -> bool {
+        let is_open = (VOTES_FROM..VOTES_UNTIL).contains(&now) && self.winner.is_none();
+        if !is_open || by == entry || !self.is_player(entry) {
+            return false;
+        }
+        self.votes.retain(|(who, _)| *who != by);
+        self.votes.push((by, entry));
+        true
+    }
+
+    /// `None` when it was a mistake
+    fn crown(&mut self, entry: Option<UserId>, now: u64) -> bool {
+        if now < VOTES_FROM || entry.is_some_and(|entry| !self.is_player(entry)) {
+            return false;
+        }
+        self.winner = entry.map(|user_id| Winner { user_id, at: now });
+        true
+    }
+
+    fn media(&self, id: AttachmentId) -> Option<&Media> {
+        let posts = self.entries.iter().flat_map(|entry| &entry.posts);
+        posts.flat_map(|post| &post.media).find(|it| it.id == id)
+    }
+
+    fn view(
+        &self,
+        user_id: UserId,
+        is_admin: bool,
+        message_link: MessageLink,
+        now: u64,
+    ) -> View<'_> {
+        let is_told = self.winner.is_some() || (is_admin && now >= VOTES_UNTIL);
+        let entries = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.posts.is_empty() && (is_admin || !entry.is_hidden));
+        let entries = entries.map(|entry| {
+            let id = entry.member.user_id;
+            let posts = entry.posts.iter().map(|post| PostView {
+                id: post.id,
+                at: post.at,
+                text: &post.text,
+                links: &post.links,
+                media: (post.media.iter())
+                    .map(|media| MediaView {
+                        id: media.id,
+                        is_video: media.is_video,
+                        width: media.width,
+                        height: media.height,
+                    })
+                    .collect(),
+                has_file: post.has_file,
+                link: message_link.to(post.id),
+            });
+            EntryView {
+                member: &entry.member,
+                posts: posts.collect(),
+                thrown: entry.thrown,
+                is_hidden: entry.is_hidden,
+                votes: is_told.then(|| self.votes.iter().filter(|(_, it)| *it == id).count()),
+            }
+        });
+        let own_vote = self.votes.iter().find(|(who, _)| *who == user_id);
+        View {
+            entries: entries.collect(),
+            votes: self.votes.len(),
+            own_vote: own_vote.map(|(_, entry)| *entry),
+            winner: self.winner.as_ref(),
+            is_admin,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MessageLink(GuildId, ChannelId);
+
+impl MessageLink {
+    fn to(self, id: MessageId) -> String {
+        id.link(self.1, Some(self.0))
+    }
+}
+
+impl SlopOff {
+    pub fn from_env(saved: Saved) -> anyhow::Result<Self> {
+        Ok(Self {
+            channel_id: optional_env("LLM_SLOP_SUBMISSIONS_CHANNEL_ID")?,
+            admin_id: optional_env("LLM_SLOP_ADMIN_USER_ID")?,
+            saved: Mutex::new(saved),
+            threw_at: Mutex::default(),
+            changed: Notify::new(),
+        })
+    }
+
+    pub fn is_in(&self, channel_id: ChannelId) -> bool {
+        self.channel_id == Some(channel_id)
+    }
+}
+
+impl LlmPlugin {
+    fn slop_off_changed(&self) {
+        self.slop_off.changed.notify_one();
+        self.museum.slop_off_changed();
+    }
+
+    /// Something was posted or changed there
+    pub async fn read_submission(&self, rpc: &rpc::ProtocolClient, message: &Message) {
+        let Some(mut post) = read(message) else {
+            // Nothing is left of it
+            if self.slop_off.saved.lock().remove(message.id) {
+                self.slop_off_changed();
+            }
+            return;
+        };
+        if post.text.contains("<@") || post.text.contains("<#") {
+            let text = std::mem::take(&mut post.text);
+            let context = rpc::context::current();
+            if let Ok(Ok(text)) = rpc.content_safe(context, text, Some(self.guild_id)).await {
+                post.text = text;
+            }
+        }
+        let known = self.stream_profile(message.author.id);
+        let member = if known.avatar_url.is_some() {
+            known
+        } else {
+            // Joined since the plugin started
+            DiscordProfile {
+                user_id: message.author.id,
+                username: message.author.display_name().to_string(),
+                avatar_url: Some(message.author.face()),
+            }
+        };
+        self.slop_off.saved.lock().add(member, post);
+        self.slop_off_changed();
+    }
+
+    pub fn forget_submission(&self, id: MessageId) {
+        if self.slop_off.saved.lock().remove(id) {
+            self.slop_off_changed();
+        }
+    }
+
+    fn is_slop_admin(&self, user_id: UserId) -> bool {
+        user_id == self.admin_id || Some(user_id) == self.slop_off.admin_id
+    }
+
+    /// What was posted while nobody was listening
+    async fn catch_up(
+        &self,
+        rpc: &rpc::ProtocolClient,
+        channel_id: ChannelId,
+    ) -> anyhow::Result<()> {
+        for page in 0..MAX_PAGES {
+            let search = MessageSearch {
+                channel_ids: vec![channel_id],
+                limit: POSTS_PER_PAGE,
+                offset: page * u32::from(POSTS_PER_PAGE),
+                ..Default::default()
+            };
+            let context = rpc::context::current();
+            let found = rpc
+                .search_guild_messages(context, self.guild_id, self.bot_id, true, search)
+                .await??;
+            for message in &found.messages {
+                self.read_submission(rpc, message).await;
+            }
+            if found.messages.len() < usize::from(POSTS_PER_PAGE) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        Ok(())
+    }
+}
+
+/// Saves what changes. Never returns
+pub async fn run(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient, mut storage: RedisStorage) {
+    if let Some(channel_id) = plugin.slop_off.channel_id
+        && let Err(err) = plugin.catch_up(&rpc, channel_id).await
+    {
+        tracing::warn!("Failed to look for submissions of the Slop-Off: {err:?}");
+    }
+    loop {
+        plugin.slop_off.changed.notified().await;
+        tokio::time::sleep(SAVE_AFTER).await;
+        let saved = plugin.slop_off.saved.lock().clone();
+        if let Err(err) = storage.set(SLOP_OFF_KEY, &saved).await {
+            tracing::error!("Failed to save the Slop-Off: {err:?}");
+        }
+    }
+}
+
+pub async fn web_show(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+) -> Response {
+    let Some(channel_id) = plugin.slop_off.channel_id else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let saved = plugin.slop_off.saved.lock();
+    let is_admin = plugin.is_slop_admin(profile.user_id);
+    let link = MessageLink(plugin.guild_id, channel_id);
+    Json(saved.view(profile.user_id, is_admin, link, unix_now())).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MediaQuery {
+    id: AttachmentId,
+    #[serde(default)]
+    small: bool,
+}
+
+/// A picture, or the first one of a video
+pub async fn web_image(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Query(MediaQuery { id, small }): Query<MediaQuery>,
+) -> Response {
+    let side = if small {
+        SMALL_SIDE
+    } else {
+        images::MAX_IMAGE_SIDE
+    };
+    let Some((url, is_video)) = plugin.slop_off.saved.lock().media(id).and_then(|media| {
+        let url = images::proxied_url(&media.proxy_url, media.width, media.height, side)?;
+        Some((url, media.is_video))
+    }) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let tries = if is_video { STILL_TRIES } else { 1 };
+    for left in (0..tries).rev() {
+        match images::download(plugin.llm_client.http(), &url).await {
+            Ok((mime, bytes)) => {
+                let headers = [
+                    (header::CONTENT_TYPE, mime.as_str()),
+                    (header::CACHE_CONTROL, "private, max-age=86400"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ];
+                return (headers, bytes).into_response();
+            }
+            Err(_) if left > 0 => tokio::time::sleep(STILL_EVERY).await,
+            Err(err) => tracing::warn!("Failed to download a picture of the Slop-Off: {err:#}"),
+        }
+    }
+    StatusCode::BAD_GATEWAY.into_response()
+}
+
+/// From Discord itself: they're large
+pub async fn web_video(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Query(MediaQuery { id, .. }): Query<MediaQuery>,
+) -> Response {
+    match plugin.slop_off.saved.lock().media(id) {
+        Some(media) if media.is_video => Redirect::temporary(&media.url).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `do_it` says whether it could
+fn change(plugin: &LlmPlugin, do_it: impl FnOnce(&mut Saved) -> bool) -> StatusCode {
+    if !do_it(&mut plugin.slop_off.saved.lock()) {
+        return StatusCode::CONFLICT;
+    }
+    plugin.slop_off_changed();
+    StatusCode::OK
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Vote {
+    entry: UserId,
+}
+
+pub async fn web_vote(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(Vote { entry }): Json<Vote>,
+) -> StatusCode {
+    change(&plugin, |saved| {
+        saved.vote(profile.user_id, entry, unix_now())
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Throw {
+    entry: UserId,
+    /// By index in what can be thrown
+    kind: usize,
+}
+
+pub async fn web_throw(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(Throw { entry, kind }): Json<Throw>,
+) -> StatusCode {
+    let (user_id, now) = (profile.user_id, Instant::now());
+    let last = plugin.slop_off.threw_at.lock().insert(user_id, now);
+    if last.is_some_and(|last| now - last < THROW_EVERY) {
+        return StatusCode::TOO_MANY_REQUESTS;
+    }
+    let mut saved = plugin.slop_off.saved.lock();
+    let thrown = saved.entry(entry).and_then(|it| it.thrown.get_mut(kind));
+    let Some(thrown) = thrown else {
+        return StatusCode::NOT_FOUND;
+    };
+    *thrown += 1;
+    let thrown = *thrown;
+    drop(saved);
+    // Pages count by themselves, not to ask for everything each time
+    plugin.slop_off.changed.notify_one();
+    plugin.museum.slop_thrown(user_id, entry, kind, thrown);
+    StatusCode::OK
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Crown {
+    entry: Option<UserId>,
+}
+
+pub async fn web_crown(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(Crown { entry }): Json<Crown>,
+) -> StatusCode {
+    if !plugin.is_slop_admin(profile.user_id) {
+        return StatusCode::FORBIDDEN;
+    }
+    change(&plugin, |saved| saved.crown(entry, unix_now()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Hide {
+    entry: UserId,
+    is_hidden: bool,
+}
+
+pub async fn web_hide(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(Hide { entry, is_hidden }): Json<Hide>,
+) -> StatusCode {
+    if !plugin.is_slop_admin(profile.user_id) {
+        return StatusCode::FORBIDDEN;
+    }
+    change(&plugin, |saved| {
+        let found = saved.entry(entry);
+        found.map(|it| it.is_hidden = is_hidden).is_some()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn message(id: u64, content: &str, files: Value) -> Message {
+        serde_json::from_value(json!({
+            "id": id.to_string(), "channel_id": "2", "content": content, "embeds": [],
+            "attachments": files,
+            "author": { "id": "3", "username": "zoe", "discriminator": "0", "avatar": null },
+            "timestamp": "2027-01-02T20:00:00Z", "edited_timestamp": null, "tts": false,
+            "mention_everyone": false, "mentions": [], "mention_roles": [], "pinned": false,
+            "type": 0
+        }))
+        .unwrap()
+    }
+
+    fn file(id: u64, name: &str, kind: &str) -> Value {
+        let is_media = !kind.starts_with("application");
+        json!({
+            "id": id.to_string(), "filename": name, "size": 1, "content_type": kind,
+            "url": format!("https://cdn.discordapp.com/{name}"),
+            "proxy_url": format!("https://media.discordapp.net/{name}"),
+            "width": is_media.then_some(800), "height": is_media.then_some(600)
+        })
+    }
+
+    fn member(id: u64) -> DiscordProfile {
+        DiscordProfile {
+            user_id: UserId::new(id),
+            username: format!("Player {id}"),
+            avatar_url: None,
+        }
+    }
+
+    fn with_players(ids: &[u64]) -> Saved {
+        let mut saved = Saved::default();
+        for id in ids {
+            let post = read(&message(*id, "https://example.com/game", json!([]))).unwrap();
+            saved.add(member(*id), post);
+        }
+        saved
+    }
+
+    fn view(saved: &Saved, by: u64, is_admin: bool, now: u64) -> Value {
+        let link = MessageLink(GuildId::new(1), ChannelId::new(2));
+        serde_json::to_value(saved.view(UserId::new(by), is_admin, link, now)).unwrap()
+    }
+
+    #[test]
+    fn reads_what_can_be_seen_or_played() {
+        assert!(read(&message(1, "good luck everyone", json!([]))).is_none());
+        assert!(read(&message(1, "lol https://tenor.com/view/x", json!([]))).is_none());
+        let files = json!([
+            file(5, "a.png", "image/png"),
+            file(6, "b.mp4", "video/mp4"),
+            file(7, "SPOILER_c.png", "image/png"),
+            file(8, "game.zip", "application/zip"),
+        ]);
+        let text = "Done! [play](https://zoe.itch.io/game) or <http://1.2.3.4:80/x>. ||secret||";
+        let post = read(&message(9, text, files)).unwrap();
+        assert_eq!(post.links, ["https://zoe.itch.io/game", "http://1.2.3.4/x"]);
+        let kinds: Vec<_> = post
+            .media
+            .iter()
+            .map(|it| (it.id.get(), it.is_video))
+            .collect();
+        assert_eq!(kinds, [(5, false), (6, true)]);
+        assert!(post.has_file && !post.text.contains("secret"));
+        assert_eq!(post.at, 1_798_920_000);
+    }
+
+    #[test]
+    fn posts_are_changed_and_removed() {
+        let mut saved = with_players(&[3]);
+        let post = |id, name: &str| read(&message(id, "", json!([file(id, name, "image/png")])));
+        saved.add(member(3), post(12, "b.png").unwrap());
+        saved.add(member(3), post(11, "a.png").unwrap());
+        saved.add(member(3), post(12, "c.png").unwrap());
+        let posts = &saved.entries[0].posts;
+        assert_eq!(
+            posts.iter().map(|it| it.id.get()).collect_vec(),
+            [3, 11, 12]
+        );
+        assert!(posts[2].media[0].url.ends_with("c.png"));
+        assert!(saved.remove(MessageId::new(12)) && !saved.remove(MessageId::new(12)));
+        assert!(saved.media(AttachmentId::new(12)).is_none());
+        // Saved in between
+        let json = serde_json::to_string(&saved).unwrap();
+        let saved: Saved = serde_json::from_str(&json).unwrap();
+        assert!(saved.media(AttachmentId::new(11)).is_some());
+        assert_eq!(
+            view(&saved, 1, false, 0)["entries"][0]["posts"][1]["media"][0]["id"],
+            "11"
+        );
+    }
+
+    #[test]
+    fn votes_are_secret_until_the_winner_is_named() {
+        let mut saved = with_players(&[1, 2, 3]);
+        let id = UserId::new;
+        let open = VOTES_FROM;
+        assert!(!saved.vote(id(9), id(1), open - 1) && !saved.vote(id(9), id(1), VOTES_UNTIL));
+        assert!(!saved.vote(id(1), id(1), open) && !saved.vote(id(9), id(8), open));
+        assert!(saved.vote(id(9), id(1), open) && saved.vote(id(9), id(2), open));
+        assert!(saved.vote(id(1), id(2), open));
+        let shown = view(&saved, 9, false, open);
+        assert_eq!(
+            (&shown["votes"], &shown["own_vote"]),
+            (&json!(2), &json!("2"))
+        );
+        assert!(view(&saved, 9, false, VOTES_UNTIL)["entries"][1]["votes"].is_null());
+        assert!(view(&saved, 9, true, open)["entries"][1]["votes"].is_null());
+        assert_eq!(view(&saved, 9, true, VOTES_UNTIL)["entries"][1]["votes"], 2);
+
+        saved.entry(id(3)).unwrap().is_hidden = true;
+        assert_eq!(
+            view(&saved, 9, false, open)["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(!saved.vote(id(9), id(3), open) && !saved.crown(Some(id(3)), VOTES_UNTIL));
+        assert!(!saved.crown(Some(id(2)), VOTES_FROM - 1));
+        assert!(saved.crown(Some(id(2)), VOTES_UNTIL - 5));
+        assert!(!saved.vote(id(9), id(1), VOTES_UNTIL - 4));
+        assert_eq!(
+            view(&saved, 8, false, VOTES_UNTIL)["entries"][1]["votes"],
+            2
+        );
+        assert_eq!(
+            view(&saved, 8, false, VOTES_UNTIL)["winner"]["user_id"],
+            "2"
+        );
+        // It was a mistake
+        assert!(saved.crown(None, VOTES_UNTIL) && saved.winner.is_none());
+    }
+}

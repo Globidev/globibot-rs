@@ -63,6 +63,30 @@ export function playRails(volume: number) {
   playNoise(volume, 0.018, 320);
 }
 
+/** Something begins, for the whole house */
+export function playGong() {
+  playBells(
+    1,
+    [98, 147, 196, 233, 311].flatMap((pitch, i) => [
+      [pitch, i * 0.01],
+      [pitch * 1.01, 0.35 + i * 0.01]
+    ])
+  );
+}
+
+/** Someone won */
+export function playFanfare() {
+  const notes = [523, 523, 523, 698, 880, 784, 880, 1047];
+  const at = [0, 0.15, 0.3, 0.45, 0.8, 1.15, 1.35, 1.6];
+  playBells(
+    1,
+    notes.flatMap((pitch, i) => [
+      [pitch, at[i]],
+      [pitch / 2, at[i]]
+    ])
+  );
+}
+
 /** Each is a pitch, and in how many seconds it comes */
 function playBells(volume: number, bells: number[][]) {
   audio ??= new AudioContext();

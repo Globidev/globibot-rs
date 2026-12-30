@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mesh } from './accessories';
 import { at, createFalling, garlands, hangingSpots, instances, pick, range } from './christmas';
 import { box, canvasTexture, DETAILS_LAYER, mergeBoxes, newCanvas, setLayer } from './furniture';
-import { HOUSE, HOUSE_HEIGHT, SNOWMAN, TREE } from './house';
+import { DIVIDER, HOUSE, HOUSE_HEIGHT, SNOWMAN, TREE } from './house';
 import { buildStarred } from './gallery';
 import { GALLERY_SPOTS, type StarboardPost } from './starboard';
 import { buildNeon, cylinder, glow, place, type Moving } from './living-room';
@@ -441,7 +441,8 @@ function gearGeometry(): THREE.BufferGeometry {
 
 /** Below the ceiling: crystals, sparkles, gears that move nothing, and hands */
 function createHanging(): Moving {
-  const spots = hangingSpots();
+  // Not in front of the board
+  const spots = hangingSpots().filter(({ x, z }) => x < DIVIDER.x || x > -3.6 || z > -4.5);
   const every = (rest: number) => spots.filter((_, i) => i % 4 === rest);
   const shiny = (emissive: number) => new THREE.MeshStandardMaterial({ emissive, roughness: 0.15 });
   const kinds = [
