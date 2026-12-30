@@ -94,11 +94,11 @@ function chancesFor(from: Piece, to: Piece) {
 }
 
 it('can be climbed from one to the next, with some room for mistakes', () => {
-  // At least 60 ms to press the key
+  // At least 120 ms to press the key
   const tooHard = ROUTE.slice(1).flatMap((to, i) => {
     if (isUpWalls(to) || to === COURSE.at(-1)) return [];
     const chances = chancesFor(ROUTE[i], to);
-    return chances >= 3
+    return chances >= 6
       ? []
       : [
           `${i + 1}: ${chances} at ${to.top.toFixed(1)} m, ${JSON.stringify([ROUTE[i], to].map((p) => [p.left, p.right, p.north, p.south, p.top].map((n) => +n.toFixed(1))))}`
