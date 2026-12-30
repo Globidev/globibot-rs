@@ -138,21 +138,22 @@ export const SLOP_OFF_LINES = [
 export const callsSwarm = (text: string) => /\bswarm/i.test(text);
 export const SWARM_SECONDS = 25;
 
-/** Shouted after the airhorn of each step, one at random */
-const SHOUTS = [
-  'Swarm it!',
-  'Zerg it!',
-  'Mega cook!',
-  'Ultra cook!',
-  'Cook mode: on!',
-  'Let it cook!',
-  'Full send!',
-  'Just one more prompt!',
-  'No plan. Just ship!',
-  'Tokens go brrr!',
-  'Accept all!',
-  'Fix it! No mistakes!'
+/** Stickers around the TV. One at random is shouted after the airhorn of each step */
+export const SHOUTS = [
+  { text: '🐝 SWARM IT', said: 'Swarm it!', color: '#facc15', ink: '#18181b' },
+  { text: 'ZERG IT', said: 'Zerg it!', color: '#7c3aed', ink: '#d9f99d' },
+  { text: '🔥 MEGACOOK', said: 'Mega cook!', color: '#dc2626', ink: '#fef08a' },
+  { text: 'FULL SEND', said: 'Full send!', color: '#0b0b12', ink: '#22d3ee' },
+  { text: '👨‍🍳 COOK MODE: ON', said: 'Cook mode: on!', color: '#ffffff', ink: '#ea580c' },
+  { text: 'JUST ONE MORE PROMPT', said: 'Just one more prompt!', color: '#ec4899', ink: '#ffffff' },
+  { text: 'NO PLAN, JUST SHIP', said: 'No plan. Just ship!', color: '#22d3ee', ink: '#18181b' },
+  { text: 'TOKENS GO BRRR', said: 'Tokens go brrr!', color: '#a3e635', ink: '#18181b' },
+  { text: '🧠 ULTRACOOK', said: 'Ultra cook!', color: '#f97316', ink: '#ffffff' },
+  { text: 'ACCEPT ALL', said: 'Accept all!', color: '#16a34a', ink: '#ffffff' },
+  { text: 'FIX IT. NO MISTAKES.', said: 'Fix it! No mistakes!', color: '#0b0b12', ink: '#f87171' },
+  { text: 'LET IT COOK', said: 'Let it cook!', color: '#facc15', ink: '#b91c1c' }
 ];
+export type Shout = (typeof SHOUTS)[number];
 export const randomShout = () => SHOUTS[Math.floor(Math.random() * SHOUTS.length)];
 
 /** On the blimp */

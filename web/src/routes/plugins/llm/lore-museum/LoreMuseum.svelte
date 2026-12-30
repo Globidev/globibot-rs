@@ -16,6 +16,7 @@
   import Ideas from './Ideas.svelte';
   import MovieNights from './MovieNights.svelte';
   import SlopBoard from './SlopBoard.svelte';
+  import SlopSticker from './SlopSticker.svelte';
   import WheelPanel from './WheelPanel.svelte';
   import { SPIN_MS } from './slop-wheel';
   import { followSlopOff, gameOf, ownBets, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
@@ -51,6 +52,7 @@
   import {
     callsSwarm,
     randomShout,
+    type Shout,
     isSlopOff,
     isVoteOpen,
     RULES,
@@ -1071,7 +1073,7 @@
       const isRule = RULES.some((rule) => rule.step === step);
       if (rulesOf(slopLive.slop).some((rule) => rule.step === step)) return;
       const { name, todo, line } = SLOP_STEPS[step];
-      playAlarm(randomShout());
+      soundAlarm();
       museum?.announce(line);
       doorNews = {
         text: isRule ? `${name}: any moment now.` : `${name}! ${todo}.`,
@@ -1083,6 +1085,21 @@
     const interval = setInterval(update, 1000);
     return () => clearInterval(interval);
   });
+  let shout = $state.raw<Shout | null>(null);
+  // Never over the players of Twitch and YouTube. Live streams of members aren't one
+  let isShoutShown = $derived.by(() => {
+    const { site } = visitors.screens[isWatching ? watchedTv : 0]?.onTv ?? {};
+    const hasPlayer = isWatching || (phonePicture !== null && pageWidth < 640);
+    return shout !== null && !(hasPlayer && site && site !== 'house');
+  });
+  function soundAlarm() {
+    const next = (shout = randomShout());
+    void playAlarm(next.said);
+    // Once it's gone, also when it wasn't shown
+    setTimeout(() => {
+      if (shout === next) shout = null;
+    }, 4250);
+  }
   // To bet: with the chips of the day
   $effect(() => {
     if (shownSlop === undefined) return;
@@ -1129,7 +1146,7 @@
     toldRuleAt = Math.max(toldRuleAt ?? 0, latest?.at ?? 0);
     if (!isNew) return;
     untrack(() => {
-      playAlarm(randomShout());
+      soundAlarm();
       museum?.announce(`${latest.name}: “${latest.text}”. ${latest.line}`);
       doorNews = { text: `${latest.name}: ${latest.text}`, room: null, icon: latest.icon };
     });
@@ -3707,6 +3724,9 @@
         {/if}
       </div>
     </div>
+  {/if}
+  {#if shout && isShoutShown}
+    {#key shout}<SlopSticker {shout} />{/key}
   {/if}
   {#each ownEmotes as { id, emoji } (id)}
     <span
