@@ -230,6 +230,28 @@ export function hairOf(name: string, hair: number, tie: number): Hair {
         ]
       };
     }
+    // Gone at the temples, still brave in the middle
+    case 'Norwood 3':
+      return {
+        head: [
+          box([0.447, 0.1, 0.24], [0, 0.1735, 0.1035], hair),
+          box([0.447, 0.2, 0.2], [0, 0.1235, 0.1235], hair),
+          box([0.447, 0.34, 0.1], [0, 0.0535, 0.1735], hair),
+          // What's left in front, down to a peak on the forehead
+          box([0.23, 0.008, 0.1], [0, 0.2225, -0.06], hair),
+          box([0.17, 0.008, 0.13], [0, 0.2225, -0.165], hair),
+          box([0.15, 0.022, 0.016], [0, 0.2155, -0.228], hair),
+          box([0.07, 0.04, 0.016], [0, 0.2065, -0.2285], dark)
+        ],
+        hairTop: [
+          box([0.42, 0.03, 0.2], [0, 0.236, 0.11], hair),
+          box([0.21, 0.04, 0.12], [0, 0.24, -0.04], hair),
+          tilted(box([0.15, 0.045, 0.13], [0.004, 0.242, -0.155], hair), 0.08),
+          ...[-0.05, 0.005, 0.055].map((x, i) =>
+            strip([x, 0.268, 0.06], [x * 0.8, 0.262, -0.215], 0.02, 0.014, i % 2 ? dark : light)
+          )
+        ]
+      };
     default:
       return { head: cap(hair) };
   }

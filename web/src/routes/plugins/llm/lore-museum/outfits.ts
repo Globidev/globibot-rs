@@ -165,7 +165,8 @@ export const OUTFIT_CHOICES = [
       'Braids',
       'Curls',
       'Afro',
-      'Mermaid waves'
+      'Mermaid waves',
+      'Norwood 3'
     )
   },
   // Instead of the shirt and the trousers, see `visibleIn`
