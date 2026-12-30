@@ -379,7 +379,8 @@ export const HOUSE_FURNITURE: Rect[] = [
   // The jukeboxes of the other floors are in `jukebox-spots.ts`
   footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
   around(HOUSE_MIRROR, HOUSE_MIRROR.width + 0.1, 0.42),
-  around(POPCORN_SPOT, 0.8, 0.7),
+  // The wheel of the curveball is there on the day of the Slop-Off
+  isSlopOff(Date.now()) ? around(POPCORN_SPOT, 1.9, 0.9) : around(POPCORN_SPOT, 0.8, 0.7),
   around(IDEA_BOARD, 1.9, 1.7),
   ...TRIPODS.map((spot) => around(spot, 0.4, 0.4)),
   around(PERCH_SPOT, 0.46, 0.46),

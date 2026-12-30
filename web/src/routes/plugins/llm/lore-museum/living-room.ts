@@ -80,7 +80,7 @@ export function createLivingRoom() {
     place(TABLE_SPOT, buildDiningTable()),
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
-    place(POPCORN_SPOT, buildPopcornMachine()),
+    ...(isSlopOff(Date.now()) ? [] : [place(POPCORN_SPOT, buildPopcornMachine())]),
     place({ ...PAINT_TABLE, y: 0, rotationY: 0 }, buildPaintTable()),
     ...PENDANTS.flatMap(([x, z]) => buildPendant(x, z)),
     // What the lights of the terrace hang from

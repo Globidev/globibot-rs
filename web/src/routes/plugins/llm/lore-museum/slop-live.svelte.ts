@@ -40,8 +40,13 @@ export type SlopOff = {
   winner: { user_id: string; at: number } | null;
   /** By index in `RULES`, null until they're announced. Older plugins have none */
   rules?: (SlopRule | null)[];
+  /** Of what the curveball can be. Older plugins have none */
+  wheel?: SlopWheel;
   is_admin: boolean;
 };
+/** `at` is in milliseconds, `age` too: how long ago that was when we asked */
+export type SlopSpin = { index: number; at: number; age: number };
+export type SlopWheel = { options: string[]; spin: SlopSpin | null };
 export type SlopNews =
   | { type: 'slop_off_changed' }
   /** Both by user */
@@ -163,6 +168,9 @@ export function followSlopOff() {
     crown: (entry: string | null) => post('crown', { entry }),
     /** By index in `RULES`, null to take it back */
     announce: (kind: number, text: string | null) => post('announce', { kind, text }),
+    addToWheel: (text: string) => post('wheel', { add: text }),
+    removeFromWheel: (text: string) => post('wheel', { remove: text }),
+    spinWheel: () => post('spin', {}),
     hide: (entry: string, isHidden: boolean) => post('hide', { entry, is_hidden: isHidden }),
     stop: () => clearTimeout(timeout)
   };

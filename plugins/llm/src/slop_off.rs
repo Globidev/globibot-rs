@@ -6,7 +6,11 @@
 //! for what was posted while we were down.
 // ponytail: only for that day, delete it afterwards with the board of the website
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     Extension, Json,
@@ -46,6 +50,27 @@ const THROW_EVERY: Duration = Duration::from_millis(250);
 /// the website
 const RULES: usize = 2;
 const MAX_RULE_CHARS: usize = 80;
+
+/// Which one the wheel picks
+const CURVEBALL: usize = 1;
+/// Same on the website, like the next two
+const SPIN_MS: u64 = 9000;
+const MAX_WHEEL_OPTIONS: usize = 16;
+const MAX_OPTION_CHARS: usize = 48;
+/// For everyone to have seen it stop
+const ANNOUNCE_AFTER: Duration = Duration::from_millis(SPIN_MS + 1200);
+const FIRST_OPTIONS: [&str; 10] = [
+    "Everything is upside down",
+    "The final boss is a duck",
+    "It only has one button",
+    "You were the villain all along",
+    "Someone can be romanced",
+    "All sounds are made with your mouth",
+    "The floor is lava",
+    "The narrator hates you",
+    "It ends with a musical number",
+    "A pigeon runs the shop",
+];
 
 const MAX_TEXT_CHARS: usize = 300;
 const MAX_LINKS: usize = 3;
@@ -102,6 +127,31 @@ struct Rule {
     at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Spin {
+    /// In the options
+    index: usize,
+    /// In milliseconds
+    at: u64,
+}
+
+/// Of what the curveball can be
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Wheel {
+    options: Vec<String>,
+    /// The latest one
+    spin: Option<Spin>,
+}
+
+impl Default for Wheel {
+    fn default() -> Self {
+        Self {
+            options: FIRST_OPTIONS.map(String::from).to_vec(),
+            spin: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Saved {
     /// In the order they first posted
@@ -112,6 +162,8 @@ pub struct Saved {
     /// `None` until they're announced
     #[serde(default)]
     rules: [Option<Rule>; RULES],
+    #[serde(default)]
+    wheel: Wheel,
 }
 
 impl StorageValue for Saved {
@@ -161,13 +213,35 @@ struct EntryView<'a> {
 }
 
 #[derive(Debug, Serialize)]
+struct SpinView {
+    index: usize,
+    at: u64,
+    /// Clocks differ, so how long ago that was, in milliseconds
+    age: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct WheelView<'a> {
+    options: &'a [String],
+    spin: Option<SpinView>,
+}
+
+#[derive(Debug, Serialize)]
 struct View<'a> {
     entries: Vec<EntryView<'a>>,
     votes: usize,
     own_vote: Option<UserId>,
     winner: Option<&'a Winner>,
     rules: &'a [Option<Rule>; RULES],
+    wheel: WheelView<'a>,
     is_admin: bool,
+}
+
+fn now_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 /// Without the brackets and the like around them
@@ -229,6 +303,52 @@ fn read(message: &Message) -> Option<Post> {
         media,
         has_file,
     })
+}
+
+impl Wheel {
+    fn is_spinning(&self, now_ms: u64) -> bool {
+        let spin = self.spin.as_ref();
+        spin.is_some_and(|spin| now_ms.saturating_sub(spin.at) < SPIN_MS)
+    }
+
+    fn add(&mut self, text: &str, now_ms: u64) -> bool {
+        let text = text.split_whitespace().join(" ");
+        let is_fine = (1..=MAX_OPTION_CHARS).contains(&text.chars().count())
+            && self.options.len() < MAX_WHEEL_OPTIONS
+            && !self.options.contains(&text);
+        if !is_fine || self.is_spinning(now_ms) {
+            return false;
+        }
+        self.options.push(text);
+        true
+    }
+
+    /// By its text: someone else may have removed another one
+    fn remove(&mut self, text: &str, now_ms: u64) -> bool {
+        let found = self.options.iter().position(|option| option == text);
+        let Some(removed) = found.filter(|_| !self.is_spinning(now_ms)) else {
+            return false;
+        };
+        self.options.remove(removed);
+        // It stays where it stopped
+        self.spin = self.spin.take().filter(|spin| spin.index != removed);
+        if let Some(spin) = &mut self.spin
+            && spin.index > removed
+        {
+            spin.index -= 1;
+        }
+        true
+    }
+
+    /// What it stops on, which is only announced then
+    fn spin(&mut self, now_ms: u64) -> Option<String> {
+        if self.options.len() < 2 || self.is_spinning(now_ms) {
+            return None;
+        }
+        let index = rand::random_range(0..self.options.len());
+        self.spin = Some(Spin { index, at: now_ms });
+        Some(self.options[index].clone())
+    }
 }
 
 impl Saved {
@@ -313,8 +433,9 @@ impl Saved {
         user_id: UserId,
         is_admin: bool,
         message_link: MessageLink,
-        now: u64,
+        now_ms: u64,
     ) -> View<'_> {
+        let now = now_ms / 1000;
         let is_told = self.winner.is_some() || (is_admin && now >= VOTES_UNTIL);
         let entries = self
             .entries
@@ -353,6 +474,14 @@ impl Saved {
             own_vote: own_vote.map(|(_, entry)| *entry),
             winner: self.winner.as_ref(),
             rules: &self.rules,
+            wheel: WheelView {
+                options: &self.wheel.options,
+                spin: self.wheel.spin.as_ref().map(|spin| SpinView {
+                    index: spin.index,
+                    at: spin.at,
+                    age: now_ms.saturating_sub(spin.at),
+                }),
+            },
             is_admin,
         }
     }
@@ -483,7 +612,7 @@ pub async fn web_show(
     let saved = plugin.slop_off.saved.lock();
     let is_admin = plugin.is_slop_admin(profile.user_id);
     let link = MessageLink(plugin.guild_id, channel_id);
-    Json(saved.view(profile.user_id, is_admin, link, unix_now())).into_response()
+    Json(saved.view(profile.user_id, is_admin, link, now_ms())).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -630,6 +759,51 @@ pub async fn web_announce(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeWheel {
+    Add(String),
+    Remove(String),
+}
+
+pub async fn web_wheel(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(what): Json<ChangeWheel>,
+) -> StatusCode {
+    if !plugin.is_slop_admin(profile.user_id) {
+        return StatusCode::FORBIDDEN;
+    }
+    change(&plugin, |saved| match what {
+        ChangeWheel::Add(text) => saved.wheel.add(&text, now_ms()),
+        ChangeWheel::Remove(text) => saved.wheel.remove(&text, now_ms()),
+    })
+}
+
+// ponytail: nothing is announced when we stop during a spin, the admin spins again
+pub async fn web_spin(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+) -> StatusCode {
+    if !plugin.is_slop_admin(profile.user_id) {
+        return StatusCode::FORBIDDEN;
+    }
+    let at = now_ms();
+    let Some(text) = plugin.slop_off.saved.lock().wheel.spin(at) else {
+        return StatusCode::CONFLICT;
+    };
+    plugin.slop_off_changed();
+    tokio::spawn(async move {
+        tokio::time::sleep(ANNOUNCE_AFTER).await;
+        change(&plugin, |saved| {
+            // Unless it's already spinning again
+            let is_latest = saved.wheel.spin.as_ref().is_none_or(|spin| spin.at == at);
+            is_latest && saved.announce(CURVEBALL, Some(&text), unix_now())
+        });
+    });
+    StatusCode::OK
+}
+
+#[derive(Debug, Deserialize)]
 pub struct Hide {
     entry: UserId,
     is_hidden: bool,
@@ -696,7 +870,7 @@ mod tests {
 
     fn view(saved: &Saved, by: u64, is_admin: bool, now: u64) -> Value {
         let link = MessageLink(GuildId::new(1), ChannelId::new(2));
-        serde_json::to_value(saved.view(UserId::new(by), is_admin, link, now)).unwrap()
+        serde_json::to_value(saved.view(UserId::new(by), is_admin, link, now * 1000)).unwrap()
     }
 
     #[test]
@@ -760,6 +934,42 @@ mod tests {
         let told = json!([{ "text": "a talking banana", "at": 6 }, null]);
         assert_eq!(view(&saved, 1, false, 0)["rules"], told);
         assert!(saved.announce(0, None, 7) && saved.rules[0].is_none());
+    }
+
+    #[test]
+    fn the_wheel_picks_one_of_its_options() {
+        // What was saved before there was one
+        let old = json!({ "entries": [], "votes": [], "winner": null });
+        let mut wheel = serde_json::from_value::<Saved>(old).unwrap().wheel;
+        assert_eq!(wheel.options.len(), 10);
+        assert!(
+            FIRST_OPTIONS
+                .iter()
+                .all(|it| it.chars().count() <= MAX_OPTION_CHARS)
+        );
+        assert!(!wheel.add(" ", 0) && !wheel.add("The floor  is lava", 0));
+        assert!(!wheel.add(&"x".repeat(MAX_OPTION_CHARS + 1), 0));
+        assert!(wheel.add(" It is\n haunted ", 0) && wheel.options[10] == "It is haunted");
+        while wheel.options.len() < MAX_WHEEL_OPTIONS {
+            let text = wheel.options.len().to_string();
+            assert!(wheel.add(&text, 0));
+        }
+        assert!(!wheel.add("One too many", 0));
+
+        let picked = wheel.spin(1000).unwrap();
+        assert_eq!(wheel.options[wheel.spin.as_ref().unwrap().index], picked);
+        let still = 1000 + SPIN_MS - 1;
+        assert!(wheel.spin(still).is_none() && !wheel.remove(&picked, still));
+        // It still points at the same one
+        let after = still + 1;
+        for text in wheel.options.clone() {
+            if text != picked && wheel.options.len() > 1 {
+                assert!(wheel.remove(&text, after));
+                assert_eq!(wheel.options[wheel.spin.as_ref().unwrap().index], picked);
+            }
+        }
+        assert!(wheel.spin(after).is_none(), "there's only one left");
+        assert!(wheel.remove(&picked, after) && wheel.spin.is_none());
     }
 
     #[test]

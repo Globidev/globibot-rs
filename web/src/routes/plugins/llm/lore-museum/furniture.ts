@@ -110,7 +110,9 @@ export type Target =
   // To pin ours on the board, or say which ones we want too
   | { type: 'ideas' }
   // To see it up close, and vote
-  | { type: 'slop' };
+  | { type: 'slop' }
+  // The wheel of the curveball
+  | { type: 'wheel' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

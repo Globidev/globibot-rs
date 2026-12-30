@@ -16,6 +16,8 @@
   import Ideas from './Ideas.svelte';
   import MovieNights from './MovieNights.svelte';
   import SlopBoard from './SlopBoard.svelte';
+  import WheelPanel from './WheelPanel.svelte';
+  import { SPIN_MS } from './slop-wheel';
   import { followSlopOff, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
@@ -651,6 +653,7 @@
     ideas: false,
     marquee: false,
     slop: null,
+    wheel: false,
     guestbook: false,
     doorbell: null,
     remote: false,
@@ -1035,6 +1038,7 @@
   const slopLive = isSlopOff(Date.now()) ? followSlopOff() : null;
   // Whose game its panel starts with, by user. Undefined while it's closed
   let shownSlop = $state<string | null>();
+  let isReadingWheel = $state(false);
   let canVoteSlop = $state(false);
   $effect(() => {
     if (!slopLive) return;
@@ -1064,6 +1068,19 @@
     untrack(update);
     const interval = setInterval(update, 1000);
     return () => clearInterval(interval);
+  });
+  // Undefined until we know whether it was spun before
+  let toldSpin: number | null | undefined;
+  $effect(() => {
+    if (!slopLive?.slop) return;
+    const spin = slopLive.slop.wheel?.spin ?? null;
+    const isNew = toldSpin !== undefined && spin !== null && spin.at !== toldSpin;
+    toldSpin = spin?.at ?? null;
+    if (!isNew || spin.age >= SPIN_MS) return;
+    untrack(() => {
+      const text = 'The curveball wheel is spinning, next to the TV of the cinema!';
+      doorNews = { text, room: null, icon: '🌀' };
+    });
   });
   // When the latest was. Undefined until we know what was announced already
   let toldRuleAt: number | undefined;
@@ -1245,6 +1262,7 @@
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
             isPlanning = target.type === 'marquee';
             shownSlop = target.type === 'slop' ? (reach.slop?.game ?? null) : undefined;
+            isReadingWheel = target.type === 'wheel' && slopLive?.slop?.wheel !== undefined;
           },
           onenter: (userId) => {
             insideId = userId;
@@ -1750,6 +1768,7 @@
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
     else if (shownSlop !== undefined) shownSlop = undefined;
+    else if (isReadingWheel) isReadingWheel = false;
     else if (isPlanning) isPlanning = false;
     else if (secretPanel) secretPanel = null;
     else if (isReadingGuestbook) isReadingGuestbook = false;
@@ -1783,6 +1802,7 @@
       isReadingCookbook ||
       isReadingIdeas ||
       shownSlop !== undefined ||
+      isReadingWheel ||
       isPlanning ||
       isReadingGuestbook
     )
@@ -1801,6 +1821,7 @@
     !isReadingCookbook &&
     !isReadingIdeas &&
     shownSlop === undefined &&
+    !isReadingWheel &&
     !isPlanning &&
     !isReadingGuestbook &&
     !isChatting &&
@@ -2144,6 +2165,14 @@
           })
         );
       }
+    }
+    if (reach.wheel) {
+      add({
+        use: 'wheel',
+        icon: 'icon-[mdi--tire]',
+        name: slopLive?.slop?.is_admin ? 'Spin the curveball wheel' : 'See the curveball wheel',
+        run: () => (isReadingWheel = true)
+      });
     }
     if (canVoteSlop && slopLive?.slop?.own_vote === null && !reach.slop) {
       add({ name: '🗳️ Vote for the Slop-Off', run: () => (shownSlop = null) });
@@ -3728,6 +3757,10 @@
       onhold={visitors.holdTicket}
       onclose={() => (isPlanning = false)}
     />
+  {/if}
+
+  {#if slopLive && isReadingWheel}
+    <WheelPanel live={slopLive} onclose={() => (isReadingWheel = false)} />
   {/if}
 
   {#if slopLive && shownSlop !== undefined}

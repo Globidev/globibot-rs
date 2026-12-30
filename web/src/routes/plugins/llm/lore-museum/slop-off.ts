@@ -1,7 +1,8 @@
 // The vibe coding game jam of January 2, 2027: advertised in the house until it's over, which it
 // takes over on the day itself (`slop-decor.ts`)
 // ponytail: only for this one, delete it afterwards with `slop-decor.ts`, `slop-board.ts`,
-// `slop-live.svelte.ts`, `SlopBoard.svelte` and `slop-off.webp`
+// `slop-live.svelte.ts`, `slop-wheel.ts`, `SlopBoard.svelte`, `WheelPanel.svelte` and
+// `slop-off.webp`
 
 import type { StarboardPost } from './starboard';
 

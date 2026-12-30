@@ -63,6 +63,11 @@ export function playRails(volume: number) {
   playNoise(volume, 0.018, 320);
 }
 
+/** Of a wheel of fortune, at each of its pins */
+export function playTick(volume: number) {
+  playNoise(volume, 0.004, 3200);
+}
+
 /** Something begins, for the whole house */
 export function playGong() {
   playBells(
