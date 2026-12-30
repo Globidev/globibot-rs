@@ -26,8 +26,13 @@ export function shiftTo(time: string, now: number): number {
   return STARTS_AT + (((+hours + day) * 60 + +minutes) * 60 + +seconds) * 1000 - now;
 }
 
+/** From half an hour before the start only the real time counts, also in tabs that are already open:
+ * browsers complete the address with an old `?slopoff=` */
+const REAL_FROM = STARTS_AT + 18.5 * 3600 * 1000;
+export const withPreview = (shift: number, now: number) => (now < REAL_FROM ? now + shift : now);
+
 /** In milliseconds, like `Date.now()` */
-export const slopNow = () => Date.now() + previewShift;
+export const slopNow = () => withPreview(previewShift, Date.now());
 
 /** What happens on the evening, in seconds since 1970. `line` is what the butler says then */
 export const SLOP_STEPS = [
@@ -122,7 +127,8 @@ export const hostOf = (link: string) => new URL(link).hostname.replace(/^www\./,
 export const isSlopOffSoon = (now: number) => now < ENDS_AT;
 
 /** Instead of Christmas */
-export const isSlopOff = (now: number) => isPreview || (now >= STARTS_AT && now < ENDS_AT);
+export const isSlopOff = (now: number) =>
+  (isPreview && now < REAL_FROM) || (now >= STARTS_AT && now < ENDS_AT);
 
 export const SLOP_OFF_DATE = 'Saturday, January 2';
 

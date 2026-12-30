@@ -1067,8 +1067,10 @@
     const update = () => {
       const now = slopNow() / 1000;
       canVoteSlop = isVoteOpen(now) && slopLive.slop?.winner === null;
-      if (slopStep(now) === step) return;
+      const last = step;
       step = slopStep(now);
+      // Also back, when `?slopoff=` stops to count
+      if (step <= last) return;
       // Announced by the admin, who can be early or late
       const isRule = RULES.some((rule) => rule.step === step);
       if (rulesOf(slopLive.slop).some((rule) => rule.step === step)) return;

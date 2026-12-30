@@ -15,7 +15,8 @@ import {
   isVoteOpen,
   SLOP_STEPS,
   shiftTo,
-  slopStep
+  slopStep,
+  withPreview
 } from './slop-off';
 
 const [ELEMENT, , , , , , VOTE, WINNER] = SLOP_STEPS.map(({ at }) => at);
@@ -60,6 +61,12 @@ it('shows any time of the evening', () => {
   expect(now + shiftTo('00:15', now)).toBe(WINNER * 1000);
   expect(now + shiftTo('18:59:50', now)).toBe((ELEMENT - 10) * 1000);
   expect([shiftTo('', now), shiftTo('soon', now)]).toEqual([0, 0]);
+});
+
+it('only knows the real time from half an hour before the start', () => {
+  const [before, after] = [ELEMENT - 1801, ELEMENT - 1800].map((at) => at * 1000);
+  expect(withPreview(5000, before)).toBe(before + 5000);
+  expect(withPreview(5000, after)).toBe(after);
 });
 
 it('says what comes next on the marquee', () => {
