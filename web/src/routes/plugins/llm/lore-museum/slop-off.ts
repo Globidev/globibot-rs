@@ -138,7 +138,7 @@ export const SLOP_OFF_LINES = [
 export const callsSwarm = (text: string) => /\bswarm/i.test(text);
 export const SWARM_SECONDS = 25;
 
-/** Shouted between the blasts of the airhorn at each step, one at random */
+/** Shouted after the airhorn of each step, one at random */
 const SHOUTS = [
   'Swarm it!',
   'Zerg it!',

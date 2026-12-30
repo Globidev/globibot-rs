@@ -628,7 +628,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.86.0';
+const MUSEUM_VERSION = '1.87.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much

@@ -1,3 +1,6 @@
+// By pfranzen, CC0: https://freesound.org/s/528807/
+import airhorn from '$lib/assets/airhorn.mp3';
+
 let audio: AudioContext | null = null;
 
 /** Noise that's over at once */
@@ -79,41 +82,33 @@ export function playGong() {
   );
 }
 
-/** Of a DJ: notes that clash, so loud that they're distorted, which fall when the air is gone */
-const HORN = { pitches: [554, 561, 698, 709], drive: 5, fall: 0.8, echo: 0.3 };
-const SHOUT_AFTER_MS = 1450;
 let alarmUntil = 0;
-// While it goes on: browsers forget to say that it's over when nothing refers to it
-let shouting: SpeechSynthesisUtterance | null = null;
-
 /** For the music to be quieter */
 export const isAlarmOn = () => performance.now() < alarmUntil;
 
-/** An airhorn, a voice, and the airhorn again: about 3 seconds */
-export function playAlarm(shout: string) {
+/** An airhorn, then a voice */
+export async function playAlarm(shout: string) {
   // All of it would come later, when nothing begins anymore
   if (audio?.state !== 'running') return;
-  alarmUntil = performance.now() + 5000;
-  const blow = createHorn(audio);
-  blow(0, 0.13);
-  blow(0.2, 0.13);
-  blow(0.4, 0.75);
-  const speech = (shouting = new SpeechSynthesisUtterance(shout));
+  const speech = new SpeechSynthesisUtterance(shout);
   speech.lang = 'en-US';
   speech.voice = clearVoice();
-  const finish = () => {
-    if (shouting !== speech) return;
-    shouting = null;
-    blow(0.05, 0.9);
-    alarmUntil = performance.now() + 1200;
-  };
-  speech.onend = speech.onerror = finish;
+  let seconds = 0;
+  try {
+    const response = await fetch(airhorn);
+    const source = audio.createBufferSource();
+    source.buffer = await audio.decodeAudioData(await response.arrayBuffer());
+    source.connect(audio.destination);
+    source.start();
+    seconds = source.buffer.duration;
+  } catch (err) {
+    console.warn('No airhorn:', err);
+  }
+  alarmUntil = performance.now() + seconds * 1000 + 2500;
   setTimeout(() => {
     speechSynthesis.cancel();
     speechSynthesis.speak(speech);
-    // Without any voice
-    setTimeout(finish, 2600);
-  }, SHOUT_AFTER_MS);
+  }, seconds * 1000);
 }
 
 /** The first one of a Mac is a joke, and they come in any order */
@@ -124,70 +119,6 @@ function clearVoice(): SpeechSynthesisVoice | null {
     if (found) return found;
   }
   return null;
-}
-
-/** What it gives blows it in `delay` seconds */
-function createHorn(audio: AudioContext) {
-  const { pitches, drive, fall, echo } = HORN;
-  const filterOf = (type: BiquadFilterType, frequency: number, gain = 0) => {
-    const filter = audio.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.value = frequency;
-    filter.gain.value = gain;
-    return filter;
-  };
-  const gainOf = (value: number) => {
-    const gain = audio.createGain();
-    gain.gain.value = value;
-    return gain;
-  };
-  const bell = filterOf('highpass', 480);
-  const volume = gainOf(0.17);
-  bell
-    .connect(filterOf('peaking', 2700, 8))
-    .connect(filterOf('lowpass', 7500))
-    .connect(volume)
-    .connect(audio.destination);
-  const delay = audio.createDelay();
-  delay.delayTime.value = 0.17;
-  volume.connect(delay).connect(gainOf(echo)).connect(delay);
-  delay.connect(gainOf(echo)).connect(audio.destination);
-  const curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(drive * (i / 512 - 1)));
-  const air = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
-  air.getChannelData(0).forEach((_, i, samples) => (samples[i] = Math.random() * 2 - 1));
-
-  return (delay: number, length: number) => {
-    const from = audio.currentTime + 0.02 + delay;
-    const to = from + length;
-    const blast = audio.createGain();
-    blast.gain.setValueAtTime(0, from);
-    blast.gain.linearRampToValueAtTime(1, from + 0.006);
-    blast.gain.setValueAtTime(1, to - 0.03);
-    blast.gain.linearRampToValueAtTime(0, to + 0.05);
-    blast.connect(bell);
-    const loud = audio.createWaveShaper();
-    loud.curve = curve;
-    loud.oversample = '4x';
-    loud.connect(blast);
-    const together = gainOf(1 / pitches.length);
-    together.connect(loud);
-    for (const pitch of pitches) {
-      const oscillator = audio.createOscillator();
-      oscillator.type = 'sawtooth';
-      oscillator.frequency.setValueAtTime(pitch, from);
-      oscillator.frequency.setValueAtTime(pitch, to - Math.min(0.16, length / 2));
-      oscillator.frequency.exponentialRampToValueAtTime(pitch * fall, to + 0.05);
-      oscillator.connect(together);
-      oscillator.start(from);
-      oscillator.stop(to + 0.05);
-    }
-    const hiss = audio.createBufferSource();
-    hiss.buffer = air;
-    hiss.loop = true;
-    hiss.connect(gainOf(0.16)).connect(blast);
-    hiss.start(from);
-    hiss.stop(to + 0.05);
-  };
 }
 
 /** Someone won */
