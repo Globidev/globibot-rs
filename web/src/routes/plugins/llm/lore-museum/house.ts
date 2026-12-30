@@ -246,6 +246,9 @@ export const WHITEBOARD = { x: STUDIO.right - 0.05, y: 2.35, z: 6.75, width: 12.
 export const PAINT_TABLE = { x: 36.6, z: STUDIO.north + 0.55, width: 3.6, depth: 0.8 };
 export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
 export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
+/** Of the curveball, instead of the popcorn on the day of the Slop-Off. Not in front of its board for
+ * who sits on the couches, which it's turned towards */
+export const WHEEL_SPOT: Spot = { x: -6.6, y: 0, z: -14.35, rotationY: 0.32 };
 /** With its back to the western pillar, towards the dance floor */
 export const JUKEBOX_SPOT: Spot = { x: PILLAR_SPOTS[0].x, y: 0, z: 0.82, rotationY: 0 };
 export const JUKEBOX = { width: 1.04, depth: 0.56 };
@@ -379,8 +382,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   // The jukeboxes of the other floors are in `jukebox-spots.ts`
   footprint(JUKEBOX_SPOT, JUKEBOX.width, JUKEBOX.depth),
   around(HOUSE_MIRROR, HOUSE_MIRROR.width + 0.1, 0.42),
-  // The wheel of the curveball is there on the day of the Slop-Off
-  isSlopOff(Date.now()) ? around(POPCORN_SPOT, 1.9, 0.9) : around(POPCORN_SPOT, 0.8, 0.7),
+  isSlopOff(Date.now()) ? around(WHEEL_SPOT, 1.9, 0.9) : around(POPCORN_SPOT, 0.8, 0.7),
   around(IDEA_BOARD, 1.9, 1.7),
   ...TRIPODS.map((spot) => around(spot, 0.4, 0.4)),
   around(PERCH_SPOT, 0.46, 0.46),

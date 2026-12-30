@@ -3,6 +3,9 @@
   import { untrack } from 'svelte';
   import {
     awaitedRule,
+    MAX_BETS,
+    oddsOf,
+    ownBets,
     gameOf,
     nextStep,
     playersOf,
@@ -24,18 +27,22 @@
     RULES,
     SLOP_STEPS,
     slopNow,
-    slopStep
+    slopStep,
+    VOTE
   } from './slop-off';
 
   type Props = {
     live: ReturnType<typeof followSlopOff>;
     ownUserId: string | undefined;
+    /** Null until we know */
+    chips: number | null;
     /** Whose game to start with, by user. Null for all of them */
     first: string | null;
     onclose: () => void;
   };
-  const { live, ownUserId, first, onclose }: Props = $props();
+  const { live, ownUserId, chips, first, onclose }: Props = $props();
 
+  const BETS = [10, 50, 100];
   const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
 
   let now = $state(slopNow() / 1000);
@@ -88,6 +95,14 @@
   }
   async function takeBack(kind: number) {
     problem = (await live.announce(kind, null)) ? '' : "That didn't work. Try again.";
+  }
+  // Until the vote opens. Who names the winner can't
+  let isBetting = $derived(
+    step < VOTE && !winner && slop?.is_admin === false && slop.own_won !== undefined
+  );
+  let betLeft = $derived(MAX_BETS - ownBets(slop));
+  async function bet(id: string, amount: number) {
+    problem = (await live.bet(id, amount)) ? '' : "You couldn't bet. Do you have enough chips?";
   }
   async function hide({ member, is_hidden }: SlopEntry) {
     problem = (await live.hide(member.user_id, !is_hidden)) ? '' : "That didn't work. Try again.";
@@ -157,6 +172,29 @@
       </button>
     {/if}
   </div>
+  {#if slop && entry.bets !== undefined && (isBetting || entry.bets > 0) && !entry.is_hidden}
+    {@const odds = oddsOf(slop, entry)}
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="text-amber-200 tabular-nums">
+        {[`🪙 ${entry.bets}`, odds && `pays ×${odds.toFixed(1)}`].filter(Boolean).join(' · ')}
+        {#if entry.own_bet}<b>· yours: {entry.own_bet}</b>{/if}
+      </span>
+      {#if isBetting}
+        <span class="ml-auto flex gap-1" role="group" aria-label="Bet on {entry.member.username}">
+          {#each BETS as amount (amount)}
+            <button
+              onclick={() => bet(id, amount)}
+              disabled={amount > (chips ?? 0) || amount > betLeft}
+              aria-label="Bet {amount} chips on {entry.member.username}"
+              class="cursor-pointer rounded bg-white/10 px-2 py-1 tabular-nums enabled:hover:bg-white/20 disabled:cursor-default disabled:opacity-40"
+            >
+              +{amount}
+            </button>
+          {/each}
+        </span>
+      {/if}
+    </div>
+  {/if}
   {#if slop?.is_admin}
     <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-fuchsia-200">
       {#if step >= 6 && !entry.is_hidden && winner !== entry}
@@ -372,6 +410,17 @@
         What players post in the submissions channel on Discord shows up here within seconds.
       </p>
     {:else}
+      {#if isBetting}
+        <p class="text-amber-200">
+          🪙 Bet chips on who wins, until the vote opens at {clock(SLOP_STEPS[VOTE].at)}. Everyone
+          who bet on the winner shares the pot. Bets can't be taken back. You have {chips ?? 0} chips,
+          and can bet {betLeft} more.
+        </p>
+      {:else if slop?.own_won != null && ownBets(slop) > 0}
+        <p class="text-amber-200">
+          🪙 Your bets gave you {slop.own_won} chips, of the {ownBets(slop)} you put in.
+        </p>
+      {/if}
       <ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {#each entries as entry (entry.member.user_id)}
           {@const media = pictureOf(entry)}

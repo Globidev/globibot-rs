@@ -18,7 +18,7 @@
   import SlopBoard from './SlopBoard.svelte';
   import WheelPanel from './WheelPanel.svelte';
   import { SPIN_MS } from './slop-wheel';
-  import { followSlopOff, gameOf, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
+  import { followSlopOff, gameOf, ownBets, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
@@ -1068,6 +1068,29 @@
     untrack(update);
     const interval = setInterval(update, 1000);
     return () => clearInterval(interval);
+  });
+  // To bet: with the chips of the day
+  $effect(() => {
+    if (shownSlop === undefined) return;
+    untrack(() => {
+      visitors.showWallet();
+      visitors.shop({ do: 'enter' });
+    });
+  });
+  // Undefined until we know whether our bets were paid
+  let toldWon: number | null | undefined;
+  $effect(() => {
+    if (!slopLive?.slop) return;
+    const won = slopLive.slop.own_won ?? null;
+    const isNew = toldWon === null && won !== null && ownBets(slopLive.slop) > 0;
+    toldWon = won;
+    if (!isNew) return;
+    const lost = 'You bet on the wrong slop. The pot goes to others.';
+    doorNews = {
+      text: won ? `Your bets on the Slop-Off gave you ${won} chips!` : lost,
+      room: null,
+      icon: '🪙'
+    };
   });
   // Undefined until we know whether it was spun before
   let toldSpin: number | null | undefined;
@@ -3773,6 +3796,7 @@
     <SlopBoard
       live={slopLive}
       ownUserId={authStore.user?.user_id}
+      chips={visitors.wallet?.chips ?? null}
       first={shownSlop}
       onclose={() => (shownSlop = undefined)}
     />

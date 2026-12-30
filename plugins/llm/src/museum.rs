@@ -2118,6 +2118,25 @@ impl Museum {
         self.tell_purses(purses);
     }
 
+    /// For what's played outside of the casino. Whether they had enough
+    pub fn take_chips(&self, member: &DiscordProfile, chips: u32) -> bool {
+        let purses = &mut self.people.lock().casino.purses;
+        purses.open(member, claw::today());
+        let is_taken = purses.take(member.user_id, chips);
+        self.purses_changed.notify_one();
+        self.tell_purses(purses);
+        is_taken
+    }
+
+    pub fn give_chips(&self, to: &[(UserId, u32)]) {
+        let purses = &mut self.people.lock().casino.purses;
+        for (user_id, chips) in to {
+            purses.give(*user_id, *chips);
+        }
+        self.purses_changed.notify_one();
+        self.tell_purses(purses);
+    }
+
     fn tell_purses(&self, purses: &mut Purses) {
         let (user_ids, has_poster_changed) = purses.changes();
         for user_id in user_ids {

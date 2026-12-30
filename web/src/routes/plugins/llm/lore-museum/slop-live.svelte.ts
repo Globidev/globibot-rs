@@ -28,6 +28,9 @@ export type SlopEntry = {
   is_hidden: boolean;
   /** Null while they're a secret */
   votes: number | null;
+  /** In chips, of everyone. Older plugins have no bets */
+  bets?: number;
+  own_bet?: number;
 };
 /** `at` is in seconds */
 export type SlopRule = { text: string; at: number };
@@ -42,6 +45,8 @@ export type SlopOff = {
   rules?: (SlopRule | null)[];
   /** Of what the curveball can be. Older plugins have none */
   wheel?: SlopWheel;
+  /** What our bets gave us, null until they're paid */
+  own_won?: number | null;
   is_admin: boolean;
 };
 /** `at` is in milliseconds, `age` too: how long ago that was when we asked */
@@ -52,6 +57,16 @@ export type SlopNews =
   /** Both by user */
   | { type: 'slop_thrown'; by: string; entry: string; kind: number; count: number };
 export type SlopThrow = Extract<SlopNews, { type: 'slop_thrown' }>;
+
+/** In chips, for all our bets */
+export const MAX_BETS = 500;
+/** All bets share one pot: what a chip on that game would give for now. Null without any */
+export function oddsOf(slop: SlopOff, { bets = 0 }: SlopEntry): number | null {
+  const pot = slop.entries.reduce((sum, entry) => sum + (entry.bets ?? 0), 0);
+  return bets > 0 ? pot / bets : null;
+}
+export const ownBets = (slop: SlopOff | null) =>
+  slop?.entries.reduce((sum, entry) => sum + (entry.own_bet ?? 0), 0) ?? 0;
 
 export const THROWS = ['🔥', '🍅'];
 const API = '/plugin-api/llm/slop-off';
@@ -172,6 +187,7 @@ export function followSlopOff() {
       return taken;
     },
     vote,
+    bet: (entry: string, chips: number) => post('bet', { entry, chips }),
     throwAt: (entry: string, kind: number) => post('throw', { entry, kind }),
     crown: (entry: string | null) => post('crown', { entry }),
     /** By index in `RULES`, null to take it back */

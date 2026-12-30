@@ -889,6 +889,7 @@ impl WebServer {
                 axum::routing::post(slop_off::web_announce),
             )
             .route("/slop-off/wheel", axum::routing::post(slop_off::web_wheel))
+            .route("/slop-off/bet", axum::routing::post(slop_off::web_bet))
             .route("/slop-off/spin", axum::routing::post(slop_off::web_spin))
             .route("/slop-off/hide", axum::routing::post(slop_off::web_hide))
             .route("/secrets", axum::routing::get(secrets::web_show))

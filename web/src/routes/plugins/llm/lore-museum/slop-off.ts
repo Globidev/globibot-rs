@@ -97,7 +97,7 @@ export const RULES = [
 ];
 /** Same as in the llm plugin */
 export const MAX_RULE_LENGTH = 80;
-const VOTE = 6;
+export const VOTE = 6;
 const WINNER = 7;
 
 /** The last one that has begun, -1 before all of them. `now` is in seconds */

@@ -280,7 +280,8 @@ export function createSlopBoard() {
     else if (now - latest.at < NEW_SECONDS) tag('NEW', '#db2777', true);
     if (gameOf(entry)) tag('🎮 PLAY IT', '#7c3aed', false, height - CAPTION - 62);
     const middle = y + height - CAPTION / 2 - 2;
-    const counts = THROWS.map((emoji, i) => `${emoji}${entry.thrown[i]}`).join(' ');
+    const bets = entry.bets ? ` 🪙${entry.bets}` : '';
+    const counts = THROWS.map((emoji, i) => `${emoji}${entry.thrown[i]}`).join(' ') + bets;
     context.font = `800 38px ${FONT}`;
     const countsWidth = context.measureText(counts).width;
     context.fillStyle = '#ffffff';

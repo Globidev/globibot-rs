@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
-import { POPCORN_SPOT } from './house';
+import { WHEEL_SPOT } from './house';
 import { glow, place } from './living-room';
 import type { SlopSpin, SlopWheel } from './slop-live.svelte';
 
@@ -21,8 +21,7 @@ const FONT = 'system-ui, sans-serif';
 const TAU = 2 * Math.PI;
 
 type Point = { x: number; z: number };
-export const isAtWheel = ({ x, z }: Point) =>
-  Math.hypot(x - POPCORN_SPOT.x, z - POPCORN_SPOT.z) < 2.3;
+export const isAtWheel = ({ x, z }: Point) => Math.hypot(x - WHEEL_SPOT.x, z - WHEEL_SPOT.z) < 2.3;
 
 /** Which option is at the top, once it's turned by that much to the left */
 export function optionAt(angle: number, count: number): number {
@@ -69,13 +68,7 @@ export function createWheel() {
     }),
     box([1.5, 0.12, 0.7], [0, 0.06, 0], 0xfbbf24)
   ];
-  // Towards the couches
-  const group = place({ ...POPCORN_SPOT, rotationY: 0.32 }, [
-    mergeBoxes(stand),
-    still,
-    turning,
-    pointer
-  ]);
+  const group = place(WHEEL_SPOT, [mergeBoxes(stand), still, turning, pointer]);
   setTarget(group, { type: 'wheel' });
 
   function draw(options: string[]) {

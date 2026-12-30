@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 import { cardsFor, SLOP_BOARD, slopSign, spotOnBoard } from './slop-board';
-import { awaitedRule, ceremonySeconds, gameOf, nextStep, type SlopOff } from './slop-live.svelte';
+import {
+  awaitedRule,
+  ceremonySeconds,
+  gameOf,
+  nextStep,
+  oddsOf,
+  type SlopOff
+} from './slop-live.svelte';
 import { checkInOf, isSlopOff, isVoteOpen, SLOP_STEPS, shiftTo, slopStep } from './slop-off';
 
 const [ELEMENT, , , , , , VOTE, WINNER] = SLOP_STEPS.map(({ at }) => at);
@@ -93,6 +100,13 @@ it('knows where a game can be played', () => {
   const latest = post('http://localhost:5173/', 'https://www.example.com/game');
   expect(gameOf({ ...entry, posts: [old, latest, post()] })).toBe('https://www.example.com/game');
   expect(gameOf({ ...entry, posts: [old, local] })).toBe('https://old.example/');
+});
+
+it('says what a bet would pay', () => {
+  const [entry] = slop().entries;
+  const entries = [30, 60, 0].map((bets) => ({ ...entry, bets }));
+  const odds = entries.map((one) => oddsOf({ ...slop(), entries }, one));
+  expect(odds).toEqual([3, 1.5, null]);
 });
 
 it('has a place for every game, apart from the others', () => {

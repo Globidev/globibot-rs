@@ -74,7 +74,7 @@ import {
   type HouseZone,
   TRIPODS,
   isChristmas,
-  POPCORN_SPOT
+  WHEEL_SPOT
 } from './house';
 import {
   buildDoner,
@@ -628,7 +628,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.79.0';
+const MUSEUM_VERSION = '1.80.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1039,7 +1039,7 @@ export function createLoreMuseum(
     );
     if (isTicking && floorAt(visitor.position) === 'house') {
       const { x, z } = visitor.position;
-      const away = Math.hypot(x - POPCORN_SPOT.x, z - POPCORN_SPOT.z);
+      const away = Math.hypot(x - WHEEL_SPOT.x, z - WHEEL_SPOT.z);
       if (away < 18) playTick(0.5 * (1 - away / 18));
     }
   }

@@ -42,6 +42,15 @@ pub const SLOP_OFF_KEY: &str = "latest";
 const VOTES_FROM: u64 = 1_798_928_100;
 const VOTES_UNTIL: u64 = 1_798_931_700;
 
+/// By then everything is over. Bets are given back when nobody was named
+const ENDS_AT: u64 = 1_798_952_400;
+
+/// In chips, for all the bets of someone. Same on the website
+const MAX_BETS: u32 = 500;
+/// After the winner is named, which can be a mistake: chips that are spent can't be taken back
+const PAY_AFTER: u64 = 60;
+const PAY_EVERY: Duration = Duration::from_secs(5);
+
 /// What can be thrown at a game: a flame, or a tomato. Same on the website
 const THROWS: usize = 2;
 const THROW_EVERY: Duration = Duration::from_millis(250);
@@ -152,6 +161,22 @@ impl Default for Wheel {
     }
 }
 
+/// In chips, on who wins. All of them share one pot
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Bet {
+    by: UserId,
+    entry: UserId,
+    chips: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Bets {
+    /// At most one of each for each game
+    list: Vec<Bet>,
+    /// What everyone got, once it's paid
+    paid: Option<Vec<(UserId, u32)>>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Saved {
     /// In the order they first posted
@@ -164,6 +189,8 @@ pub struct Saved {
     rules: [Option<Rule>; RULES],
     #[serde(default)]
     wheel: Wheel,
+    #[serde(default)]
+    bets: Bets,
 }
 
 impl StorageValue for Saved {
@@ -210,6 +237,9 @@ struct EntryView<'a> {
     is_hidden: bool,
     /// `None` as long as they're a secret
     votes: Option<usize>,
+    /// In chips, of everyone
+    bets: u32,
+    own_bet: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -234,6 +264,8 @@ struct View<'a> {
     winner: Option<&'a Winner>,
     rules: &'a [Option<Rule>; RULES],
     wheel: WheelView<'a>,
+    /// What our bets gave us, once they're paid
+    own_won: Option<u32>,
     is_admin: bool,
 }
 
@@ -351,7 +383,65 @@ impl Wheel {
     }
 }
 
+impl Bets {
+    fn sum(&self, is_counted: impl Fn(&Bet) -> bool) -> u32 {
+        let bets = self.list.iter().filter(|bet| is_counted(bet));
+        bets.map(|bet| bet.chips).sum()
+    }
+
+    /// Everyone who bet on the winner gets their share of the pot. When nobody did, all of them get
+    /// theirs back
+    fn shares(&self, winner: UserId) -> Vec<(UserId, u32)> {
+        let pot = u64::from(self.sum(|_| true));
+        let on_winner = u64::from(self.sum(|bet| bet.entry == winner));
+        let shares = self.list.iter().filter_map(|bet| {
+            if on_winner == 0 {
+                return Some((bet.by, bet.chips));
+            }
+            let share = u64::from(bet.chips) * pot / on_winner;
+            (bet.entry == winner).then(|| (bet.by, u32::try_from(share).unwrap_or(u32::MAX)))
+        });
+        shares.collect()
+    }
+}
+
 impl Saved {
+    fn can_bet(&self, by: UserId, entry: UserId, chips: u32, now: u64) -> bool {
+        let is_open = now < VOTES_FROM && self.winner.is_none() && self.bets.paid.is_none();
+        let already = self.bets.sum(|bet| bet.by == by);
+        is_open && self.is_player(entry) && (1..=MAX_BETS - already.min(MAX_BETS)).contains(&chips)
+    }
+
+    /// Adds up with the one they have on that game already
+    fn bet(&mut self, by: UserId, entry: UserId, chips: u32) {
+        let mut bets = self.bets.list.iter_mut();
+        match bets.find(|bet| bet.by == by && bet.entry == entry) {
+            Some(bet) => bet.chips += chips,
+            None => self.bets.list.push(Bet { by, entry, chips }),
+        }
+    }
+
+    /// The chips to give now: to who won, or back
+    fn settle(&mut self, now: u64) -> Vec<(UserId, u32)> {
+        if self.bets.paid.is_some() || self.bets.list.is_empty() {
+            return Vec::new();
+        }
+        if let Some(winner) = &self.winner {
+            if now < winner.at + PAY_AFTER {
+                return Vec::new();
+            }
+            let shares = self.bets.shares(winner.user_id);
+            self.bets.paid = Some(shares.clone());
+            return shares;
+        }
+        // On games that aren't there anymore, or all of them at the end
+        let (kept, back): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bets.list)
+            .into_iter()
+            .partition(|bet| now < ENDS_AT && self.is_player(bet.entry));
+        self.bets.list = kept;
+        back.into_iter().map(|bet| (bet.by, bet.chips)).collect()
+    }
+
     fn entry(&mut self, user_id: UserId) -> Option<&mut Entry> {
         self.entries
             .iter_mut()
@@ -465,6 +555,8 @@ impl Saved {
                 thrown: entry.thrown,
                 is_hidden: entry.is_hidden,
                 votes: is_told.then(|| self.votes.iter().filter(|(_, it)| *it == id).count()),
+                bets: self.bets.sum(|bet| bet.entry == id),
+                own_bet: self.bets.sum(|bet| bet.entry == id && bet.by == user_id),
             }
         });
         let own_vote = self.votes.iter().find(|(who, _)| *who == user_id);
@@ -482,6 +574,10 @@ impl Saved {
                     age: now_ms.saturating_sub(spin.at),
                 }),
             },
+            own_won: self.bets.paid.as_ref().map(|paid| {
+                let own = paid.iter().filter(|(by, _)| *by == user_id);
+                own.map(|(_, chips)| chips).sum()
+            }),
             is_admin,
         }
     }
@@ -587,19 +683,34 @@ impl LlmPlugin {
 
 /// Saves what changes. Never returns
 pub async fn run(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient, mut storage: RedisStorage) {
-    if let Some(channel_id) = plugin.slop_off.channel_id
-        && let Err(err) = plugin.catch_up(&rpc, channel_id).await
-    {
-        tracing::warn!("Failed to look for submissions of the Slop-Off: {err:?}");
-    }
-    loop {
-        plugin.slop_off.changed.notified().await;
-        tokio::time::sleep(SAVE_AFTER).await;
-        let saved = plugin.slop_off.saved.lock().clone();
-        if let Err(err) = storage.set(SLOP_OFF_KEY, &saved).await {
-            tracing::error!("Failed to save the Slop-Off: {err:?}");
+    let catch_up = async {
+        if let Some(channel_id) = plugin.slop_off.channel_id
+            && let Err(err) = plugin.catch_up(&rpc, channel_id).await
+        {
+            tracing::warn!("Failed to look for submissions of the Slop-Off: {err:?}");
         }
-    }
+    };
+    let pay = async {
+        loop {
+            tokio::time::sleep(PAY_EVERY).await;
+            let chips = plugin.slop_off.saved.lock().settle(unix_now());
+            if !chips.is_empty() {
+                plugin.museum.give_chips(&chips);
+                plugin.slop_off_changed();
+            }
+        }
+    };
+    let save = async {
+        loop {
+            plugin.slop_off.changed.notified().await;
+            tokio::time::sleep(SAVE_AFTER).await;
+            let saved = plugin.slop_off.saved.lock().clone();
+            if let Err(err) = storage.set(SLOP_OFF_KEY, &saved).await {
+                tracing::error!("Failed to save the Slop-Off: {err:?}");
+            }
+        }
+    };
+    tokio::join!(catch_up, pay, save);
 }
 
 pub async fn web_show(
@@ -688,6 +799,32 @@ pub async fn web_vote(
 ) -> StatusCode {
     change(&plugin, |saved| {
         saved.vote(profile.user_id, entry, unix_now())
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddBet {
+    entry: UserId,
+    chips: u32,
+}
+
+/// Not for who names the winner
+pub async fn web_bet(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(AddBet { entry, chips }): Json<AddBet>,
+) -> StatusCode {
+    let by = profile.user_id;
+    if plugin.is_slop_admin(by) {
+        return StatusCode::FORBIDDEN;
+    }
+    change(&plugin, |saved| {
+        let is_bet = saved.can_bet(by, entry, chips, unix_now())
+            && plugin.museum.take_chips(&profile, chips);
+        if is_bet {
+            saved.bet(by, entry, chips);
+        }
+        is_bet
     })
 }
 
@@ -970,6 +1107,56 @@ mod tests {
         }
         assert!(wheel.spin(after).is_none(), "there's only one left");
         assert!(wheel.remove(&picked, after) && wheel.spin.is_none());
+    }
+
+    #[test]
+    fn who_bets_on_the_winner_shares_the_pot() {
+        let id = UserId::new;
+        let mut saved = with_players(&[1, 2, 3]);
+        let before = VOTES_FROM - 1;
+        assert!(saved.can_bet(id(7), id(1), MAX_BETS, before));
+        assert!(!saved.can_bet(id(7), id(1), MAX_BETS + 1, before));
+        assert!(!saved.can_bet(id(7), id(1), 0, before) && !saved.can_bet(id(7), id(9), 5, before));
+        assert!(!saved.can_bet(id(7), id(1), 5, VOTES_FROM));
+        for (by, entry, chips) in [(7, 1, 10), (7, 1, 20), (7, 2, 100), (8, 1, 60), (9, 3, 10)] {
+            saved.bet(id(by), id(entry), chips);
+        }
+        // All of theirs together
+        assert!(!saved.can_bet(id(7), id(3), MAX_BETS - 129, before));
+        assert!(saved.can_bet(id(7), id(3), MAX_BETS - 130, before));
+        let shown = view(&saved, 7, false, before);
+        let entry = &shown["entries"][0];
+        assert_eq!(
+            (&entry["bets"], &entry["own_bet"]),
+            (&json!(90), &json!(30))
+        );
+
+        // The post of the third one was removed
+        assert!(saved.remove(MessageId::new(3)));
+        assert_eq!(saved.settle(before), [(id(9), 10)]);
+        assert!(saved.settle(before).is_empty());
+
+        // Not at once, and not when it was a mistake
+        assert!(saved.crown(Some(id(2)), VOTES_UNTIL));
+        assert!(saved.settle(VOTES_UNTIL + PAY_AFTER - 1).is_empty());
+        assert!(saved.crown(None, VOTES_UNTIL) && saved.crown(Some(id(1)), VOTES_UNTIL));
+        assert!(!saved.can_bet(id(7), id(1), 1, before));
+        let paid = saved.settle(VOTES_UNTIL + PAY_AFTER);
+        assert_eq!(paid, [(id(7), 63), (id(8), 126)], "of the 190 in the pot");
+        assert!(saved.settle(ENDS_AT).is_empty(), "only once");
+        assert_eq!(view(&saved, 7, false, ENDS_AT)["own_won"], 63);
+        assert_eq!(view(&saved, 9, false, ENDS_AT)["own_won"], 0);
+    }
+
+    #[test]
+    fn bets_are_given_back_without_a_winner() {
+        let id = UserId::new;
+        let mut saved = with_players(&[1, 2]);
+        saved.bet(id(7), id(1), 10);
+        assert_eq!(saved.bets.shares(id(2)), [(id(7), 10)], "nobody had it");
+        assert!(saved.settle(ENDS_AT - 1).is_empty());
+        assert_eq!(saved.settle(ENDS_AT), [(id(7), 10)]);
+        assert!(saved.bets.list.is_empty());
     }
 
     #[test]
