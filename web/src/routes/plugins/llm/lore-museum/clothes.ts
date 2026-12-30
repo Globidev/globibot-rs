@@ -33,6 +33,8 @@ import {
 export type Print = { texture: THREE.Texture; width: number; height: number };
 
 const WOOD = 0x8a5a35;
+// It only comes in this one. Bluer than it is, for the warm lamps of the house
+const HALF_ZIP = 0x5479bd;
 // Of the body
 const WIDTH = 0.44;
 
@@ -40,7 +42,10 @@ const WIDTH = 0.44;
 export const colorsIn = (outfit: Outfit, own: OutfitColors): OutfitColors => ({
   skin: outfitColor(outfit, 'skin') ?? own.skin,
   hair: outfitColor(outfit, 'hair') ?? own.hair,
-  shirt: outfitColor(outfit, 'shirtColor') ?? own.shirt,
+  shirt:
+    outfitName(outfit, 'shirt') === 'Half-zip sweater'
+      ? HALF_ZIP
+      : (outfitColor(outfit, 'shirtColor') ?? own.shirt),
   jacket: outfitColor(outfit, 'jacketColor') ?? own.jacket,
   trousers: outfitColor(outfit, 'trousersColor') ?? own.trousers,
   shoes: outfitColor(outfit, 'shoesColor') ?? own.shoes,
@@ -95,7 +100,8 @@ const thicknessOf = (outfit: Outfit) => {
   if (jacket === 'No jacket') {
     if (hasDress(outfit)) return 0.136;
     const shirt = outfitName(outfit, 'shirt');
-    return isRobe(shirt) ? 0.146 : shirt === 'Crop cardigan' ? 0.137 : 0.1275;
+    if (isRobe(shirt)) return 0.146;
+    return ['Crop cardigan', 'Half-zip sweater'].includes(shirt) ? 0.137 : 0.1275;
   }
   const thick = { 'Puffer jacket': 0.163, Hoodie: 0.138, 'Space suit': 0.172 };
   return { ...thick, 'Faux fur coat': 0.19 }[jacket] ?? 0.143;
@@ -207,6 +213,58 @@ function robeOn(part: BodyPart, outfit: Outfit, { shirt, skin }: OutfitColors): 
   ];
 }
 
+/** Ribbed at the neck, the wrists and the hem. The zip is a bit open */
+function halfZipOn(part: BodyPart, { shirt, skin }: OutfitColors, hasJacket: boolean) {
+  const dark = shade(shirt, -0.12);
+  const light = shade(shirt, 0.08);
+  const metal = 0x8ba6cc;
+  const knitted = (...parts: THREE.Mesh[]) => madeOf('knit', parts) as THREE.Mesh[];
+  if (part !== 'body')
+    return [
+      hand(skin),
+      ...(hasJacket
+        ? []
+        : knitted(
+            box([0.15, 0.43, 0.18], [0, -0.21, 0], shirt),
+            box([0.154, 0.07, 0.184], [0, -0.46, 0], dark),
+            ...[-0.06, -0.02, 0.02, 0.06].flatMap((at) => [
+              box([0.018, 0.07, 0.19], [at, -0.46, 0], shirt),
+              box([0.16, 0.07, 0.018], [0, -0.46, at], shirt)
+            ])
+          ))
+    ];
+  const ribs = Array.from({ length: 5 }, (_, i) => 0.063 + i * 0.024);
+  return [
+    ...knitted(
+      box([0.456, 0.6, 0.256], [0, 1.02, 0], shirt),
+      box([0.462, 0.05, 0.262], [0, 0.705, 0], dark),
+      // The collar, with its lighter inside where it's open
+      box([0.35, 0.12, 0.284], [0, 1.29, 0], dark),
+      flare([0.1, 0.006], [0.02, 0.006], 1.345, 1.235, shade(shirt, 0.2), [0, -0.144]),
+      ...[-0.036, -0.012, 0.012, 0.036].map((x) =>
+        box([0.015, 0.12, 0.01], [x, 1.29, 0.147], shirt)
+      ),
+      ...sides((side) => [
+        ...ribs.map((x) => box([0.015, 0.12, 0.304], [side * x, 1.29, 0], shirt)),
+        // Next to the zip, from the open collar down to the middle of the chest
+        strip([side * 0.05, 1.348, -0.153], [side * 0.017, 1.235, -0.153], 0.024, 0.022, light),
+        strip([side * 0.017, 1.24, -0.144], [side * 0.017, 0.95, -0.144], 0.024, 0.034, light),
+        box([0.004, 0.29, 0.02], [side * 0.031, 1.095, -0.129], dark)
+      ])
+    ),
+    // The label
+    box([0.05, 0.02, 0.004], [0, 1.315, -0.148], 0x141722),
+    ...finished('leather', [
+      box([0.007, 0.285, 0.02], [0, 1.092, -0.147], metal),
+      box([0.022, 0.026, 0.014], [0, 1.232, -0.163], metal),
+      // What to pull it with
+      ...sides((side) => [box([0.006, 0.05, 0.007], [side * 0.01, 1.19, -0.166], metal)]),
+      box([0.026, 0.016, 0.007], [0, 1.21, -0.166], metal),
+      box([0.026, 0.007, 0.007], [0, 1.165, -0.166], metal)
+    ])
+  ];
+}
+
 function shirtOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Mesh[] {
   const { shirt, skin } = colors;
   const name = outfitName(outfit, 'shirt');
@@ -215,6 +273,7 @@ function shirtOn(part: BodyPart, outfit: Outfit, colors: OutfitColors): THREE.Me
   if (isRobe(name)) return robeOn(part, outfit, colors);
   if (isLeg(part)) return [];
   const hasJacket = outfitName(outfit, 'jacket') !== 'No jacket';
+  if (name === 'Half-zip sweater') return halfZipOn(part, colors, hasJacket);
   if (part === 'body') {
     if (name === 'Blouse')
       return [

@@ -80,7 +80,8 @@ export const OUTFIT_CHOICES = [
       'Judo gi',
       // From here on free again, unless they're in `GOODS`
       'Blouse',
-      'Crop cardigan'
+      'Crop cardigan',
+      'Half-zip sweater'
     )
   },
   { key: 'shirtColor', name: 'Shirt color', options: COLORS },

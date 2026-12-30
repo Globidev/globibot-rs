@@ -12,7 +12,8 @@ const METERS = {
   stone: 1.6,
   metal: 0.7,
   carpet: 0.6,
-  tiles: 0.6
+  tiles: 0.6,
+  knit: 0.4
 };
 export type Surface = keyof typeof METERS;
 const SURFACES = Object.keys(METERS) as Surface[];
@@ -256,6 +257,24 @@ const PAINTS: Record<Surface, () => Paint> = {
       const toEdge = Math.min(x % tile, y % tile, tile - (x % tile), tile - (y % tile));
       if (toEdge < 3) return [-0.16 + 0.1 * (fine[i] - 0.5), 0, 0.65];
       return [0.05 * (large[i] - 0.5) + 0.03, Math.min((toEdge - 3) / 5, 1) * 0.35, 0.12];
+    };
+  },
+  knit() {
+    const large = noise(5, 5);
+    const stitch = SIZE / 32;
+    // Of wool in several tones, one for each half of a stitch
+    const wool = Float32Array.from({ length: 64 * 32 }, Math.random);
+    return (i, x, y) => {
+      // Two halves that meet in a V, in columns along x
+      const across = Math.abs((y % stitch) - stitch / 2 + 0.5) / (stitch / 2);
+      const along = (x + across * stitch * 0.7) % SIZE;
+      const strand = wool[Math.floor(y / (stitch / 2)) * 32 + Math.floor(along / stitch)];
+      const round = Math.sin(Math.PI * ((along % stitch) / stitch)) * Math.sin(Math.PI * across);
+      return [
+        0.3 * (strand - 0.5) + 0.2 * (round - 0.4) + 0.08 * (large[i] - 0.5),
+        0.5 * round,
+        0.68
+      ];
     };
   }
 };
