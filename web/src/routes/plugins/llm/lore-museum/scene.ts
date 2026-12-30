@@ -229,7 +229,15 @@ import {
   type Solid
 } from './ground';
 import { advance, newRunner, RUN_SPEED, WALK_SPEED } from './movement';
-import { isAroundTower, isClimbing, isInInfield, parkourSolidsAt, pieceUnder } from './parkour';
+import {
+  COURSE,
+  isAroundTower,
+  isAtGoal,
+  isClimbing,
+  isInInfield,
+  parkourSolidsAt,
+  pieceUnder
+} from './parkour';
 import { createParkourCourse } from './parkour-course';
 import { createClimb, type Climbs, type Finish } from './climb';
 import { createJukebox } from './jukebox';
@@ -679,7 +687,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.109.0';
+const MUSEUM_VERSION = '1.110.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -3689,6 +3697,8 @@ export function createLoreMuseum(
         jump.speed === 0 &&
         pieceUnder({ ...at, height: jump.height }, Date.now() / 1000, 0)) ||
       {};
+    // A new climb
+    if (piece === COURSE[0]) ledge = null;
     if (piece?.isLedge && piece.top > (ledge?.height ?? 0)) {
       if (ledge) playRaceSound([660, 1320, 0.2]);
       ledge = {
@@ -3697,27 +3707,30 @@ export function createLoreMuseum(
         height: piece.top
       };
     }
-    const isInArena = floorAt(position) === 'arena' && insideId === null;
+    // Whoever walks away from it is done with it
+    const isThere =
+      floorAt(position) === 'arena' &&
+      insideId === null &&
+      isOnFoot &&
+      (jump.height > 0 || isAroundTower(at));
+    if (!isThere) ledge = null;
     const now = performance.now();
-    const finish = ownClimb.update(
-      now,
-      piece,
-      isInArena && isOnFoot && (jump.height > 0 || isAroundTower(at))
-    );
+    const hasGoal = isIt && isAtGoal({ ...at, height: jump.height });
+    const finish = ownClimb.update(now, piece, isThere, hasGoal);
     if (finish) {
       ownClimb.showFinish(finish, callbacks.climbs(), callbacks.ownMember()?.user_id ?? null, now);
       callbacks.onclimbed(finish);
+      if (hasGoal) parkour.grab(Date.now() / 1000);
       playRaceSound([880, 1760, 0.5]);
     }
-    if (!isInArena) ledge = null;
-    const fallen = ledge && isOnFoot && jump.height < ledge.height - 1.5 ? ledge.height : null;
+    const fallen = ledge && jump.height < ledge.height - 1.5 ? ledge.height : null;
     if (fallen !== fallenFrom) callbacks.onfallen(fallen);
     fallenFrom = fallen;
   }
 
   function backToLedge() {
     if (!ledge || fallenFrom === null) return;
-    ownClimb.goBack(ledge.height);
+    ownClimb.goBack();
     visitor.position.set(ledge.x, EYE_HEIGHT, ledge.z);
     jump = { height: ledge.height, speed: 0 };
     path = [];

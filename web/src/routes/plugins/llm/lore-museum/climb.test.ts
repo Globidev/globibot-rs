@@ -1,42 +1,47 @@
 import { expect, it } from 'vitest';
 import { climbLine, createClimb } from './climb';
-import { COURSE, HOPS, TOP, TOWER } from './parkour';
+import { COURSE, GOAL, HOPS, isAtGoal, TOP } from './parkour';
 
 const [start] = COURSE;
 const end = COURSE[COURSE.length - 1];
-const ledge = TOWER.find((piece) => piece.isLedge && piece.top > end.top)!;
 
 it('times the practice course, then the tower, from the last moment at the start', () => {
   const climb = createClimb();
-  expect(climb.update(0, end, true)).toBeNull();
+  expect(climb.update(0, end, true, false)).toBeNull();
   expect(climb.read(0)).toBeNull();
-  climb.update(1000, start, true);
-  climb.update(5000, start, true);
+  climb.update(1000, start, true, false);
+  climb.update(5000, start, true, false);
   expect(climb.read(5000)).toBeNull();
-  expect(climb.update(6000, HOPS[0], true)).toBeNull();
+  expect(climb.update(6000, HOPS[0], true, false)).toBeNull();
   expect(climb.read(6000)?.ms).toBe(1000);
-  expect(climb.update(15_000, end, true)).toEqual({ course: 0, ms: 10_000, is_clean: true });
-  expect(climb.update(15_010, end, true)).toBeNull();
-  expect(climb.update(95_000, TOP, true)).toEqual({ course: 1, ms: 90_000, is_clean: true });
-  expect(climb.update(95_010, TOP, true)).toBeNull();
+  const practice = { course: 0, ms: 10_000, is_clean: true };
+  expect(climb.update(15_000, end, true, false)).toEqual(practice);
+  expect(climb.update(15_010, end, true, false)).toBeNull();
+  // Being at the top isn't enough
+  expect(climb.update(94_000, TOP, true, false)).toBeNull();
+  const tower = { course: 1, ms: 90_000, is_clean: true };
+  expect(climb.update(95_000, undefined, true, true)).toEqual(tower);
+  expect(climb.update(95_010, TOP, true, true)).toBeNull();
   expect(climb.read(95_010)).toBeNull();
 });
 
-it('goes on after going back to a ledge, but not to one of an earlier climb', () => {
+it('goes on after going back to a ledge, but not after leaving', () => {
   const climb = createClimb();
-  climb.update(0, start, true);
-  climb.update(20_000, ledge, true);
-  climb.update(25_000, undefined, true);
-  climb.goBack(ledge.top);
-  expect(climb.update(90_000, TOP, true)).toEqual({ course: 1, ms: 90_000, is_clean: false });
+  climb.update(0, start, true, false);
+  climb.update(25_000, undefined, true, false);
+  climb.goBack();
+  const tower = { course: 1, ms: 90_000, is_clean: false };
+  expect(climb.update(90_000, TOP, true, true)).toEqual(tower);
 
-  climb.update(100_000, start, true);
-  climb.goBack(ledge.top);
-  expect(climb.update(130_000, TOP, true)).toBeNull();
+  climb.update(200_000, start, true, false);
+  climb.update(201_000, undefined, false, false);
+  expect(climb.update(290_000, TOP, true, true)).toBeNull();
+});
 
-  climb.update(200_000, start, true);
-  climb.update(201_000, undefined, false);
-  expect(climb.update(290_000, TOP, true)).toBeNull();
+it('has something to touch at the top, from its floor', () => {
+  expect(isAtGoal({ ...GOAL, height: TOP.top })).toBe(true);
+  expect(isAtGoal({ x: TOP.left, z: TOP.north, height: TOP.top })).toBe(false);
+  expect(isAtGoal({ ...GOAL, height: 0 })).toBe(false);
 });
 
 it('compares with the best ones', () => {

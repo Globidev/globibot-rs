@@ -1411,7 +1411,9 @@
           onclimbed: (finish) => {
             const best = visitors.climbs?.[finish.course];
             visitors.finishClimb(finish);
-            if (best && finish.ms < (best[0]?.ms ?? Infinity)) {
+            const isAtTop = finish.course === 1;
+            if (isAtTop && heldDoners === 0) holdDoners(1);
+            if (isAtTop || (best && finish.ms < (best[0]?.ms ?? Infinity))) {
               visitors.emote(EMOTES.indexOf('🎉'));
             }
           },

@@ -1,6 +1,6 @@
 // Our time up the parkour of the arena, and the best ones. The plugin keeps those (`parkour.rs`)
 import { formatTime, type LapTime } from './grand-prix';
-import { COURSE, TOP, type Piece } from './parkour';
+import { COURSE, type Piece } from './parkour';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 
 type Climb = {
@@ -9,13 +9,12 @@ type Climb = {
   /** Got up there once without going back to a ledge */
   is_clean: boolean;
 };
-/** The fastest first, by index in `ENDS` */
+/** The fastest first, by index in `CLIMB_NAMES` */
 export type Climbs = Climb[][];
 export type Finish = { course: number; ms: number; is_clean: boolean };
 
-/** Where each course ends. They start at the same place. Also the order of the plugin, where a new
- * route takes a new place at the end */
-const ENDS: Piece[] = [COURSE[COURSE.length - 1], TOP];
+/** They start at the same place. The first ends on its last piece, the other with what's at the top
+ * (`GOAL`). Also the order of the plugin, where a new route takes a new place at the end */
 export const CLIMB_NAMES = ['Practice', 'The tower'];
 
 const SHOWN_MS = 5000;
@@ -24,34 +23,35 @@ const SHOWN_MS = 5000;
 export function createClimb() {
   // Null before the start, and when they left
   let startedAt: number | null = null;
-  // The highest ledge since then
-  let reached = 0;
   let isClean = true;
   let done = 0;
   let shown: { time: LapTime; until: number } | null = null;
 
   return {
-    /** With every frame. `piece` is what they stand on, `isThere` whether they're still around it.
-     * Returns what they just finished */
-    update(now: number, piece: Piece | undefined, isThere: boolean): Finish | null {
+    /** With every frame. `piece` is what they stand on, `isThere` whether they're still around it,
+     * `hasGoal` whether they touch what's at the top. Returns what they just finished */
+    update(
+      now: number,
+      piece: Piece | undefined,
+      isThere: boolean,
+      hasGoal: boolean
+    ): Finish | null {
       if (!isThere) startedAt = null;
       if (piece === COURSE[0]) {
-        [startedAt, reached, isClean, done] = [now, piece.top, true, 0];
+        [startedAt, isClean, done] = [now, true, 0];
         shown = null;
       }
-      if (startedAt === null || !piece) return null;
-      if (piece.isLedge) reached = Math.max(reached, piece.top);
-      const course = ENDS.indexOf(piece);
+      if (startedAt === null) return null;
+      const course = hasGoal ? 1 : piece === COURSE[COURSE.length - 1] ? 0 : -1;
       if (course < done) return null;
       done = course + 1;
       const finish = { course, ms: Math.round(now - startedAt), is_clean: isClean };
-      if (done === ENDS.length) startedAt = null;
+      if (hasGoal) startedAt = null;
       return finish;
     },
-    /** To the ledge of that height. The time goes on, unless it's from an earlier climb */
-    goBack(height: number) {
+    /** To their last ledge. The time goes on */
+    goBack() {
       isClean = false;
-      if (height > reached) startedAt = null;
     },
     /** The time of what they finished stays for a while, next to the best ones before it */
     showFinish({ course, ms }: Finish, climbs: Climbs | null, ownId: string | null, now: number) {

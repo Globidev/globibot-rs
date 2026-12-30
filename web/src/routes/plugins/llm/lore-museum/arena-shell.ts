@@ -516,7 +516,8 @@ function buildWindows(): THREE.Mesh {
 
 /** On the ground in front of the elevator: what's where, and where the share of each ends */
 function buildDirections(): THREE.Object3D[] {
-  const names = ACTIVITIES.map(({ name, color, from, to, towards: direction }) => {
+  const names = ACTIVITIES.map(({ name, color, from, to }) => {
+    const direction = (from + to) / 2;
     // Smaller in a smaller share
     const size = Math.min((to - from) / 0.5, 1);
     const label = picture([4.4, 1.1], [1024, 256], (context) => {

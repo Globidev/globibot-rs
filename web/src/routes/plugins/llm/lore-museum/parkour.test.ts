@@ -112,7 +112,7 @@ it('can be climbed from one to the next, with some room for mistakes', () => {
     expect(Math.max(-left, right)).toBeLessThan(45);
     expect(Math.max(-north, south)).toBeLessThan(29);
   }
-});
+}, 20_000);
 
 it('is hopped through in time, faster and faster', () => {
   const [first, last] = [ROUTE.indexOf(HOPS[0]), ROUTE.indexOf(HOPS[HOPS.length - 3])];

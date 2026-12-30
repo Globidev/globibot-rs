@@ -1,9 +1,12 @@
 // What the parkour of the arena looks like, for now in plain blocks. From the middle of the circuit
 import * as THREE from 'three';
+import { buildDoner } from './accessories';
+import { activityOf } from './arena';
+import { atNight } from './city-life';
 import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
-import { buildNeon, glow } from './living-room';
+import { buildNeon, cylinder, glow } from './living-room';
 import { CLIMB_NAMES, climbLine, type Climbs } from './climb';
-import { BRIDGE, PARKOUR_PIECES, shiftOf, SIGN, type Piece } from './parkour';
+import { BRIDGE, GOAL, PARKOUR_PIECES, shiftOf, SIGNS, type Piece } from './parkour';
 
 const EDGE = 0.06;
 
@@ -44,14 +47,13 @@ const TOP_TIMES = 6;
 function createSign() {
   const { canvas, context } = newCanvas(PIXELS.width, PIXELS.height);
   const texture = canvasTexture(canvas);
-  const board = glow(
-    new THREE.PlaneGeometry(SIGN.right - SIGN.left - 0.1, SIGN.top - SIGN.bottom - 0.1),
-    {
-      map: texture
-    }
-  );
-  board.position.set((SIGN.left + SIGN.right) / 2, (SIGN.bottom + SIGN.top) / 2, SIGN.z - 0.02);
-  board.rotation.y = Math.PI;
+  const boards = SIGNS.map(({ left, right, z, bottom, top }) => {
+    const size = new THREE.PlaneGeometry(right - left - 0.1, top - bottom - 0.1);
+    const board = glow(size, { map: texture });
+    board.position.set((left + right) / 2, (bottom + top) / 2, z - 0.02);
+    board.rotation.y = Math.PI;
+    return board;
+  });
 
   let shown = '';
   /** `climbers` are the ones on it now, with how high they are. No times with an older plugin */
@@ -73,7 +75,7 @@ function createSign() {
     context.textBaseline = 'middle';
     CLIMB_NAMES.forEach((name, course) => {
       const [x, room] = [50 + course * 700, 640];
-      context.fillStyle = '#4ade80';
+      context.fillStyle = COLOR;
       context.font = '900 60px system-ui, sans-serif';
       write(`🏆 ${name}`, x, 62, room, 'left');
       const best = climbs?.[course] ?? [];
@@ -87,7 +89,7 @@ function createSign() {
         write(time, x + room, y, 170, 'right');
       });
     });
-    context.fillStyle = '#14532d';
+    context.fillStyle = '#7c2d12';
     context.fillRect(0, height - 150, width, 150);
     context.fillStyle = '#ffffff';
     context.font = '700 56px system-ui, sans-serif';
@@ -96,7 +98,71 @@ function createSign() {
     texture.needsUpdate = true;
   }
   show(null, []);
-  return { board, show };
+  return { boards, show };
+}
+
+const COLOR = activityOf('Parkour').color;
+const GRAB_SECONDS = 8;
+
+/** The UFO that the butler denies, and the doner it's after. Whoever climbs up there gets it */
+function createGoal() {
+  const lights = Array.from({ length: 10 }, (_, i) => {
+    const angle = (i / 10) * 2 * Math.PI;
+    const light = glow(new THREE.BoxGeometry(0.4, 0.4, 0.4), {
+      color: [0xff4d6d, 0xffd166, 0x4cc9f0][i % 3]
+    });
+    light.position.set(Math.cos(angle) * 3.7, 0, Math.sin(angle) * 3.7);
+    return light;
+  });
+  const dome = glow(new THREE.SphereGeometry(1.5, 20, 10, 0, 2 * Math.PI, 0, Math.PI / 2), {
+    color: 0x7dffd0
+  });
+  dome.position.y = 0.7;
+  const saucer = new THREE.Group();
+  saucer.add(
+    atNight(
+      [
+        cylinder(2, 3.8, 0.8, [0, 0.4, 0], 0x9aa5b8),
+        cylinder(3.8, 1.7, 0.7, [0, -0.35, 0], 0x6b7487)
+      ],
+      1.3
+    ),
+    dome,
+    ...lights
+  );
+  const FLIES_AT = 7.5;
+  const beam = glow(new THREE.CylinderGeometry(1.2, 2.2, FLIES_AT + 0.7, 24, 1, true), {
+    color: 0x7dffb0,
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  beam.position.y = (FLIES_AT - 1.9) / 2;
+  const doner = new THREE.Group();
+  const model = atNight([buildDoner()], 1.6);
+  // Around its middle
+  model.position.y = -0.13 * 6;
+  model.scale.setScalar(6);
+  doner.add(model);
+  const group = new THREE.Group();
+  group.position.set(GOAL.x, GOAL.height, GOAL.z);
+  group.add(saucer, beam, doner);
+  let takenAt = -Infinity;
+  return {
+    group,
+    /** The next one is on its way */
+    grab: (now: number) => (takenAt = now),
+    update(now: number) {
+      saucer.position.y = FLIES_AT + 0.2 * Math.sin(now * 1.3);
+      saucer.rotation.y = (now * 0.8) % (2 * Math.PI);
+      // Down from it
+      const share = THREE.MathUtils.smoothstep(now - takenAt, GRAB_SECONDS - 3, GRAB_SECONDS);
+      doner.visible = share > 0;
+      doner.position.y = (1 - share) * (FLIES_AT - 1) + 0.12 * Math.sin(now * 2);
+      doner.rotation.set(0.25, (now * 1.4) % (2 * Math.PI), 0);
+    }
+  };
 }
 
 export function createParkourCourse() {
@@ -110,17 +176,21 @@ export function createParkourCourse() {
     return { piece, mesh };
   });
   // Over the first step, towards the paddock
-  const sign = buildNeon('PARKOUR', 5, '#22c55e', '#ffffff');
+  const sign = buildNeon('PARKOUR', 5, COLOR, '#ffffff');
   sign.position.set((BRIDGE.left + BRIDGE.right) / 2, BRIDGE.height + 2.9, BRIDGE.north);
   sign.rotation.y = Math.PI;
   group.add(sign);
   const times = createSign();
-  group.add(times.board);
+  group.add(...times.boards);
+  const goal = createGoal();
+  group.add(goal.group);
   return {
     group,
+    grab: goal.grab,
     showTimes: times.show,
     /** `now` is the time in seconds, the same for what people stand on */
     update(now: number) {
+      goal.update(now);
       for (const { piece, mesh } of moving) {
         const { x, z } = shiftOf(piece, now);
         mesh.position.set(x, 0, z);

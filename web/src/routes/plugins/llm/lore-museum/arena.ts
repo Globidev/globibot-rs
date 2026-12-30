@@ -37,9 +37,11 @@ export const ACTIVITIES = [
   { name: 'Bowling', color: '#ff3d9a', from: -80, to: -53, towards: -65 },
   { name: 'Shooting range', color: '#22d3ee', from: -53, to: -29, towards: -41 },
   { name: 'Laser tag', color: '#a78bfa', from: -29, to: -9, towards: -19 },
-  { name: 'Go-karts', color: '#a3e635', from: -9, to: 16, towards: 0 },
-  { name: 'Casino', color: '#facc15', from: 16, to: 48, towards: 32 },
-  { name: 'Boxing', color: '#ff4d4d', from: 48, to: 80, towards: 64 }
+  { name: 'Go-karts', color: '#a3e635', from: -9, to: 7, towards: -1 },
+  // The tower: its stairs are behind the casino
+  { name: 'Parkour', color: '#fb923c', from: 7, to: 21, towards: 14 },
+  { name: 'Casino', color: '#facc15', from: 21, to: 43, towards: 32 },
+  { name: 'Boxing', color: '#ff4d4d', from: 43, to: 80, towards: 64 }
 ].map(({ from, to, towards, ...activity }) => ({
   ...activity,
   from: degrees(from),
@@ -247,7 +249,7 @@ export const ARENA_ZONES: HouseZone[] = [
   { name: 'Casino', ...fromCasino(0, 2), yaw: CASINO.rotationY },
   { name: 'Boxing', x: 19.6, z: ARENA_Z - 19, yaw: -Math.PI / 2 },
   { name: 'Go-karts', x: -4.5, z: ARENA_Z + 26, yaw: Math.PI },
-  { name: 'Parkour', x: 28.5, z: ARENA_Z + 21, yaw: Math.PI }
+  { name: 'Parkour', x: 19, z: ARENA_Z + 19, yaw: Math.PI }
 ];
 
 export const ARENA_FURNITURE: Rect[] = [

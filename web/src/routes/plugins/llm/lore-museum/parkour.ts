@@ -218,6 +218,11 @@ export const TOP = piece(
   END,
   LEDGE
 );
+/** What people climb it for: it floats over the middle, and is theirs once they touch it */
+export const GOAL = { x: MIDDLE.x, z: MIDDLE.z, height: top + 1.3 };
+export const isAtGoal = (at: Point & { height: number }) =>
+  Math.hypot(at.x - GOAL.x, at.z - GOAL.z) < 1.2 && at.height > top - 0.1 && at.height < top + 2.5;
+
 /** All of the way up from the practice course, in order. Its last piece is the first one here */
 export const TOWER: Piece[] = [
   COURSE[COURSE.length - 1],
@@ -237,15 +242,20 @@ export const TOWER: Piece[] = [
 /** Where people get from one piece to the next only between walls */
 export const CHIMNEYS = [NORTH, SOUTH];
 
-/** Next to its stairs, towards the paddock: the best times, and who's on it */
-export const SIGN = { left: 18.4, right: 25.6, z: -26, bottom: 2.8, top: 6.8 };
+/** The best times, and who's on it: next to its stairs, towards the paddock, and at the top */
+export const SIGNS = [
+  { left: 18.4, right: 25.6, z: -26, ground: 0, bottom: 2.8, top: 6.8 },
+  { left: 20.4, right: 27.6, z: TOP.south - 0.4, ground: top, bottom: top + 0.7, top: top + 4.7 }
+];
 const FRAME = 0x18181b;
 
 const OTHERS: Piece[] = [
-  piece([SIGN.left, SIGN.right], [SIGN.z, SIGN.z + 0.2], [SIGN.bottom, SIGN.top], FRAME),
-  ...[SIGN.left + 0.6, SIGN.right - 0.8].map((x) =>
-    piece([x, x + 0.2], [SIGN.z, SIGN.z + 0.2], [0, SIGN.bottom], FRAME)
-  ),
+  ...SIGNS.flatMap(({ left, right, z, ground, bottom, top }) => [
+    piece([left, right], [z, z + 0.2], [bottom, top], FRAME),
+    ...[left + 0.6, right - 0.8].map((x) =>
+      piece([x, x + 0.2], [z, z + 0.2], [ground, bottom], FRAME)
+    )
+  ]),
   ...Array.from({ length: STEPS }, (_, i) => {
     const top = (i + 1) * STEP;
     const at = north - (STEPS - i) * DEEP;
