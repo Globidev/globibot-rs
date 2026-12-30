@@ -108,10 +108,12 @@ export const isInTrain = (point: Point) => trainAround(point) !== null;
 /** Not in its doors, nor next to it on the platform: there's a wall in between */
 export const isInside = (point: Point) => trainAround(point)?.isOnStep === false;
 /** While it's between two stops */
-export const isOnRide = (point: Point) => {
+/** Between two platforms, null at one of them */
+export const trainRideAt = (point: Point) => {
   const place = trainAround(point)?.place;
-  return RIDES.some((ride) => ride === place);
+  return RIDES.find((ride) => ride === place) ?? null;
 };
+export const isOnRide = (point: Point) => trainRideAt(point) !== null;
 
 export function canStandInTrain(point: Point, { place, openness }: Timetable): boolean {
   const around = trainAround(point);

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Around us: we're in the middle, and it turns with us. The big one is `CityMap.svelte`
   import { floorAt, FLOOR_NAMES } from './floors';
-  import { planOf, turnMap, type Rooms } from './minimap';
+  import { onPlans, planOf, turnMap, type Rooms } from './minimap';
   import type { Position } from './scene';
 
   type Props = {
@@ -138,7 +138,7 @@
         {#each staff.filter(isHere) as one (one.name)}
           {@render marker(one, one.name, '#b8862f', { emoji: one.emoji })}
         {/each}
-        {#each people.slice(1).filter(isHere) as person (person.id)}
+        {#each onPlans(people).slice(1).filter(isHere) as person (person.id)}
           {@render marker(person, person.username, '#16a34a', { url: person.avatarUrl })}
         {/each}
       </g>

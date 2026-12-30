@@ -11,7 +11,7 @@
   import HousePlan from './HousePlan.svelte';
   import { HOUSE_ZONES } from './house';
   import { FLOOR_ICONS, isInArea, plain, PLACES, zonesOf, type HouseArea } from './map-areas';
-  import { closestFirst, placeName, wayTo } from './minimap';
+  import { closestFirst, onPlans, placeName, wayTo } from './minimap';
   import { DEFAULT_AVATAR } from './preview';
   import type { Destination, Position } from './scene';
 
@@ -72,7 +72,8 @@
     leavingTimer = setTimeout(() => ontravel(to, name), GLIDE_MS);
   }
 
-  const on = (floor: Floor) => people.filter((position) => floorAt(position) === floor);
+  let shown = $derived(onPlans(people));
+  const on = (floor: Floor) => shown.filter((position) => floorAt(position) === floor);
   const howMany = (floor: Floor) => {
     // We know that we're here
     const count = on(floor).filter(({ id }) => id !== null).length;

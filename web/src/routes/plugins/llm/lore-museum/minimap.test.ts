@@ -2,11 +2,12 @@ import { expect, it } from 'vitest';
 import { ARENA_ZONES } from './arena';
 import { inBedroom, type Bedroom } from './bedrooms';
 import { layoutCity } from './city';
-import { FLOORS, floorAt, RIDES } from './floors';
+import { CABINS, FLOORS, floorAt, RIDES } from './floors';
 import type { Door } from './furniture';
 import { HOUSE_ZONES } from './house';
+import { LASER_Z } from './laser-hall';
 import { MALL_ZONES } from './mall';
-import { closestFirst, placeName, planOf, turnMap, wayTo, type Rooms } from './minimap';
+import { closestFirst, onPlans, placeName, planOf, turnMap, wayTo, type Rooms } from './minimap';
 import { SHARED_ZONES } from './shared-rooms';
 
 const member = { user_id: '1', username: 'Zelda', avatar_url: null };
@@ -22,6 +23,8 @@ const rooms: Rooms = {
   city: layoutCity(doors),
   bedrooms: { 3: { member, name: '', choices: [] } as unknown as Bedroom }
 };
+// Of the train, from the house
+const TRAIN_RIDE = { x: 500, z: 2000 };
 const middleOf = (number: number) => inBedroom(number, { x: 0, y: 0, z: -3, rotationY: 0 });
 
 it('says where people are', () => {
@@ -46,6 +49,29 @@ it('goes next to people, or into the bedroom they are in', () => {
   expect(wayTo(middleOf(3), rooms)).toEqual({ bedroom: 3 });
   expect(wayTo({ x: 2, z: 5 }, rooms)).toMatchObject({ zone: { x: 2, yaw: 0 } });
   expect(wayTo(RIDES[0], rooms)).toBeNull();
+});
+
+it('shows who is in a place without a plan in front of it', () => {
+  const own = { x: 0, z: 0 };
+  const players = [1, 2, 3].map((x) => ({ x, z: LASER_Z }));
+  const [us, walker, rider, onTrain, ...queue] = onPlans([
+    own,
+    own,
+    RIDES[0],
+    TRAIN_RIDE,
+    ...players
+  ]);
+  expect([us, walker]).toEqual([own, own]);
+  expect(rider).toMatchObject(CABINS[RIDES[0].to]);
+  expect(floorAt(onTrain)).toBe('mall');
+  expect(queue.map(floorAt)).toEqual(['arena', 'arena', 'arena']);
+  expect(new Set(queue.map(({ x, z }) => `${x} ${z}`)).size).toBe(3);
+  // But the ones who play see where the others are, and nobody travels into a round
+  expect(onPlans(players)).toEqual(players);
+  expect(placeName(players[0], rooms)).toBe('Laser tag');
+  expect(wayTo(players[0], rooms)).toEqual({
+    zone: ARENA_ZONES.find((z) => z.name === 'Laser tag')
+  });
 });
 
 it('lists the closest people first, then the other floors', () => {

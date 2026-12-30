@@ -27,7 +27,7 @@ import {
 } from './bedrooms';
 import type { City, Rect } from './city';
 import { HALF_WIDTH, TRACK } from './circuit';
-import { FLOOR_NAMES, floorAt, type Floor } from './floors';
+import { CABINS, FLOOR_NAMES, floorAt, rideAt, type Floor } from './floors';
 import { LASER_AREAS, LASER_Z, PIECES, type Kind } from './laser-hall';
 import type { Door } from './furniture';
 import { HOUSE_AREAS, HOUSE_FURNITURE, HOUSE_ZONES, POOLS } from './house';
@@ -35,6 +35,7 @@ import { MALL_FURNITURE, MALL_PLATFORM, MALL_ZONES, shopRect, STREET } from './m
 import type { Destination } from './scene';
 import { SHARED_ROOMS, sharedDoorOf } from './shared-rooms';
 import { COUNTERS } from './shop';
+import { TRAIN_STOPS, trainRideAt } from './train';
 
 type Point = { x: number; z: number };
 /** What depends on who has a room. `city` is the one of these doors */
@@ -206,10 +207,40 @@ export function placeName(at: Point, rooms: Rooms): string {
   return area ? `${FLOOR_NAMES[floor]}, ${area}` : FLOOR_NAMES[floor];
 }
 
+const LASER_ZONE = ARENA_ZONES.find(({ name }) => name === 'Laser tag')!;
+// Of two pictures on the plan of the Arena, with their names. The first is below the name of the place
+const QUEUE = { across: -17, along: 10.5, from: 8.5 };
+/**
+ * Everyone, for the plans of the floors: who is somewhere that has none is in front of it instead.
+ * The players of the laser tag are by its door, in two columns, and who rides is already where they
+ * get out. The first one is us: in the hall, we see who else is in it
+ */
+export function onPlans<T extends Point>(people: T[]): T[] {
+  const isInHall = floorAt(people[0]) === 'laser';
+  let inLaser = 0;
+  return people.map((person) => {
+    if (floorAt(person) === 'laser') {
+      if (isInHall) return person;
+      const place = inLaser++;
+      return {
+        ...person,
+        x: LASER_ZONE.x + (place % 2) * QUEUE.across,
+        z: LASER_ZONE.z + QUEUE.from + Math.floor(place / 2) * QUEUE.along
+      };
+    }
+    const [ride, trainRide] = [rideAt(person), trainRideAt(person)];
+    if (ride) return { ...person, ...CABINS[ride.to] };
+    if (trainRide) return { ...person, ...TRAIN_STOPS[trainRide.to] };
+    return person;
+  });
+}
+
 /** To travel next to someone, or to the door of the room they're in. Null while they ride */
 export function wayTo(at: Point, rooms: Rooms): Destination | null {
   const floor = floorAt(at);
   if (!floor) return null;
+  // Only who plays gets in
+  if (floor === 'laser') return { zone: LASER_ZONE };
   const door = floor === 'museum' ? doorAt(at, rooms) : undefined;
   if (door) return { userId: door.userId };
   const bedroom = floor === 'bedrooms' ? bedroomAt(at, bedroomCount(rooms.bedrooms)) : null;
