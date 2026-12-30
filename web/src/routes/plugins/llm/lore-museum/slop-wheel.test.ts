@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { isCovered, optionAt, restAngle, spinAngle, twoLines, WHEEL_SHOWN_AT } from './slop-wheel';
+import { isCovered, optionAt, restAngle, spinAngle, twoLines, wheelShownAt } from './slop-wheel';
 
 it('stops on what the plugin picked', () => {
   for (const count of [2, 10, 16]) {
@@ -21,10 +21,15 @@ it('stops on what the plugin picked', () => {
 
 it('is covered until 3 minutes before the curveball, or until it is spun', () => {
   const wheel = { options: [], spin: null };
-  expect(isCovered(undefined, WHEEL_SHOWN_AT - 1)).toBe(true);
-  expect(isCovered(wheel, WHEEL_SHOWN_AT)).toBe(false);
-  expect(isCovered({ ...wheel, is_covered: false }, WHEEL_SHOWN_AT - 1)).toBe(false);
-  expect(new Date(WHEEL_SHOWN_AT * 1000).toISOString()).toBe('2027-01-02T20:12:00.000Z');
+  const shownAt = wheelShownAt(1);
+  expect(isCovered(undefined, shownAt - 1)).toBe(true);
+  expect(isCovered(wheel, shownAt)).toBe(false);
+  expect(isCovered({ ...wheel, is_covered: false }, shownAt - 1)).toBe(false);
+  // The key element is earlier, and its admin decides at any time
+  expect(isCovered({ ...wheel, kind: 0, drape: null }, shownAt - 1)).toBe(false);
+  expect(isCovered({ ...wheel, kind: 0, drape: true }, shownAt - 1)).toBe(true);
+  expect(isCovered({ ...wheel, kind: 0, drape: false }, 0)).toBe(false);
+  expect(new Date(shownAt * 1000).toISOString()).toBe('2027-01-02T20:12:00.000Z');
 });
 
 it('cuts long ones in two', () => {

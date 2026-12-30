@@ -19,7 +19,7 @@
   import SlopBoard from './SlopBoard.svelte';
   import SlopSticker from './SlopSticker.svelte';
   import WheelPanel from './WheelPanel.svelte';
-  import { SPIN_MS } from './slop-wheel';
+  import { SPIN_MS, wheelKind } from './slop-wheel';
   import { followSlopOff, gameOf, ownBets, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
@@ -1191,8 +1191,9 @@
     toldSpin = spin?.at ?? null;
     if (!isNew || spin.age >= SPIN_MS) return;
     untrack(() => {
-      const text = 'The curveball wheel is spinning, next to the TV of the cinema!';
-      doorNews = { text, room: null, icon: '🌀' };
+      const { name, icon } = RULES[wheelKind(slopLive.slop?.wheel)];
+      const text = `${name}: the wheel is spinning, next to the TV of the cinema!`;
+      doorNews = { text, room: null, icon };
     });
   });
   // When the latest was. Undefined until we know what was announced already
@@ -2369,9 +2370,7 @@
       add({
         use: 'wheel',
         icon: 'icon-[mdi--tire]',
-        name: slopLive?.slop?.is_admin
-          ? 'Change or spin the curveball wheel'
-          : 'See the curveball wheel',
+        name: slopLive?.slop?.is_admin ? 'Change or spin the wheel' : 'See the wheel',
         run: () => (isReadingWheel = true)
       });
     }

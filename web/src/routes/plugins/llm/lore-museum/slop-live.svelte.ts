@@ -43,7 +43,7 @@ export type SlopOff = {
   winner: { user_id: string; at: number } | null;
   /** By index in `RULES`, null until they're announced. Older plugins have none */
   rules?: (SlopRule | null)[];
-  /** Of what the curveball can be. Older plugins have none */
+  /** Of what the key element or the curveball can be. Older plugins have none */
   wheel?: SlopWheel;
   /** What our bets gave us, null until they're paid */
   own_won?: number | null;
@@ -57,6 +57,12 @@ export type SlopWheel = {
   spin: SlopSpin | null;
   /** Older plugins don't know about its drape */
   is_covered?: boolean;
+  /** By index in `RULES`. It's only for the curveball with older plugins, without what follows */
+  kind?: number;
+  /** Whether its admin wants it on, null for it to come off by itself */
+  drape?: boolean | null;
+  /** What's on the one of each of `RULES`, only for its admins */
+  lists?: string[][] | null;
 };
 export type SlopNews =
   | { type: 'slop_off_changed' }
@@ -198,9 +204,12 @@ export function followSlopOff() {
     crown: (entry: string | null) => post('crown', { entry }),
     /** By index in `RULES`, null to take it back */
     announce: (kind: number, text: string | null) => post('announce', { kind, text }),
-    addToWheel: (text: string) => post('wheel', { add: text }),
-    removeFromWheel: (text: string) => post('wheel', { remove: text }),
-    spinWheel: () => post('spin', {}),
+    /** `kind` is an index in `RULES`, for all of these */
+    addToWheel: (kind: number, text: string) => post('wheel', { kind, add: text }),
+    removeFromWheel: (kind: number, text: string) => post('wheel', { kind, remove: text }),
+    putOnWheel: (kind: number) => post('wheel', { show: kind }),
+    drapeWheel: (isOn: boolean) => post('wheel', { drape: isOn }),
+    spinWheel: (kind: number) => post('spin', { kind }),
     hide: (entry: string, isHidden: boolean) => post('hide', { entry, is_hidden: isHidden }),
     stop: () => clearTimeout(timeout)
   };

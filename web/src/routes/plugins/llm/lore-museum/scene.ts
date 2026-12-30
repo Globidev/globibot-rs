@@ -568,7 +568,7 @@ export type Reach = {
   marquee: boolean;
   /** The board of the Slop-Off is what we look at, `game` is whose, by user */
   slop: { game: string | null } | null;
-  /** The one of the curveball */
+  /** The one of the Slop-Off */
   wheel: boolean;
   guestbook: boolean;
   /** The bedroom whose doorbell is in front of us */
@@ -655,7 +655,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.104.1';
+const MUSEUM_VERSION = '1.105.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much

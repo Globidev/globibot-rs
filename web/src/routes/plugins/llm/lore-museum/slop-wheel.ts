@@ -1,11 +1,12 @@
-// The wheel of what the curveball of the Slop-Off can be, in the corner of the cinema, instead of the
-// popcorn. The llm plugin (`slop_off.rs`) picks where it stops, and announces it then
+// The wheel of what the key element and the curveball of the Slop-Off can be, one at a time, in the
+// corner of the cinema, instead of the popcorn. The llm plugin (`slop_off.rs`) picks where it stops,
+// and announces it then
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { WHEEL_SPOT } from './house';
 import { glow, place } from './living-room';
-import { SLOP_STEPS } from './slop-off';
+import { RULES, SLOP_STEPS } from './slop-off';
 import type { SlopSpin, SlopWheel } from './slop-live.svelte';
 
 /** All three same as in the llm plugin */
@@ -13,10 +14,14 @@ export const SPIN_MS = 9000;
 export const MAX_WHEEL_OPTIONS = 16;
 export const MAX_OPTION_LENGTH = 48;
 
-/** Until then it's under a drape, for its admin to prepare it. In seconds, same as in the plugin */
-export const WHEEL_SHOWN_AT = SLOP_STEPS[3].at - 180;
+const CURVEBALL = 1;
+/** What it's for now, by index in `RULES` */
+export const wheelKind = (wheel: SlopWheel | undefined) => wheel?.kind ?? CURVEBALL;
+/** Until then it's under a drape, for its admin to prepare it, who can also put it on or take it off.
+ * In seconds, same as in the plugin */
+export const wheelShownAt = (kind: number) => SLOP_STEPS[RULES[kind].step].at - 180;
 export const isCovered = (wheel: SlopWheel | undefined, now: number) =>
-  now < WHEEL_SHOWN_AT && (wheel?.is_covered ?? true);
+  wheel?.drape ?? (now < wheelShownAt(wheelKind(wheel)) && (wheel?.is_covered ?? true));
 const DROP_MS = 1100;
 
 const RADIUS = 1;
@@ -75,8 +80,26 @@ export function createWheel() {
     }),
     box([1.5, 0.12, 0.7], [0, 0.06, 0], 0xfbbf24)
   ];
-  const group = place(WHEEL_SPOT, [mergeBoxes(stand), still, turning, pointer, drape]);
+  const plaque = newCanvas(640, 128);
+  const plaqueTexture = canvasTexture(plaque.canvas);
+  const sign = glow(new THREE.PlaneGeometry(1.4, 0.28), { map: plaqueTexture });
+  sign.position.set(0, 0.44, 0.12);
+  const parts = [mergeBoxes(stand), still, turning, pointer, sign, drape];
+  const group = place(WHEEL_SPOT, parts);
   setTarget(group, { type: 'wheel' });
+
+  function drawPlaque(kind: number) {
+    const { canvas, context } = plaque;
+    context.fillStyle = '#2a1a4a';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#fde68a';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.font = `800 58px ${FONT}`;
+    const { icon, name } = RULES[kind];
+    context.fillText(`${icon} ${name}`, canvas.width / 2, canvas.height / 2 + 4, 600);
+    plaqueTexture.needsUpdate = true;
+  }
 
   function draw(options: string[]) {
     const middle = PIXELS / 2;
@@ -113,13 +136,15 @@ export function createWheel() {
     texture.needsUpdate = true;
   }
 
+  let shownKind: number | undefined;
   let shownOptions: string[] | undefined;
   let shownSpin: number | null | undefined;
   let spin: { from: number; startedAt: number; ms: number } | null = null;
   let angle = 0;
   // Undefined until we saw it once
   let wasCovered: boolean | undefined;
-  let droppedAt = -Infinity;
+  // Since it was put on or taken off
+  let drapedAt = -Infinity;
   return {
     group,
     /** `now` is in milliseconds. Returns whether one of its pins just passed the pointer */
@@ -129,14 +154,19 @@ export function createWheel() {
       now: number,
       isStill: boolean
     ): boolean {
-      if (wasCovered && !isHidden && !isStill) droppedAt = now;
+      const isMoved = wasCovered !== undefined && wasCovered !== isHidden;
+      if (isMoved && !isStill) drapedAt = now;
       wasCovered = isHidden;
-      // It falls to the floor around the wheel
-      const fallen = isHidden ? 0 : Math.min((now - droppedAt) / DROP_MS, 1);
+      const moved = Math.min((now - drapedAt) / DROP_MS, 1);
+      // It falls to the floor around the wheel, and is pulled up from there
+      const fallen = isHidden ? 1 - moved : moved;
       drape.visible = fallen < 1;
       // It would go through it
       pointer.visible = fallen > 0.5;
       drape.scale.set(1 + fallen * 0.15, 1 - 0.97 * fallen ** 2, 1 + fallen * 0.6);
+      const kind = wheelKind(wheel);
+      if (kind !== shownKind) drawPlaque(kind);
+      shownKind = kind;
       const options = wheel?.options ?? [];
       if (options.join('\n') !== shownOptions?.join('\n')) draw(options);
       shownOptions = options;

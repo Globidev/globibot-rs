@@ -51,9 +51,9 @@ const MAX_BETS: u32 = 500;
 const PAY_AFTER: u64 = 60;
 const PAY_EVERY: Duration = Duration::from_secs(1);
 
-/// Until then the wheel is under a drape, and only its admins get what's on it: 3 minutes before the
-/// curveball. Same on the website
-const WHEEL_SHOWN_AT: u64 = 1_798_920_720;
+/// Until then the wheel is under a drape when nobody says otherwise, and only its admins get what's on
+/// it: 3 minutes before each of `RULES`. Same on the website
+const WHEEL_SHOWN_AT: [u64; RULES] = [1_798_912_620, 1_798_920_720];
 
 /// What can be thrown at a game: a flame, or a tomato. Same on the website
 const THROWS: usize = 2;
@@ -64,7 +64,7 @@ const THROW_EVERY: Duration = Duration::from_millis(250);
 const RULES: usize = 2;
 const MAX_RULE_CHARS: usize = 80;
 
-/// Which one the wheel picks
+const KEY_ELEMENT: usize = 0;
 const CURVEBALL: usize = 1;
 /// Same on the website, like the next two
 const SPIN_MS: u64 = 9000;
@@ -72,7 +72,19 @@ const MAX_WHEEL_OPTIONS: usize = 16;
 const MAX_OPTION_CHARS: usize = 48;
 /// For everyone to have seen it stop
 const ANNOUNCE_AFTER: Duration = Duration::from_millis(SPIN_MS + 1200);
-const FIRST_OPTIONS: [&str; 10] = [
+const FIRST_KEY_ELEMENTS: [&str; 10] = [
+    "A duck",
+    "A very small door",
+    "A haunted toaster",
+    "Someone called Kevin",
+    "A sandwich",
+    "The moon",
+    "An elevator",
+    "A suspicious hat",
+    "A phone that keeps ringing",
+    "A cat who knows something",
+];
+const FIRST_CURVEBALLS: [&str; 10] = [
     "Everything is upside down",
     "The final boss is a duck",
     "It only has one button",
@@ -148,7 +160,7 @@ struct Spin {
     at: u64,
 }
 
-/// Of what the curveball can be
+/// Of what one of `RULES` can be
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Wheel {
     options: Vec<String>,
@@ -159,9 +171,23 @@ struct Wheel {
 impl Default for Wheel {
     fn default() -> Self {
         Self {
-            options: FIRST_OPTIONS.map(String::from).to_vec(),
+            options: FIRST_CURVEBALLS.map(String::from).to_vec(),
             spin: None,
         }
+    }
+}
+
+/// It starts with others on it
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+struct KeyWheel(Wheel);
+
+impl Default for KeyWheel {
+    fn default() -> Self {
+        Self(Wheel {
+            options: FIRST_KEY_ELEMENTS.map(String::from).to_vec(),
+            spin: None,
+        })
     }
 }
 
@@ -191,8 +217,17 @@ pub struct Saved {
     /// `None` until they're announced
     #[serde(default)]
     rules: [Option<Rule>; RULES],
+    /// Of the curveball
     #[serde(default)]
     wheel: Wheel,
+    #[serde(default)]
+    key_wheel: KeyWheel,
+    /// Which one people see, by index in `RULES`. There's room for one in the cinema
+    #[serde(default)]
+    on_wheel: usize,
+    /// What its admin wants. `None` for it to come off by itself, see `WHEEL_SHOWN_AT`
+    #[serde(default)]
+    drape: Option<bool>,
     #[serde(default)]
     bets: Bets,
 }
@@ -256,9 +291,14 @@ struct SpinView {
 
 #[derive(Debug, Serialize)]
 struct WheelView<'a> {
+    /// By index in `RULES`
+    kind: usize,
     is_covered: bool,
+    drape: Option<bool>,
     options: &'a [String],
     spin: Option<SpinView>,
+    /// What's on each of them, only for its admins
+    lists: Option<[&'a [String]; RULES]>,
 }
 
 #[derive(Debug, Serialize)]
@@ -411,12 +451,58 @@ impl Bets {
 }
 
 impl Saved {
-    /// Spinning it earlier takes the drape off, for as long as its curveball stays announced
+    fn wheel(&self, kind: usize) -> &Wheel {
+        if kind == KEY_ELEMENT {
+            &self.key_wheel.0
+        } else {
+            &self.wheel
+        }
+    }
+
+    /// `None` for the one people see
+    fn wheel_mut(&mut self, kind: Option<usize>) -> Option<&mut Wheel> {
+        match kind.unwrap_or(self.on_wheel) {
+            KEY_ELEMENT => Some(&mut self.key_wheel.0),
+            CURVEBALL => Some(&mut self.wheel),
+            _ => None,
+        }
+    }
+
     fn is_wheel_covered(&self, now_ms: u64) -> bool {
-        let until_announced = SPIN_MS + 5000;
-        let spin = self.wheel.spin.as_ref();
-        let is_spun = spin.is_some_and(|spin| now_ms.saturating_sub(spin.at) < until_announced);
-        now_ms / 1000 < WHEEL_SHOWN_AT && self.rules[CURVEBALL].is_none() && !is_spun
+        let is_early = now_ms / 1000 < WHEEL_SHOWN_AT[self.on_wheel];
+        self.drape
+            .unwrap_or(is_early && self.rules[self.on_wheel].is_none())
+    }
+
+    /// Not while it spins
+    fn drape(&mut self, is_on: bool, now_ms: u64) -> bool {
+        let can = !self.wheel(self.on_wheel).is_spinning(now_ms);
+        if can {
+            self.drape = Some(is_on);
+        }
+        can
+    }
+
+    /// Its drape is back to coming off by itself
+    fn put_on_wheel(&mut self, kind: usize, now_ms: u64) -> bool {
+        let can = kind < RULES && !self.wheel(self.on_wheel).is_spinning(now_ms);
+        if can && kind != self.on_wheel {
+            self.on_wheel = kind;
+            self.drape = None;
+        }
+        can
+    }
+
+    /// Everyone sees that one from then on. What it's for, and what it stops on
+    fn spin(&mut self, kind: Option<usize>, now_ms: u64) -> Option<(usize, String)> {
+        let kind = kind.unwrap_or(self.on_wheel);
+        if self.wheel(self.on_wheel).is_spinning(now_ms) {
+            return None;
+        }
+        let text = self.wheel_mut(Some(kind))?.spin(now_ms)?;
+        self.on_wheel = kind;
+        self.drape = Some(false);
+        Some((kind, text))
     }
 
     fn can_bet(&self, by: UserId, entry: UserId, chips: u32, now: u64) -> bool {
@@ -540,6 +626,7 @@ impl Saved {
     ) -> View<'_> {
         let now = now_ms / 1000;
         let is_covered = self.is_wheel_covered(now_ms);
+        let on_wheel = self.wheel(self.on_wheel);
         let is_told = self.winner.is_some() || (is_admin && now >= VOTES_UNTIL);
         let entries = self
             .entries
@@ -581,17 +668,21 @@ impl Saved {
             winner: self.winner.as_ref(),
             rules: &self.rules,
             wheel: WheelView {
+                kind: self.on_wheel,
                 is_covered,
+                drape: self.drape,
                 options: if is_covered && !is_admin {
                     &[]
                 } else {
-                    &self.wheel.options
+                    &on_wheel.options
                 },
-                spin: self.wheel.spin.as_ref().map(|spin| SpinView {
+                spin: on_wheel.spin.as_ref().map(|spin| SpinView {
                     index: spin.index,
                     at: spin.at,
                     age: now_ms.saturating_sub(spin.at),
                 }),
+                lists: is_admin
+                    .then(|| std::array::from_fn(|kind| self.wheel(kind).options.as_slice())),
             },
             own_won: self.bets.paid.as_ref().map(|paid| {
                 let own = paid.iter().filter(|(by, _)| *by == user_id);
@@ -923,35 +1014,60 @@ pub async fn web_announce(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChangeWheel {
+enum WheelChange {
     Add(String),
     Remove(String),
+    /// Whether it's on
+    Drape(bool),
+    /// For everyone to see that one, by index in `RULES`
+    Show(usize),
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangeWheel {
+    /// Whose list it is, by index in `RULES`. The one people see without it, like from older pages
+    kind: Option<usize>,
+    #[serde(flatten)]
+    what: WheelChange,
 }
 
 pub async fn web_wheel(
     State(plugin): State<Arc<LlmPlugin>>,
     Extension(profile): Extension<DiscordProfile>,
-    Json(what): Json<ChangeWheel>,
+    Json(ChangeWheel { kind, what }): Json<ChangeWheel>,
 ) -> StatusCode {
     if !plugin.is_slop_admin(profile.user_id) {
         return StatusCode::FORBIDDEN;
     }
     change(&plugin, |saved| match what {
-        ChangeWheel::Add(text) => saved.wheel.add(&text, now_ms()),
-        ChangeWheel::Remove(text) => saved.wheel.remove(&text, now_ms()),
+        WheelChange::Add(text) => saved
+            .wheel_mut(kind)
+            .is_some_and(|wheel| wheel.add(&text, now_ms())),
+        WheelChange::Remove(text) => saved
+            .wheel_mut(kind)
+            .is_some_and(|wheel| wheel.remove(&text, now_ms())),
+        WheelChange::Drape(is_on) => saved.drape(is_on, now_ms()),
+        WheelChange::Show(kind) => saved.put_on_wheel(kind, now_ms()),
     })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SpinWheel {
+    /// What for, by index in `RULES`. Same as in `ChangeWheel`
+    kind: Option<usize>,
 }
 
 // ponytail: nothing is announced when we stop during a spin, the admin spins again
 pub async fn web_spin(
     State(plugin): State<Arc<LlmPlugin>>,
     Extension(profile): Extension<DiscordProfile>,
+    Json(SpinWheel { kind }): Json<SpinWheel>,
 ) -> StatusCode {
     if !plugin.is_slop_admin(profile.user_id) {
         return StatusCode::FORBIDDEN;
     }
     let at = now_ms();
-    let Some(text) = plugin.slop_off.saved.lock().wheel.spin(at) else {
+    let Some((kind, text)) = plugin.slop_off.saved.lock().spin(kind, at) else {
         return StatusCode::CONFLICT;
     };
     plugin.slop_off_changed();
@@ -959,8 +1075,8 @@ pub async fn web_spin(
         tokio::time::sleep(ANNOUNCE_AFTER).await;
         change(&plugin, |saved| {
             // Unless it's already spinning again
-            let is_latest = saved.wheel.spin.as_ref().is_none_or(|spin| spin.at == at);
-            is_latest && saved.announce(CURVEBALL, Some(&text), unix_now())
+            let spin = saved.wheel(kind).spin.as_ref();
+            spin.is_none_or(|spin| spin.at == at) && saved.announce(kind, Some(&text), unix_now())
         });
     });
     StatusCode::OK
@@ -1109,17 +1225,60 @@ mod tests {
                 wheel["options"].as_array().unwrap().len(),
             )
         };
-        let before = WHEEL_SHOWN_AT - 100;
-        assert_eq!(count(&saved, false, before), (true, 0));
-        assert_eq!(count(&saved, true, before), (true, 10));
-        assert_eq!(count(&saved, false, WHEEL_SHOWN_AT), (false, 10));
+        for (kind, shown_at) in WHEEL_SHOWN_AT.into_iter().enumerate() {
+            let before = shown_at - 100;
+            assert!(saved.put_on_wheel(kind, before * 1000));
+            assert_eq!(count(&saved, false, before), (true, 0));
+            assert_eq!(count(&saved, true, before), (true, 10));
+            assert_eq!(count(&saved, false, shown_at), (false, 10));
+            // Whenever its admin wants, also after that
+            assert!(saved.drape(false, before * 1000));
+            assert_eq!(count(&saved, false, before), (false, 10));
+            assert!(saved.drape(true, before * 1000));
+            assert_eq!(count(&saved, false, shown_at), (true, 0));
+            // It has to be seen when it spins
+            let at = shown_at * 1000;
+            assert_eq!(saved.spin(Some(kind), at).unwrap().0, kind);
+            assert_eq!(count(&saved, false, shown_at), (false, 10));
+            assert!(!saved.drape(true, at + 1) && !saved.put_on_wheel(CURVEBALL - kind, at + 1));
+            assert!(saved.spin(Some(CURVEBALL - kind), at + 1).is_none());
+            assert!(saved.drape(true, at + SPIN_MS));
+        }
+        assert!(!saved.put_on_wheel(RULES, 0) && saved.spin(Some(RULES), 0).is_none());
+    }
 
-        // Spun too early: seen by everyone, until the curveball is taken back
-        saved.wheel.spin(before * 1000).unwrap();
-        assert_eq!(count(&saved, false, before + 12), (false, 10));
-        assert_eq!(count(&saved, false, before + 20), (true, 0));
-        assert!(saved.announce(CURVEBALL, Some("Lava"), before));
-        assert_eq!(count(&saved, false, before + 20), (false, 10));
+    #[test]
+    fn the_key_element_has_its_own_list() {
+        // What was saved before it had one
+        let old = json!({
+            "entries": [], "votes": [], "winner": null,
+            "wheel": { "options": ["Lava", "Ducks"], "spin": null }
+        });
+        let mut saved: Saved = serde_json::from_value(old).unwrap();
+        let wheel = |saved: &Saved, is_admin| view(saved, 7, is_admin, 0)["wheel"].clone();
+        assert_eq!(wheel(&saved, true)["kind"], KEY_ELEMENT);
+        assert_eq!(
+            wheel(&saved, true)["lists"],
+            json!([FIRST_KEY_ELEMENTS, ["Lava", "Ducks"]])
+        );
+        assert!(wheel(&saved, false)["lists"].is_null());
+        let asked = |body| serde_json::from_value::<ChangeWheel>(body).unwrap();
+        // Older pages only know the one they see
+        let ChangeWheel { kind, what } = asked(json!({ "add": "A hat" }));
+        assert!(matches!(what, WheelChange::Add(_)));
+        assert!(saved.wheel_mut(kind).unwrap().add("A hat", 0));
+        assert_eq!(saved.key_wheel.0.options.len(), 11);
+        let ChangeWheel { kind, what } = asked(json!({ "kind": 1, "remove": "Lava" }));
+        assert!(matches!(what, WheelChange::Remove(_)));
+        assert!(saved.wheel_mut(kind).unwrap().remove("Lava", 0));
+        assert_eq!(saved.wheel.options, ["Ducks"]);
+        let what = asked(json!({ "drape": true })).what;
+        assert!(matches!(what, WheelChange::Drape(true)));
+        // Spinning puts it on
+        assert!(saved.wheel.add("Geese", 0));
+        let (kind, text) = saved.spin(Some(CURVEBALL), 5).unwrap();
+        assert!(kind == CURVEBALL && ["Ducks", "Geese"].contains(&text.as_str()));
+        assert_eq!(wheel(&saved, false)["kind"], CURVEBALL);
     }
 
     #[test]
@@ -1129,8 +1288,8 @@ mod tests {
         let mut wheel = serde_json::from_value::<Saved>(old).unwrap().wheel;
         assert_eq!(wheel.options.len(), 10);
         assert!(
-            FIRST_OPTIONS
-                .iter()
+            (FIRST_CURVEBALLS.iter())
+                .chain(&FIRST_KEY_ELEMENTS)
                 .all(|it| it.chars().count() <= MAX_OPTION_CHARS)
         );
         assert!(!wheel.add(" ", 0) && !wheel.add("The floor  is lava", 0));
