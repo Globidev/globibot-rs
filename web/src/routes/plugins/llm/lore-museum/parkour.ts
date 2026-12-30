@@ -1,5 +1,6 @@
 // What people climb on the parkour of the arena, above the go-kart circuit. In meters, from the middle
-// of the circuit. How they move is in `movement.ts`
+// of the circuit. How they move is in `movement.ts`. The first 12 m are the practice course, then the
+// tower goes around and around, above the track
 import { BODY } from './city';
 import { isBarrierAt, isOnTrack } from './circuit';
 import { STEP, type Solid } from './ground';
@@ -15,14 +16,17 @@ export type Piece = Rect & {
   bounce?: number;
   /** Back and forth, by the clock: how far to each side of its place, and how long that takes */
   moves?: { x: number; z: number; seconds: number };
+  /** Whoever got there can come back to it after a fall */
+  isLedge?: boolean;
 };
+type More = Pick<Piece, 'bounce' | 'moves' | 'isLedge'>;
 
 const piece = (
   [left, right]: [number, number],
   [north, south]: [number, number],
   [bottom, top]: [number, number],
   color: number,
-  more: Pick<Piece, 'bounce' | 'moves'> = {}
+  more: More = {}
 ): Piece => ({ left, right, north, south, bottom, top, color, ...more });
 
 const STAIRS = 0x64748b;
@@ -40,9 +44,9 @@ export const BRIDGE = { left: 27, right: 30, north: -23, south: -12, height: STE
 const { left, right, north, south, height } = BRIDGE;
 const DEEP = 0.5;
 
-/** The practice course. The test plays it, in this order from the start */
+/** The practice course, where the tower starts. The test plays it, in this order from the start */
 export const COURSE: Piece[] = [
-  piece([left - 1, right + 1], [south, -8.5], [height - 0.3, height], START),
+  piece([left - 1, right + 1], [south, -8.5], [height - 0.3, height], START, { isLedge: true }),
   piece([31, 33], [-5.5, -3.5], [3.2, 3.6], BLOCK),
   piece([31.2, 33.2], [-0.5, 1.5], [4, 4.4], BLOCK),
   piece([31, 33], [4.5, 6.5], [4.8, 5.2], BLOCK),
@@ -53,13 +57,186 @@ export const COURSE: Piece[] = [
   piece([20.3, 23.6], [5.6, 9], [7.6, 8], BLOCK),
   piece([20.9, 23.1], [-1.1, 1.1], [7.6, 8], MOVING, { moves: { x: 0, z: 3.2, seconds: 7 } }),
   piece([21, 28.4], [-10.5, -7], [7.6, 8], BLOCK),
-  piece([28, 31.5], [-10.5, -7], [12.1, 12.5], END)
+  piece([28, 31.5], [-10.5, -7], [12.1, 12.5], END, { isLedge: true })
 ];
 /** To jump from one to the other, up to the end */
 export const WALLS: Piece[] = [
   piece([24.2, 24.6], [-10.5, -7], [10.2, 14], WALL),
   piece([28, 28.4], [-10.5, -7], [8, 12.1], WALL)
 ];
+
+/** The tower goes around it, on a circle that stays above the ground of the arena */
+const MIDDLE = { x: 24, z: 2, radius: 12 };
+type Step = [
+  /** From the one before it, in degrees around the middle. The other way than a clock, from above */
+  turn: number,
+  rise: number,
+  size: number | [x: number, z: number],
+  color: number,
+  more?: More & { radius?: number }
+];
+/** One after the other around the tower, from `angle` and `top` of what's before them */
+function goAround(angle: number, top: number, steps: Step[]): Piece[] {
+  return steps.map(([turn, rise, size, color, { radius = MIDDLE.radius, ...more } = {}]) => {
+    angle += turn;
+    top += rise;
+    const x = MIDDLE.x + radius * Math.cos((angle * Math.PI) / 180);
+    const z = MIDDLE.z + radius * Math.sin((angle * Math.PI) / 180);
+    const [wide, deep] = Array.isArray(size) ? size : [size, size];
+    return piece(
+      [x - wide / 2, x + wide / 2],
+      [z - deep / 2, z + deep / 2],
+      [top - 0.4, top],
+      color,
+      more
+    );
+  });
+}
+const angleOf = ({ left, right, north, south }: Piece) =>
+  (Math.atan2((north + south) / 2 - MIDDLE.z, (left + right) / 2 - MIDDLE.x) * 180) / Math.PI;
+const after = (pieces: Piece[], steps: Step[]) => {
+  const last = pieces[pieces.length - 1];
+  return goAround(angleOf(last), last.top, steps);
+};
+
+/**
+ * Two walls to jump up between, 4.5 m, like at the end of the practice course: from its floor to a
+ * ledge. `way` is where it goes along x. From the middle of its floor
+ */
+function chimney(x: number, z: number, top: number, way: 1 | -1) {
+  const part = (
+    [from, to]: [number, number],
+    heights: [number, number],
+    color: number,
+    more: More = {}
+  ) => {
+    const [a, b] = [x + way * from, x + way * to].toSorted((c, d) => c - d);
+    const [bottom, up] = heights;
+    return piece([a, b], [z - 1.75, z + 1.75], [top + bottom, top + up], color, more);
+  };
+  return {
+    from: part([-3.7, 3.7], [-0.4, 0], BLOCK),
+    walls: [part([-0.5, -0.1], [2.2, 6], WALL), part([3.3, 3.7], [0, 4.1], WALL)],
+    to: part([3.3, 6.8], [4.1, 4.5], END, { isLedge: true })
+  };
+}
+
+const LEDGE: More = { isLedge: true };
+const soft = (bounce: number): More => ({ bounce });
+const moving = (x: number, z: number, seconds: number): More => ({ moves: { x, z, seconds } });
+
+// Simple jumps
+const FIRST = after(COURSE, [
+  [20, 0.9, 2.2, BLOCK],
+  [20, 0.9, 2, BLOCK],
+  [20, 1, 2, BLOCK],
+  [21, 0.9, 1.8, BLOCK],
+  [20, 1, 2.2, BLOCK],
+  [22, 0.8, 1.8, BLOCK],
+  [20, 1, 1.6, BLOCK],
+  [20, 0.9, 2, BLOCK],
+  [22, 0.9, 1.6, BLOCK],
+  [20, 1, 1.8, BLOCK],
+  [21, 1, 1.6, BLOCK],
+  [24, 0.9, 4, START, LEDGE]
+]);
+// Further and further, for who hops to get faster
+export const HOPS = after(FIRST, [
+  [32, 0, 2, HOP],
+  [29, 0.1, 2, HOP],
+  [32, 0.1, 2, HOP],
+  [35, 0.1, 2.2, HOP],
+  [38, 0.1, 2.4, HOP],
+  [40, 0, 2.8, CUSHION, soft(12)],
+  [28, 2.6, 4, START, LEDGE]
+]);
+// From cushion to cushion
+const CUSHIONS = after(HOPS, [
+  [27, 0.6, 2.4, CUSHION, soft(12)],
+  [26, 2.4, 2.4, CUSHION, soft(12)],
+  [26, 2.4, 2.4, CUSHION, soft(12)],
+  [26, 2.4, 2.4, CUSHION, soft(12)],
+  [26, 2.4, 2.4, CUSHION, soft(12)],
+  [26, 2.6, 4, START, LEDGE]
+]);
+// What moves
+const MOVERS = after(CUSHIONS, [
+  [25, 0.6, 2.4, MOVING, moving(1.5, 0, 5)],
+  [25, 0.7, 2, BLOCK],
+  [26, 0.7, 2.4, MOVING, moving(0, 2, 6)],
+  [24, 0.7, 2, BLOCK],
+  [26, 0.7, 2.4, MOVING, moving(2, 2, 7)],
+  [26, 0.7, 2.4, MOVING, moving(-2, 0, 5)],
+  [24, 0.7, 2, BLOCK],
+  [26, 0.8, 4, START, LEDGE]
+]);
+// Small ones, then up between walls, twice
+const SMALL = after(MOVERS, [
+  [20, 0.7, 1, BLOCK],
+  [17, 0.8, 1, BLOCK],
+  [17, 0.8, 1, BLOCK, { radius: 10.5 }],
+  [17, 0.8, 1, BLOCK, { radius: 13 }],
+  [17, 0.8, 1, BLOCK, { radius: 11 }],
+  [17, 0.8, 1, BLOCK, { radius: 13 }],
+  [20, 0.8, 1.2, BLOCK],
+  [19, 0.7, 1.2, BLOCK],
+  [18, 0.7, 1.2, BLOCK],
+  [20, 0.7, 1.4, BLOCK]
+]);
+const NORTH = chimney(24.7, -9, SMALL[SMALL.length - 1].top + 0.7, 1);
+const BETWEEN = after(
+  [NORTH.to],
+  [
+    [20, 0.9, 1.8, BLOCK],
+    [20, 0.9, 1.4, BLOCK],
+    [21, 1, 1.4, BLOCK],
+    [20, 1, 1.4, BLOCK],
+    [21, 1, 1.8, BLOCK]
+  ]
+);
+const SOUTH = chimney(24.5, 13.5, BETWEEN[BETWEEN.length - 1].top + 0.7, -1);
+// Higher cushions, then towards the middle
+const LAST = after(
+  [SOUTH.to],
+  [
+    [24, 0.5, 2.6, CUSHION, soft(16)],
+    [30, 4.6, 2.6, CUSHION, soft(16)],
+    [30, 4.6, 3, START, LEDGE],
+    [28, 0.9, 1.6, BLOCK],
+    [28, 0.9, 1.6, BLOCK],
+    [26, 0.9, 2.2, MOVING, { ...moving(0, 2, 6), radius: 11 }],
+    [34, 0.9, 1.6, BLOCK, { radius: 9 }]
+  ]
+);
+const TOP_SIZE = 8;
+const top = LAST[LAST.length - 1].top + 0.9;
+/** The end of it, in the middle, over everything */
+export const TOP = piece(
+  [MIDDLE.x - TOP_SIZE / 2, MIDDLE.x + TOP_SIZE / 2],
+  [MIDDLE.z - TOP_SIZE / 2, MIDDLE.z + TOP_SIZE / 2],
+  [top - 0.6, top],
+  END,
+  LEDGE
+);
+/** All of the way up from the practice course, in order. Its last piece is the first one here */
+export const TOWER: Piece[] = [
+  COURSE[COURSE.length - 1],
+  ...FIRST,
+  ...HOPS,
+  ...CUSHIONS,
+  ...MOVERS,
+  ...SMALL,
+  NORTH.from,
+  NORTH.to,
+  ...BETWEEN,
+  SOUTH.from,
+  SOUTH.to,
+  ...LAST,
+  TOP
+];
+/** Where people get from one piece to the next only between walls */
+export const CHIMNEYS = [NORTH, SOUTH];
+
 const OTHERS: Piece[] = [
   ...Array.from({ length: STEPS }, (_, i) => {
     const top = (i + 1) * STEP;
@@ -83,7 +260,13 @@ const DONER: Piece[] = [
   piece([26, 30], [-1, 3], [0, 0.7], 0),
   piece([26.8, 29.2], [-0.2, 2.2], [0.7, 6], 0)
 ];
-export const PARKOUR_PIECES = [...COURSE, ...WALLS, ...OTHERS];
+export const PARKOUR_PIECES = [
+  ...COURSE,
+  ...WALLS,
+  ...OTHERS,
+  ...TOWER.slice(1),
+  ...CHIMNEYS.flatMap(({ walls }) => walls)
+];
 const SOLID = [...PARKOUR_PIECES, ...DONER];
 
 /** How far a piece is from its place. `seconds` is the time */
@@ -109,7 +292,7 @@ export function pieceUnder(at: Point & { height: number }, now: number, seconds:
   const piece = piecesAt(at, before).find(({ top }) => Math.abs(top - at.height) < 0.01);
   if (!piece) return undefined;
   const [was, is] = [before, now].map((time) => shiftOf(piece, time));
-  return { moved: { x: is.x - was.x, z: is.z - was.z }, bounce: piece.bounce };
+  return { moved: { x: is.x - was.x, z: is.z - was.z }, bounce: piece.bounce, piece };
 }
 
 /** What the track goes around there, in the east */

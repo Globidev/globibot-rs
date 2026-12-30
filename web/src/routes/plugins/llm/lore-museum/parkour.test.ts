@@ -7,12 +7,16 @@ import { HOUSE_ZONES } from './house';
 import { advance, newRunner, RUN_SPEED, type Runner } from './movement';
 import {
   BRIDGE,
+  CHIMNEYS,
   COURSE,
+  HOPS,
   isInInfield,
   PARKOUR_PIECES,
   parkourSolidsAt,
   pieceUnder,
   shiftOf,
+  TOP,
+  TOWER,
   WALLS,
   type Piece
 } from './parkour';
@@ -71,59 +75,94 @@ function jumpTo(start: Runner, to: Piece, from: number, wait: number, frame: num
   return null;
 }
 
+const ROUTE = [...COURSE, ...TOWER.slice(1)];
+const isUpWalls = (to: Piece) => CHIMNEYS.some((chimney) => chimney.to === to);
+
+/** How many of the moments to press the key get them there, 20 ms apart, when it's the easiest */
+function chancesFor(from: Piece, to: Piece) {
+  let best = 0;
+  // What moves is only close from time to time
+  for (let start = 0; start < 7; start += from.moves || to.moves ? 0.5 : 7) {
+    const at = newRunner({ ...middle(from, start), height: from.top });
+    if (from.bounce) return jumpTo(at, to, start, 9, 1 / 60) ? Infinity : 0;
+    const works = Array.from({ length: 30 }, (_, n) => n * 0.02).filter((wait) =>
+      jumpTo(at, to, start, wait, 1 / 60)
+    );
+    best = Math.max(best, works.length);
+  }
+  return best;
+}
+
 it('can be climbed from one to the next, with some room for mistakes', () => {
-  for (let i = 1; i < COURSE.length - 1; i++) {
-    const [from, to] = [COURSE[i - 1], COURSE[i]];
-    let best = 0;
-    // What moves is only close from time to time
-    for (let start = 0; start < 7; start += from.moves || to.moves ? 0.5 : 7) {
-      const at = newRunner({ ...middle(from, start), height: from.top });
-      const works = Array.from({ length: 30 }, (_, n) => n * 0.02).filter((wait) =>
-        jumpTo(at, to, start, wait, 1 / 60)
-      );
-      best = Math.max(best, works.length);
-    }
-    // At least 60 ms to press the key
-    expect([i, best >= 3 || from.bounce !== undefined]).toEqual([i, true]);
-    if (from.bounce) {
-      const above = newRunner({ ...middle(from, 0), height: from.top });
-      expect(jumpTo(above, to, 0, 9, 1 / 60)).not.toBeNull();
-    }
+  // At least 60 ms to press the key
+  const tooHard = ROUTE.slice(1).flatMap((to, i) => {
+    if (isUpWalls(to) || to === COURSE.at(-1)) return [];
+    const chances = chancesFor(ROUTE[i], to);
+    return chances >= 3
+      ? []
+      : [
+          `${i + 1}: ${chances} at ${to.top.toFixed(1)} m, ${JSON.stringify([ROUTE[i], to].map((p) => [p.left, p.right, p.north, p.south, p.top].map((n) => +n.toFixed(1))))}`
+        ];
+  });
+  expect(tooHard).toEqual([]);
+  expect(TOP.top).toBeGreaterThan(75);
+  // Within the arena
+  for (const { left, right, north, south } of TOWER) {
+    expect(Math.max(-left, right)).toBeLessThan(45);
+    expect(Math.max(-north, south)).toBeLessThan(29);
   }
 });
 
-it('gets to the end from wall to wall', () => {
-  const [west] = WALLS;
-  const end = COURSE.at(-1)!;
-  let runner = newRunner({ x: 25.6, z: -8.7, height: 8 });
-  let walls = 0;
-  for (let now = 0; now < 8 && !isOn(runner, end, now); now += 1 / 60) {
-    const isAtWall = runner.wall.age === 0;
-    const wish = {
-      x: runner.speed === 0 ? -RUN_SPEED : runner.usedWall?.x ? runner.usedWall.x * 7 : -7,
-      z: 0
-    };
-    const { runner: next, did } = advance(
-      runner,
-      wish,
-      runner.speed === 0 ? runner.x < west.right + 1.2 : isAtWall && runner.height > 8.5,
-      1 / 60,
-      now,
-      worldAt(now)
-    );
-    if (did === 'wall') walls++;
-    runner = next;
+it('is hopped through in time, faster and faster', () => {
+  const [first, last] = [ROUTE.indexOf(HOPS[0]), ROUTE.indexOf(HOPS[HOPS.length - 3])];
+  /** How fast someone is at the end, who jumps at some moment of the first 0.1 s on each */
+  function hop(runner: Runner, now: number, i: number): number {
+    if (i > last) return Math.hypot(runner.vx, runner.vz);
+    const ways = i === first ? [0.2, 0.25, 0.3, 0.35] : [0, 0.03, 0.06, 0.09];
+    const landed = ways.map((wait) => jumpTo(runner, ROUTE[i], now, wait, 1 / 60));
+    return Math.max(0, ...landed.map((next) => (next ? hop(next.runner, next.now, i + 1) : 0)));
   }
-  expect(isOn(runner, end, 0)).toBe(true);
-  expect(walls).toBeLessThan(7);
-  // But not twice off the same one
-  let same = newRunner({ x: 24.9, z: -8.7, height: 8 });
-  let highest = 0;
-  for (let i = 0; i < 300; i++) {
-    same = advance(same, { x: -7, z: 0 }, i % 3 === 0, 1 / 60, 0, worldAt(0)).runner;
-    highest = Math.max(highest, same.height);
+  const from = ROUTE[first - 1];
+  const start = newRunner({ ...middle(from, 0), height: from.top });
+  expect(hop(start, 0, first)).toBeGreaterThan(9);
+});
+
+it('gets up between walls', () => {
+  const practice = { from: COURSE[COURSE.length - 2], walls: WALLS, to: COURSE[COURSE.length - 1] };
+  for (const { from, walls, to } of [practice, ...CHIMNEYS]) {
+    const [first] = walls;
+    // Towards the wall they start with
+    const way = Math.sign(first.left - walls[1].left);
+    const face = way < 0 ? first.right : first.left;
+    const z = middle(from, 0).z;
+    let runner = newRunner({ x: face - way, z, height: from.top });
+    let jumps = 0;
+    for (let now = 0; now < 8 && !isOn(runner, to, now); now += 1 / 60) {
+      const isStanding = runner.speed === 0;
+      const isAtWall = runner.wall.age === 0 && runner.height > from.top + 0.5;
+      const wish = { x: isStanding || !runner.usedWall ? way * 7 : runner.usedWall.x * 7, z: 0 };
+      const { runner: next, did } = advance(
+        runner,
+        wish,
+        isStanding || isAtWall,
+        1 / 60,
+        now,
+        worldAt(now)
+      );
+      if (did === 'wall') jumps++;
+      runner = next;
+    }
+    expect(isOn(runner, to, 0)).toBe(true);
+    expect(jumps).toBeLessThan(7);
+    // But not twice off the same one
+    let same = newRunner({ x: face - way * 0.3, z, height: from.top });
+    let highest = 0;
+    for (let i = 0; i < 300; i++) {
+      same = advance(same, { x: way * 7, z: 0 }, i % 3 === 0, 1 / 60, 0, worldAt(0)).runner;
+      highest = Math.max(highest, same.height);
+    }
+    expect(highest).toBeLessThan(from.top + 3.5);
   }
-  expect(highest).toBeLessThan(11.5);
 });
 
 it('makes who hops in time faster, up to a limit, and nobody who holds on', () => {

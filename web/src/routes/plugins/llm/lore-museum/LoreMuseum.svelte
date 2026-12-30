@@ -293,6 +293,7 @@
   let isMapOpen = $state(false);
   let isRiding = $state(false);
   let isOnParkour = $state(false);
+  let fallenFrom = $state<number | null>(null);
   // On a couch, with its TV in full view
   let isWatching = $state(false);
   // By index in `TVS`, also right after
@@ -1532,6 +1533,7 @@
           onstopwriting: () => (isWriting = false),
           onride: (riding) => (isRiding = riding),
           onparkour: (isOnIt) => (isOnParkour = isOnIt),
+          onfallen: (height) => (fallenFrom = height),
           own: visitors.own,
           ownMember: visitors.ownMember,
           outfits: () => shownOutfits,
@@ -2077,6 +2079,14 @@
       add({
         name: '🍌 Drop the banana',
         run: houseButton(() => museum?.throwItem('banana')),
+        own: 'R'
+      });
+    }
+    if (fallenFrom !== null) {
+      add({
+        icon: 'icon-[mdi--stairs-up]',
+        name: `Back up to ${Math.round(fallenFrom)} m`,
+        run: houseButton(() => museum?.backToLedge()),
         own: 'R'
       });
     }

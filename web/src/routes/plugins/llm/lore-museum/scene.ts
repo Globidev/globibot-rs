@@ -500,6 +500,8 @@ type Callbacks = {
   onride: (isRiding: boolean) => void;
   /** On the parkour of the arena, or not anymore */
   onparkour: (isOnIt: boolean) => void;
+  /** How high the ledge is they can go back to, null when they didn't fall from one */
+  onfallen: (height: number | null) => void;
   own: () => Visitor | null;
   ownMember: () => DiscordMember | null;
   outfits: () => Outfits | null;
@@ -1357,6 +1359,9 @@ export function createLoreMuseum(
   // On foot, null when we move in another way: see `updateRunner`
   let runner: ReturnType<typeof newRunner> | null = null;
   let isOnParkour = false;
+  // The highest one they got to, until they leave the arena
+  let ledge: { x: number; z: number; height: number } | null = null;
+  let fallenFrom: number | null = null;
   // In the pool, or in the air above it
   let isSwimming = false;
   // On the slide or the board. Then how fast we fly off it
@@ -3658,6 +3663,34 @@ export function createLoreMuseum(
       (isInInfield(at) || (jump.height > 0 && (isOnParkour || isOnPiece())));
     if (isIt !== isOnParkour) callbacks.onparkour(isIt);
     isOnParkour = isIt;
+
+    const { piece } =
+      (isIt &&
+        jump.speed === 0 &&
+        pieceUnder({ ...at, height: jump.height }, Date.now() / 1000, 0)) ||
+      {};
+    if (piece?.isLedge && piece.top > (ledge?.height ?? 0)) {
+      if (ledge) playRaceSound([660, 1320, 0.2]);
+      ledge = {
+        x: CIRCUIT.x + (piece.left + piece.right) / 2,
+        z: CIRCUIT.z + (piece.north + piece.south) / 2,
+        height: piece.top
+      };
+    }
+    if (floorAt(position) !== 'arena' || insideId !== null) ledge = null;
+    const fallen = ledge && isOnFoot && jump.height < ledge.height - 1.5 ? ledge.height : null;
+    if (fallen !== fallenFrom) callbacks.onfallen(fallen);
+    fallenFrom = fallen;
+  }
+
+  function backToLedge() {
+    if (!ledge || fallenFrom === null) return;
+    visitor.position.set(ledge.x, EYE_HEIGHT, ledge.z);
+    jump = { height: ledge.height, speed: 0 };
+    path = [];
+    // They stand still there
+    runner = null;
+    ownVelocity.setScalar(0);
   }
 
   /** Instead of `walk` and `updateHeight` */
@@ -5300,9 +5333,14 @@ export function createLoreMuseum(
     kartSpeed: () =>
       ride?.index === KART ? { speed: ride.speed, isBoosted: boostLeft > 0 } : null,
     /** Along the ground, in meters per second, and how many hops in time. Null when we're not on it */
+    backToLedge,
     parkourSpeed: () =>
       runner && isOnParkour
-        ? { speed: Math.hypot(runner.vx, runner.vz), isBoosted: runner.hops > 0 }
+        ? {
+            height: jump.height,
+            speed: Math.hypot(runner.vx, runner.vz),
+            isBoosted: runner.hops > 0
+          }
         : null,
     lieDown,
     getUp,

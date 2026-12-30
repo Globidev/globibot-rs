@@ -20,16 +20,35 @@ function buildPiece({ left, right, north, south, bottom, top, color }: Piece): T
   ];
 }
 
+/** They glow from below, to be seen from the ground and to find the next one in the dark */
+function buildGlow(pieces: Piece[]): THREE.InstancedMesh {
+  const glows = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(),
+    new THREE.MeshBasicMaterial(),
+    pieces.length
+  );
+  const matrix = new THREE.Matrix4();
+  pieces.forEach(({ left, right, north, south, bottom, color }, i) => {
+    matrix.makeScale(right - left + 0.05, 0.07, south - north + 0.05);
+    glows.setMatrixAt(i, matrix.setPosition((left + right) / 2, bottom, (north + south) / 2));
+    glows.setColorAt(i, new THREE.Color(color));
+  });
+  glows.frustumCulled = false;
+  return glows;
+}
+
 export function createParkourCourse() {
   const group = new THREE.Group();
+  group.add(buildGlow(PARKOUR_PIECES.filter(({ moves, bottom }) => !moves && bottom > 3)));
   group.add(mergeBoxes(PARKOUR_PIECES.filter(({ moves }) => !moves).flatMap(buildPiece)));
   const moving = PARKOUR_PIECES.filter(({ moves }) => moves).map((piece) => {
-    const mesh = mergeBoxes(buildPiece(piece));
+    const mesh = new THREE.Group();
+    mesh.add(mergeBoxes(buildPiece(piece)), buildGlow([piece]));
     group.add(mesh);
     return { piece, mesh };
   });
   // Over the first step, towards the paddock
-  const sign = buildNeon('PARKOUR PRACTICE', 5, '#22c55e', '#ffffff');
+  const sign = buildNeon('PARKOUR', 5, '#22c55e', '#ffffff');
   sign.position.set((BRIDGE.left + BRIDGE.right) / 2, BRIDGE.height + 2.9, BRIDGE.north);
   sign.rotation.y = Math.PI;
   group.add(sign);

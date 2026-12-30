@@ -2,7 +2,7 @@
   // Of our kart, or of us on the parkour. Its needle goes all the way around but for the bottom of the dial
   type Props = {
     /** In meters per second, with every frame. Null when there's none */
-    read: () => { speed: number; isBoosted: boolean } | null;
+    read: () => { speed: number; isBoosted: boolean; height?: number } | null;
   };
   const { read }: Props = $props();
 
@@ -22,11 +22,14 @@
 
   let kmh = $state<number | null>(null);
   let isBoosted = $state(false);
+  // In meters, instead of the unit
+  let height = $state<number | null>(null);
   $effect(() => {
     let frame = requestAnimationFrame(function update() {
       const now = read();
       kmh = now && Math.round(Math.abs(now.speed) * 3.6);
       isBoosted = now?.isBoosted ?? false;
+      height = now?.height === undefined ? null : Math.round(now.height);
       frame = requestAnimationFrame(update);
     });
     return () => cancelAnimationFrame(frame);
@@ -71,7 +74,7 @@
       >{kmh}</text
     >
     <text x="50" y="85" fill={isBoosted ? '#22d3ee' : '#a1a1aa'} font-size="7" text-anchor="middle">
-      {isBoosted ? 'BOOST' : 'km/h'}
+      {height !== null ? `${height} m up` : isBoosted ? 'BOOST' : 'km/h'}
     </text>
   </svg>
 {/if}
