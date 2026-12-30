@@ -713,6 +713,7 @@
     doorbell: null,
     remote: false,
     mood: false,
+    train: null,
     stream: false,
     cable: null,
     ring: false,
@@ -1417,6 +1418,8 @@
           onneartable: (table) => (nearTable = table),
           karaoke: () => visitors.karaoke,
           mood: () => visitors.mood ?? 0,
+          trainShift: () => visitors.trainShift,
+          onshifttrain: visitors.shiftTrain,
           trivia: () => visitors.trivia,
           race: () => ({
             race: visitors.race,
@@ -2365,6 +2368,15 @@
     }
     if (canVoteSlop && slopLive?.slop?.own_vote === null && !reach.slop) {
       add({ name: '🗳️ Vote for the Slop-Off', run: () => (shownSlop = null) });
+    }
+    if (reach.train) {
+      add({
+        use: 'train',
+        icon: 'icon-[mdi--train]',
+        // Another time does nothing but change our mind
+        name: reach.train === 'called' ? 'Train called ✓' : 'Call the train',
+        run: () => museum?.callTrain()
+      });
     }
     if (reach.mood && visitors.mood !== null) {
       add({

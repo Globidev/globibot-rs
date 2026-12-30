@@ -226,13 +226,18 @@ import { createMall, MALL_LAMP_REACH, mallLamps } from './mall-shell';
 import { disposePhones } from './phone-cases';
 import {
   canStandInTrain,
+  canCall,
   carried,
   isInside,
   isInTrain,
   isOnRide,
   STOP_SECONDS,
+  platformAt,
+  skipFor,
   timetable,
-  TRAIN_SEATS
+  TRAIN_SEATS,
+  waitAt,
+  type Stop
 } from './train';
 import { createTrain } from './train-models';
 import { createSkyline } from './skyline';
@@ -367,6 +372,9 @@ type Callbacks = {
   karaoke: () => Karaoke | null;
   /** The lights of the lounge, by index in `MOODS` */
   mood: () => number;
+  /** How far the train is ahead of the clock in milliseconds, null when it can't be called */
+  trainShift: () => number | null;
+  onshifttrain: (from: number, to: number) => void;
   /** Whether we hear the stage, and whether we're close enough to sing */
   onstage: (place: StagePlace) => void;
   trivia: () => TriviaNow | null;
@@ -569,6 +577,8 @@ export type Reach = {
   remote: boolean;
   /** The lava lamp of the lounge */
   mood: boolean;
+  /** On a platform: whether the train can be called, or was by us */
+  train: 'callable' | 'called' | null;
   /** The live stream on the TV of the cinema is heard here */
   stream: boolean;
   /** The channel of cable we hear without watching it */
@@ -624,6 +634,7 @@ export type Use =
   | 'takeChair'
   | 'counter'
   | 'attraction'
+  | 'train'
   | 'pet'
   | 'butler'
   | 'door';
@@ -644,7 +655,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.100.1';
+const MUSEUM_VERSION = '1.101.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2531,6 +2542,7 @@ export function createLoreMuseum(
       doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
       mood: isFree && insideId === null && isNearLavaLamp(visitor.position.x, visitor.position.z),
+      train: isFree ? trainInReach() : null,
       stream: stream.isHeard(),
       cable: !isWatching && cableLoudness > 0 ? cableName : null,
       ring: isFree && isNearRing(visitor.position),
@@ -2608,6 +2620,7 @@ export function createLoreMuseum(
     if (wasNearStart) return 'race';
     if (isLookingAtDanceFloor()) return 'trivia';
     if (closeAttraction()) return 'attraction';
+    if (trainInReach() === 'callable') return 'train';
     if (freeChair()) return 'takeChair';
     if (nearPet !== null) return 'pet';
     if (isNearButler()) return 'butler';
@@ -2656,6 +2669,7 @@ export function createLoreMuseum(
     else if (use === 'race') callbacks.onselect({ type: 'race' });
     else if (use === 'trivia') callbacks.onselect({ type: 'trivia' });
     else if (use === 'attraction') climb();
+    else if (use === 'train') callTrain();
     else if (use === 'takeChair') takeChair();
     else if (use === 'pet') petIt();
     else if (use === 'butler') askButler();
@@ -3209,10 +3223,13 @@ export function createLoreMuseum(
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerCancel);
 
+  /** In seconds. Ahead of the clock when it was called */
+  const trainTime = () => (Date.now() + (callbacks.trainShift() ?? 0)) / 1000;
+
   // ponytail: visitors walk through furniture, only walls and closed doors stop them
   function canStand(x: number, z: number): boolean {
     if (canStandOnFloors(areas, x, z)) return true;
-    if (canStandInTrain({ x, z }, timetable(Date.now() / 1000))) return true;
+    if (canStandInTrain({ x, z }, timetable(trainTime()))) return true;
     const point = new THREE.Vector3(x, 0, z);
     if (insideId !== null) {
       const position = fromDoor(insideId, point);
@@ -3376,13 +3393,45 @@ export function createLoreMuseum(
     elevatorMusic.update(settings.hasArcadeSounds && cabinOf(own) !== undefined);
   }
 
+  /** Null when we don't wait for it */
+  let calledTo: Stop | null = null;
+  let shiftedAt = 0;
+  /** For as long as we wait on its platform */
+  function callTrain() {
+    calledTo = calledTo ? null : platformAt(visitor.position);
+  }
+  function trainInReach(): Reach['train'] {
+    const stop = insideId === null ? platformAt(visitor.position) : null;
+    if (!stop || callbacks.trainShift() === null) return null;
+    if (calledTo) return 'called';
+    return canCall(stop, timetable(trainTime())) ? 'callable' : null;
+  }
+  function updateCall(now: ReturnType<typeof timetable>) {
+    const shift = callbacks.trainShift();
+    if (!calledTo) return;
+    if (
+      shift === null ||
+      platformAt(visitor.position) !== calledTo ||
+      waitAt(calledTo, now).isThere
+    ) {
+      calledTo = null;
+      return;
+    }
+    const skipped = Math.round(skipFor(calledTo, now, positions().slice(1)) * 1000);
+    // Not again before we know about the last one
+    if (skipped < 500 || performance.now() - shiftedAt < 1000) return;
+    shiftedAt = performance.now();
+    callbacks.onshifttrain(shift, shift + skipped);
+  }
+
   let trainClock = 0;
   let railsPassed = 0;
   /** Takes us along when we're in it, on a seat or not. After the elevator, for the same reason */
   function updateTrain() {
     const own = visitor.position;
-    const clock = Date.now() / 1000;
+    const clock = trainTime();
     const now = timetable(clock);
+    updateCall(now);
     if (insideId === null && ride && isInTrain(own)) getOff();
     const moved = insideId === null ? carried(own, now) : null;
     if (moved) {
@@ -4660,7 +4709,7 @@ export function createLoreMuseum(
     audience.group.visible = isShown;
     // Before the cinema dims them
     const floor = floorAt(visitor.position) ?? 'museum';
-    if (isOnRide(visitor.position)) lightRide(timetable(Date.now() / 1000).place);
+    if (isOnRide(visitor.position)) lightRide(timetable(trainTime()).place);
     else light(floor, visitor.position);
     if (floor === 'museum') hangArts();
     if (floor === 'bedrooms') {
@@ -4965,6 +5014,8 @@ export function createLoreMuseum(
   return {
     show,
     takePhoto,
+    /** To the platform we're on, or not anymore */
+    callTrain,
     /** By index in `ACTS`. False when it can't be done here */
     act(index: number): boolean {
       const { canHold } = ACTS[index];

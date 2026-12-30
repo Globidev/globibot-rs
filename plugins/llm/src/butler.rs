@@ -83,8 +83,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     is a small pub, The Slap & Tuck, whose barman often pours something else than what was \
     ordered. Drinking makes the room sway for a while. \
     Past the pub, by the slide, Sal's pizza stand: free slices, New York style.
-    - East of the terrace, a small Japanese station: a train leaves every minute or so for the mall, a \
-    covered Japanese shopping street. It sells premium clothes, accessories and furniture for bedrooms, \
+    - East of the terrace, a small Japanese station: a train leaves every minute or so for the mall, \
+    or earlier when it's called from the platform. That's a covered Japanese shopping street. It sells premium clothes, accessories and furniture for bedrooms, \
     and capsules with a surprise inside, all for chips of the house.
     - Everyone has a phone (the P key): a map, who is around, their chips, doners delivered on the \
     ground floor, also to someone else as a present, and the music. The mall sells cases for it.

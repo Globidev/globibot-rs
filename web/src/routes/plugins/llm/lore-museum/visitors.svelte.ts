@@ -223,6 +223,8 @@ type ServerMessage =
       cookbook?: string | null;
       /** By index in `MOODS`. Undefined from older versions */
       mood?: number;
+      /** In milliseconds. Undefined from older versions */
+      train_shift?: number;
       instruments?: Players;
       has_butler?: boolean;
       hosts?: Host[];
@@ -254,6 +256,7 @@ type ServerMessage =
   | { type: 'butler_said'; said_at?: number; text: string }
   | { type: 'cookbook_opened'; post: string }
   | { type: 'mood_changed'; mood: number }
+  | { type: 'train_shifted'; shift: number }
   | { type: 'petted'; pet: number; id: number }
   | { type: 'instruments_changed'; instruments: Players }
   | { type: 'notes_played'; id: number; notes: Note[] }
@@ -487,6 +490,8 @@ export function connectVisitors(onlorechange: () => void) {
   let cookbook = $state.raw<string | null | undefined>(undefined);
   // Of the lounge, by index in `MOODS`. Null when the plugin doesn't know about them
   let mood = $state<number | null>(null);
+  // Kept while we're disconnected: we may be in it
+  let trainShift = $state<number | null>(null);
   // Who plays which one. Null when the plugin doesn't know about them
   let instruments = $state.raw<Players | null>(null);
   let onnotes: ((id: number, notes: Note[]) => void) | null = null;
@@ -666,6 +671,7 @@ export function connectVisitors(onlorechange: () => void) {
         : null;
       cookbook = message.cookbook;
       mood = message.mood ?? null;
+      trainShift = message.train_shift ?? null;
       instruments = message.instruments ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
@@ -793,6 +799,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.id !== ownId) onnotes?.(message.id, message.notes);
     } else if (message.type === 'cookbook_opened') {
       cookbook = message.post;
+    } else if (message.type === 'train_shifted') {
+      trainShift = message.shift;
     } else if (message.type === 'mood_changed') {
       mood = message.mood;
     } else if (message.type === 'orders_changed') {
@@ -1335,6 +1343,11 @@ export function connectVisitors(onlorechange: () => void) {
       return mood;
     },
     /** For everyone */
+    /** How far the train is ahead of the clock, null when it can't be called */
+    get trainShift() {
+      return trainShift;
+    },
+    shiftTrain: (from: number, to: number) => send({ type: 'shift_train', from, to }),
     setMood: (mood: number) => send({ type: 'set_mood', mood }),
     get hasScreenSharing() {
       return hasScreenSharing;

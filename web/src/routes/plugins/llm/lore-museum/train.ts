@@ -1,5 +1,5 @@
 // The train between the terrace and the mall: a single car, which goes back and forth by the clock,
-// the same for everyone. It's always in one of four places: at a platform, or far away from
+// the same for everyone. Who waits can call it: the plugin keeps how far it's ahead of the clock. It's always in one of four places: at a platform, or far away from
 // everything while it rides, like the elevator. Whoever is in it is where it is, whatever happened
 // to their page in between: that's all that moves people, so nobody can be left behind in it
 import type { Chair } from './chairs';
@@ -72,6 +72,43 @@ export function waitAt(stop: Stop, { from, seconds, isStopped }: Timetable) {
   if (from !== stop) return { isThere: false, seconds: LEG_SECONDS - seconds };
   if (isStopped) return { isThere: true, seconds: STOP_SECONDS - seconds };
   return { isThere: false, seconds: 2 * LEG_SECONDS - seconds };
+}
+
+/** To step out, at least. Who gets in then has to be quick */
+const MIN_STOP_SECONDS = 2;
+const LEAVES_IN_SECONDS = 3;
+/** It can't be closer to a platform and still be seen coming */
+const COMES_IN_SECONDS = 14;
+/** On which platform someone waits */
+export const platformAt = ({ x, z }: Point): Stop | null => {
+  const isOn = ({ left, right, north, south }: Rect) =>
+    x > left && x < right && z > north && z < south;
+  return isOn(STATION) ? 'house' : isOn(MALL_PLATFORM) ? 'mall' : null;
+};
+/** Whether it could come any earlier to who waits there */
+export const canCall = (stop: Stop, now: Timetable) => {
+  const { isThere, seconds } = waitAt(stop, now);
+  return !isThere && seconds > COMES_IN_SECONDS + 1;
+};
+/**
+ * How many seconds of the timetable to skip now for who called it to `stop`, `others` are where
+ * everyone else is. It can be 0 now and more later: who is in it gets a whole ride and the time to step
+ * out, and who waits at the other stop isn't left there
+ */
+export function skipFor(stop: Stop, now: Timetable, others: Point[]): number {
+  const { from, seconds, isStopped, ridden } = now;
+  if (!canCall(stop, now)) return 0;
+  if (isStopped) {
+    const isLeaving = seconds >= STOP_SECONDS - LEAVES_IN_SECONDS;
+    return seconds < MIN_STOP_SECONDS || isLeaving ? 0 : STOP_SECONDS - LEAVES_IN_SECONDS - seconds;
+  }
+  const isNeeded = others.some(
+    (other) => isInTrain(other) || (from === stop && platformAt(other) === now.to)
+  );
+  if (isNeeded) return 0;
+  // When we still see it leave, it turns around where it is
+  const comesIn = from === stop ? Math.min(ridden, COMES_IN_SECONDS) : COMES_IN_SECONDS;
+  return waitAt(stop, now).seconds - comesIn;
 }
 
 const ACCELERATION = 1.6;

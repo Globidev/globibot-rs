@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest';
 import { CAR, carried, canStandInTrain, isInside, isInTrain, isOnRide } from './train';
 import {
+  canCall,
   distanceFrom,
+  platformAt,
+  skipFor,
   STOP_SECONDS,
   timetable,
   TRAIN_SEATS,
@@ -86,6 +89,46 @@ it('has seats only for who is inside, not through its wall', () => {
   expect(isInside({ x: x + 4, z: z - 1.5 })).toBe(false);
   expect(isInside({ x, z: z - 0.5 })).toBe(true);
   expect(TRAIN_SEATS.every(isInside)).toBe(true);
+});
+
+/** From the call to its doors. `others` move with it */
+function waitAfterCall(stop: Stop, start: number, others: Point[]) {
+  let [skipped, clock] = [0, start];
+  for (; clock < start + 100; clock += 0.05) {
+    const now = timetable(clock + skipped);
+    if (waitAt(stop, now).isThere) return clock - start;
+    for (const other of others) Object.assign(other, carried(other, now) ?? other);
+    const before = distanceFrom(stop, now);
+    const skip = skipFor(stop, now, others);
+    skipped += skip;
+    // Nobody who waits sees it jump
+    const after = distanceFrom(stop, timetable(clock + skipped));
+    if (skip > 0 && before) expect(after).toBeCloseTo(before);
+  }
+  return Infinity;
+}
+
+it('comes earlier when it is called, not at the cost of who is in it or waits at the other stop', () => {
+  const [house, mall] = [TRAIN_STOPS.house, TRAIN_STOPS.mall];
+  for (let start = 0; start < CYCLE; start += 0.7) {
+    for (const stop of ['house', 'mall'] as Stop[]) {
+      const usual = waitAt(stop, timetable(start));
+      if (usual.isThere) continue;
+      const wait = waitAfterCall(stop, start, []);
+      expect(wait).toBeLessThan(Math.min(usual.seconds, 19.1) + 0.1);
+      const seat = { ...TRAIN_SEATS[0] };
+      expect(waitAfterCall(stop, start, [seat])).toBeLessThan(Math.min(usual.seconds, 55.1) + 0.1);
+    }
+  }
+  // Riding to the mall, for the house
+  const now = timetable(25);
+  const rider = carried(TRAIN_SEATS[0], now)!;
+  expect(skipFor('house', now, [rider])).toBe(0);
+  expect(skipFor('house', now, [{ x: mall.x, z: mall.z - 4 }])).toBe(0);
+  expect(skipFor('house', now, [{ x: house.x, z: house.z - 4 }])).toBeGreaterThan(0);
+  expect(canCall('mall', timetable(30))).toBe(false);
+  expect(platformAt({ x: house.x, z: house.z - 4 })).toBe('house');
+  expect(platformAt(house)).toBeNull();
 });
 
 it('is always around who is in it, whatever their page missed', () => {

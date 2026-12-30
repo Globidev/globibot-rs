@@ -270,6 +270,10 @@ struct People {
     cookbook: Option<MessageId>,
     /// The lights of the lounge, by index in the website's list. The usual ones once nobody is there
     mood: u8,
+    /// How far the timetable of the train is ahead of the clock, in milliseconds. It moves when
+    /// someone calls it
+    // ponytail: not saved, it's back on the clock after a restart
+    train_shift: u64,
     instruments: Instruments,
     /// By `Host`
     listeners: [Listener; Host::ALL.len()],
@@ -284,6 +288,8 @@ struct People {
 
 /// How many the website has
 const MOODS: u8 = 6;
+/// To the mall and back, see `train.ts`
+const TRAIN_CYCLE_MS: u64 = 80_000;
 
 /// One of the TVs, with couches of its own
 // ponytail: not saved, someone has to turn it on again after a restart
@@ -783,6 +789,12 @@ enum FromVisitor {
     SetMood {
         mood: u8,
     },
+    /// Calls the train. The website knows by how much it can be earlier, from `from`, which has to
+    /// be how it still is: two people can call it at once
+    ShiftTrain {
+        from: u64,
+        to: u64,
+    },
     /// Of the bossman's shop, by index in the website's menu
     OrderFood {
         dish: u8,
@@ -941,6 +953,7 @@ enum ToVisitor<'a> {
         /// See [`discord_events`](crate::discord_events)
         events: Option<&'a [DiscordEvent]>,
         mood: u8,
+        train_shift: u64,
         instruments: &'a Instruments,
     },
     InstrumentsChanged {
@@ -956,6 +969,9 @@ enum ToVisitor<'a> {
     },
     MoodChanged {
         mood: u8,
+    },
+    TrainShifted {
+        shift: u64,
     },
     /// Someone did, whichever it is
     SecretFound {
@@ -1313,6 +1329,7 @@ impl Museum {
                 pets: Pets::default(),
                 cookbook: None,
                 mood: 0,
+                train_shift: 0,
                 instruments: Instruments::default(),
                 listeners: Host::ALL.map(Listener::new),
                 whiteboard,
@@ -2870,6 +2887,7 @@ impl Museum {
             cookbook: people.cookbook,
             events: people.events.as_deref(),
             mood: people.mood,
+            train_shift: people.train_shift,
             instruments: &people.instruments,
         };
         (everyone.to_json(), self.messages.subscribe())
@@ -2907,6 +2925,7 @@ impl Museum {
             pets,
             cookbook,
             mood: shown_mood,
+            train_shift,
             instruments,
             listeners,
             chat_log,
@@ -3240,6 +3259,13 @@ impl Museum {
                 if visitors.contains_key(&id) && mood < MOODS && *shown_mood != mood {
                     *shown_mood = mood;
                     self.send(ToVisitor::MoodChanged { mood });
+                }
+            }
+            FromVisitor::ShiftTrain { from, to } => {
+                let is_possible = to > from && to - from <= TRAIN_CYCLE_MS;
+                if visitors.contains_key(&id) && *train_shift == from && is_possible {
+                    *train_shift = to;
+                    self.send(ToVisitor::TrainShifted { shift: to });
                 }
             }
             FromVisitor::TakeInstrument { instrument } => {
@@ -4857,6 +4883,24 @@ mod tests {
         // For who comes later
         let everyone: Value = serde_json::from_str(&museum.join(2).0).unwrap();
         assert_eq!(everyone["cookbook"], "20");
+    }
+
+    #[test]
+    fn the_train_comes_earlier_once_per_call() {
+        let museum = museum();
+        let shift = |from: u64, to: u64| {
+            let call = json!({ "type": "shift_train", "from": from, "to": to });
+            museum.receive(1, &member(), message(call));
+            parse(&museum.join(9).0)["train_shift"].clone()
+        };
+        assert_eq!(shift(0, 9000), 0, "not from outside");
+        let enter = json!({ "type": "move", "pose": pose(1.0) });
+        museum.receive(1, &member(), message(enter));
+        assert_eq!(shift(0, 9000), 9000);
+        // Someone else was faster, back in time, too far
+        assert_eq!(shift(0, 9500), 9000);
+        assert_eq!(shift(9000, 8000), 9000);
+        assert_eq!(shift(9000, 9001 + TRAIN_CYCLE_MS), 9000);
     }
 
     #[test]
