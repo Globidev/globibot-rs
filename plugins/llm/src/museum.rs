@@ -50,6 +50,7 @@ use crate::{
     claw::{self, Claw, Plushie},
     clips::{self, Clips},
     darts::{self, Darts},
+    discord_events::DiscordEvent,
     foosball::{self, Foosball},
     grand_prix::{self, BestLaps, ItemKind, Race},
     house_trivia::{self, Trivia},
@@ -268,6 +269,8 @@ struct People {
     whiteboard: Whiteboard,
     ideas: Ideas,
     movie_nights: MovieNights,
+    /// Of Discord. `None` until they were read once
+    events: Option<Vec<DiscordEvent>>,
     chat_log: ChatLog,
     secrets: Secrets,
 }
@@ -910,6 +913,8 @@ enum ToVisitor<'a> {
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
         cookbook: Option<MessageId>,
+        /// See [`discord_events`](crate::discord_events)
+        events: Option<&'a [DiscordEvent]>,
         mood: u8,
         instruments: &'a Instruments,
     },
@@ -1144,6 +1149,9 @@ enum ToVisitor<'a> {
     Left {
         id: u64,
     },
+    EventsChanged {
+        events: &'a [DiscordEvent],
+    },
     EmojisChanged {
         emojis: &'a Emojis,
     },
@@ -1273,6 +1281,7 @@ impl Museum {
                 secrets,
                 ideas,
                 movie_nights,
+                events: None,
             }),
             next_id: AtomicU64::new(1),
             messages: broadcast::Sender::new(MAX_LATE_MESSAGES),
@@ -2575,6 +2584,14 @@ impl Museum {
     }
 
     /// Pages get them when they connect, then when they change
+    pub fn set_events(&self, events: Vec<DiscordEvent>) {
+        let mut people = self.people.lock();
+        if people.events.as_ref() != Some(&events) {
+            self.send(ToVisitor::EventsChanged { events: &events });
+            people.events = Some(events);
+        }
+    }
+
     pub fn set_emojis(&self, emojis: Emojis) {
         let mut people = self.people.lock();
         if people.emojis != emojis {
@@ -2717,6 +2734,7 @@ impl Museum {
             has_film_links: true,
             pets: people.pets.view(now),
             cookbook: people.cookbook,
+            events: people.events.as_deref(),
             mood: people.mood,
             instruments: &people.instruments,
         };

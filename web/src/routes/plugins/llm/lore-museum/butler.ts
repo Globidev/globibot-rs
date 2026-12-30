@@ -230,14 +230,19 @@ export type News = {
   asleep: string | null;
   /** The next movie night */
   film: string | null;
+  /** Of Discord, today */
+  event: string | null;
 };
 
-export function newsLines({ channel, singer, isRacing, asleep, film }: News): string[] {
+export function newsLines({ channel, singer, isRacing, asleep, film, event }: News): string[] {
   return [
     ...(singer ? [`${singer} is singing. I have removed my hearing aid.`] : []),
     ...(isRacing ? ['There are motor vehicles in the drawing room. Again.'] : []),
     ...(asleep ? [`${asleep} has retired for the night. Do keep it down.`] : []),
     ...(film ? [`“${film}” is next on the marquee. I have ironed the curtain.`] : []),
+    ...(event
+      ? [`“${event}” is today, on Discord. It is on the board. I have polished the board.`]
+      : []),
     ...(channel ? [`${channel} is on the television. I have seen worse. Not often.`] : [])
   ];
 }

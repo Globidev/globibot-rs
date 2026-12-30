@@ -5,7 +5,7 @@ use futures::{Future, SinkExt, TryFutureExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serenity::{
-    all::{CommandId, InteractionId, Member, UserId},
+    all::{CommandId, InteractionId, Member, ScheduledEvent, UserId},
     model::{
         application::Command,
         channel::{Message, ReactionType},
@@ -126,6 +126,16 @@ pub trait Protocol {
 
     /// The custom emojis of the guild
     async fn list_guild_emojis(guild_id: GuildId) -> DiscordApiResult<Vec<Emoji>>;
+
+    /// The scheduled events of the guild, without the ones in channels that not everyone can see
+    async fn list_public_events(guild_id: GuildId) -> DiscordApiResult<Vec<PublicEvent>>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublicEvent {
+    pub event: ScheduledEvent,
+    /// The name of the one it's in, if any
+    pub channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -64,6 +64,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     then sees on the island. The latest ones people reacted to are on the fridge, and a \
     different one hangs on the wall every day, as the dish of the day. \
     Finishing a doner, or a slice of the pizza of the dining table, makes one faster for a while.
+    - East of the dance floor, a board with the events of the Discord server, now and to come. The \
+    Tickets app of the phone lists them too.
     - Between the couches of the cinema, a lava lamp: whoever touches it picks the mood of the \
     lounge for everyone (fireplace, sunset, neon, deep sea, party, or the usual lights). The Lights \
     app of the phone does the same.

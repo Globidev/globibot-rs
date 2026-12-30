@@ -23,6 +23,7 @@
   import type { Door } from './furniture';
   import { MALL_ZONES } from './mall';
   import type { Rooms } from './minimap';
+  import EventCards from './EventCards.svelte';
   import MoodPicker from './MoodPicker.svelte';
   import MusicNow from './MusicNow.svelte';
   import MusicPicker from './MusicPicker.svelte';
@@ -307,6 +308,10 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
             onhold={visitors.holdTicket}
             {onmarquee}
           />
+          {#if visitors.events}
+            <h3 class="font-semibold">Discord events</h3>
+            <EventCards events={visitors.events} />
+          {/if}
         {:else if app === 'secrets'}
           <PhoneSecrets card={visitors.secrets} />
         {:else if app === 'tv'}

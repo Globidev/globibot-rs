@@ -111,6 +111,8 @@ export type Target =
   | { type: 'cookbook' }
   // To pin ours on the board, or say which ones we want too
   | { type: 'ideas' }
+  // The ones of Discord
+  | { type: 'events' }
   // To see it up close, and vote
   | { type: 'slop' }
   // The wheel of the curveball

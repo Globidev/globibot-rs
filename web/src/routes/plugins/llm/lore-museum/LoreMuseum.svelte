@@ -66,6 +66,7 @@
   import ChatPanel from './ChatPanel.svelte';
   import type { ChatMessage } from './chat-log';
   import Cookbook from './Cookbook.svelte';
+  import EventsPanel from './EventsPanel.svelte';
   import Guestbook from './Guestbook.svelte';
   import { doorOf } from './bedrooms';
   import { guestbookNews, newNotes } from './guestbook';
@@ -665,6 +666,7 @@
     jukebox: false,
     cookbook: false,
     ideas: false,
+    events: false,
     marquee: false,
     slop: null,
     wheel: false,
@@ -1197,6 +1199,7 @@
   let leftOpenAt = $derived(food.find(({ id }) => id === visitors.cookbook) ?? null);
   let isReadingCookbook = $state(false);
   let isReadingIdeas = $state(false);
+  let isReadingEvents = $state(false);
   // The movie nights of the marquee
   let isPlanning = $state(false);
   let ideas = $derived(sortIdeas(visitors.ideas ?? []));
@@ -1328,6 +1331,7 @@
             selectedKey = target.type === 'exhibit' ? target.key : null;
             starredAt = target.type === 'starred' ? target : null;
             isReadingCookbook = target.type === 'cookbook';
+            isReadingEvents = target.type === 'events' && visitors.events !== null;
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
             isPlanning = target.type === 'marquee';
             shownSlop = target.type === 'slop' ? (reach.slop?.game ?? null) : undefined;
@@ -1393,6 +1397,7 @@
           takeSalAnswer: visitors.takeSalAnswer,
           takeSecretHint: visitors.takeSecretHint,
           ideas: () => ideas,
+          events: () => visitors.events,
           slop: () => slopLive?.slop ?? null,
           takeSlopThrows: () => slopLive?.takeThrows() ?? [],
           movieNights: () => visitors.movieNights,
@@ -1837,6 +1842,7 @@
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
+    else if (isReadingEvents) isReadingEvents = false;
     else if (shownSlop !== undefined) shownSlop = undefined;
     else if (isReadingWheel) isReadingWheel = false;
     else if (isPlanning) isPlanning = false;
@@ -1872,6 +1878,7 @@
       starred ||
       isReadingCookbook ||
       isReadingIdeas ||
+      isReadingEvents ||
       shownSlop !== undefined ||
       isReadingWheel ||
       isPlanning ||
@@ -1891,6 +1898,7 @@
     !starred &&
     !isReadingCookbook &&
     !isReadingIdeas &&
+    !isReadingEvents &&
     shownSlop === undefined &&
     !isReadingWheel &&
     !isPlanning &&
@@ -2209,6 +2217,14 @@
         icon: 'icon-[mdi--lightbulb-on-outline]',
         name: 'Pin an idea',
         run: () => (isReadingIdeas = true)
+      });
+    }
+    if (reach.events) {
+      add({
+        use: 'events',
+        icon: 'icon-[mdi--calendar-star]',
+        name: 'See the Discord events',
+        run: () => (isReadingEvents = true)
       });
     }
     if (reach.marquee && visitors.movieNights) {
@@ -3877,6 +3893,10 @@
       first={shownSlop}
       onclose={() => (shownSlop = undefined)}
     />
+  {/if}
+
+  {#if isReadingEvents && visitors.events}
+    <EventsPanel events={visitors.events} onclose={() => (isReadingEvents = false)} />
   {/if}
 
   {#if isReadingIdeas}

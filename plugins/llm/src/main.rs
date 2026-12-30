@@ -14,6 +14,7 @@ mod commands;
 mod context;
 mod cooldown;
 mod darts;
+mod discord_events;
 mod emojis;
 mod food;
 mod foosball;
@@ -606,6 +607,8 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
+    let events = discord_events::keep_fresh(&museum, plugin.rpc.clone(), guild_id);
+
     let emojis = {
         let museum = &museum;
         let rpc = plugin.rpc.clone();
@@ -690,6 +693,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = sal => {
             tracing::info!("Sal's task has shut down");
+        },
+        _ = events => {
+            tracing::info!("Discord event task has shut down");
         },
         _ = emojis => {
             tracing::info!("Emoji task has shut down");

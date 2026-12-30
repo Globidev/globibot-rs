@@ -16,6 +16,7 @@ import type { OnTv } from './tv';
 import type { Karaoke, KaraokeNow } from './karaoke';
 import type { Jukebox, Radio, Station } from './radio';
 import { heardFloor, OPEN_FLOORS, type OpenFloor } from './floors';
+import type { DiscordEvent } from './events';
 import type { Idea, IdeaStatus } from './ideas';
 import type { MovieNight, Plan } from './movie-nights';
 import type { SlopNews } from './slop-live.svelte';
@@ -201,6 +202,8 @@ type ServerMessage =
       hosts?: Host[];
       has_whiteboard?: boolean;
       ideas?: Idea[];
+      /** Null until they were read, undefined from older versions */
+      events?: DiscordEvent[] | null;
       movie_nights?: MovieNight[];
       has_chat_log?: boolean;
       mall?: Mall;
@@ -219,6 +222,7 @@ type ServerMessage =
   | { type: 'whiteboard_changed' }
   | { type: 'idea_changed'; id: number; idea: Idea | null }
   | { type: 'can_answer_ideas' }
+  | { type: 'events_changed'; events: DiscordEvent[] }
   | { type: 'movie_nights_changed'; movie_nights: MovieNight[] }
   | SlopNews
   | { type: 'butler_said'; said_at?: number; text: string }
@@ -411,6 +415,8 @@ export function connectVisitors(onlorechange: () => void) {
   let hasWhiteboard = $state(false);
   // Undefined when the plugin doesn't know about them
   let ideas = $state.raw<Idea[] | undefined>(undefined);
+  // Of Discord. Null when the plugin doesn't know about them
+  let events = $state.raw<DiscordEvent[] | null>(null);
   let canAnswerIdeas = $state(false);
   // Undefined with an older plugin
   let onslop: ((news: SlopNews) => void) | null = null;
@@ -538,6 +544,7 @@ export function connectVisitors(onlorechange: () => void) {
       hosts = [];
       hasWhiteboard = false;
       ideas = undefined;
+      events = null;
       movieNights = undefined;
       canAnswerIdeas = false;
       hasChatLog = false;
@@ -592,6 +599,7 @@ export function connectVisitors(onlorechange: () => void) {
       hosts = message.hosts ?? (message.has_butler ? ['butler'] : []);
       hasWhiteboard = message.has_whiteboard ?? false;
       ideas = message.ideas;
+      events = message.events ?? null;
       movieNights = message.movie_nights;
       askForWhiteboard();
       hasChatLog = message.has_chat_log ?? false;
@@ -708,6 +716,8 @@ export function connectVisitors(onlorechange: () => void) {
       ideas = idea ? [...others, idea] : others;
     } else if (message.type === 'movie_nights_changed') {
       movieNights = message.movie_nights;
+    } else if (message.type === 'events_changed') {
+      events = message.events;
     } else if (message.type === 'can_answer_ideas') {
       canAnswerIdeas = true;
     } else if (message.type === 'whiteboard_changed') {
@@ -1228,6 +1238,9 @@ export function connectVisitors(onlorechange: () => void) {
     setMood: (mood: number) => send({ type: 'set_mood', mood }),
     get hasScreenSharing() {
       return hasScreenSharing;
+    },
+    get events() {
+      return events;
     },
     get ideas() {
       return ideas;

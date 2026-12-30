@@ -7,7 +7,7 @@ use std::{
 use futures::{Stream, StreamExt};
 use globibot_core::rpc::{
     self, AcceptError, DiscordApiError, FileAttachment, MessageSearch, MessageSearchResults,
-    RegisterWebApiError, TypingKey,
+    PublicEvent, RegisterWebApiError, TypingKey,
 };
 use globibot_core::serenity::all::{
     ChannelType, CommandId, CreateAttachment, CreateMessage, EditMessage, Emoji, GetMessages,
@@ -501,6 +501,36 @@ impl Protocol for Server {
         Ok(self.discord_http.get_emojis(guild_id).await?)
     }
 
+    async fn list_public_events(
+        self,
+        _ctx: Context,
+        guild_id: GuildId,
+    ) -> DiscordApiResult<Vec<PublicEvent>> {
+        let events = self
+            .discord_http
+            .get_scheduled_events(guild_id, true)
+            .await?;
+        let guild = self
+            .discord_cache
+            .guild(guild_id)
+            .ok_or("The server isn't in the cache")?;
+        Ok(events
+            .into_iter()
+            .filter_map(|event| {
+                let channel = match event.channel_id {
+                    Some(id) => {
+                        // Hidden when we don't know the channel
+                        let channel = guild.channels.get(&id)?;
+                        can_everyone(&guild, channel, Permissions::VIEW_CHANNEL)
+                            .then(|| Some(channel.name.clone()))?
+                    }
+                    None => None,
+                };
+                Some(PublicEvent { event, channel })
+            })
+            .collect())
+    }
+
     async fn list_guild_members(
         self,
         _ctx: Context,
@@ -757,25 +787,29 @@ fn pause_after(is_limited: bool, header: impl Fn(&str) -> Option<f64>) -> Option
     Duration::try_from_secs_f64(seconds).ok()
 }
 
-/// The text channels and active public threads of `guild` that `member` can read, leaving out
-/// NSFW ones. With `public_only`, only those the @everyone role can read as well.
+/// Whether the @everyone role alone has these permissions in `channel`
 #[expect(
     deprecated,
     reason = "role_permissions_in ignores a user's other roles: here it's for @everyone alone"
 )]
+fn can_everyone(guild: &Guild, channel: &GuildChannel, needed: Permissions) -> bool {
+    // Its id is the guild's
+    let everyone = guild.roles.get(&RoleId::new(guild.id.get()));
+    everyone.is_some_and(|role| {
+        guild
+            .role_permissions_in(channel, role)
+            .is_ok_and(|permissions| permissions.contains(needed))
+    })
+}
+
+/// The text channels and active public threads of `guild` that `member` can read, leaving out
+/// NSFW ones. With `public_only`, only those the @everyone role can read as well.
 fn readable_channels(guild: &Guild, member: &Member, public_only: bool) -> Vec<ChannelId> {
     let needed = Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
-    // The @everyone role has the guild's id
-    let everyone = guild.roles.get(&RoleId::new(guild.id.get()));
     let readable = |channel: &GuildChannel| {
         !channel.nsfw
             && guild.user_permissions_in(channel, member).contains(needed)
-            && (!public_only
-                || everyone.is_some_and(|role| {
-                    guild
-                        .role_permissions_in(channel, role)
-                        .is_ok_and(|permissions| permissions.contains(needed))
-                }))
+            && (!public_only || can_everyone(guild, channel, needed))
     };
 
     let mut channel_ids = guild

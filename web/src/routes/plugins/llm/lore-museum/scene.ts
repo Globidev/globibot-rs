@@ -251,6 +251,7 @@ import { createUpstairs } from './upstairs';
 import { GAMES } from './arcade-games';
 import { closestCabinet, createArcade, playerSpot, type HighScores } from './arcade';
 import { createMarquee, isAtMarquee, nightOnSign, type MovieNight } from './movie-nights';
+import { createEventBoard, eventOfTheDay, isAtEvents, type DiscordEvent } from './events';
 import { createIdeaBoard, isAtIdeas, type Idea } from './ideas';
 import type { Host } from './chat-mentions';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
@@ -380,6 +381,8 @@ type Callbacks = {
   takeSecretHint: () => string | null;
   /** Sorted */
   ideas: () => Idea[];
+  /** Of Discord. Null when the plugin doesn't know */
+  events: () => DiscordEvent[] | null;
   /** Null without it */
   slop: () => SlopOff | null;
   /** Once each */
@@ -550,6 +553,7 @@ export type Reach = {
   jukebox: boolean;
   cookbook: boolean;
   ideas: boolean;
+  events: boolean;
   marquee: boolean;
   /** The board of the Slop-Off is what we look at, `game` is whose, by user */
   slop: { game: string | null } | null;
@@ -600,6 +604,7 @@ export type Use =
   | 'jukebox'
   | 'cookbook'
   | 'ideas'
+  | 'events'
   | 'marquee'
   | 'slop'
   | 'wheel'
@@ -633,7 +638,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.89.0';
+const MUSEUM_VERSION = '1.90.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1159,7 +1164,8 @@ export function createLoreMuseum(
   const tripods = createTripods();
   house.group.add(tripods.group);
   const ideaBoard = createIdeaBoard();
-  house.group.add(ideaBoard.group);
+  const eventBoard = createEventBoard();
+  house.group.add(ideaBoard.group, eventBoard.group);
   const marquee = createMarquee();
   house.group.add(marquee.group);
   const whiteboard = createWhiteboard();
@@ -2476,6 +2482,7 @@ export function createLoreMuseum(
       jukebox: isFree && isAtJukebox(),
       cookbook: isFree && isAtCookbook(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
+      events: isFree && isAtEventBoard(),
       marquee: isFree && insideId === null && isAtMarquee(visitor.position),
       slop: isFree ? lookedAtSlop() : null,
       wheel: isFree && isNearWheel(),
@@ -2515,6 +2522,8 @@ export function createLoreMuseum(
     const host = bedrooms[number ?? -1]?.member.user_id;
     return host === callbacks.ownMember()?.user_id ? null : number;
   };
+  const isAtEventBoard = () =>
+    insideId === null && callbacks.events() !== null && isAtEvents(visitor.position);
   const isAtCookbook = () =>
     Math.hypot(visitor.position.x - COOKBOOK.x, visitor.position.z - COOKBOOK.z) < 1.25;
   const isAtJukebox = () =>
@@ -2546,6 +2555,7 @@ export function createLoreMuseum(
     if (isAtJukebox()) return 'jukebox';
     if (isAtCookbook()) return 'cookbook';
     if (insideId === null && isAtIdeas(visitor.position)) return 'ideas';
+    if (isAtEventBoard()) return 'events';
     if (closeCounter() !== null) return 'counter';
     if (isAtMirror()) return 'mirror';
     if (nearTripod() !== null) return 'tripod';
@@ -2593,6 +2603,7 @@ export function createLoreMuseum(
       callbacks.onselect({ type: 'doorbell', number: doorToRing() ?? 0 });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
+    else if (use === 'events') callbacks.onselect({ type: 'events' });
     else if (use === 'marquee') callbacks.onselect({ type: 'marquee' });
     else if (use === 'slop') callbacks.onselect({ type: 'slop' });
     else if (use === 'wheel') callbacks.onselect({ type: 'wheel' });
@@ -3969,7 +3980,8 @@ export function createLoreMuseum(
         isRacing: race?.phase === 'racing',
         asleep:
           callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null,
-        film: nextFilm() ?? null
+        film: nextFilm() ?? null,
+        event: eventOfTheDay(callbacks.events() ?? [], Date.now() / 1000)
       },
       newYear && butlerLine(newYear),
       callbacks.guestbookNews(),
@@ -4675,6 +4687,7 @@ export function createLoreMuseum(
     updateInstruments(seconds);
     updateWhiteboard(now);
     ideaBoard.show(callbacks.ideas());
+    eventBoard.show(callbacks.events() ?? [], Date.now() / 1000);
     const slopLines = slopBoard ? slopSign(callbacks.slop(), slopNow() / 1000) : null;
     marquee.update(callbacks.movieNights(), Date.now(), now, slopLines);
     updateSlop(seconds);
