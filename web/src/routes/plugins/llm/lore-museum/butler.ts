@@ -222,6 +222,7 @@ const CHRISTMAS_LINES = [
   'The presents under the tree are empty. So are most promises.',
   'I have counted the lights on the ceiling. It was that, or conversation.',
   'There is a snowman on the terrace. He is the quietest guest we have ever had.',
+  'One may have a face of one’s own now, instead of a picture. At any mirror, or in the wardrobe. I have had mine for years. It has not helped.',
   'The train can be called from its platform. It comes at once, unless someone is in it. I wish that worked on people.',
   'The train around the tree is punctual. I find that deeply moving.'
 ];

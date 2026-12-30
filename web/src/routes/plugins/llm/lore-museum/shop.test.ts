@@ -45,7 +45,15 @@ it('sells what it says, as the plugin knows it by index', () => {
     'necklace',
     'bag',
     'bagColor',
-    'tights'
+    'tights',
+    'face',
+    'brows',
+    'eyes',
+    'eyeColor',
+    'nose',
+    'mouth',
+    'beard',
+    'faceDetail'
   ]);
   // The plugin has as many
   expect(CAPSULES).toHaveLength(12);

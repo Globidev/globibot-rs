@@ -280,6 +280,18 @@ export function faceMaterial(map: THREE.Texture, skin: number) {
   material.onBeforeCompile = showBehind;
   return material;
 }
+/** One that is drawn, with nothing where the skin is: all of it is in the same light */
+export function drawnFaceMaterial(map: THREE.Texture, skin: number) {
+  const material = new THREE.MeshStandardMaterial({ map, color: skin, roughness: 0.7 });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `vec4 drawn = texture2D(map, vMapUv);
+      diffuseColor.rgb = mix(diffuseColor.rgb, drawn.rgb, drawn.a);`
+    );
+  };
+  return material;
+}
 function showBehind(shader: { fragmentShader: string }) {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <map_fragment>',

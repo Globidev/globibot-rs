@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mesh } from './accessories';
 import { DRESSES, dressOn, skirtOn, SKIRTS, wideLeg } from './dresses';
+import { noseOf } from './faces';
 import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
 import { hairOf, inHairOf } from './hair';
 import { bagOn, earringsOf, necklaceOf } from './jewelry';
@@ -968,9 +969,12 @@ export function buildClothes(chosen: Outfit, colors: OutfitColors) {
     const emblem = part === 'body' ? buildEmblem(outfit) : null;
     return [...sew(boxes), ...(emblem ? [emblem] : [])].map((clothes) => ({ part, clothes }));
   });
+  const nose = noseOf(outfit, colors.skin);
+  madeOf('plain', nose);
   const onHead = ON_HEAD.flatMap((part) => {
     const boxes = [
       ...(hair[part] ?? []),
+      ...(part === 'head' ? nose : []),
       ...(part === 'hairTop' ? ornaments : []),
       ...(part === 'hairSides' ? earringsOf(outfitName(outfit, 'earrings')) : [])
     ];

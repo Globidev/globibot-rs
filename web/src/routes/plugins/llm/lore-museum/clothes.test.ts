@@ -5,9 +5,17 @@ import { buildBed, buildRug, buildThing } from './bedroom-furniture';
 import { BED, BEDROOM, CHOICES, MATTRESS_HEIGHTS } from './bedrooms';
 import { createCharacter, colorsOf } from './character';
 import { buildClothes, heelHeight, paintIn } from './clothes';
+import { drawFace, FACE_PARTS, CALM } from './faces';
 import { DRESSES, SKIRTS } from './dresses';
 import { mergeBoxes } from './furniture';
-import { OUTFIT_CHOICES, outfitName, PLAIN_OUTFIT, withChoice, type OutfitKey } from './outfits';
+import {
+  OUTFIT_CHOICES,
+  outfitName,
+  PLAIN_OUTFIT,
+  withChoice,
+  type Outfit,
+  type OutfitKey
+} from './outfits';
 
 const own = colorsOf('123456789');
 const optionsOf = (key: OutfitKey) => OUTFIT_CHOICES.find((choice) => choice.key === key)!.options;
@@ -36,20 +44,57 @@ const shapeOf = (outfit = PLAIN_OUTFIT) =>
   ]);
 
 it('can sew everything there is, each different from the plain one', () => {
-  const plain = shapeOf();
+  const plain = {
+    bare: JSON.stringify(shapeOf()),
+    faced: JSON.stringify(shapeOf(wearing(['face', 'A face of your own'])))
+  };
   // Changed by something else than shapes: colors, the phone, a picture
-  const flat = ['skin', 'hair', 'print', 'phoneCase'];
+  const flat = ['skin', 'hair', 'print', 'phoneCase', 'face', ...Object.keys(FACE_PARTS)];
   for (const { key, options } of OUTFIT_CHOICES) {
     if (flat.includes(key) || key.endsWith('Color')) continue;
     for (const [option, { name }] of options.entries()) {
       if (option === 0 || HAS_EMBLEM.includes(name)) continue;
       // Tights are for bare legs
-      const base = key === 'tights' ? wearing(['trousers', 'Shorts']) : PLAIN_OUTFIT;
+      const base =
+        key === 'tights'
+          ? wearing(['trousers', 'Shorts'])
+          : key === 'nose'
+            ? wearing(['face', 'A face of your own'])
+            : PLAIN_OUTFIT;
       const outfit = withChoice(base, key, option);
-      const isSame = JSON.stringify(shapeOf(outfit)) === JSON.stringify(plain);
+      const isSame = JSON.stringify(shapeOf(outfit)) === plain[key === 'nose' ? 'faced' : 'bare'];
       expect([name, isSame]).toEqual([name, false]);
     }
   }
+});
+
+it('has a drawing of its own for each part of a face, calm or not', () => {
+  const drawn = (outfit: Outfit, expression = CALM) => {
+    const calls: unknown[] = [];
+    const context = {
+      fillStyle: '',
+      setTransform: () => {},
+      clearRect: () => {},
+      fillRect(...at: number[]) {
+        // Within the face
+        expect(Math.min(...at)).toBeGreaterThanOrEqual(0);
+        expect(Math.max(at[0] + at[2], at[1] + at[3])).toBeLessThanOrEqual(128);
+        calls.push([this.fillStyle, ...at]);
+      }
+    };
+    drawFace(context as unknown as CanvasRenderingContext2D, outfit, own, expression);
+    return JSON.stringify(calls);
+  };
+  for (const [key, parts] of Object.entries(FACE_PARTS)) {
+    const names = optionsOf(key as OutfitKey).map(({ name }) => name);
+    expect(Object.keys(parts).sort()).toEqual([...names].sort());
+    const faces = names.map((name) => drawn(wearing([key as OutfitKey, name])));
+    expect(new Set(faces).size).toBe(names.length);
+  }
+  const talking = { areEyesClosed: true, isMouthOpen: true };
+  expect(drawn(PLAIN_OUTFIT, talking)).not.toBe(drawn(PLAIN_OUTFIT));
+  // The plugin refuses more
+  expect(OUTFIT_CHOICES.length).toBeLessThanOrEqual(32);
 });
 
 it('hides the shirt and the trousers under a dress, and keeps them for later', () => {
@@ -116,10 +161,11 @@ function stubPage() {
 
 it('dresses someone who walks, sits, rides and lies down, and undresses them', () => {
   stubPage();
-  const { group, parts, dress, wear, ride, update, seeAsOurs } = createCharacter(
+  const avatar = new THREE.Texture();
+  const { group, parts, dress, wear, ride, update, seeAsOurs, speak } = createCharacter(
     '123456789',
     'Alice',
-    new THREE.Texture()
+    avatar
   );
   const count = () => {
     let meshes = 0;
@@ -139,10 +185,30 @@ it('dresses someone who walks, sits, rides and lies down, and undresses them', (
   const outfit = wearing(
     ['hairstyle', 'Space buns'],
     ['dress', 'Evening gown'],
-    ['earrings', 'Gold hoops']
+    ['earrings', 'Gold hoops'],
+    ['face', 'A face of your own'],
+    ['nose', 'Clown']
   );
   dress(outfit, null);
   expect(count()).toBeGreaterThan(plain);
+  // Drawn again when it changes, not each time
+  const face = parts.head.children[1] as THREE.Mesh<
+    THREE.PlaneGeometry,
+    THREE.MeshStandardMaterial
+  >;
+  const drawings = () => face.material.map!.version;
+  const calm = drawings();
+  update(0.1, still);
+  expect(drawings()).toBe(calm);
+  speak(true);
+  update(0.1, still);
+  update(0.1, still);
+  expect(drawings()).toBe(calm + 1);
+  speak(false);
+  update(0.1, still);
+  update(0.1, { ...still, rest: 'tucked_in' });
+  expect(drawings()).toBe(calm + 3);
+  update(0.1, still);
   const [hairTop, hairSides, locks] = parts.head.children.slice(2);
   expect([hairTop.visible, hairSides.visible]).toEqual([true, true]);
   wear(1 << ACCESSORIES.findIndex(({ name }) => name === 'Top hat'));
@@ -166,6 +232,7 @@ it('dresses someone who walks, sits, rides and lies down, and undresses them', (
   expect(skirt.scale.z).toBe(1);
   wear(0);
   dress({ ...PLAIN_OUTFIT }, null);
+  expect(face.material.map).toBe(avatar);
   expect(count()).toBe(plain);
   vi.unstubAllGlobals();
 });

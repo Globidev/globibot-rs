@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import { ACCESSORIES, isSnack, isWorn, toggleAccessory } from './accessories';
   import { colorsOf } from './character';
+  import { colorsIn } from './clothes';
+  import { CALM, drawFace, FACE_PIXELS } from './faces';
   import {
     emojisIn,
     MAX_EMOJIS,
@@ -81,8 +83,20 @@
       name: 'Hair',
       sections: [
         { title: 'Hairstyle', keys: ['hairstyle', 'hair'] },
-        { title: 'In your hair', keys: ['inHair', 'inHairColor'] },
-        { title: 'Skin', keys: ['skin'] }
+        { title: 'In your hair', keys: ['inHair', 'inHairColor'] }
+      ]
+    },
+    {
+      name: 'Face',
+      sections: [
+        { title: 'Skin', keys: ['skin'] },
+        { title: 'Your face in the house', keys: ['face'] },
+        { title: 'Eyes', keys: ['eyes', 'eyeColor'] },
+        { title: 'Eyebrows', keys: ['brows'] },
+        { title: 'Nose', keys: ['nose'] },
+        { title: 'Mouth', keys: ['mouth'] },
+        { title: 'Facial hair, the color of your hair', keys: ['beard'] },
+        { title: 'Details', keys: ['faceDetail'] }
       ]
     },
     {
@@ -102,16 +116,29 @@
       ]
     }
   ];
+  const FACE_PARTS: OutfitKey[] = [
+    'brows',
+    'eyes',
+    'eyeColor',
+    'nose',
+    'mouth',
+    'beard',
+    'faceDetail'
+  ];
   const EXTRAS = TABS.length - 1;
   // Older plugins only have accessories
   let tab = $state(untrack(() => (onwear ? 0 : EXTRAS)));
   const indexOf = (key: OutfitKey) => OUTFIT_CHOICES.findIndex((choice) => choice.key === key);
   const nameOf = (key: OutfitKey) =>
     OUTFIT_CHOICES[indexOf(key)].options[choices[indexOf(key)]].name;
+  let hasFace = $derived(choices[indexOf('face')] === 1);
   // Colors of nothing, or of what's under a dress
   const isShown = (key: OutfitKey) => {
+    if (FACE_PARTS.includes(key) && !hasFace) return false;
     const hasDress = nameOf('dress') !== 'No dress';
     switch (key) {
+      case 'eyeColor':
+        return nameOf('eyes') !== 'Happy';
       case 'dressColor':
         return hasDress;
       case 'shirtColor':
@@ -139,6 +166,23 @@
     // It would hide them
     if (key === 'shirt' || key === 'trousers') choices[indexOf('dress')] = 0;
     wear();
+  }
+  function surprise() {
+    for (const key of FACE_PARTS) {
+      const i = indexOf(key);
+      choices[i] = Math.floor(Math.random() * OUTFIT_CHOICES[i].options.length);
+    }
+    choices[indexOf('face')] = 1;
+    wear();
+  }
+  /** Closer than in the mirror. The nose is only on the head */
+  function drawPicture(canvas: HTMLCanvasElement) {
+    drawFace(
+      canvas.getContext('2d')!,
+      { choices: [...choices], emojis: [], picture: null },
+      colorsIn({ choices, emojis: [], picture: null }, own),
+      CALM
+    );
   }
   const own = $derived(colorsOf(userId));
   const ownColor = (key: OutfitKey) =>
@@ -270,6 +314,31 @@
   </div>
 {/snippet}
 
+{#snippet facePicture()}
+  <!-- Stays there while the rest scrolls below it -->
+  <div class="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center gap-3 bg-gray-900 px-4 pt-4 pb-2">
+    {#if hasFace}
+      <canvas
+        {@attach drawPicture}
+        width={FACE_PIXELS}
+        height={FACE_PIXELS}
+        style:background-color={css(
+          (OUTFIT_CHOICES[indexOf('skin')].options as OutfitOption[])[choices[indexOf('skin')]]
+            .color ?? own.skin
+        )}
+        aria-label="Your face, without its nose"
+        class="size-20 rounded"
+      ></canvas>
+    {/if}
+    <button
+      onclick={surprise}
+      class="cursor-pointer rounded bg-white/10 px-2 py-1 hover:bg-white/20"
+    >
+      🎲 Surprise me
+    </button>
+  </div>
+{/snippet}
+
 {#snippet worn()}
   <div class="flex flex-col gap-2">
     <h3 class="text-gray-400">Accessories</h3>
@@ -329,13 +398,21 @@
   {/if}
   <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4">
     {#if onwear}
+      {#if TABS[tab].name === 'Face'}{@render facePicture()}{/if}
       {#each TABS[tab].sections as { title, keys } (title)}
-        <div class="flex flex-col gap-2">
-          <h3 class="text-gray-400">{title}</h3>
-          {#each keys as key (key)}
-            {#if isShown(key)}{@render option(key)}{/if}
-          {/each}
-        </div>
+        {#if keys.some(isShown)}
+          <div class="flex flex-col gap-2">
+            <h3 class="text-gray-400">{title}</h3>
+            {#each keys as key (key)}
+              {#if isShown(key)}{@render option(key)}{/if}
+            {/each}
+            {#if keys[0] === 'face' && hasFace}
+              <p class="text-xs text-gray-400">
+                Your picture stays on the map, in the chat and on your door.
+              </p>
+            {/if}
+          </div>
+        {/if}
       {/each}
 
       {#if tab === EXTRAS}{@render emojisAndPicture()}{/if}

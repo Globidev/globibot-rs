@@ -58,6 +58,17 @@ const SKINS: OutfitOption[] = [
   { name: 'Robot', color: 0xaab2bd }
 ];
 
+const EYE_COLORS: OutfitOption[] = [
+  { name: 'Brown', color: 0x6b4226 },
+  { name: 'Dark', color: 0x2a1c16 },
+  { name: 'Blue', color: 0x3b82d0 },
+  { name: 'Green', color: 0x3f9b57 },
+  { name: 'Hazel', color: 0xa6752f },
+  { name: 'Grey', color: 0x7f8a96 },
+  { name: 'Red', color: 0xd02a2a },
+  { name: 'Violet', color: 0x8a4fd0 }
+];
+
 const named = (...names: string[]): OutfitOption[] => names.map((name) => ({ name }));
 
 /** `color` goes with the kind of clothes before it, and `isFor` says from which index on there's any */
@@ -208,6 +219,48 @@ export const OUTFIT_CHOICES = [
     key: 'tights',
     name: 'Tights and socks',
     options: named('Bare legs', 'Black tights', 'Knee socks', 'Striped stockings')
+  },
+  // What each part looks like is in `faces.ts`
+  { key: 'face', name: 'Face', options: named('Your Discord picture', 'A face of your own') },
+  {
+    key: 'brows',
+    name: 'Eyebrows',
+    options: named('Straight', 'Thick', 'Thin', 'One raised', 'Angry', 'Worried', 'Unibrow', 'None')
+  },
+  {
+    key: 'eyes',
+    name: 'Eyes',
+    options: named(
+      'Round',
+      'Sleepy',
+      'Almond',
+      'With lashes',
+      'Wide open',
+      'Side-eye',
+      'Happy',
+      'Tiny dots'
+    )
+  },
+  { key: 'eyeColor', name: 'Color of your eyes', options: EYE_COLORS },
+  {
+    key: 'nose',
+    name: 'Nose',
+    options: named('Small', 'Wide', 'Long', 'Button', 'Clown', 'None')
+  },
+  {
+    key: 'mouth',
+    name: 'Mouth',
+    options: named('Smile', 'Neutral', 'Grin', 'Smirk', 'Sad', 'Amazed', 'Tongue out', 'Lipstick')
+  },
+  {
+    key: 'beard',
+    name: 'Facial hair',
+    options: named('None', 'Stubble', 'Moustache', 'Goatee', 'Full beard', 'Handlebar')
+  },
+  {
+    key: 'faceDetail',
+    name: 'Details',
+    options: named('None', 'Freckles', 'Blush', 'Scar', 'Tears', 'Eye bags')
   }
 ] as const;
 export type OutfitKey = (typeof OUTFIT_CHOICES)[number]['key'];

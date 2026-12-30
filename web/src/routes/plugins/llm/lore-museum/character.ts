@@ -20,12 +20,14 @@ import {
   canvasTexture,
   DETAILS_LAYER,
   disposeGroup,
+  drawnFaceMaterial,
   faceMaterial,
   fitText,
   LINE_HEIGHT,
   newCanvas,
   setLayer
 } from './furniture';
+import { CALM, drawFace, FACE_PIXELS, hasOwnFace, type Expression } from './faces';
 import { SEAT_HEIGHT } from './house';
 import { buildHeld, HOLDS } from './instrument-models';
 import {
@@ -53,6 +55,9 @@ const GESTURE_SECONDS = 1.8;
 const SLAP_SECONDS = 0.5;
 const TOUCH_SECONDS = 1.3;
 const NOTE_SECONDS = 0.18;
+const BLINK = { every: 4.2, seconds: 0.13 };
+/** Of their mouth, open and closed */
+const SYLLABLE_SECONDS = 0.24;
 const MAX_BUBBLE_ZOOM = 1.8;
 const BUBBLE_TIP = { width: 0.095, height: 0.057 };
 /** How high they jump under the TV, when everyone cheers */
@@ -185,7 +190,7 @@ export type Watching = {
   room: { left: number; right: number; top: number; beside?: number };
 };
 
-/** Another visitor: blocky, with their Discord picture as a face. Looks towards -z */
+/** Another visitor: blocky, with their Discord picture as a face, or one of their own. Looks towards -z */
 export function createCharacter(userId: string, username: string, avatar: THREE.Texture) {
   const group = new THREE.Group();
   // To lie down whichever way they're turned
@@ -297,6 +302,47 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let isNameless = false;
   // While they talk
   let speaker: THREE.Sprite | null = null;
+  // Null with their picture
+  let drawnFace: { context: CanvasRenderingContext2D; texture: THREE.Texture } | null = null;
+  let expression = CALM;
+
+  function showFace(outfit: Outfit) {
+    if (hasOwnFace(outfit) !== (drawnFace !== null)) {
+      face.material.dispose();
+      if (drawnFace) {
+        drawnFace.texture.dispose();
+        drawnFace = null;
+        face.material = faceMaterial(avatar, own.skin);
+      } else {
+        const { canvas, context } = newCanvas(FACE_PIXELS, FACE_PIXELS);
+        drawnFace = { context, texture: canvasTexture(canvas) };
+        face.material = drawnFaceMaterial(drawnFace.texture, own.skin);
+      }
+    }
+    drawExpression(outfit);
+  }
+  function drawExpression(outfit: Outfit) {
+    if (!drawnFace) return;
+    drawFace(drawnFace.context, outfit, colorsIn(outfit, own), expression);
+    drawnFace.texture.needsUpdate = true;
+  }
+  function moveFace(isAsleep: boolean) {
+    if (!drawnFace || !dressed) return;
+    const now = performance.now() / 1000 + sleepPhase * 60;
+    const isBlinking = !isStill && now % BLINK.every < BLINK.seconds;
+    const isSyllable = isStill || now % SYLLABLE_SECONDS < SYLLABLE_SECONDS / 2;
+    const wanted: Expression = {
+      areEyesClosed: isAsleep || isBlinking,
+      isMouthOpen: speaker !== null && isSyllable
+    };
+    if (
+      wanted.areEyesClosed === expression.areEyesClosed &&
+      wanted.isMouthOpen === expression.isMouthOpen
+    )
+      return;
+    expression = wanted;
+    drawExpression(dressed);
+  }
 
   /** What's on their head hides some of their hair, and their name goes above all of it */
   function fitHair() {
@@ -527,6 +573,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         ((part as THREE.Mesh).material as THREE.MeshBasicMaterial).color.set(color);
       const { chest: onChest, arms, legs } = paintIn(visibleIn(outfit), colors);
       paint(chest, onChest);
+      showFace(outfit);
       for (const part of [skull, face, badge]) paint(part, colors.skin);
       for (const arm of [leftArm, rightArm]) paint(arm.children[0], arms);
       const legLength = HIP_HEIGHT - heelHeight(outfit);
@@ -855,6 +902,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
         }
       }
 
+      moveFace(isAsleep);
       if (isAsleep !== (snore !== null)) {
         if (snore) removeSprite(snore);
         snore = isAsleep ? buildSnore() : null;
