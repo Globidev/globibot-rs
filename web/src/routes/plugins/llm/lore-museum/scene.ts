@@ -35,10 +35,11 @@ import { createElevator, createRide, createIntercom, cabinOf } from './elevator'
 import type { Counter, Mall } from './shop';
 import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
-import { alongBarrier, BOOST_SECONDS, isOnBoostPad, isOnTrack } from './circuit';
+import { alongBarrier, BARRIER_HEIGHT, BOOST_SECONDS, isOnBoostPad, isOnTrack } from './circuit';
 import {
   cabinAt,
   canStandOnFloors,
+  ceilingAt,
   floorAt,
   FLOORS,
   inFrontOfCabin,
@@ -140,7 +141,8 @@ import {
   DOOR_WIDTH,
   layoutRoom,
   PASSAGE_LENGTH,
-  WALL_MARGIN
+  WALL_MARGIN,
+  ROOM_HEIGHT
 } from './geometry';
 import type { Print } from './clothes';
 import { PLAIN_OUTFIT, type Outfit, type Outfits } from './outfits';
@@ -203,6 +205,7 @@ import {
   attractionNear,
   ATTRACTIONS,
   canSwimTo,
+  DOLPHIN_SPEED,
   FLOAT_HEIGHT,
   isInPool,
   isSwimmingAt,
@@ -222,19 +225,11 @@ import {
   isInTheWay,
   JUMP_SPEED,
   roofOf,
-  STEP,
+  TALL,
   type Solid
 } from './ground';
-import {
-  advance,
-  BARRIER_TOP,
-  isInInfield,
-  isOnPiece,
-  newRunner,
-  PARKOUR_RUN,
-  PARKOUR_WALK,
-  parkourSolidsAt
-} from './parkour';
+import { advance, newRunner, RUN_SPEED, WALK_SPEED } from './movement';
+import { isInInfield, parkourSolidsAt, pieceUnder } from './parkour';
 import { createParkourCourse } from './parkour-course';
 import { createJukebox } from './jukebox';
 import { isNearJukebox, JUKEBOXES } from './jukebox-spots';
@@ -678,7 +673,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.106.0';
+const MUSEUM_VERSION = '1.107.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -687,11 +682,8 @@ const PIZZA_ENERGY_SECONDS = 15;
 const MAX_ENERGY_SECONDS = 60;
 const ENERGY_SPEED = 1.5;
 const EYE_HEIGHT = 1.65;
-const WALK_SPEED = 4.5;
-const RUN_SPEED = 10;
 // Long walks after a click go faster
 const MAX_PATH_SPEED = 14;
-// Jumps 0.8 m high
 // Through the dance floor, after a wrong answer
 const FALL_SECONDS = 1.3;
 // Slapping and tucking in. The plugin accepts a bit more
@@ -1360,8 +1352,9 @@ export function createLoreMuseum(
   // In seconds: since they pressed the key for a jump that's still to be done, and since the ground
   let sinceJumpKey = Infinity;
   let sinceGround = 0;
-  // On the parkour of the arena, where people move in another way. From the middle of the circuit
+  // On foot, null when we move in another way: see `updateRunner`
   let runner: ReturnType<typeof newRunner> | null = null;
+  let isOnParkour = false;
   // In the pool, or in the air above it
   let isSwimming = false;
   // On the slide or the board. Then how fast we fly off it
@@ -3292,14 +3285,16 @@ export function createLoreMuseum(
     const solid = ({ bottom }: Solid) => ({ bottom, top: Infinity });
     const game = isPlayedOn ? furnitureTops(x, z, [BILLIARDS_FURNITURE]).map(solid) : [];
     const above = floor === 'arena' ? parkourSolidsAt(toCircuit({ x, z }), Date.now() / 1000) : [];
-    // Who climbs gets on the barriers of the circuit, others are kept away from them
-    const isBarrier = runner && isInCircuitHall({ x, z });
+    // People jump over the barriers of the circuit
+    const isBarrier = !ride && isInCircuitHall({ x, z });
     const furniture = furnitureTops(x, z).map((solid) =>
-      isBarrier && solid.top === Infinity ? { ...solid, top: BARRIER_TOP } : solid
+      isBarrier && solid.top === Infinity ? { ...solid, top: BARRIER_HEIGHT } : solid
     );
     const tops = [...furniture, ...furnitureTops(x, z, bedroomThings), ...above, ...game];
     return ride ? tops.map(solid) : tops;
   }
+  const highestJump = (at: { x: number; z: number }) =>
+    doorwayId() ? MAX_JUMP_IN_DOORWAY : (insideId === null ? ceilingAt(at) : ROOM_HEIGHT) - TALL;
   const isBlocked = (at: { x: number; z: number }) => isInTheWay(topsAt(at), jump.height);
 
   /** Of the barriers of the circuit */
@@ -3319,9 +3314,7 @@ export function createLoreMuseum(
     ]) {
       if (dx === 0 && dz === 0) continue;
       const around = goAroundFountain(position, dx, dz);
-      const isOverBarrier = runner !== null && jump.height + STEP >= BARRIER_TOP;
-      const isKept = isInCircuitHall(around) && !isOverBarrier;
-      const to = isKept ? stayOnSide(position, around) : around;
+      const to = ride && isInCircuitHall(around) ? stayOnSide(position, around) : around;
       if (!canStand(to.x, to.z)) continue;
       if (isShutIn && !elevatorRide.isShut(to)) continue;
       // Whoever is in it already can get out
@@ -3336,7 +3329,7 @@ export function createLoreMuseum(
 
   /** `wanted` is an index of `VEHICLES` */
   function getOn(wanted = settings.vehicle) {
-    if (isInLaser() || runner) return;
+    if (isInLaser()) return;
     const { x, z } = visitor.position;
     // Not inside: they stay at the door
     if (insideId !== null || !canStandOnFloors(areas, x, z)) return;
@@ -3593,8 +3586,7 @@ export function createLoreMuseum(
     const inLaser = laser.own();
     const laserBoost = inLaser?.is_down ? DOWN_SPEED : 1;
     const boost = energy > 0 && !inLaser ? ENERGY_SPEED : laserBoost;
-    const running = isInLaser() ? LASER_RUN_SPEED : RUN_SPEED;
-    const speed = (isRunning ? running : WALK_SPEED) * boost;
+    const speed = (isRunning ? RUN_SPEED : WALK_SPEED) * boost;
     const slowness = isSwimming ? SWIMMING : isCrouching() ? 0.5 : 1;
     const distance = speed * slowness * seconds;
     const step = new THREE.Vector3(right, 0, -forward);
@@ -3635,57 +3627,70 @@ export function createLoreMuseum(
     }
   }
 
-  /** Before we walk: from the first step they climb, until they're back on the ground outside */
-  function updateParkour(moved: { x: number; z: number }) {
+  /**
+   * Before we walk: whether we're on foot, and move as in `movement.ts`. Not while we go somewhere by
+   * ourselves after a click, but to jump
+   */
+  function updateRunner(isFalling: boolean) {
     const { position } = visitor;
-    const isFree = !ride && !attraction && !ownChair && !ownBed && !isInRing();
-    const at = toCircuit(position);
-    const isOnIt =
-      isFree &&
-      insideId === null &&
-      floorAt(position) === 'arena' &&
-      (isInInfield(at) ||
-        (jump.height > 0 && (runner !== null || isOnPiece(at, jump.height, Date.now() / 1000))));
-    if (isOnIt === (runner !== null)) return;
+    const isGoing =
+      path.length > 0 &&
+      jump.speed === 0 &&
+      sinceJumpKey >= EARLY &&
+      moveKeys().every((key) => !key);
+    const isOnFoot =
+      !ride && !attraction && !ownChair && !ownBed && !isInRing() && !isSwimming && !isFalling;
+    if (!isOnFoot || isGoing) runner = null;
     // As fast as they came
-    runner = isOnIt
-      ? {
-          ...newRunner({ ...at, height: jump.height }),
-          speed: jump.speed,
-          vx: moved.x,
-          vz: moved.z
-        }
-      : null;
-    callbacks.onparkour(isOnIt);
+    else if (!runner) {
+      const { x: vx, z: vz } = ownVelocity;
+      runner = { ...newRunner({ ...position, ...jump }), speed: jump.speed, vx, vz };
+    }
+
+    const at = toCircuit(position);
+    const isOnPiece = () =>
+      pieceUnder({ ...at, height: jump.height }, Date.now() / 1000, 0) !== undefined;
+    const isIt =
+      isOnFoot &&
+      floorAt(position) === 'arena' &&
+      (isInInfield(at) || (jump.height > 0 && (isOnParkour || isOnPiece())));
+    if (isIt !== isOnParkour) callbacks.onparkour(isIt);
+    isOnParkour = isIt;
   }
 
-  /** Instead of `walk` and the jumps of `updateHeight` */
-  function runParkour(seconds: number, isFree: boolean) {
+  /** Instead of `walk` and `updateHeight` */
+  function run(seconds: number, isFree: boolean) {
     if (!runner) return;
     const [right, forward] = isFree ? moveKeys() : [0, 0];
-    const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
     const wish = new THREE.Vector3(right, 0, -forward);
     if (wish.lengthSq() > 0) {
       path = [];
+      const isRunning = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
+      // Nobody is faster than the others in there
+      const inLaser = laser.own();
+      const isBoosted = energy > 0 && !inLaser && !isOnParkour;
+      const boost = isBoosted ? ENERGY_SPEED : inLaser?.is_down ? DOWN_SPEED : 1;
+      const running = isInLaser() ? LASER_RUN_SPEED : RUN_SPEED;
       wish.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, visitor.yaw);
-      wish.multiplyScalar((isRunning ? PARKOUR_RUN : PARKOUR_WALK) * (isCrouching() ? 0.5 : 1));
-    } else if (isFree && path.length > 0) {
-      wish.subVectors(path[0], visitor.position).setY(0);
-      if (wish.length() < 0.4) path.shift();
-      else wish.setLength(PARKOUR_WALK);
+      wish.multiplyScalar((isRunning ? running : WALK_SPEED) * boost * (isCrouching() ? 0.5 : 1));
     }
-    const world = {
-      move(from: { x: number; z: number; height: number }, x: number, z: number) {
-        visitor.position.set(CIRCUIT.x + from.x, EYE_HEIGHT, CIRCUIT.z + from.z);
+    const world: Parameters<typeof advance>[5] = {
+      move(from, x, z) {
+        visitor.position.set(from.x, EYE_HEIGHT, from.z);
         jump.height = from.height;
         moveBy(x, z);
-        return toCircuit(visitor.position);
+        return { x: visitor.position.x, z: visitor.position.z };
       },
-      solidsAt: ({ x, z }: { x: number; z: number }) =>
-        topsAt({ x: CIRCUIT.x + x, z: CIRCUIT.z + z })
+      solidsAt: topsAt,
+      mostAt: highestJump,
+      under: (at, now, seconds) =>
+        pieceUnder({ ...toCircuit(at), height: at.height }, now, seconds),
+      // Its walls are there to go around
+      hasTricks: !isInLaser()
     };
+    const { x, z } = visitor.position;
     // Something else may have moved us
-    runner = { ...runner, ...toCircuit(visitor.position), height: jump.height, speed: jump.speed };
+    runner = { ...runner, x, z, height: jump.height, speed: jump.speed };
     const steps = Math.max(Math.ceil(seconds * 60 - 0.01), 1);
     for (let i = 0; i < steps; i++) {
       const before = runner;
@@ -3695,9 +3700,10 @@ export function createLoreMuseum(
       const { runner: next, did } = advance(before, wish, isJumping, step, now, world);
       runner = next;
       sinceJumpKey = did && did !== 'bounce' ? Infinity : sinceJumpKey + step;
-      // Our eyes follow slower, up and down steps
-      const isStep = next.speed === 0 && (before.speed === 0 || next.height > before.height);
-      if (isStep) extraHeight += before.height - next.height;
+      // Our eyes follow slower, up and down steps. Not on ramps: they'd stay behind all the way
+      const change = next.height - before.height;
+      const isStep = Math.abs(change) > Math.hypot(next.vx, next.vz) * step;
+      if (isStep && next.speed === 0 && (before.speed === 0 || change > 0)) extraHeight -= change;
       if (did === 'bounce') playRaceSound([180, 520, 0.2]);
       else if (did === 'hop') {
         const pitch = 440 * 2 ** (Math.min(next.hops, 12) / 12);
@@ -3764,6 +3770,8 @@ export function createLoreMuseum(
       extraHeight += jump.height;
       jump = { height: 0, speed: 0 };
     }
+    // Whoever runs into it goes on in the air
+    if (isIn && runner && !leap) leap = { x: runner.vx, z: runner.vz };
     isSwimming = isIn;
   }
 
@@ -3783,7 +3791,7 @@ export function createLoreMuseum(
       }
       sinceJumpKey += seconds;
       const solids = topsAt(visitor.position);
-      const most = doorwayId() ? MAX_JUMP_IN_DOORWAY : roofOf(solids, jump.height);
+      const most = Math.min(roofOf(solids, jump.height), highestJump(visitor.position));
       const next = fall(jump, groundOf(solids, jump.height), seconds, most);
       // Our eyes follow slower, up and down steps. Not on ramps: they'd stay behind all the way
       const isStep = Math.abs(next.height - jump.height) > speed * seconds;
@@ -5038,13 +5046,13 @@ export function createLoreMuseum(
     updateTouches(seconds);
     const isFree = !isWriting && !isWatching && !isPlaying() && !ownBed;
     updateAttraction(seconds);
-    updateParkour(ownVelocity);
-    if (runner) runParkour(seconds, isFree && fallAge === null);
+    updateRunner(fallAge !== null);
+    if (runner) run(seconds, isFree);
     else if (isFree && fallAge === null && !isOnGrid && !attraction) walk(seconds);
     if (seconds > 0) {
       ownVelocity.subVectors(visitor.position, before).divideScalar(seconds);
       // They traveled
-      if (ownVelocity.length() > 2 * RUN_SPEED) ownVelocity.setScalar(0);
+      if (ownVelocity.length() > 20) ownVelocity.setScalar(0);
     }
     updateSwimming();
     updateRide(before, seconds);
@@ -5290,7 +5298,9 @@ export function createLoreMuseum(
       ride?.index === KART ? { speed: ride.speed, isBoosted: boostLeft > 0 } : null,
     /** Along the ground, in meters per second, and how many hops in time. Null when we're not on it */
     parkourSpeed: () =>
-      runner && { speed: Math.hypot(runner.vx, runner.vz), isBoosted: runner.hops > 0 },
+      runner && isOnParkour
+        ? { speed: Math.hypot(runner.vx, runner.vz), isBoosted: runner.hops > 0 }
+        : null,
     lieDown,
     getUp,
     playInstrument,
@@ -5407,9 +5417,10 @@ export function createLoreMuseum(
       } else if (code === 'Space') {
         // Out of the water too, like a dolphin
         if (isSwimming) {
-          if (Math.abs(jump.height - FLOAT_HEIGHT) < 0.15 && !attraction) jump.speed = JUMP_SPEED;
-          // Holding it goes on jumping, but not on the parkour, where it's about the right time
-        } else if (!attraction && !isInRing() && !(runner && pressedKeys.has(code))) {
+          if (Math.abs(jump.height - FLOAT_HEIGHT) < 0.15 && !attraction)
+            jump.speed = DOLPHIN_SPEED;
+          // Not again while it's held: hops are about the right time
+        } else if (!attraction && !isInRing() && !pressedKeys.has(code)) {
           sinceJumpKey = 0;
         }
       } else if (!(code in MOVE_KEYS) && code !== 'KeyC' && !code.startsWith('Shift')) {

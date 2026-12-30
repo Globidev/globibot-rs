@@ -29,7 +29,7 @@ function jumpOnto(top: number): Height {
 it('gets people on what they can jump on, and nothing higher', () => {
   expect(jumpOnto(0.45)).toEqual({ height: 0.45, speed: 0 });
   expect(jumpOnto(0.9)).toEqual({ height: 0.9, speed: 0 });
-  expect(jumpOnto(1.3)).toEqual({ height: 0, speed: 0 });
+  expect(jumpOnto(1.6)).toEqual({ height: 0, speed: 0 });
   expect(jumpOnto(Infinity)).toEqual({ height: 0, speed: 0 });
 });
 

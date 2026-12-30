@@ -1,26 +1,28 @@
 import { expect, it } from 'vitest';
 import { CIRCUIT } from './arena';
 import { nearestOnTrack } from './circuit';
-import { canStandOnFloors, furnitureTops } from './floors';
-import { fall, isInTheWay, JUMP_SPEED, STEP, type Height } from './ground';
+import { CABINS, canStandOnFloors, ceilingAt, furnitureTops } from './floors';
+import { fall, isInTheWay, JUMP_SPEED, STEP, TALL, type Height } from './ground';
+import { HOUSE_ZONES } from './house';
+import { advance, newRunner, RUN_SPEED, type Runner } from './movement';
 import {
-  advance,
   BRIDGE,
   COURSE,
   isInInfield,
-  newRunner,
   PARKOUR_PIECES,
-  PARKOUR_RUN,
   parkourSolidsAt,
+  pieceUnder,
   shiftOf,
   WALLS,
-  type Piece,
-  type Runner
+  type Piece
 } from './parkour';
 import { ARENA_AREAS } from './arena';
 
 type Point = { x: number; z: number };
 const worldAt = (now: number) => ({
+  hasTricks: true,
+  mostAt: () => Infinity,
+  under: pieceUnder,
   solidsAt: (at: Point) => parkourSolidsAt(at, now),
   move(from: Point & { height: number }, x: number, z: number) {
     for (const [dx, dz] of [
@@ -50,7 +52,7 @@ function jumpTo(start: Runner, to: Piece, from: number, wait: number, frame: num
     const goal = middle(to, now);
     const [dx, dz] = [goal.x - runner.x, goal.z - runner.z];
     const away = Math.hypot(dx, dz);
-    const speed = Math.min(PARKOUR_RUN, away * 6) / (away || 1);
+    const speed = Math.min(RUN_SPEED, away * 6) / (away || 1);
     const isJumping = !hasJumped && now - from >= wait;
     const next = advance(
       runner,
@@ -98,7 +100,7 @@ it('gets to the end from wall to wall', () => {
   for (let now = 0; now < 8 && !isOn(runner, end, now); now += 1 / 60) {
     const isAtWall = runner.wall.age === 0;
     const wish = {
-      x: runner.speed === 0 ? -PARKOUR_RUN : runner.usedWall?.x ? runner.usedWall.x * 7 : -7,
+      x: runner.speed === 0 ? -RUN_SPEED : runner.usedWall?.x ? runner.usedWall.x * 7 : -7,
       z: 0
     };
     const { runner: next, did } = advance(
@@ -125,22 +127,57 @@ it('gets to the end from wall to wall', () => {
 });
 
 it('makes who hops in time faster, up to a limit, and nobody who holds on', () => {
-  const flat = {
+  const flat = (hasTricks: boolean) => ({
+    hasTricks,
+    mostAt: () => Infinity,
+    under: () => undefined,
     solidsAt: () => [],
     move: (at: Point, x: number, z: number) => ({ x: at.x + x, z: at.z + z })
-  };
-  const run = (late: number) => {
+  });
+  const run = (late: number, hasTricks = true) => {
     let runner = newRunner({ x: 0, z: 0, height: 0 });
     let fastest = 0;
     for (let i = 0; i < 1200; i++) {
       const isJumping = runner.speed === 0 && runner.sinceLanding >= late;
-      runner = advance(runner, { x: PARKOUR_RUN, z: 0 }, isJumping, 1 / 60, 0, flat).runner;
+      runner = advance(
+        runner,
+        { x: RUN_SPEED, z: 0 },
+        isJumping,
+        1 / 60,
+        0,
+        flat(hasTricks)
+      ).runner;
       fastest = Math.max(fastest, Math.hypot(runner.vx, runner.vz));
     }
     return fastest;
   };
   expect(run(0)).toBeCloseTo(12);
-  expect(run(0.4)).toBeCloseTo(PARKOUR_RUN);
+  // Nor in the laser tag
+  expect(run(0, false)).toBeCloseTo(RUN_SPEED);
+  expect(run(0.4)).toBeCloseTo(RUN_SPEED);
+});
+
+it('stays below the ceilings of the house, whatever they jump off', () => {
+  for (const { x, z } of HOUSE_ZONES) expect(ceilingAt({ x, z })).toBeGreaterThan(TALL + 1.2);
+  // Between two walls of a cabin
+  const { x, z } = CABINS.house;
+  const most = ceilingAt({ x, z }) - TALL;
+  let runner = newRunner({ x, z, height: 0 });
+  let highest = 0;
+  for (let i = 0; i < 600; i++) {
+    const wish = { x: runner.usedWall?.x ? runner.usedWall.x * RUN_SPEED : RUN_SPEED, z: 0 };
+    const world = {
+      hasTricks: true,
+      mostAt: () => most,
+      under: () => undefined,
+      solidsAt: () => [],
+      move: (at: Point, dx: number) => ({ x: Math.min(Math.max(at.x + dx, x - 1), x + 1), z })
+    };
+    runner = advance(runner, wish, true, 1 / 60, 0, world).runner;
+    highest = Math.max(highest, runner.height);
+  }
+  expect(highest).toBeGreaterThan(0.5);
+  expect(highest).toBeLessThanOrEqual(most);
 });
 
 it('jumps as high with any number of frames per second', () => {

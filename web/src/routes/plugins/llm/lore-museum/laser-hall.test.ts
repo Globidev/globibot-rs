@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { canStandInHall } from './city';
 import { floorAt } from './floors';
 import { groundOf, isInTheWay } from './ground';
+import { advance, newRunner } from './movement';
 import { GALLERY_SPOTS } from './starboard';
 import {
   BRIEFING,
@@ -144,4 +145,29 @@ it('hangs posts of the starboard where nothing is in front of them', () => {
       expect(isInSight(from(0.05), from(2)), `${x} ${z}`).toBe(true);
     }
   }
+});
+
+it('is run up by its ramps, not jumped up to', () => {
+  const run = (x: number, z: number, isJumping: boolean) => {
+    let runner = newRunner({ ...at(x, z), height: 0 });
+    let highest = 0;
+    for (let i = 0; i < 240; i++) {
+      const world = {
+        hasTricks: false,
+        mostAt: () => Infinity,
+        under: () => undefined,
+        solidsAt,
+        move(from: { x: number; z: number; height: number }, dx: number, dz: number) {
+          const to = { x: from.x + dx, z: from.z + dz };
+          return isInTheWay(solidsAt(to), from.height) ? from : to;
+        }
+      };
+      runner = advance(runner, { x: -6.5, z: 0 }, isJumping, 1 / 60, 0, world).runner;
+      if (runner.speed === 0) highest = Math.max(highest, runner.height);
+    }
+    return highest;
+  };
+  expect(run(-19.5, 16, false)).toBeCloseTo(UPSTAIRS);
+  // Next to the ramp, below the balcony
+  expect(run(-19.5, 19, true)).toBeLessThan(1.5);
 });

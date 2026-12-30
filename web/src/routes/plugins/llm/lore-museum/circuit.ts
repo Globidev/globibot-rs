@@ -1,9 +1,11 @@
 // The go-kart circuit of the arena, in meters from its middle: its shape, and the barriers that
-// keep karts on it and everyone else off it
+// keep karts on it, which people jump over
 type Point = { x: number; z: number };
 
 export const HALF_WIDTH = 4.5;
 export const BARRIER_WIDTH = 0.6;
+/** People jump over it, karts don't */
+export const BARRIER_HEIGHT = 0.72;
 
 /** Straights between corners, each with the radius it's driven around. In the order of a lap */
 const CORNERS: [x: number, z: number, radius: number][] = [

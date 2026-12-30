@@ -1,7 +1,15 @@
 // What the circuit of the arena looks like: its track, barriers and boost pads, the arch over the
 // line, and the ghost of the best lap. All of it from the middle of the circuit
 import * as THREE from 'three';
-import { BARRIER_WIDTH, BOOST_PADS, HALF_WIDTH, PIT_GATE, START, TRACK } from './circuit';
+import {
+  BARRIER_HEIGHT,
+  BARRIER_WIDTH,
+  BOOST_PADS,
+  HALF_WIDTH,
+  PIT_GATE,
+  START,
+  TRACK
+} from './circuit';
 import { box, canvasTexture, mergeBoxes, newCanvas, repeated, setTarget } from './furniture';
 import { formatTime, ghostAt, gridSpot, type BestLaps, type RaceNow } from './grand-prix';
 import { glow } from './living-room';
@@ -262,8 +270,8 @@ function createBarriers(): THREE.InstancedMesh {
       [-0.3, 0],
       [0.3, 0],
       [0.22, 0.28],
-      [0.13, 0.72],
-      [-0.13, 0.72],
+      [0.13, BARRIER_HEIGHT],
+      [-0.13, BARRIER_HEIGHT],
       [-0.22, 0.28]
     ].map(([x, y]) => new THREE.Vector2(x, y))
   );

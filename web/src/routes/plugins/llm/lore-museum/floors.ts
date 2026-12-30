@@ -1,23 +1,50 @@
 // The floors of the house, and the elevator between them. See `MUSEUM_Z` for why they're far apart
 import {
+  ALLEY,
   ARENA_AREAS,
   ARENA_FURNITURE,
   ARENA_Z,
+  CASINO_HALL,
   CIRCUIT,
   CIRCUIT_HALL,
   GROUNDS,
-  isInUnit
+  isInUnit,
+  toCasino
 } from './arena';
-import { BEDROOMS_Z } from './bedrooms';
-import { canStandInHall, MUSEUM_FURNITURE, MUSEUM_Z, around, BODY, type Rect } from './city';
+import { BEDROOM, BEDROOMS_Z } from './bedrooms';
+import {
+  canStandInHall,
+  HALL_HEIGHT,
+  MUSEUM_FURNITURE,
+  MUSEUM_Z,
+  around,
+  BODY,
+  type Rect
+} from './city';
 import { isBarrierAt } from './circuit';
 import { WALL_MARGIN } from './geometry';
-import { HOUSE_AREAS, HOUSE_FURNITURE } from './house';
+import {
+  HOUSE,
+  HOUSE_AREAS,
+  HOUSE_FURNITURE,
+  HOUSE_HEIGHT,
+  KITCHEN_DOOR,
+  PUB,
+  STATION,
+  TERRACE
+} from './house';
 import { JUKEBOX_FURNITURE } from './jukebox-spots';
 import type { Solid } from './ground';
-import { LASER_AREAS, LASER_Z } from './laser-hall';
-import { MALL_AREAS, MALL_FURNITURE, MALL_Z } from './mall';
+import {
+  BRIEFING,
+  BRIEFING_HEIGHT,
+  HALL_HEIGHT as LASER_HEIGHT,
+  LASER_AREAS,
+  LASER_Z
+} from './laser-hall';
+import { MALL_AREAS, MALL_FURNITURE, MALL_Z, STREET } from './mall';
 import { SHARED_FURNITURE } from './shared-rooms';
+import { CAR } from './train';
 
 /** The ones of the elevator, from top to bottom, sent as indexes */
 export const ELEVATOR_FLOORS = ['bedrooms', 'house', 'museum', 'arena'] as const;
@@ -179,6 +206,31 @@ export const furnitureTops = (x: number, z: number, furniture?: Rect[]): Solid[]
     .map(({ top }) => ({ bottom: 0, top: top ?? Infinity })),
   ...(!furniture && isInOther(x, z) ? [{ bottom: 0, top: Infinity }] : [])
 ];
+
+const isIn = ({ left, right, north, south }: Rect, { x, z }: Point) =>
+  x > left && x < right && z > north && z < south;
+/** How high it is there, for who jumps. Without the doorways and the rooms of the museum */
+export function ceilingAt(at: Point): number {
+  const floor = floorAt(at);
+  // The car of the train, or the elevator
+  if (floor === null) return CAR.height;
+  if (cabinAt(at)) return CABIN.height;
+  if (floor === 'laser') return at.z > LASER_Z + BRIEFING.north ? BRIEFING_HEIGHT : LASER_HEIGHT;
+  if (floor === 'bedrooms') return BEDROOM.height;
+  if (floor === 'museum') return HALL_HEIGHT;
+  if (floor === 'mall') return isIn(STREET, at) ? 6.2 : 3.2;
+  if (floor === 'arena') {
+    const { x, z } = toCasino(at.x, at.z);
+    const isInCasino = Math.abs(x) < CASINO_HALL.width / 2 && z < 0 && z > -CASINO_HALL.depth;
+    return isInCasino || isIn(ALLEY, at) ? CASINO_HALL.height : Infinity;
+  }
+  // What sticks out of the house is lower
+  if (isIn(PUB, at) || isIn(STATION, at)) return 3.2;
+  if (isIn(TERRACE, at)) return Infinity;
+  const isInKitchenDoor =
+    Math.abs(at.x - HOUSE.right) < 0.5 && at.z > KITCHEN_DOOR.north && at.z < KITCHEN_DOOR.south;
+  return isInKitchenDoor ? KITCHEN_DOOR.height : HOUSE_HEIGHT;
+}
 
 export const isInCircuitHall = ({ z }: Point) => z > CIRCUIT_HALL.north && z < CIRCUIT_HALL.south;
 export const toCircuit = ({ x, z }: Point): Point => ({ x: x - CIRCUIT.x, z: z - CIRCUIT.z });

@@ -6,8 +6,8 @@ export type Height = { height: number; speed: number };
 
 /** What people climb without a jump, also at the end of one */
 export const STEP = 0.25;
-const GRAVITY = 12;
-export const JUMP_SPEED = 4.4;
+const GRAVITY = 20;
+export const JUMP_SPEED = 7;
 /** In seconds: how long after an edge people can still jump, and how early before they land */
 export const COYOTE = 0.12;
 export const EARLY = 0.12;
@@ -17,7 +17,7 @@ export const MAX_CLIMB = JUMP_SPEED ** 2 / (2 * GRAVITY) + STEP;
 /** Something at one place, from where to where. Its top is infinite when nobody can stand on it */
 export type Solid = { bottom: number; top: number };
 /** With their hair */
-const TALL = 1.9;
+export const TALL = 1.9;
 
 export const isInTheWay = (solids: Solid[], feet: number) =>
   solids.some(({ bottom, top }) => top > feet + STEP && bottom < feet + TALL);
@@ -32,16 +32,15 @@ export function fall(
   { height, speed }: Height,
   ground: number,
   seconds: number,
-  most = Infinity,
-  gravity = GRAVITY
+  most = Infinity
 ): Height {
   if (speed === 0 && height - ground <= STEP) return { height: ground, speed: 0 };
   // As high with any number of frames per second
-  const next = Math.min(height + speed * seconds - (gravity * seconds ** 2) / 2, most);
+  const next = Math.min(height + speed * seconds - (GRAVITY * seconds ** 2) / 2, most);
   // They don't stay up there
   const upwards = next === most ? Math.min(speed, 0) : speed;
   // Never exactly 0 in the air: that's for who stands
   return next > ground
-    ? { height: next, speed: upwards - gravity * seconds || -1e-6 }
+    ? { height: next, speed: upwards - GRAVITY * seconds || -1e-6 }
     : { height: ground, speed: 0 };
 }

@@ -17,6 +17,8 @@ const DEEP = -1.5;
 const UNDER_BRIDGE = -2.25;
 const GRAVITY = 12;
 const SWIM_SPEED = 2.5;
+/** Out of the water, like a dolphin */
+export const DOLPHIN_SPEED = 4.4;
 const SINK_SPEED = 4;
 // Per second: how much water slows down who falls in it
 const DRAG = 4;
