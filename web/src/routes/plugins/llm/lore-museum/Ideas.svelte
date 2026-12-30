@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DEFAULT_AVATAR } from './preview';
   import { MAX_IDEA_CHARS, MAX_NEW_IDEAS, PAPERS, type Idea, type IdeaStatus } from './ideas';
 
   type Props = {
@@ -112,9 +113,7 @@
               {@const isWanted = idea.votes.includes(ownUserId ?? '')}
               {@const isOpen = status === 'new' || status === 'planned'}
               <li
-                style:background-color={status === 'done'
-                  ? '#fff7d6'
-                  : PAPERS[idea.id % PAPERS.length]}
+                style:background-color={PAPERS[idea.id % PAPERS.length]}
                 class="flex flex-col gap-2 p-3 shadow-md {status === 'declined'
                   ? 'opacity-80'
                   : ''}"
@@ -126,8 +125,13 @@
                   </p>
                 {/if}
                 <div class="mt-auto flex items-center justify-between gap-2 text-xs">
-                  <span class="truncate font-semibold text-black/60">
-                    {idea.member.username}
+                  <span class="flex min-w-0 items-center gap-1.5 font-semibold text-black/60">
+                    <img
+                      src={idea.member.avatar_url ?? DEFAULT_AVATAR}
+                      alt=""
+                      class="size-6 shrink-0 rounded-full ring-2 ring-white"
+                    />
+                    <span class="truncate">{idea.member.username}</span>
                     {#if canAnswer}<span class="font-normal">#{idea.id}</span>{/if}
                   </span>
                   <span class="flex shrink-0 items-center gap-2">
