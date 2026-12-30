@@ -656,6 +656,118 @@ function createSwarm() {
   };
 }
 
+/** Stuck on the wall around the TV of the cinema, at an angle in degrees. Not over its plaque nor
+ * its remote */
+const STICKERS = [
+  {
+    text: '🐝 SWARM IT',
+    x: -3.55,
+    y: 3.42,
+    width: 1.75,
+    angle: 13,
+    color: '#facc15',
+    ink: '#18181b'
+  },
+  { text: 'ZERG IT', x: -3.65, y: 2.72, width: 1.25, angle: -9, color: '#7c3aed', ink: '#d9f99d' },
+  {
+    text: '🔥 MEGACOOK',
+    x: -3.7,
+    y: 1.4,
+    width: 1.95,
+    angle: -11,
+    color: '#dc2626',
+    ink: '#fef08a'
+  },
+  { text: 'FULL SEND', x: -4.35, y: 0.75, width: 1.3, angle: 8, color: '#0b0b12', ink: '#22d3ee' },
+  {
+    text: '👨‍🍳 COOK MODE: ON',
+    x: -1.75,
+    y: 0.52,
+    width: 2,
+    angle: 4,
+    color: '#ffffff',
+    ink: '#ea580c'
+  },
+  {
+    text: 'JUST ONE MORE PROMPT',
+    x: 0.55,
+    y: 0.5,
+    width: 2.2,
+    angle: -3,
+    color: '#ec4899',
+    ink: '#ffffff'
+  },
+  {
+    text: 'NO PLAN, JUST SHIP',
+    x: 2.85,
+    y: 0.55,
+    width: 2,
+    angle: 6,
+    color: '#22d3ee',
+    ink: '#18181b'
+  },
+  {
+    text: 'TOKENS GO BRRR',
+    x: 2.92,
+    y: 2.55,
+    width: 2.1,
+    angle: 90,
+    color: '#a3e635',
+    ink: '#18181b'
+  },
+  {
+    text: '🧠 ULTRACOOK',
+    x: 5.35,
+    y: 3.35,
+    width: 1.75,
+    angle: -13,
+    color: '#f97316',
+    ink: '#ffffff'
+  },
+  { text: 'ACCEPT ALL', x: 5.4, y: 2.62, width: 1.45, angle: 10, color: '#16a34a', ink: '#ffffff' },
+  {
+    text: 'FIX IT. NO MISTAKES.',
+    x: 5.3,
+    y: 1.92,
+    width: 2.05,
+    angle: -7,
+    color: '#0b0b12',
+    ink: '#f87171'
+  },
+  { text: 'LET IT COOK', x: 5.05, y: 1.22, width: 1.5, angle: 12, color: '#facc15', ink: '#b91c1c' }
+];
+
+function buildSticker({ text, x, y, width, angle, color, ink }: (typeof STICKERS)[number]) {
+  const HEIGHT = 150;
+  const FONT = 'italic 900 88px Impact, "Arial Black", system-ui, sans-serif';
+  const measured = newCanvas(1, 1).context;
+  measured.font = FONT;
+  const length = Math.ceil(measured.measureText(text).width) + 90;
+  const { canvas, context } = newCanvas(length, HEIGHT);
+  const shape = (inset: number, fill: string) => {
+    context.fillStyle = fill;
+    context.beginPath();
+    context.roundRect(inset, inset, length - 2 * inset, HEIGHT - 2 * inset, 34 - inset);
+    context.fill();
+  };
+  // Cut out with a white edge
+  shape(0, '#ffffff');
+  shape(11, color);
+  context.font = FONT;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = ink;
+  context.fillText(text, length / 2, HEIGHT / 2 + 5);
+  const sticker = glow(new THREE.PlaneGeometry(width, (width * HEIGHT) / length), {
+    map: canvasTexture(canvas),
+    alphaTest: 0.5,
+    color: 0xe4e4e4
+  });
+  sticker.position.set(x, y, HOUSE.north + 0.1);
+  sticker.rotation.z = (angle * Math.PI) / 180;
+  return sticker;
+}
+
 export function createSlopDecor() {
   const { solid: noodles, bulbs } = buildNoodles();
   const lights = instances(
@@ -749,6 +861,7 @@ export function createSlopDecor() {
       puddles,
       neon,
       ...SIGNS.map(buildSign),
+      ...STICKERS.map(buildSticker),
       doormat,
       trough,
       slop,
