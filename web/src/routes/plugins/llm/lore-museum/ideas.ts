@@ -61,14 +61,17 @@ export const newlyBuilt = (ideas: Idea[], built = BUILT) =>
 export const builtLine = ({ text, member }: Idea) =>
   `${member.username}, your idea has been built: “${text}”. I was against it. It is rather good.`;
 
-const COLUMNS = 4;
-const ROWS = 2;
-const SHOWN_DONE = 2;
-/** On the board, sorted: the latest that are done always have a place */
+const COLUMNS = 5;
+const ROWS = 3;
+const MIN_DONE = 5;
+/** On the board, sorted: the latest that are done have what's left, and always a few places */
 export function pickForBoard(ideas: Idea[]): Idea[] {
-  const done = ideas.filter(({ status }) => status === 'done').slice(0, SHOWN_DONE);
-  const open = ideas.filter(({ status }) => status === 'new' || status === 'planned');
-  return [...open.slice(0, COLUMNS * ROWS - done.length), ...done];
+  const places = COLUMNS * ROWS;
+  const done = ideas.filter(({ status }) => status === 'done');
+  const open = ideas
+    .filter(({ status }) => status === 'new' || status === 'planned')
+    .slice(0, places - Math.min(done.length, MIN_DONE));
+  return [...open, ...done.slice(0, places - open.length)];
 }
 
 export const isAtIdeas = ({ x, z }: { x: number; z: number }) =>
@@ -76,6 +79,8 @@ export const isAtIdeas = ({ x, z }: { x: number; z: number }) =>
 
 const SIZE = { width: 2.3, height: 1.5 };
 const PIXELS = { width: 1472, height: 960 };
+/** Sharper than that: the notes are small */
+const SHARPNESS = 1.5;
 export const PAPERS = ['#fde68a', '#fbcfe8', '#bfdbfe', '#bbf7d0'];
 const WOOD = 0x6b4226;
 
@@ -83,7 +88,8 @@ export function createIdeaBoard() {
   const group = new THREE.Group();
   group.position.set(IDEA_BOARD.x, 0, IDEA_BOARD.z);
   group.rotation.y = IDEA_BOARD.rotationY;
-  const { canvas, context } = newCanvas(PIXELS.width, PIXELS.height);
+  const { canvas, context } = newCanvas(PIXELS.width * SHARPNESS, PIXELS.height * SHARPNESS);
+  context.scale(SHARPNESS, SHARPNESS);
   const texture = canvasTexture(canvas);
   const cork = new THREE.Mesh(
     new THREE.PlaneGeometry(SIZE.width, SIZE.height),
@@ -126,21 +132,21 @@ export function createIdeaBoard() {
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.fillStyle = '#2b1a0c';
-    context.font = '800 78px system-ui, sans-serif';
-    context.fillText('WHAT SHOULD WE BUILD NEXT?', width / 2, 76, width - 80);
+    context.font = '800 62px system-ui, sans-serif';
+    context.fillText('WHAT SHOULD WE BUILD NEXT?', width / 2, 60, width - 80);
     if (ideas.length === 0) {
       context.font = '600 52px system-ui, sans-serif';
       context.fillText('Nobody has had an idea yet. Be the first.', width / 2, height / 2, 1300);
     }
-    const [cellWidth, cellHeight] = [(width - 60) / COLUMNS, (height - 160) / ROWS];
+    const [cellWidth, cellHeight] = [(width - 60) / COLUMNS, (height - 125) / ROWS];
     ideas.forEach((idea, i) => {
       const x = 30 + ((i % COLUMNS) + 0.5) * cellWidth;
-      const y = 145 + (Math.floor(i / COLUMNS) + 0.5) * cellHeight;
+      const y = 112 + (Math.floor(i / COLUMNS) + 0.5) * cellHeight;
       context.save();
       context.translate(x, y);
       // Always as crooked
       context.rotate((((idea.id * 7) % 5) - 2) * 0.018);
-      drawNote(context, idea, cellWidth - 34, cellHeight - 38);
+      drawNote(context, idea, cellWidth - 22, cellHeight - 24);
       context.restore();
     });
     texture.needsUpdate = true;
@@ -160,39 +166,39 @@ export function createIdeaBoard() {
 function drawNote(context: CanvasRenderingContext2D, idea: Idea, width: number, height: number) {
   const [left, top] = [-width / 2, -height / 2];
   context.fillStyle = 'rgb(0 0 0 / 0.25)';
-  context.fillRect(left + 7, top + 9, width, height);
+  context.fillRect(left + 5, top + 6, width, height);
   context.fillStyle = idea.status === 'done' ? '#fff7d6' : PAPERS[idea.id % PAPERS.length];
   context.fillRect(left, top, width, height);
   context.fillStyle = '#dc2626';
   context.beginPath();
-  context.arc(0, top + 14, 11, 0, 2 * Math.PI);
+  context.arc(0, top + 11, 8, 0, 2 * Math.PI);
   context.fill();
 
   context.textAlign = 'left';
   context.textBaseline = 'top';
   const { lines, fontSize } = fitText(context, idea.text, {
     font: 'Georgia, serif',
-    maxWidth: width - 40,
-    maxHeight: height - 125,
-    fontSizes: [44, 24]
+    maxWidth: width - 28,
+    maxHeight: height - 82,
+    fontSizes: [28, 16]
   });
   context.fillStyle = '#2b2118';
-  lines.forEach((line, i) => context.fillText(line, left + 20, top + 36 + i * fontSize * 1.3));
+  lines.forEach((line, i) => context.fillText(line, left + 14, top + 26 + i * fontSize * 1.3));
 
   context.textBaseline = 'middle';
-  context.font = '600 25px system-ui, sans-serif';
+  context.font = '600 18px system-ui, sans-serif';
   context.fillStyle = '#6b5a45';
-  context.fillText(idea.member.username, left + 20, top + height - 66, width - 40);
+  context.fillText(idea.member.username, left + 14, top + height - 43, width - 28);
   const status = {
     new: '',
     planned: '🛠️ Planned',
     declined: '',
     done: `⭐ Done${idea.note && ` in ${idea.note}`}`
   }[idea.status];
-  context.font = '700 27px system-ui, sans-serif';
+  context.font = '700 19px system-ui, sans-serif';
   context.fillStyle = '#2b2118';
-  context.fillText(status, left + 20, top + height - 30, width - 110);
+  context.fillText(status, left + 14, top + height - 19, width - 80);
   if (idea.status === 'done' || idea.votes.length === 0) return;
   context.textAlign = 'right';
-  context.fillText(`👍 ${idea.votes.length}`, left + width - 18, top + height - 30);
+  context.fillText(`👍 ${idea.votes.length}`, left + width - 12, top + height - 19);
 }

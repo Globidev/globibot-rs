@@ -29,8 +29,18 @@ it('sorts ideas by what people want, with what is built', () => {
   expect(sorted.map(({ id }) => id)).toEqual([4, 2, 5, 7, 8, 9, 10, 11, 6, 1, 3]);
   expect(sorted.find(({ id }) => id === 1)).toMatchObject({ status: 'done', note: '1.58.0' });
   expect(newlyBuilt(ideas, built).map(({ id }) => id)).toEqual([1]);
-  // What's done keeps its place, what's declined has none
-  expect(pickForBoard(sorted).map(({ id }) => id)).toEqual([4, 2, 5, 7, 8, 9, 6, 1]);
+  // What's declined has no place
+  expect(pickForBoard(sorted).map(({ id }) => id)).toEqual([4, 2, 5, 7, 8, 9, 10, 11, 6, 1]);
+  // The latest that are done have what's left, and a few places in any case
+  const many = (open: number) =>
+    pickForBoard(
+      sortIdeas(
+        Array.from({ length: 40 }, (_, i) => idea(i, i < open ? {} : { status: 'done' })),
+        {}
+      )
+    ).filter(({ status }) => status === 'done');
+  expect(many(3).map(({ id }) => id)).toEqual([39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28]);
+  expect(many(30).map(({ id }) => id)).toEqual([39, 38, 37, 36, 35]);
 });
 
 it('has the board in front of who arrives, with room to read it', () => {
