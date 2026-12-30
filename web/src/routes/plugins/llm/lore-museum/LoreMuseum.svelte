@@ -273,7 +273,24 @@
   $effect(() => {
     if (isOwnScreenLive) return () => untrack(() => ownScreen)?.stop();
   });
+  // It's over for everyone: a misclick only asks, for a few seconds
+  const STOP_ASKED_MS = 6000;
+  // Nor does clicking twice, wherever the buttons end up
+  const STOP_READY_MS = 1000;
+  let isStopAsked = $state(false);
+  let isStopReady = $state(false);
+  $effect(() => {
+    if (!isStopAsked) return;
+    const ready = setTimeout(() => (isStopReady = true), STOP_READY_MS);
+    const timeout = setTimeout(() => (isStopAsked = false), STOP_ASKED_MS);
+    return () => {
+      isStopReady = false;
+      clearTimeout(ready);
+      clearTimeout(timeout);
+    };
+  });
   function stopStream() {
+    isStopAsked = false;
     if (ownScreen) return ownScreen.stop();
     fetch('/plugin-api/llm/stream/stop', { method: 'POST' }).catch((err) => console.warn(err));
   }
@@ -2467,15 +2484,35 @@
   {/if}
 {/snippet}
 
+{#snippet stopButton(label: string, look: string)}
+  {#if isStopAsked}
+    <button
+      onclick={houseButton(() => (isStopAsked = false))}
+      class="shrink-0 cursor-pointer rounded bg-black/60 px-3 py-1 hover:bg-black/80"
+    >
+      Keep it on
+    </button>
+    <button
+      onclick={houseButton(() => isStopReady && stopStream())}
+      aria-disabled={!isStopReady}
+      class="shrink-0 cursor-pointer rounded bg-red-700 px-3 py-1 transition-opacity hover:bg-red-600 aria-disabled:opacity-50"
+    >
+      Stop for everyone
+    </button>
+  {:else}
+    <button
+      onclick={houseButton(() => (isStopAsked = true))}
+      title="End the stream for everyone"
+      class="shrink-0 cursor-pointer rounded {look}"
+    >
+      {label}
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet streamButtons()}
   {#if isStream && !ownScreen && (isAdmin || screen?.onTv?.member.user_id === ownUserId)}
-    <button
-      onclick={houseButton(stopStream)}
-      title="End the stream for everyone"
-      class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
-    >
-      Stop the stream
-    </button>
+    {@render stopButton('Stop the stream', 'bg-black/60 px-3 hover:bg-black/80')}
   {/if}
   {#if watchedTv === 0 && !isStream && !ownScreen && visitors.hasScreenSharing && canShareScreen()}
     <button
@@ -2695,12 +2732,7 @@
         <span class="flex items-center gap-2 rounded bg-black/60 py-1 pr-1 pl-3">
           <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
           Your screen is on the TV
-          <button
-            onclick={houseButton(stopStream)}
-            class="cursor-pointer rounded bg-red-700 px-2 py-1 hover:bg-red-600"
-          >
-            Stop
-          </button>
+          {@render stopButton('Stop', 'bg-red-700 px-2 py-1 hover:bg-red-600')}
         </span>
       {/if}
       {#if photoTimer && photoSeconds !== null}
