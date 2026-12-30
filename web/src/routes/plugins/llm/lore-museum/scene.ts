@@ -295,7 +295,7 @@ import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './
 import { createChristmas } from './christmas';
 import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
-import { createWheel, isAtWheel } from './slop-wheel';
+import { createWheel, isAtWheel, isCovered } from './slop-wheel';
 import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
 import { isSlopOff, slopNow } from './slop-off';
 import { createFireworks } from './fireworks';
@@ -628,7 +628,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.80.0';
+const MUSEUM_VERSION = '1.81.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1034,6 +1034,7 @@ export function createLoreMuseum(
     slopBoard.update(callbacks.slop(), slopNow(), Date.now(), seconds, reducedMotion.matches);
     const isTicking = wheel?.update(
       callbacks.slop()?.wheel,
+      isCovered(callbacks.slop()?.wheel, slopNow() / 1000),
       performance.now(),
       reducedMotion.matches
     );

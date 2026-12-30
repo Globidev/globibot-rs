@@ -51,7 +51,13 @@ export type SlopOff = {
 };
 /** `at` is in milliseconds, `age` too: how long ago that was when we asked */
 export type SlopSpin = { index: number; at: number; age: number };
-export type SlopWheel = { options: string[]; spin: SlopSpin | null };
+export type SlopWheel = {
+  /** None while it's covered, but for its admins */
+  options: string[];
+  spin: SlopSpin | null;
+  /** Older plugins don't know about its drape */
+  is_covered?: boolean;
+};
 export type SlopNews =
   | { type: 'slop_off_changed' }
   /** Both by user */

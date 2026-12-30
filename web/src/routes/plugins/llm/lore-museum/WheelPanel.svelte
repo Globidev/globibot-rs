@@ -1,13 +1,26 @@
 <script lang="ts">
   // What the curveball of the Slop-Off can be. The admin changes it, and spins
   import type { followSlopOff } from './slop-live.svelte';
-  import { MAX_OPTION_LENGTH, MAX_WHEEL_OPTIONS } from './slop-wheel';
+  import { slopNow } from './slop-off';
+  import { isCovered, MAX_OPTION_LENGTH, MAX_WHEEL_OPTIONS, WHEEL_SHOWN_AT } from './slop-wheel';
 
   type Props = { live: ReturnType<typeof followSlopOff>; onclose: () => void };
   const { live, onclose }: Props = $props();
 
   let options = $derived(live.slop?.wheel?.options ?? []);
   let isAdmin = $derived(live.slop?.is_admin ?? false);
+  let now = $state(slopNow() / 1000);
+  $effect(() => {
+    const interval = setInterval(() => (now = slopNow() / 1000), 1000);
+    return () => clearInterval(interval);
+  });
+  let isHidden = $derived(isCovered(live.slop?.wheel, now));
+  // Older plugins send what's on it to everyone
+  let shown = $derived(isHidden && !isAdmin ? [] : options);
+  const shownAt = new Date(WHEEL_SHOWN_AT * 1000).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit'
+  });
   let draft = $state('');
   let problem = $state('');
   // Asked twice
@@ -58,6 +71,9 @@
         Close
       </button>
     </div>
+    {#if isHidden && !isAdmin}
+      <p>What's on it is a secret. The drape comes off at {shownAt}.</p>
+    {/if}
     {#if problem}<p role="alert" class="text-amber-300">{problem}</p>{/if}
     {#if isAdmin}
       <button
@@ -65,7 +81,11 @@
         disabled={options.length < 2}
         class="cursor-pointer rounded bg-amber-400 px-3 py-2 text-base font-bold text-amber-950 hover:bg-amber-300 disabled:cursor-default disabled:opacity-40"
       >
-        {isSure ? 'Really? Everyone will see it' : 'Spin the wheel'}
+        {isSure
+          ? isHidden
+            ? 'Really? The drape comes off now, for everyone'
+            : 'Really? Everyone will see it'
+          : 'Spin the wheel'}
       </button>
       <form
         onsubmit={(event) => {
@@ -91,7 +111,7 @@
       </form>
     {/if}
     <ul class="flex flex-col gap-1">
-      {#each options as option (option)}
+      {#each shown as option (option)}
         <li class="flex items-center justify-between gap-4 rounded bg-black/25 px-3 py-1.5">
           <span class="min-w-0 wrap-anywhere">{option}</span>
           {#if isAdmin}
@@ -106,7 +126,10 @@
     </ul>
     {#if isAdmin}
       <p class="text-xs text-fuchsia-200">
-        {options.length} of {MAX_WHEEL_OPTIONS}. Everyone in the house can read them.
+        {options.length} of {MAX_WHEEL_OPTIONS}.
+        {isHidden && live.slop?.wheel?.is_covered
+          ? `Only admins can read them until ${shownAt}, when the drape comes off.`
+          : 'Everyone in the house can read them.'}
       </p>
     {/if}
   </div>

@@ -49,7 +49,11 @@ const ENDS_AT: u64 = 1_798_952_400;
 const MAX_BETS: u32 = 500;
 /// After the winner is named, which can be a mistake: chips that are spent can't be taken back
 const PAY_AFTER: u64 = 60;
-const PAY_EVERY: Duration = Duration::from_secs(5);
+const PAY_EVERY: Duration = Duration::from_secs(1);
+
+/// Until then the wheel is under a drape, and only its admins get what's on it: 3 minutes before the
+/// curveball. Same on the website
+const WHEEL_SHOWN_AT: u64 = 1_798_920_720;
 
 /// What can be thrown at a game: a flame, or a tomato. Same on the website
 const THROWS: usize = 2;
@@ -252,6 +256,7 @@ struct SpinView {
 
 #[derive(Debug, Serialize)]
 struct WheelView<'a> {
+    is_covered: bool,
     options: &'a [String],
     spin: Option<SpinView>,
 }
@@ -406,6 +411,14 @@ impl Bets {
 }
 
 impl Saved {
+    /// Spinning it earlier takes the drape off, for as long as its curveball stays announced
+    fn is_wheel_covered(&self, now_ms: u64) -> bool {
+        let until_announced = SPIN_MS + 5000;
+        let spin = self.wheel.spin.as_ref();
+        let is_spun = spin.is_some_and(|spin| now_ms.saturating_sub(spin.at) < until_announced);
+        now_ms / 1000 < WHEEL_SHOWN_AT && self.rules[CURVEBALL].is_none() && !is_spun
+    }
+
     fn can_bet(&self, by: UserId, entry: UserId, chips: u32, now: u64) -> bool {
         let is_open = now < VOTES_FROM && self.winner.is_none() && self.bets.paid.is_none();
         let already = self.bets.sum(|bet| bet.by == by);
@@ -526,6 +539,7 @@ impl Saved {
         now_ms: u64,
     ) -> View<'_> {
         let now = now_ms / 1000;
+        let is_covered = self.is_wheel_covered(now_ms);
         let is_told = self.winner.is_some() || (is_admin && now >= VOTES_UNTIL);
         let entries = self
             .entries
@@ -567,7 +581,12 @@ impl Saved {
             winner: self.winner.as_ref(),
             rules: &self.rules,
             wheel: WheelView {
-                options: &self.wheel.options,
+                is_covered,
+                options: if is_covered && !is_admin {
+                    &[]
+                } else {
+                    &self.wheel.options
+                },
                 spin: self.wheel.spin.as_ref().map(|spin| SpinView {
                     index: spin.index,
                     at: spin.at,
@@ -691,8 +710,15 @@ pub async fn run(plugin: Arc<LlmPlugin>, rpc: rpc::ProtocolClient, mut storage: 
         }
     };
     let pay = async {
+        let mut was_covered = true;
         loop {
             tokio::time::sleep(PAY_EVERY).await;
+            // Pages ask again for what's on the wheel
+            let is_covered = plugin.slop_off.saved.lock().is_wheel_covered(now_ms());
+            if is_covered != was_covered {
+                was_covered = is_covered;
+                plugin.slop_off_changed();
+            }
             let chips = plugin.slop_off.saved.lock().settle(unix_now());
             if !chips.is_empty() {
                 plugin.museum.give_chips(&chips);
@@ -1071,6 +1097,29 @@ mod tests {
         let told = json!([{ "text": "a talking banana", "at": 6 }, null]);
         assert_eq!(view(&saved, 1, false, 0)["rules"], told);
         assert!(saved.announce(0, None, 7) && saved.rules[0].is_none());
+    }
+
+    #[test]
+    fn the_wheel_is_a_secret_until_the_drape_is_off() {
+        let mut saved = Saved::default();
+        let count = |saved: &Saved, is_admin, now| {
+            let wheel = &view(saved, 7, is_admin, now)["wheel"];
+            (
+                wheel["is_covered"].as_bool().unwrap(),
+                wheel["options"].as_array().unwrap().len(),
+            )
+        };
+        let before = WHEEL_SHOWN_AT - 100;
+        assert_eq!(count(&saved, false, before), (true, 0));
+        assert_eq!(count(&saved, true, before), (true, 10));
+        assert_eq!(count(&saved, false, WHEEL_SHOWN_AT), (false, 10));
+
+        // Spun too early: seen by everyone, until the curveball is taken back
+        saved.wheel.spin(before * 1000).unwrap();
+        assert_eq!(count(&saved, false, before + 12), (false, 10));
+        assert_eq!(count(&saved, false, before + 20), (true, 0));
+        assert!(saved.announce(CURVEBALL, Some("Lava"), before));
+        assert_eq!(count(&saved, false, before + 20), (false, 10));
     }
 
     #[test]

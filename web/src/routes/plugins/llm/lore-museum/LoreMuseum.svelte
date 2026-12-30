@@ -2199,7 +2199,9 @@
       add({
         use: 'wheel',
         icon: 'icon-[mdi--tire]',
-        name: slopLive?.slop?.is_admin ? 'Spin the curveball wheel' : 'See the curveball wheel',
+        name: slopLive?.slop?.is_admin
+          ? 'Change or spin the curveball wheel'
+          : 'See the curveball wheel',
         run: () => (isReadingWheel = true)
       });
     }

@@ -5,12 +5,19 @@ import { mesh } from './accessories';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { WHEEL_SPOT } from './house';
 import { glow, place } from './living-room';
+import { SLOP_STEPS } from './slop-off';
 import type { SlopSpin, SlopWheel } from './slop-live.svelte';
 
 /** All three same as in the llm plugin */
 export const SPIN_MS = 9000;
 export const MAX_WHEEL_OPTIONS = 16;
 export const MAX_OPTION_LENGTH = 48;
+
+/** Until then it's under a drape, for its admin to prepare it. In seconds, same as in the plugin */
+export const WHEEL_SHOWN_AT = SLOP_STEPS[3].at - 180;
+export const isCovered = (wheel: SlopWheel | undefined, now: number) =>
+  now < WHEEL_SHOWN_AT && (wheel?.is_covered ?? true);
+const DROP_MS = 1100;
 
 const RADIUS = 1;
 const HEIGHT = 1.78;
@@ -23,7 +30,7 @@ const TAU = 2 * Math.PI;
 type Point = { x: number; z: number };
 export const isAtWheel = ({ x, z }: Point) => Math.hypot(x - WHEEL_SPOT.x, z - WHEEL_SPOT.z) < 2.3;
 
-/** Which option is at the top, once it's turned by that much to the left */
+/** Which option is at the pointer, on its right, once it's turned by that much to the left */
 export function optionAt(angle: number, count: number): number {
   const step = TAU / count;
   return ((Math.round(angle / step) % count) + count) % count;
@@ -52,12 +59,12 @@ export function createWheel() {
   const hub = mesh(new THREE.SphereGeometry(0.11, 16, 12), 0xfbbf24, [0, 0, 0.05]);
   const turning = new THREE.Group().add(face);
   turning.position.y = HEIGHT;
-  const pointer = mesh(new THREE.ConeGeometry(0.1, 0.26, 4), 0xffffff, [
-    0,
-    HEIGHT + RADIUS + 0.05,
-    0.12
-  ]);
-  pointer.rotation.x = Math.PI;
+  // On the right, where what's written reads from left to right
+  const pointer = glow(new THREE.ConeGeometry(0.19, 0.46, 4), { color: 0xffffff });
+  pointer.position.set(RADIUS + 0.11, HEIGHT, 0.13);
+  pointer.rotation.z = Math.PI / 2;
+  pointer.scale.z = 0.5;
+  const drape = buildDrape();
   const still = new THREE.Group().add(rim, back, hub);
   still.position.y = HEIGHT;
   const stand = [
@@ -68,7 +75,7 @@ export function createWheel() {
     }),
     box([1.5, 0.12, 0.7], [0, 0.06, 0], 0xfbbf24)
   ];
-  const group = place(WHEEL_SPOT, [mergeBoxes(stand), still, turning, pointer]);
+  const group = place(WHEEL_SPOT, [mergeBoxes(stand), still, turning, pointer, drape]);
   setTarget(group, { type: 'wheel' });
 
   function draw(options: string[]) {
@@ -80,8 +87,8 @@ export function createWheel() {
     shown.forEach((option, i) => {
       context.save();
       context.translate(middle, middle);
-      // The first one is at the top
-      context.rotate(i * step - Math.PI / 2);
+      // The first one is on the right
+      context.rotate(i * step);
       // The last one is next to the first one
       const isSame = i > 0 && i === shown.length - 1 && i % COLORS.length === 0;
       context.fillStyle = COLORS[isSame ? 2 : i % COLORS.length];
@@ -110,10 +117,26 @@ export function createWheel() {
   let shownSpin: number | null | undefined;
   let spin: { from: number; startedAt: number; ms: number } | null = null;
   let angle = 0;
+  // Undefined until we saw it once
+  let wasCovered: boolean | undefined;
+  let droppedAt = -Infinity;
   return {
     group,
     /** `now` is in milliseconds. Returns whether one of its pins just passed the pointer */
-    update(wheel: SlopWheel | undefined, now: number, isStill: boolean): boolean {
+    update(
+      wheel: SlopWheel | undefined,
+      isHidden: boolean,
+      now: number,
+      isStill: boolean
+    ): boolean {
+      if (wasCovered && !isHidden && !isStill) droppedAt = now;
+      wasCovered = isHidden;
+      // It falls to the floor around the wheel
+      const fallen = isHidden ? 0 : Math.min((now - droppedAt) / DROP_MS, 1);
+      drape.visible = fallen < 1;
+      // It would go through it
+      pointer.visible = fallen > 0.5;
+      drape.scale.set(1 + fallen * 0.15, 1 - 0.97 * fallen ** 2, 1 + fallen * 0.6);
       const options = wheel?.options ?? [];
       if (options.join('\n') !== shownOptions?.join('\n')) draw(options);
       shownOptions = options;
@@ -140,6 +163,37 @@ export function createWheel() {
       return false;
     }
   };
+}
+
+/** Over the wheel, down to its foot, with folds that get deeper on the way */
+function buildDrape() {
+  const TOP = HEIGHT + RADIUS + 0.12;
+  const WIDTH = RADIUS + 0.16;
+  const ROWS = 28;
+  const AROUND = 120;
+  const geometry = new THREE.CylinderGeometry(1, 1, 1, AROUND, ROWS, true);
+  const at = geometry.getAttribute('position');
+  for (let i = 0; i < at.count; i++) {
+    // From its top to its hem
+    const down = Math.floor(i / (AROUND + 1)) / ROWS;
+    const turn = ((i % (AROUND + 1)) / AROUND) * TAU;
+    // Round like the wheel in its upper half, then straight down
+    const dome = Math.sin(Math.min(down / 0.42, 1) * (Math.PI / 2));
+    const y =
+      down < 0.42
+        ? HEIGHT + (TOP - HEIGHT) * Math.cos((down / 0.42) * (Math.PI / 2))
+        : HEIGHT * (1 - (down - 0.42) / 0.58) + 0.05;
+    const fold = 1 + 0.07 * down * Math.cos(turn * 15 + Math.sin(turn * 3) * 1.5);
+    const deep = dome * (0.36 + 0.24 * down) * (fold + (fold - 1) * 2);
+    at.setXYZ(i, Math.sin(turn) * WIDTH * dome * fold, y, Math.cos(turn) * deep);
+  }
+  geometry.computeVertexNormals();
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x9d174d,
+    roughness: 0.75,
+    side: THREE.DoubleSide
+  });
+  return new THREE.Mesh(geometry, material);
 }
 
 /** Cut at the space closest to its middle, when it's long */

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { optionAt, restAngle, spinAngle, twoLines } from './slop-wheel';
+import { isCovered, optionAt, restAngle, spinAngle, twoLines, WHEEL_SHOWN_AT } from './slop-wheel';
 
 it('stops on what the plugin picked', () => {
   for (const count of [2, 10, 16]) {
@@ -17,6 +17,14 @@ it('stops on what the plugin picked', () => {
       }
     }
   }
+});
+
+it('is covered until 3 minutes before the curveball, or until it is spun', () => {
+  const wheel = { options: [], spin: null };
+  expect(isCovered(undefined, WHEEL_SHOWN_AT - 1)).toBe(true);
+  expect(isCovered(wheel, WHEEL_SHOWN_AT)).toBe(false);
+  expect(isCovered({ ...wheel, is_covered: false }, WHEEL_SHOWN_AT - 1)).toBe(false);
+  expect(new Date(WHEEL_SHOWN_AT * 1000).toISOString()).toBe('2027-01-02T20:12:00.000Z');
 });
 
 it('cuts long ones in two', () => {
