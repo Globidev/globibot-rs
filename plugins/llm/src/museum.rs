@@ -108,6 +108,8 @@ const MAX_VOICE_PACKET_BYTES: usize = 400;
 const MAX_LATE_VOICE_PACKETS: usize = 64;
 /// After the first change to a bedroom, or the first message, which is often followed by others
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// Less than the `kill_timeout` of our Nomad job, which also has to be enough to save everything
+pub const RESTART_WARNING: Duration = Duration::from_secs(10);
 /// People draw for a while, and all of it is saved each time
 const SAVE_WHITEBOARD_AFTER: Duration = Duration::from_secs(10);
 /// Twitch's limit
@@ -1494,6 +1496,34 @@ impl Museum {
         self.chat_log_changed.notified().await;
         tokio::time::sleep(SAVE_AFTER).await;
         self.people.lock().chat_log.clone()
+    }
+
+    /// Everything that isn't saved right after it changes
+    pub fn saved_later(&self) -> (Bedrooms, Outfits, Whiteboard, ChatLog) {
+        let people = self.people.lock();
+        (
+            people.bedrooms.clone(),
+            people.outfits.clone(),
+            people.whiteboard.clone(),
+            people.chat_log.clone(),
+        )
+    }
+
+    /// The butler tells who is there, if anyone, [`RESTART_WARNING`] before
+    pub fn say_restarting(&self) -> bool {
+        let is_anyone_there = !self.people.lock().visitors.is_empty();
+        if is_anyone_there {
+            self.say_as(Host::Butler, chat_log::RESTARTING);
+        }
+        is_anyone_there
+    }
+
+    /// Only when he said we'd be. Nobody is connected yet: they read it in the chat
+    pub fn say_back(&self) {
+        let is_expected = self.people.lock().chat_log.is_restarting();
+        if is_expected {
+            self.say_as(Host::Butler, chat_log::BACK);
+        }
     }
 
     /// Same for who found what
@@ -4511,6 +4541,27 @@ mod tests {
         let names = |text: &str| others_in(text, &known).into_keys().collect_vec();
         assert_eq!(names(":ours: :wave::cat: :nope:"), ["cat", "wave"]);
         assert!(names("wave: cat :wave").is_empty());
+    }
+
+    #[test]
+    fn the_butler_tells_when_we_restart() {
+        let museum = museum();
+        assert!(!museum.say_restarting(), "to nobody");
+        museum.say_back();
+        assert!(museum.saved_later().3.lines().is_empty());
+
+        let (_, mut messages) = museum.join(1);
+        let moves = json!({ "type": "move", "pose": pose(1.0) });
+        museum.receive(1, &member(), message(moves));
+        messages.try_recv().unwrap();
+        assert!(museum.say_restarting());
+        let told = parse(&messages.try_recv().unwrap());
+        assert_eq!(told["type"], "butler_said");
+        assert!(museum.saved_later().3.is_restarting());
+        // Only once
+        museum.say_back();
+        museum.say_back();
+        assert_eq!(museum.saved_later().3.lines().len(), 2);
     }
 
     #[tokio::test]

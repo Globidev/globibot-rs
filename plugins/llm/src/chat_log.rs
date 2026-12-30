@@ -20,6 +20,11 @@ const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Instead of the text of a message that is only that
 pub const PICTURE: &str = "[picture]";
 
+/// Said by the butler
+pub const RESTARTING: &str =
+    "The house is getting an update: we restart in 10 seconds, and will be right back.";
+pub const BACK: &str = "The update is done, we're back!";
+
 pub const CHAT_LOG_KEY: &str = "latest";
 
 /// The oldest first
@@ -93,6 +98,14 @@ impl ChatLog {
             // Older ones weren't counted
             line.message_id == Some(message_id) && (line.pictures > 0 || line.text == PICTURE)
         })
+    }
+
+    /// Whether the butler said so, and not yet that we're back
+    pub fn is_restarting(&self) -> bool {
+        let is_about_it =
+            |line: &&Line| line.member.is_none() && (line.text == RESTARTING || line.text == BACK);
+        let latest = self.0.iter().rev().find(is_about_it);
+        latest.is_some_and(|line| line.text == RESTARTING)
     }
 
     pub fn lines(&mut self) -> &VecDeque<Line> {

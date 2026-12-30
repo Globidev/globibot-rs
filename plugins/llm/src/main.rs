@@ -100,6 +100,7 @@ use settings::{LlmSettings, SETTINGS_KEY};
 use shooting::SHOOTING_KEY;
 use starboard::Starboard;
 use tokio::net::ToSocketAddrs;
+use tokio::signal::unix::{SignalKind, signal};
 use tool::ToolCtx;
 use tool_traces::{Outcome, TOOL_TRACES_KEY, ToolCallRecord, ToolTrace, ToolTraces};
 use tools::LlmTool;
@@ -338,38 +339,14 @@ async fn main() -> anyhow::Result<()> {
     let new_year = new_year::call_everyone(Arc::clone(&plugin.inner), plugin.rpc.clone());
     let nightly_lore = nightly_lore::run_every_night(Arc::clone(&plugin.inner), plugin.rpc.clone());
 
-    // ponytail: saves every channel each minute, a restart loses up to a minute of context
+    // ponytail: saves every channel each minute, a crash loses up to a minute of context
     let save_regularly = {
         let plugin = Arc::clone(&plugin.inner);
         let mut storage = storage.clone();
         async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                let lore_book = plugin.lore_book.read().clone();
-                if let Err(err) = storage.set("latest", &lore_book).await {
-                    tracing::error!("Failed to save LLM lore book: {err:?}");
-                }
-
-                if let Err(err) = storage.set(USAGE_KEY, &plugin.llm_client.usage()).await {
-                    tracing::error!("Failed to save LLM usage: {err:?}");
-                }
-
-                let tool_traces = plugin.tool_traces.lock().clone();
-                if let Err(err) = storage.set(TOOL_TRACES_KEY, &tool_traces).await {
-                    tracing::error!("Failed to save LLM tool traces: {err:?}");
-                }
-
-                let contexts = plugin
-                    .contexts_by_channel
-                    .lock()
-                    .iter()
-                    .map(|(channel_id, context)| (*channel_id, context.to_saved()))
-                    .collect_vec();
-                for (channel_id, context) in contexts {
-                    if let Err(err) = storage.set(channel_id, &context).await {
-                        tracing::error!(%channel_id, "Failed to save LLM context: {err:?}");
-                    }
-                }
+                save_lore(&plugin, &mut storage).await;
             }
         }
     };
@@ -670,9 +647,24 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let mut last_storage = storage.clone();
+    let saved_plugin = Arc::clone(&llm_plugin);
     let web_server = WebServer::new(storage, &cookie_secret, llm_plugin, plugin.rpc.clone());
 
+    // How Nomad stops us, for a new version. It waits for `kill_timeout`, in our job file
+    let mut stop_signal = signal(SignalKind::terminate())?;
+    let stopped = async {
+        stop_signal.recv().await;
+        if museum.say_restarting() {
+            tokio::time::sleep(museum::RESTART_WARNING).await;
+        }
+    };
+    museum.say_back();
+
     tokio::select! {
+        _ = stopped => {
+            tracing::info!("Asked to stop");
+        },
         _ = web_server.serve(web_addr_listen) => {
             tracing::info!("Web server has shut down");
         },
@@ -798,7 +790,56 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    save_house(&museum, &mut last_storage).await;
+    save_lore(&saved_plugin, &mut last_storage).await;
+    tracing::info!("Saved everything");
     Ok(())
+}
+
+/// What the plugin knows from Discord
+async fn save_lore(plugin: &LlmPlugin, storage: &mut RedisStorage) {
+    let lore_book = plugin.lore_book.read().clone();
+    if let Err(err) = storage.set("latest", &lore_book).await {
+        tracing::error!("Failed to save LLM lore book: {err:?}");
+    }
+
+    if let Err(err) = storage.set(USAGE_KEY, &plugin.llm_client.usage()).await {
+        tracing::error!("Failed to save LLM usage: {err:?}");
+    }
+
+    let tool_traces = plugin.tool_traces.lock().clone();
+    if let Err(err) = storage.set(TOOL_TRACES_KEY, &tool_traces).await {
+        tracing::error!("Failed to save LLM tool traces: {err:?}");
+    }
+
+    let contexts = plugin
+        .contexts_by_channel
+        .lock()
+        .iter()
+        .map(|(channel_id, context)| (*channel_id, context.to_saved()))
+        .collect_vec();
+    for (channel_id, context) in contexts {
+        if let Err(err) = storage.set(channel_id, &context).await {
+            tracing::error!(%channel_id, "Failed to save LLM context: {err:?}");
+        }
+    }
+}
+
+/// What the house saves a bit after it changes, for the last changes not to be lost
+async fn save_house(museum: &Museum, storage: &mut RedisStorage) {
+    let (bedrooms, outfits, whiteboard, chat_log) = museum.saved_later();
+    if let Err(err) = storage.set(BEDROOMS_KEY, &bedrooms).await {
+        tracing::error!("Failed to save the bedrooms: {err:?}");
+    }
+    if let Err(err) = storage.set(OUTFITS_KEY, &outfits).await {
+        tracing::error!("Failed to save the outfits: {err:?}");
+    }
+    if let Err(err) = storage.set(WHITEBOARD_KEY, &whiteboard).await {
+        tracing::error!("Failed to save the whiteboard: {err:?}");
+    }
+    if let Err(err) = storage.set(CHAT_LOG_KEY, &chat_log).await {
+        tracing::error!("Failed to save the chat of the house: {err:?}");
+    }
 }
 
 #[derive(Debug, Clone, FromRef)]

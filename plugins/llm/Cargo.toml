@@ -10,7 +10,7 @@ edition = "2024"
 globibot-core = { path = "../../globibot-core" }
 common = { package = "globibot-plugin-common", path = "../common" }
 
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
 futures = { workspace = true }
 
 anyhow = { workspace = true }
