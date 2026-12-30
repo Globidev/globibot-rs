@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { updated } from '$app/state';
   import { untrack, type Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import {
@@ -1659,6 +1660,14 @@
   }
 
   /** The keyboard goes back to the house */
+  let isUpdateShown = $state(false);
+  $effect(() => {
+    if (!updated.current) return;
+    // The rest of the release may still be on its way to the server
+    const timeout = setTimeout(() => (isUpdateShown = true), 20_000);
+    return () => clearTimeout(timeout);
+  });
+
   const houseButton = (action: () => void) => () => {
     action();
     museumDialog.focus();
@@ -3744,6 +3753,14 @@
       >
         {#if voices.notice}
           <p role="status" class="mx-auto rounded bg-black/80 px-3 py-2 text-xs">{voices.notice}</p>
+        {/if}
+        {#if isUpdateShown}
+          {@render news(
+            '🎩 The house has been improved while you were in it. Reload the page to see what’s new.',
+            () => location.reload(),
+            'Reload',
+            () => (isUpdateShown = false)
+          )}
         {/if}
         {#if isMentionShown}
           {@render news(

@@ -14,7 +14,9 @@ const config = {
 		// See https://svelte.dev/docs/kit/adapters for more information about adapters.
 		adapter: adapter({
 			fallback: 'index.html'
-		})
+		}),
+		// For pages left open to know about a new release, see `updated` in LoreMuseum.svelte
+		version: { pollInterval: 60_000 }
 	}
 };
 
