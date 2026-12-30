@@ -202,6 +202,7 @@ type ServerMessage =
       has_chat_log?: boolean;
       mall?: Mall;
       has_secrets?: boolean;
+      has_film_links?: boolean;
     }
   // Someone found one, nobody is told which. Only the first time
   | { type: 'secret_found'; id: number }
@@ -454,6 +455,7 @@ export function connectVisitors(onlorechange: () => void) {
   let wantsWallet = false;
   // Whether the plugin knows about them: without it the house has none
   let hasSecrets = $state(false);
+  let hasFilmLinks = $state(false);
   // What we found, and riddles for the rest. Null until it comes
   let secrets = $state.raw<SecretsCard | null>(null);
   // Since we last looked at them
@@ -584,6 +586,7 @@ export function connectVisitors(onlorechange: () => void) {
       mall = message.mall ?? null;
       askForWallet();
       hasSecrets = message.has_secrets ?? false;
+      hasFilmLinks = message.has_film_links ?? false;
       if (hasSecrets) void refreshSecrets();
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
@@ -1211,6 +1214,10 @@ export function connectVisitors(onlorechange: () => void) {
     },
     get movieNights() {
       return movieNights;
+    },
+    /** Whether they can have one */
+    get hasFilmLinks() {
+      return hasFilmLinks;
     },
     planMovieNight: (plan: Plan) => send({ type: 'plan_movie_night', plan }),
     changeMovieNight: (night: number, plan: Plan) =>

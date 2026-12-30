@@ -3,6 +3,8 @@ import { ARRIVAL } from './house';
 import {
   countdown,
   currentNights,
+  filmOf,
+  filmUrl,
   fromField,
   hasTicket,
   isAtMarquee,
@@ -23,6 +25,14 @@ const night = (id: number, starts_at: number): MovieNight => ({
   note: '',
   starts_at,
   tickets: [alice]
+});
+
+it('knows what the TV can play', () => {
+  const links = ['https://youtu.be/dQw4w9WgXcQ', 'https://www.twitch.tv/somebody'];
+  for (const link of links) expect(filmUrl(filmOf(link)!)).toBe(link);
+  expect(filmOf('https://www.youtube.com/live/dQw4w9WgXcQ?si=a')).toEqual(filmOf(links[0]));
+  for (const text of ['soon', 'https://twitch.tv/videos/12', 'https://youtube.com/@a/live', ''])
+    expect(filmOf(text)).toBeNull();
 });
 
 it('counts down', () => {

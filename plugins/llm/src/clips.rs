@@ -53,6 +53,9 @@ struct Clip {
     member: DiscordProfile,
     /// Whoever added it is one of them
     votes: Vec<UserId>,
+    /// The one of a movie night, before all others. It can be live, or start late: it's waited for
+    #[serde(skip)]
+    is_film: bool,
 }
 
 #[derive(Debug)]
@@ -86,6 +89,7 @@ impl Playing {
     fn until(&self) -> Instant {
         let length = match (self.length, self.clip.site) {
             (Some(length), _) => length + TAIL,
+            (None, _) if self.clip.is_film => MAX_LENGTH,
             (None, Site::Twitch) => TWITCH_CLIP + TAIL,
             (None, Site::Youtube) => UNKNOWN_LENGTH,
         };
@@ -184,11 +188,30 @@ impl Clips {
             title: title.chars().take(MAX_TITLE_CHARS).collect(),
             member: member.clone(),
             votes: vec![member.user_id],
+            is_film: false,
         });
         self.next_id += 1;
         self.sort();
         self.is_on |= is_tv_free;
         true
+    }
+
+    /// Instead of whatever is on, as soon as someone watches. The queue goes on after it
+    pub fn show_film(&mut self, host: &DiscordProfile, video: &str, title: &str) {
+        self.queue.retain(|clip| !clip.is_film);
+        self.queue.push(Clip {
+            id: self.next_id,
+            site: Site::Youtube,
+            video: video.to_owned(),
+            title: title.to_owned(),
+            member: host.clone(),
+            votes: vec![host.user_id],
+            is_film: true,
+        });
+        self.next_id += 1;
+        self.sort();
+        self.playing = None;
+        self.is_on = true;
     }
 
     /// Or takes the vote back
@@ -257,7 +280,7 @@ impl Clips {
 
     fn sort(&mut self) {
         self.queue
-            .sort_by_key(|clip| (std::cmp::Reverse(clip.votes.len()), clip.id));
+            .sort_by_key(|clip| (!clip.is_film, std::cmp::Reverse(clip.votes.len()), clip.id));
     }
 }
 
@@ -358,6 +381,29 @@ mod tests {
         clips.add(&member(1), (Site::Twitch, "FunnyClip-1_a"), "", false);
         assert!(!clips.update(true, Instant::now()));
         assert!(clips.start() && clips.update(true, Instant::now()));
+    }
+
+    #[test]
+    fn a_film_comes_first_and_is_waited_for() {
+        let mut clips = Clips::default();
+        let now = Instant::now();
+        for video in ["video-----1", "video-----2"] {
+            add(&mut clips, 1, video);
+        }
+        clips.update(true, now);
+        clips.show_film(&member(9), "the-film---", "The Bird");
+        // Nobody is there yet, and votes don't change that
+        assert!(add(&mut clips, 3, "video-----2") && !clips.update(false, now));
+        assert!(clips.update(true, now));
+        assert_eq!(
+            (on(&clips), clips.title()),
+            (Some("the-film---"), Some("The Bird"))
+        );
+        // The stream is late
+        let later = now + LEAD + UNKNOWN_LENGTH * 10;
+        assert!(!clips.update(true, later));
+        assert!(clips.set_length(2, 60.0) && clips.update(true, later));
+        assert_eq!(on(&clips), Some("video-----2"));
     }
 
     #[test]

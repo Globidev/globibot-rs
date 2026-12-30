@@ -3617,6 +3617,7 @@
       nights={visitors.movieNights}
       ownUserId={authStore.user?.user_id}
       isAdmin={visitors.canAnswerIdeas}
+      hasLinks={visitors.hasFilmLinks}
       onplan={visitors.planMovieNight}
       onchange={visitors.changeMovieNight}
       oncancel={visitors.cancelMovieNight}

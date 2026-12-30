@@ -57,7 +57,7 @@ use crate::{
     instruments::{Instruments, Note},
     karaoke::{self, Karaoke},
     laser_tag::{self, LaserTag},
-    movie_nights::{MovieNights, Night, Plan},
+    movie_nights::{Film, Link, MovieNights, Night, Plan},
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
     pets::{self, Pets},
@@ -322,7 +322,7 @@ fn audience(visitors: &BTreeMap<u64, Visitor>, screen: usize) -> Vec<UserId> {
 }
 
 /// `None` if Twitch can't have it
-fn channel_name(text: &str) -> Option<String> {
+pub fn channel_name(text: &str) -> Option<String> {
     let is_valid = (1..=MAX_CHANNEL_CHARS).contains(&text.len())
         && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     is_valid.then(|| text.to_ascii_lowercase())
@@ -896,6 +896,8 @@ enum ToVisitor<'a> {
         has_chat_log: bool,
         /// Same for the secrets, which come from `/secrets`
         has_secrets: bool,
+        /// Movie nights can have one
+        has_film_links: bool,
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
         cookbook: Option<MessageId>,
@@ -1369,13 +1371,46 @@ impl Museum {
         self.people.lock().movie_nights.clone()
     }
 
-    /// What there is to say on Discord by now
+    /// What there is to say on Discord by now. Also starts the films that have a link
     pub fn take_movie_posts(&self, now: u64) -> Vec<String> {
-        let (posts, has_changed) = self.people.lock().movie_nights.take_posts(now);
+        let mut people = self.people.lock();
+        let (posts, has_changed) = people.movie_nights.take_posts(now);
         if has_changed {
             self.movie_nights_changed.notify_one();
         }
+        for film in people.movie_nights.take_films() {
+            self.play_film(&mut people, film);
+        }
         posts
+    }
+
+    /// In the cinema, instead of what's on. The stream of a member still goes first
+    fn play_film(&self, people: &mut People, film: Film) {
+        const CINEMA: usize = 0;
+        let has_audience =
+            people.stream.is_none() && !audience(&people.visitors, CINEMA).is_empty();
+        let Screen { tv, clips } = &mut people.screens[CINEMA];
+        match film.link {
+            Link::Twitch { channel } => {
+                *tv = channel_name(&channel).map(|channel| Tv {
+                    channel,
+                    member: film.host,
+                });
+                self.send(ToVisitor::Tuned {
+                    screen: CINEMA,
+                    tv: tv.as_ref(),
+                });
+                clips.stop();
+            }
+            Link::Youtube { video } => clips.show_film(&film.host, &video, &film.title),
+        }
+        let now = Instant::now();
+        clips.update(has_audience, now);
+        self.clips_changed.notify_one();
+        self.send(ToVisitor::ClipsChanged {
+            screen: CINEMA,
+            clips: clips.view(now),
+        });
     }
 
     /// Same for the drawing
@@ -2624,6 +2659,7 @@ impl Museum {
             movie_nights: people.movie_nights.all(unix_now()),
             has_chat_log: true,
             has_secrets: true,
+            has_film_links: true,
             pets: people.pets.view(now),
             cookbook: people.cookbook,
             instruments: &people.instruments,
@@ -3873,6 +3909,43 @@ mod tests {
         museum.receive(1, &member(), message(cancel));
         let changed = parse(&messages.try_recv().unwrap());
         assert_eq!(changed["movie_nights"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_cinema_plays_the_film_of_a_movie_night() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json| museum.receive(1, &member(), message(json));
+        let mut seated = pose(0.0);
+        seated["seat"] = json!(0);
+        send(json!({ "type": "move", "pose": seated }));
+        send(json!({ "type": "tune", "screen": 0, "channel": "before" }));
+        let starts_at = unix_now() + 3600;
+        for (link, expected) in [
+            (
+                json!({ "site": "youtube", "video": "video-----1" }),
+                "clips",
+            ),
+            (json!({ "site": "twitch", "channel": "Somebody" }), "tuned"),
+        ] {
+            let plan =
+                json!({ "title": "The Bird", "note": "", "link": link, "starts_at": starts_at });
+            send(json!({ "type": "plan_movie_night", "plan": plan }));
+            while messages.try_recv().is_ok() {}
+            museum.take_movie_posts(starts_at);
+            let first = parse(&messages.try_recv().unwrap());
+            if expected == "clips" {
+                assert_eq!(first["clips"]["playing"]["clip"]["title"], "The Bird");
+            } else {
+                assert_eq!(first["tv"]["channel"], "somebody");
+                let clips = parse(&messages.try_recv().unwrap());
+                assert!(clips["clips"]["playing"].is_null());
+            }
+            let id = museum.people.lock().movie_nights.all(unix_now()).len();
+            assert_eq!(id, 1);
+            let night = if expected == "clips" { 1 } else { 2 };
+            send(json!({ "type": "cancel_movie_night", "night": night }));
+        }
     }
 
     #[tokio::test]

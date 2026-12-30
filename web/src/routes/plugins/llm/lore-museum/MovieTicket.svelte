@@ -1,6 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { countdown, dateOf, hasTicket, isShowing, type MovieNight } from './movie-nights';
+  import {
+    countdown,
+    dateOf,
+    filmUrl,
+    hasTicket,
+    isShowing,
+    type MovieNight
+  } from './movie-nights';
 
   type Props = {
     night: MovieNight;
@@ -51,7 +58,13 @@
       {/each}
     </p>
   {/if}
-  <p class="text-xs opacity-80">Hosted by {night.host.username}</p>
+  <p class="text-xs opacity-80">
+    Hosted by {night.host.username}{#if night.link}, plays by itself:
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- another website -->
+      <a href={filmUrl(night.link)} target="_blank" rel="noopener noreferrer" class="underline"
+        >{night.link.site === 'youtube' ? 'on YouTube' : `${night.link.channel} on Twitch`}</a
+      >{/if}
+  </p>
   <div
     class="flex items-center justify-between gap-3 border-t border-dashed border-current/40 pt-2"
   >

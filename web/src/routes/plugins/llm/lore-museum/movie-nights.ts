@@ -1,11 +1,29 @@
 // The marquee between the entrance and the cinema: the next movie night, planned by anyone. The llm
-// plugin (`movie_nights.rs`) keeps them and who has a ticket, and calls these on Discord. The host
-// plays the film with what the cinema has
+// plugin (`movie_nights.rs`) keeps them and who has a ticket, and calls these on Discord. With a link,
+// it puts it on the TV of the cinema at the start. Otherwise the host plays the film
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { createBulbs } from './casino-hall';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { HOUSE_HEIGHT } from './house';
+import { videoOf } from './karaoke';
+import { parseChannel } from './tv';
+
+/** What the TV of the cinema can play by itself. Same as in the llm plugin */
+export type FilmLink = { site: 'twitch'; channel: string } | { site: 'youtube'; video: string };
+
+/** From a link, null when the TV can't play it */
+export function filmOf(text: string): FilmLink | null {
+  const video = videoOf(text);
+  if (video) return { site: 'youtube', video };
+  // Not a name alone: any word could be one
+  const channel = text.includes('/') ? parseChannel(text) : null;
+  return channel ? { site: 'twitch', channel } : null;
+}
+export const filmUrl = (link: FilmLink) =>
+  link.site === 'youtube'
+    ? `https://youtu.be/${link.video}`
+    : `https://www.twitch.tv/${link.channel}`;
 
 /** Same as in the llm plugin */
 export type MovieNight = {
@@ -14,12 +32,14 @@ export type MovieNight = {
   title: string;
   /** Or a link. Can be empty */
   note: string;
+  /** Older plugins have none */
+  link?: FilmLink | null;
   /** In seconds since 1970 */
   starts_at: number;
   /** The host has the first one */
   tickets: DiscordMember[];
 };
-export type Plan = Pick<MovieNight, 'title' | 'note' | 'starts_at'>;
+export type Plan = Pick<MovieNight, 'title' | 'note' | 'link' | 'starts_at'>;
 
 /** Same as in the llm plugin, like all of these */
 export const MAX_TITLE_CHARS = 60;

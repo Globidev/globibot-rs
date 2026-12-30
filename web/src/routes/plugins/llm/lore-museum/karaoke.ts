@@ -108,6 +108,8 @@ export function followSong(options: {
     let followed = 0;
     let hasStarted = false;
     let length = 0;
+    // Then its time is the one of the stream, and it has no length
+    let isLive = false;
     let sentVolume: number | undefined;
 
     const post = (message: object) =>
@@ -140,7 +142,13 @@ export function followSong(options: {
       }
       const wanted = Math.max(songAt(karaoke, now) - VOICE_DELAY_SECONDS, 0);
       const isOff = Math.abs(wanted - at) > MAX_DRIFT_SECONDS;
-      if (state !== PLAYING || !playing.is_playing || !isOff || now - soughtAt < SEEK_EVERY_MS)
+      if (
+        isLive ||
+        state !== PLAYING ||
+        !playing.is_playing ||
+        !isOff ||
+        now - soughtAt < SEEK_EVERY_MS
+      )
         return;
       soughtAt = now;
       command('seekTo', wanted, true);
@@ -171,7 +179,8 @@ export function followSong(options: {
       if (event === 'onError' && options.isOurs()) options.onerror?.();
       if (event !== 'initialDelivery' && event !== 'infoDelivery') return;
       state = info?.playerState ?? state ?? -1;
-      if (info?.duration > 0 && !length) {
+      isLive = info?.videoData?.isLive ?? isLive;
+      if (info?.duration > 0 && !length && !isLive) {
         length = info.duration;
         options.onlength?.(length);
       }

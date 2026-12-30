@@ -1,7 +1,7 @@
 //! The marquee of the Movie House: people plan a film (or anything to watch together) for a time,
 //! others take a ticket, and whoever has one is called on Discord ten minutes before, and when it
-//! starts. Posts go to the general channel (`LLM_LOUNGE_CHANNEL_ID`). Playing the film is up to the
-//! host, with what the cinema has.
+//! starts. Posts go to the general channel (`LLM_LOUNGE_CHANNEL_ID`). With a link, the TV of the
+//! cinema plays it then. Otherwise that's up to the host, with what the cinema has.
 
 use std::{sync::Arc, time::Duration};
 
@@ -12,7 +12,12 @@ use globibot_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{museum::Museum, nightly_lore::HOUSE_URL, unix_now};
+use crate::{
+    karaoke::is_youtube_video,
+    museum::{Museum, channel_name},
+    nightly_lore::HOUSE_URL,
+    unix_now,
+};
 
 /// Same on the website, like all of these. Messages have to stay below `MAX_MESSAGE_BYTES`
 const MAX_TITLE_CHARS: usize = 60;
@@ -34,6 +39,36 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 
 pub const NIGHTS_KEY: &str = "latest";
 
+/// What the TV of the cinema can play by itself
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "site", rename_all = "snake_case")]
+pub enum Link {
+    Twitch {
+        channel: String,
+    },
+    /// Its id. Also of a live one
+    Youtube {
+        video: String,
+    },
+}
+
+impl Link {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Twitch { channel } => channel_name(channel).is_some(),
+            Self::Youtube { video } => is_youtube_video(video),
+        }
+    }
+}
+
+/// For the cinema, now
+#[derive(Debug, Clone)]
+pub struct Film {
+    pub link: Link,
+    pub title: String,
+    pub host: DiscordProfile,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Night {
     id: u32,
@@ -41,6 +76,8 @@ pub struct Night {
     title: String,
     /// Or a link. Can be empty
     note: String,
+    #[serde(default)]
+    link: Option<Link>,
     /// In seconds since 1970, like everything here
     starts_at: u64,
     /// The host has the first one
@@ -61,6 +98,9 @@ pub struct MovieNights {
     /// For the general channel, sent by [`run`]
     #[serde(skip)]
     posts: Vec<String>,
+    /// For the cinema
+    #[serde(skip)]
+    films: Vec<Film>,
 }
 
 impl StorageValue for MovieNights {
@@ -74,12 +114,18 @@ impl StorageValue for MovieNights {
 pub struct Plan {
     title: String,
     note: String,
+    /// Older pages have none
+    #[serde(default)]
+    link: Option<Link>,
     starts_at: u64,
 }
 
 impl Plan {
-    /// On one line each. `None` when they can't be
+    /// On one line each. `None` when they can't be, or the link isn't one
     fn texts(&self) -> Option<(String, String)> {
+        if self.link.as_ref().is_some_and(|link| !link.is_valid()) {
+            return None;
+        }
         let cleaned = |text: &str, max: usize| {
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             let is_text = text.chars().count() <= max && !text.chars().any(char::is_control);
@@ -172,6 +218,7 @@ impl MovieNights {
             host: host.clone(),
             title,
             note,
+            link: plan.link.clone(),
             starts_at,
             tickets: vec![host.clone()],
             // They've just read about it
@@ -203,6 +250,7 @@ impl MovieNights {
         };
         night.title = title;
         night.note = note;
+        night.link = plan.link.clone();
         if has_moved {
             let at = plan.starts_at;
             night.starts_at = at;
@@ -261,6 +309,13 @@ impl MovieNights {
             let text = if !night.was_started && now >= at {
                 night.was_called = true;
                 night.was_started = true;
+                if let Some(link) = night.link.clone().filter(|_| now < at + LATE_SECS) {
+                    self.films.push(Film {
+                        link,
+                        title: night.title.clone(),
+                        host: night.host.clone(),
+                    });
+                }
                 (now < at + LATE_SECS).then(|| {
                     format!("🍿 **{title}** is starting now, in the cinema of the {house}!")
                 })
@@ -276,6 +331,11 @@ impl MovieNights {
             posts.extend(text.into_iter().flat_map(|text| night.call(&text, None)));
         }
         (posts, has_changed)
+    }
+
+    /// What starts now, once [`Self::take_posts`] saw it
+    pub fn take_films(&mut self) -> Vec<Film> {
+        std::mem::take(&mut self.films)
     }
 }
 
@@ -316,8 +376,45 @@ mod tests {
         Plan {
             title: title.into(),
             note: String::new(),
+            link: None,
             starts_at,
         }
+    }
+
+    #[test]
+    fn links_play_once_at_the_start() {
+        let mut nights = MovieNights::default();
+        let alice = member(1);
+        let channel = |channel: &str| Link::Twitch {
+            channel: channel.into(),
+        };
+        let mut plan = plan("A", NOW + HOUR);
+        for link in [
+            channel("a/b"),
+            Link::Youtube {
+                video: "short".into(),
+            },
+        ] {
+            plan.link = Some(link);
+            assert!(!nights.plan(&alice, &plan, NOW));
+        }
+        plan.link = Some(channel("somebody"));
+        assert!(nights.plan(&alice, &plan, NOW));
+        nights.take_posts(NOW + HOUR - 1);
+        assert!(nights.take_films().is_empty());
+        let json = serde_json::to_string(&nights).unwrap();
+        for (late, count) in [(0, 1), (LATE_SECS, 0)] {
+            let mut nights: MovieNights = serde_json::from_str(&json).unwrap();
+            nights.take_posts(NOW + HOUR + late);
+            assert_eq!(nights.take_films().len(), count);
+            nights.take_posts(NOW + HOUR + late + 5);
+            assert!(nights.take_films().is_empty());
+        }
+        // Without one
+        plan.link = None;
+        assert!(nights.change(alice.user_id, false, 1, &plan, NOW));
+        nights.take_posts(NOW + HOUR);
+        assert!(nights.take_films().is_empty());
     }
 
     #[test]

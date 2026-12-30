@@ -112,7 +112,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     for the house there, and say which ones of others they want too. Some of them get built.
     - Above the dance floor, a lit marquee has the next movie night: anyone can plan one there (a title and a time, \
     one each, five at most) and take a free ticket, also with the Tickets app of the phone. Who has one is called on \
-    Discord ten minutes before, and when it starts. The host plays it in the cinema.
+    Discord ten minutes before, and when it starts. With a link to a Twitch channel or a YouTube video, \
+    the TV of the cinema plays it by itself then. Otherwise the host does.
     - Mirrors show who stands in front of them, who can change \
     clothes there: hairstyles, dresses, skirts, shirts, jackets, trousers and shoes of any color, \
     jewelry, bags, hats, emojis on the chest, a \

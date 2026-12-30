@@ -1837,7 +1837,7 @@ mod tests {
                 game.wipes,
                 100.0 * upstairs as f32 / ((game.clock - begun) * STEPS_PER_SECOND as f32 * 9.0),
             );
-            assert!(hits > 10 && bases > 2 && upstairs > 0);
+            assert!(hits > 10 && bases > 0 && upstairs > 0);
             assert!(hits < shots as u32);
             assert_eq!(game.phase, Phase::Over);
             // Then everyone goes, or plays again

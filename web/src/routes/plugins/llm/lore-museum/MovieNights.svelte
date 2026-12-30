@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { lookUpVideo } from './karaoke';
   import {
     currentNights,
     dateOf,
+    filmOf,
+    filmUrl,
     fromField,
     isShowing,
     MAX_AHEAD_SECS,
@@ -22,14 +25,25 @@
     ownUserId: string | undefined;
     /** Can change all of them */
     isAdmin: boolean;
+    /** Whether the TV can play them by itself */
+    hasLinks: boolean;
     onplan: (plan: Plan) => void;
     onchange: (id: number, plan: Plan) => void;
     oncancel: (id: number) => void;
     onhold: (id: number, isHeld: boolean) => void;
     onclose: () => void;
   };
-  const { nights, ownUserId, isAdmin, onplan, onchange, oncancel, onhold, onclose }: Props =
-    $props();
+  const {
+    nights,
+    ownUserId,
+    isAdmin,
+    hasLinks,
+    onplan,
+    onchange,
+    oncancel,
+    onhold,
+    onclose
+  }: Props = $props();
 
   let now = $state(Date.now() / 1000);
   $effect(() => {
@@ -43,6 +57,22 @@
 
   let title = $state('');
   let note = $state('');
+  let link = $state('');
+  let film = $derived(filmOf(link));
+  // What its owner says about playing it here
+  let refused = $state<{ video: string; problem: string } | null>(null);
+  $effect(() => {
+    if (film?.site !== 'youtube') return;
+    const { video } = film;
+    void lookUpVideo(video).then(({ problem }) => {
+      if (problem) refused = { video, problem };
+    });
+  });
+  let linkProblem = $derived.by(() => {
+    if (!link.trim()) return null;
+    if (!film) return 'Only a Twitch channel or a YouTube video, by its link.';
+    return film.site === 'youtube' && refused?.video === film.video ? refused.problem : null;
+  });
   let startsAt = $state(toField(nextEvening(Date.now() / 1000)));
   // The one we change, null for a new one
   let changedId = $state<number | null>(null);
@@ -56,19 +86,22 @@
   );
   let isFormShown = $derived(changed ? true : !own && current.length < MAX_NIGHTS);
 
+  let canSubmit = $derived(isInTime && title.trim() !== '' && !linkProblem);
+
   function reset() {
     changedId = null;
-    [title, note, startsAt] = ['', '', toField(nextEvening(Date.now() / 1000))];
+    [title, note, link, startsAt] = ['', '', '', toField(nextEvening(Date.now() / 1000))];
   }
   function change(night: MovieNight) {
     changedId = night.id;
     [title, note, startsAt] = [night.title, night.note, toField(night.starts_at)];
+    link = night.link ? filmUrl(night.link) : '';
   }
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!isInTime || !title.trim()) return;
+    if (!canSubmit) return;
     const starts_at = changed && !hasMoved ? changed.starts_at : time;
-    const plan = { title: title.trim(), note: note.trim(), starts_at };
+    const plan = { title: title.trim(), note: note.trim(), link: film, starts_at };
     if (changed) onchange(changed.id, plan);
     else onplan(plan);
     reset();
@@ -163,7 +196,7 @@
           </span>
         </label>
         <label class="flex flex-col gap-1">
-          A note or a link, if you like
+          A note, if you like
           <input
             bind:value={note}
             maxlength={MAX_NOTE_CHARS}
@@ -171,11 +204,33 @@
             class="rounded border border-amber-200/30 bg-black/30 p-2 text-base"
           />
         </label>
+        {#if hasLinks}
+          <label class="flex flex-col gap-1">
+            A Twitch or YouTube link, if you like
+            <input
+              bind:value={link}
+              type="url"
+              placeholder="https://www.twitch.tv/…"
+              aria-describedby="nights-link"
+              aria-invalid={linkProblem !== null}
+              class="rounded border border-amber-200/30 bg-black/30 p-2 text-base"
+            />
+            <span
+              id="nights-link"
+              class="text-xs {linkProblem ? 'text-red-300' : 'text-amber-100/80'}"
+            >
+              {linkProblem ??
+                'The TV of the cinema plays it by itself when it starts, instead of what is on.'}
+            </span>
+          </label>
+        {/if}
         <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
           <span class="text-amber-100/80">
             {changed
               ? 'If the time changes, whoever has a ticket is told on Discord.'
-              : 'It gets posted on Discord. You play it: stream or share your screen on the TV of the cinema.'}
+              : film
+                ? 'It gets posted on Discord.'
+                : 'It gets posted on Discord. You play it: stream or share your screen on the TV of the cinema.'}
           </span>
           <span class="ml-auto flex gap-2">
             {#if changed}
@@ -188,7 +243,7 @@
               </button>
             {/if}
             <button
-              disabled={!isInTime || !title.trim()}
+              disabled={!canSubmit}
               class="cursor-pointer rounded bg-amber-400 px-3 py-1.5 text-sm font-semibold text-amber-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {changed ? 'Save' : '🎬 Put it on the marquee'}
