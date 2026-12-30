@@ -7,8 +7,11 @@ import { DIVIDER, HOUSE_HEIGHT, TREE } from './house';
 import { glow, place } from './living-room';
 import { countdown } from './movie-nights';
 import {
+  awaitedRule,
   ceremonySeconds,
+  nextStep,
   playersOf,
+  rulesOf,
   slopImage,
   THROWS,
   winnerOf,
@@ -23,6 +26,10 @@ import { fitIn } from './starboard';
 export const SLOP_BOARD = { x: DIVIDER.x + 0.12, y: 3.06, z: -10.05, width: 8.4, height: 3.44 };
 const PIXELS = { width: 2520, height: 1032 };
 const HEADER = 112;
+/** Under the header, once there are some */
+const RULES_HEIGHT = 84;
+/** For how long what's announced takes the whole board */
+const REVEAL_SECONDS = 40;
 const GAP = 24;
 const CAPTION = 74;
 // ponytail: more than that are only in the panel
@@ -34,8 +41,8 @@ const REACH = 9.5;
 type Card = { x: number; y: number; width: number; height: number };
 
 /** As large as they can be, all of the same size */
-export function cardsFor(count: number): Card[] {
-  const [width, height] = [PIXELS.width - GAP, PIXELS.height - HEADER - GAP];
+export function cardsFor(count: number, top = HEADER): Card[] {
+  const [width, height] = [PIXELS.width - GAP, PIXELS.height - top - GAP];
   const sizeWith = (columns: number) => {
     const rows = Math.ceil(count / columns);
     const cell = { width: width / columns - GAP, height: height / rows - GAP };
@@ -53,7 +60,7 @@ export function cardsFor(count: number): Card[] {
     const left = ((columns - inRow) * (cell.width + GAP)) / 2;
     return {
       x: GAP + left + (i % columns) * (cell.width + GAP),
-      y: HEADER + row * (cell.height + GAP),
+      y: top + row * (cell.height + GAP),
       ...cell
     };
   });
@@ -88,7 +95,9 @@ export function slopSign(slop: SlopOff | null, now: number): string[] {
     if (winner) return ['★ Slop-Off champion ★', winner.member.username, 'Swarm it!'];
     if (isVoteOver(now)) return ['★ Slop-Off ★', 'And the winner is…', 'Come to the cinema'];
     const step = slopStep(now);
-    const next = SLOP_STEPS[step + 1];
+    const next = nextStep(slop, now)!;
+    const awaited = awaitedRule(slop, now);
+    if (awaited) return ['★ Slop-Off ★', awaited.name, 'Any moment now'];
     const when = countdown({ starts_at: next.at }, now);
     if (next === SLOP_STEPS.at(-1)) {
       const count = slop?.votes ?? 0;
@@ -98,7 +107,9 @@ export function slopSign(slop: SlopOff | null, now: number): string[] {
     const isSoon = next.at - now < 86_400;
     const before = isSoon ? '★ Slop-Off tonight ★' : '★ Slop-Off ★';
     const title = step === -1 ? before : `★ Slop-Off: ${SLOP_STEPS[step].name} ★`;
-    return [title, `${next.name} ${when}`, next.todo];
+    const rules = rulesOf(slop).map(({ text }) => text);
+    const must = rules.length > 0 ? `Must have: ${rules.join(' + ')}` : next.todo;
+    return [title, `${next.name} ${when}`, must];
   };
   return lines().map((line) => line.toLocaleUpperCase());
 }
@@ -142,20 +153,62 @@ export function createSlopBoard() {
     context.fillText(line, x, y, maxWidth);
   }
 
-  function drawHeader(now: number) {
+  function drawHeader(slop: SlopOff | null, now: number) {
     context.textBaseline = 'middle';
     context.textAlign = 'left';
     context.fillStyle = '#ffffff';
     text('🔴 SLOP-OFF LIVE', 36, HEADER / 2, 900, 60);
-    const next = SLOP_STEPS[slopStep(now) + 1];
+    const next = nextStep(slop, now);
+    const awaited = awaitedRule(slop, now);
     context.textAlign = 'right';
     context.fillStyle = '#e9d5ff';
-    const coming = next ? `Next: ${next.name}, ${clock(next.at)}` : 'Thank you for the slop';
+    const planned = next ? `Next: ${next.name}, ${clock(next.at)}` : 'Thank you for the slop';
+    const coming = awaited ? `${awaited.name}: any moment now` : planned;
     text(coming, PIXELS.width - 36, HEADER / 2, 1300, 48);
   }
 
+  /** What every game must have, next to each other */
+  function drawRules(rules: ReturnType<typeof rulesOf>) {
+    const wide = (PIXELS.width - GAP) / rules.length;
+    rules.forEach(({ icon, text: rule }, i) => {
+      const x = GAP + i * wide;
+      context.fillStyle = '#fbbf24';
+      context.beginPath();
+      context.roundRect(x, HEADER - 8, wide - GAP, RULES_HEIGHT - 12, 16);
+      context.fill();
+      context.fillStyle = '#2a1a4a';
+      context.textAlign = 'center';
+      const middle = HEADER - 8 + (RULES_HEIGHT - 12) / 2;
+      text(`${icon} ${rule}`, x + (wide - GAP) / 2, middle, wide - GAP - 40, 48);
+    });
+  }
+
+  function drawReveal({ icon, name, text: rule }: ReturnType<typeof rulesOf>[number]) {
+    const middle = PIXELS.width / 2;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillStyle = '#fbbf24';
+    text(`${icon} ${name.toLocaleUpperCase()} ${icon}`, middle, 210, 2300, 110);
+    context.fillStyle = '#ffffff';
+    // On two lines when it's long
+    context.font = `800 200px ${FONT}`;
+    const words = rule.split(' ');
+    const isLong = words.length > 1 && context.measureText(rule).width > 2300;
+    const half = isLong
+      ? words.findIndex((_, i) => words.slice(0, i + 1).join(' ').length >= rule.length / 2)
+      : -1;
+    const cut = Math.max(half, 1);
+    const lines = isLong ? [words.slice(0, cut).join(' '), words.slice(cut).join(' ')] : [rule];
+    lines.forEach((line, i) =>
+      text(line, middle, 570 + (i - (lines.length - 1) / 2) * 210, 2300, isLong ? 170 : 200)
+    );
+    context.fillStyle = '#d8b4fe';
+    text('Every game must have it', middle, 900, 2300, 70);
+  }
+
   /** Until someone posts something */
-  function drawSchedule(now: number) {
+  function drawSchedule(slop: SlopOff | null, now: number) {
+    const rules = rulesOf(slop);
     const poster = imageOf(slopOffPoster);
     const area = { x: 60, y: HEADER + 90, width: 1240, height: 680 };
     if (poster) {
@@ -176,8 +229,9 @@ export function createSlopBoard() {
       text(clock(at), 1380, y, 170, 52);
       context.fillStyle = '#ffffff';
       text(name, 1570, y - 22, 880, 48);
-      context.fillStyle = '#d8b4fe';
-      text(todo, 1570, y + 28, 880, 34, false);
+      const rule = rules.find(({ step }) => step === i)?.text;
+      context.fillStyle = rule ? '#fbbf24' : '#d8b4fe';
+      text(rule ?? todo, 1570, y + 28, 880, rule ? 40 : 34, rule !== undefined);
     });
     context.globalAlpha = 1;
   }
@@ -239,27 +293,31 @@ export function createSlopBoard() {
   let shownSlop: SlopOff | null | undefined;
   let cards: Card[] = [];
   let players: SlopEntry[] = [];
-  function draw(slop: SlopOff | null, now: number) {
+  function draw(slop: SlopOff | null, now: number, realNow: number) {
     const turn = Math.floor((now * 1000) / PICTURE_MS);
     const isTurning = players.some(({ posts }) => (posts.at(-1)?.media.length ?? 0) > 1);
     // Whether something is new anymore, too
-    const key = `${slopStep(now)} ${isTurning ? turn : Math.floor(now / 30)}`;
+    const rules = rulesOf(slop);
+    const revealed = rules.findLast(({ at }) => Math.abs(realNow - at) < REVEAL_SECONDS);
+    const key = `${slopStep(now)} ${isTurning ? turn : Math.floor(now / 30)} ${revealed?.at}`;
     if (key === shownKey && slop === shownSlop && !hasNewImage) return;
     [shownKey, shownSlop, hasNewImage] = [key, slop, false];
     players = playersOf(slop).slice(0, MAX_CARDS);
-    cards = cardsFor(players.length);
+    cards = cardsFor(players.length, HEADER + (rules.length > 0 ? RULES_HEIGHT : 0));
     const background = context.createLinearGradient(0, 0, PIXELS.width, PIXELS.height);
     background.addColorStop(0, '#1e1040');
     background.addColorStop(1, '#4a1450');
     context.fillStyle = background;
     context.fillRect(0, 0, PIXELS.width, PIXELS.height);
-    drawHeader(now);
-    if (players.length === 0) drawSchedule(now);
+    texture.needsUpdate = true;
+    if (revealed) return drawReveal(revealed);
+    drawHeader(slop, now);
+    if (players.length === 0) drawSchedule(slop, now);
+    else if (rules.length > 0) drawRules(rules);
     const winner = slop?.winner?.user_id;
     players.forEach((entry, i) =>
       drawCard(entry, cards[i], now, turn, entry.member.user_id === winner)
     );
-    texture.needsUpdate = true;
   }
 
   return {
@@ -284,9 +342,10 @@ export function createSlopBoard() {
       });
       throwing.add(kind, new THREE.Vector3(from.x, from.y, from.z), at);
     },
-    /** `now` is in milliseconds, of the evening. `realNow` of who wins, who isn't in a preview */
+    /** `now` is in milliseconds, of the evening. `realNow` is for who wins and what's announced,
+     * which aren't in a preview */
     update(slop: SlopOff | null, now: number, realNow: number, seconds: number, isStill: boolean) {
-      draw(slop, now / 1000);
+      draw(slop, now / 1000, realNow / 1000);
       throwing.update(seconds);
       const party_ = isStill ? null : ceremonySeconds(slop, realNow / 1000);
       party.update(winnerOf(slop)?.member.username ?? null, party_);

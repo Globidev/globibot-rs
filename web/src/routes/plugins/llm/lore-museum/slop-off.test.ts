@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { cardsFor, SLOP_BOARD, slopSign, spotOnBoard } from './slop-board';
-import { ceremonySeconds, type SlopOff } from './slop-live.svelte';
+import { awaitedRule, ceremonySeconds, nextStep, type SlopOff } from './slop-live.svelte';
 import { checkInOf, isSlopOff, isVoteOpen, SLOP_STEPS, shiftTo, slopStep } from './slop-off';
 
 const [ELEMENT, , , , , , VOTE, WINNER] = SLOP_STEPS.map(({ at }) => at);
@@ -58,6 +58,25 @@ it('says what comes next on the marquee', () => {
   expect(slopSign(over, WINNER + 90)[1]).toBe('ALICE');
   const seconds = [59, 61, 400].map((after) => ceremonySeconds(over, WINNER + after));
   expect(seconds).toEqual([0, 1, null]);
+});
+
+it('waits for the admin to announce what games must have', () => {
+  const banana = { text: 'A banana', at: 5 };
+  const told = (...rules: SlopOff['rules'] & object): SlopOff => ({ ...slop(), rules });
+  // Older plugins can't
+  expect(awaitedRule(slop(), ELEMENT + 5)).toBeNull();
+  expect(slopSign(told(null, null), ELEMENT + 5)).toEqual([
+    '★ SLOP-OFF ★',
+    'THE KEY ELEMENT',
+    'ANY MOMENT NOW'
+  ]);
+  expect(slopSign(told(null, null), ELEMENT + 1000)[1]).toMatch(/^CHECK-IN 1 IN/);
+  expect(slopSign(told(banana, null), ELEMENT + 5)[2]).toBe('MUST HAVE: A BANANA');
+  // Before its time
+  expect(nextStep(told(banana, null), ELEMENT - 5)?.name).toBe('Check-in 1');
+  expect(nextStep(told(banana, null), SLOP_STEPS[2].at)?.name).toBe('The curveball');
+  expect(awaitedRule(told(banana, null), SLOP_STEPS[3].at)?.name).toBe('The curveball');
+  expect(awaitedRule(told(banana, banana), SLOP_STEPS[3].at)).toBeNull();
 });
 
 it('has a place for every game, apart from the others', () => {

@@ -1,6 +1,6 @@
 //! The Slop-Off of January 2, 2027, live in the Movie House: what its players post in
 //! `LLM_SLOP_SUBMISSIONS_CHANNEL_ID` is on a board, a few seconds later. Everyone throws things at
-//! the games and votes for one, and the admin names the winner.
+//! the games and votes for one, and the admin announces what every game must have, and the winner.
 //!
 //! Messages are read as they come, not with Discord's search, which only knows them later. It's only
 //! for what was posted while we were down.
@@ -37,6 +37,11 @@ const VOTES_UNTIL: u64 = 1_798_931_700;
 /// What can be thrown at a game: a flame, or a tomato. Same on the website
 const THROWS: usize = 2;
 const THROW_EVERY: Duration = Duration::from_millis(250);
+
+/// What the admin announces that every game must have: the key element, and the curveball. Same on
+/// the website
+const RULES: usize = 2;
+const MAX_RULE_CHARS: usize = 80;
 
 const MAX_TEXT_CHARS: usize = 300;
 const MAX_LINKS: usize = 3;
@@ -87,6 +92,12 @@ pub struct Winner {
     at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Rule {
+    text: String,
+    at: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Saved {
     /// In the order they first posted
@@ -94,6 +105,9 @@ pub struct Saved {
     /// Who voted, and for whom
     votes: Vec<(UserId, UserId)>,
     winner: Option<Winner>,
+    /// `None` until they're announced
+    #[serde(default)]
+    rules: [Option<Rule>; RULES],
 }
 
 impl StorageValue for Saved {
@@ -148,6 +162,7 @@ struct View<'a> {
     votes: usize,
     own_vote: Option<UserId>,
     winner: Option<&'a Winner>,
+    rules: &'a [Option<Rule>; RULES],
     is_admin: bool,
 }
 
@@ -270,6 +285,20 @@ impl Saved {
         true
     }
 
+    /// At any time, again to change it. `None` when it was a mistake
+    fn announce(&mut self, kind: usize, text: Option<&str>, now: u64) -> bool {
+        let Some(rule) = self.rules.get_mut(kind) else {
+            return false;
+        };
+        let text = text.map(|text| text.split_whitespace().join(" "));
+        let is_fine = |text: &String| (1..=MAX_RULE_CHARS).contains(&text.chars().count());
+        if !text.as_ref().is_none_or(is_fine) {
+            return false;
+        }
+        *rule = text.map(|text| Rule { text, at: now });
+        true
+    }
+
     fn media(&self, id: AttachmentId) -> Option<&Media> {
         let posts = self.entries.iter().flat_map(|entry| &entry.posts);
         posts.flat_map(|post| &post.media).find(|it| it.id == id)
@@ -319,6 +348,7 @@ impl Saved {
             votes: self.votes.len(),
             own_vote: own_vote.map(|(_, entry)| *entry),
             winner: self.winner.as_ref(),
+            rules: &self.rules,
             is_admin,
         }
     }
@@ -579,6 +609,26 @@ pub async fn web_crown(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct Announce {
+    /// By index in `RULES`
+    kind: usize,
+    text: Option<String>,
+}
+
+pub async fn web_announce(
+    State(plugin): State<Arc<LlmPlugin>>,
+    Extension(profile): Extension<DiscordProfile>,
+    Json(Announce { kind, text }): Json<Announce>,
+) -> StatusCode {
+    if !plugin.is_slop_admin(profile.user_id) {
+        return StatusCode::FORBIDDEN;
+    }
+    change(&plugin, |saved| {
+        saved.announce(kind, text.as_deref(), unix_now())
+    })
+}
+
+#[derive(Debug, Deserialize)]
 pub struct Hide {
     entry: UserId,
     is_hidden: bool,
@@ -694,6 +744,21 @@ mod tests {
             view(&saved, 1, false, 0)["entries"][0]["posts"][1]["media"][0]["id"],
             "11"
         );
+    }
+
+    #[test]
+    fn rules_are_announced_and_taken_back() {
+        // What was saved before there were any
+        let old = json!({ "entries": [], "votes": [], "winner": null });
+        let mut saved: Saved = serde_json::from_value(old).unwrap();
+        assert_eq!(view(&saved, 1, false, 0)["rules"], json!([null, null]));
+        assert!(!saved.announce(0, Some(" \n"), 5) && !saved.announce(RULES, Some("x"), 5));
+        assert!(!saved.announce(0, Some(&"é".repeat(MAX_RULE_CHARS + 1)), 5));
+        assert!(saved.announce(0, Some(&"é".repeat(MAX_RULE_CHARS)), 5));
+        assert!(saved.announce(0, Some(" a\n talking  banana "), 6));
+        let told = json!([{ "text": "a talking banana", "at": 6 }, null]);
+        assert_eq!(view(&saved, 1, false, 0)["rules"], told);
+        assert!(saved.announce(0, None, 7) && saved.rules[0].is_none());
     }
 
     #[test]

@@ -16,7 +16,7 @@
   import Ideas from './Ideas.svelte';
   import MovieNights from './MovieNights.svelte';
   import SlopBoard from './SlopBoard.svelte';
-  import { followSlopOff, THROWS, winnerOf } from './slop-live.svelte';
+  import { followSlopOff, rulesOf, THROWS, winnerOf } from './slop-live.svelte';
   import { BUILT, builtLine, newlyBuilt, sortIdeas } from './ideas';
   import { actionOf, giveKeys } from './hotkeys';
   import OrderPanel from './OrderPanel.svelte';
@@ -46,7 +46,15 @@
     type Use
   } from './scene';
   import { loadArts, type Art } from './art';
-  import { isSlopOff, isVoteOpen, SLOP_STEPS, slopNow, slopPicks, slopStep } from './slop-off';
+  import {
+    isSlopOff,
+    isVoteOpen,
+    RULES,
+    SLOP_STEPS,
+    slopNow,
+    slopPicks,
+    slopStep
+  } from './slop-off';
   import { loadPosts, type Board, type StarboardPost } from './starboard';
   import type { FoodPost } from './food';
   import ChatPanel from './ChatPanel.svelte';
@@ -1041,14 +1049,36 @@
       canVoteSlop = isVoteOpen(now) && slopLive.slop?.winner === null;
       if (slopStep(now) === step) return;
       step = slopStep(now);
+      // Announced by the admin, who can be early or late
+      const isRule = RULES.some((rule) => rule.step === step);
+      if (rulesOf(slopLive.slop).some((rule) => rule.step === step)) return;
       const { name, todo, line } = SLOP_STEPS[step];
       playGong();
       museum?.announce(line);
-      doorNews = { text: `${name}! ${todo}.`, room: null, icon: '📣' };
+      doorNews = {
+        text: isRule ? `${name}: any moment now.` : `${name}! ${todo}.`,
+        room: null,
+        icon: '📣'
+      };
     };
     untrack(update);
     const interval = setInterval(update, 1000);
     return () => clearInterval(interval);
+  });
+  // When the latest was. Undefined until we know what was announced already
+  let toldRuleAt: number | undefined;
+  $effect(() => {
+    if (!slopLive?.slop) return;
+    const latest = rulesOf(slopLive.slop).toSorted((a, b) => b.at - a.at)[0];
+    const isNew = toldRuleAt !== undefined && latest && latest.at > toldRuleAt;
+    // One that's taken back doesn't make the other one new again
+    toldRuleAt = Math.max(toldRuleAt ?? 0, latest?.at ?? 0);
+    if (!isNew) return;
+    untrack(() => {
+      playGong();
+      museum?.announce(`${latest.name}: “${latest.text}”. ${latest.line}`);
+      doorNews = { text: `${latest.name}: ${latest.text}`, room: null, icon: latest.icon };
+    });
   });
   // Undefined until we know whether there's one already
   let toldWinner: string | null | undefined;

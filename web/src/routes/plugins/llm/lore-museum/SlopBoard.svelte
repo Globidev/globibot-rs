@@ -2,7 +2,10 @@
   // Up close, what the board of the Slop-Off shows: every check-in, the games, and the vote
   import { untrack } from 'svelte';
   import {
+    awaitedRule,
+    nextStep,
     playersOf,
+    rulesOf,
     slopImage,
     slopVideo,
     THROWS,
@@ -11,7 +14,16 @@
     type SlopEntry,
     type SlopMedia
   } from './slop-live.svelte';
-  import { checkInOf, isVoteOpen, isVoteOver, SLOP_STEPS, slopNow, slopStep } from './slop-off';
+  import {
+    checkInOf,
+    isVoteOpen,
+    isVoteOver,
+    MAX_RULE_LENGTH,
+    RULES,
+    SLOP_STEPS,
+    slopNow,
+    slopStep
+  } from './slop-off';
 
   type Props = {
     live: ReturnType<typeof followSlopOff>;
@@ -41,7 +53,13 @@
   // Asked twice
   let crowning = $state<string | null>(null);
   let step = $derived(slopStep(now));
-  let next = $derived(SLOP_STEPS[step + 1]);
+  let next = $derived(nextStep(slop, now));
+  let awaited = $derived(awaitedRule(slop, now));
+  let rules = $derived(rulesOf(slop));
+  // What the admin is about to announce, by index in `RULES`
+  let drafts = $state(RULES.map(() => ''));
+  // Asked twice too
+  let announcing = $state<number | null>(null);
   const clock = (at: number) =>
     new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -55,6 +73,19 @@
     }
     crowning = null;
     problem = (await live.crown(id)) ? '' : "That didn't work. Try again.";
+  }
+  async function announce(kind: number) {
+    if (announcing !== kind) {
+      announcing = kind;
+      return;
+    }
+    announcing = null;
+    const isAnnounced = await live.announce(kind, drafts[kind]);
+    problem = isAnnounced ? '' : "It wasn't announced. Try again.";
+    if (isAnnounced) drafts[kind] = '';
+  }
+  async function takeBack(kind: number) {
+    problem = (await live.announce(kind, null)) ? '' : "That didn't work. Try again.";
   }
   async function hide({ member, is_hidden }: SlopEntry) {
     problem = (await live.hide(member.user_id, !is_hidden)) ? '' : "That didn't work. Try again.";
@@ -166,6 +197,8 @@
             yours until then.
           {:else if isVoteOver(now)}
             The vote is over, the winner comes next.
+          {:else if awaited}
+            {awaited.name}: any moment now.
           {:else if next}
             Next: {next.name}, at {clock(next.at)}. {next.todo}.
           {/if}
@@ -182,6 +215,62 @@
       </div>
     </div>
     {#if problem}<p role="alert" class="text-amber-300">{problem}</p>{/if}
+    {#if rules.length > 0 && !large}
+      <ul class="flex flex-wrap gap-2">
+        {#each rules as { icon, name, text } (name)}
+          <li class="rounded bg-amber-400 px-3 py-1.5 wrap-anywhere text-amber-950">
+            {icon}
+            {name}: <b>{text}</b>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if slop?.is_admin && slop.rules && !open && !large && step < 6}
+      <section class="flex flex-col gap-3 rounded-lg border border-fuchsia-400/50 p-3">
+        <h3 class="font-semibold">
+          Announce to the house
+          <span class="text-xs font-normal text-fuchsia-200">(only admins see this)</span>
+        </h3>
+        {#each RULES as { icon, name }, kind (name)}
+          {@const isTold = slop.rules[kind] !== null}
+          <form
+            onsubmit={(event) => {
+              event.preventDefault();
+              void announce(kind);
+            }}
+            class="flex flex-wrap items-center gap-2"
+          >
+            <label for="slop-rule-{kind}" class="w-36">{icon} {name}</label>
+            <input
+              id="slop-rule-{kind}"
+              bind:value={drafts[kind]}
+              oninput={() => (announcing = null)}
+              onkeydown={(event) => {
+                // Held down, it would confirm by itself
+                if (event.key === 'Enter' && event.repeat) event.preventDefault();
+              }}
+              maxlength={MAX_RULE_LENGTH}
+              autocomplete="off"
+              placeholder={isTold ? 'Something else instead' : 'What every game must have'}
+              class="min-w-48 flex-1 rounded border border-white/30 bg-black/40 px-2 py-1.5"
+            />
+            <button
+              disabled={!drafts[kind].trim()}
+              class="cursor-pointer rounded bg-amber-400 px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-300 disabled:cursor-default disabled:opacity-40"
+            >
+              {announcing === kind ? 'Really? Everyone will see it' : '📣 Announce'}
+            </button>
+            {#if isTold}
+              <button
+                type="button"
+                onclick={() => takeBack(kind)}
+                class="cursor-pointer text-xs text-fuchsia-200 underline">Take it back</button
+              >
+            {/if}
+          </form>
+        {/each}
+      </section>
+    {/if}
 
     {#if large}
       {#if large.is_video}
@@ -258,7 +347,9 @@
             <span class="font-bold tabular-nums {i === step ? 'text-amber-300' : ''}">
               {clock(at)}
             </span>
-            <span><b>{name}</b><br />{todo}</span>
+            <span>
+              <b>{name}</b><br />{rules.find((rule) => rule.step === i)?.text ?? todo}
+            </span>
           </li>
         {/each}
       </ol>

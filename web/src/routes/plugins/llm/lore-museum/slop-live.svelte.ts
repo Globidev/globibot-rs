@@ -1,6 +1,7 @@
 // The Slop-Off as it goes: what its players posted, what was thrown at it, and who won. The llm
 // plugin (`slop_off.rs`) has it all. The board (`slop-board.ts`) and its panel show it
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { RULES, SLOP_STEPS, slopStep } from './slop-off';
 
 /** Same as in the llm plugin, like all of these */
 export type SlopMedia = { id: string; is_video: boolean; width: number; height: number };
@@ -28,6 +29,8 @@ export type SlopEntry = {
   /** Null while they're a secret */
   votes: number | null;
 };
+/** `at` is in seconds */
+export type SlopRule = { text: string; at: number };
 export type SlopOff = {
   /** In the order they first posted */
   entries: SlopEntry[];
@@ -35,6 +38,8 @@ export type SlopOff = {
   own_vote: string | null;
   /** `at` is in seconds */
   winner: { user_id: string; at: number } | null;
+  /** By index in `RULES`, null until they're announced. Older plugins have none */
+  rules?: (SlopRule | null)[];
   is_admin: boolean;
 };
 export type SlopNews =
@@ -56,6 +61,28 @@ export const playersOf = (slop: SlopOff | null) =>
 
 export const winnerOf = (slop: SlopOff | null): SlopEntry | null =>
   slop?.entries.find(({ member }) => member.user_id === slop.winner?.user_id) ?? null;
+
+/** What was announced, the first one first */
+export const rulesOf = (slop: SlopOff | null) =>
+  RULES.flatMap((kind, i) => {
+    const rule = slop?.rules?.[i];
+    return rule ? [{ ...kind, ...rule }] : [];
+  });
+
+/** What comes next, but for what was announced before its time. `now` is in seconds */
+export function nextStep(slop: SlopOff | null, now: number) {
+  const known = rulesOf(slop).map(({ step }) => step);
+  return SLOP_STEPS.find((_, i) => i > slopStep(now) && !known.includes(i));
+}
+
+const LATE_SECONDS = 900;
+/** What should be announced by now. Not for long: maybe it was, on Discord only */
+export function awaitedRule(slop: SlopOff | null, now: number) {
+  const step = slopStep(now);
+  const i = RULES.findIndex((rule) => rule.step === step);
+  if (i === -1 || !slop?.rules || slop.rules[i]) return null;
+  return now - SLOP_STEPS[step].at < LATE_SECONDS ? RULES[i] : null;
+}
 
 const CEREMONY_SECONDS = 120;
 /** For how long the winner has been known, null when nobody celebrates */
@@ -134,6 +161,8 @@ export function followSlopOff() {
     vote,
     throwAt: (entry: string, kind: number) => post('throw', { entry, kind }),
     crown: (entry: string | null) => post('crown', { entry }),
+    /** By index in `RULES`, null to take it back */
+    announce: (kind: number, text: string | null) => post('announce', { kind, text }),
     hide: (entry: string, isHidden: boolean) => post('hide', { entry, is_hidden: isHidden }),
     stop: () => clearTimeout(timeout)
   };

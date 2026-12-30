@@ -884,6 +884,10 @@ impl WebServer {
             .route("/slop-off/vote", axum::routing::post(slop_off::web_vote))
             .route("/slop-off/throw", axum::routing::post(slop_off::web_throw))
             .route("/slop-off/crown", axum::routing::post(slop_off::web_crown))
+            .route(
+                "/slop-off/announce",
+                axum::routing::post(slop_off::web_announce),
+            )
             .route("/slop-off/hide", axum::routing::post(slop_off::web_hide))
             .route("/secrets", axum::routing::get(secrets::web_show))
             .route("/art", axum::routing::get(art::web_list))

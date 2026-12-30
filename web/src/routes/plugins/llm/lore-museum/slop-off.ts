@@ -34,7 +34,7 @@ export const SLOP_STEPS = [
     at: 1_798_912_800,
     name: 'The key element',
     todo: 'Every game must have it. Then vibe coding begins',
-    line: 'The key element has been revealed. Please begin not writing code.'
+    line: 'It is time for the key element. I have the envelope. It hums.'
   },
   {
     at: 1_798_916_400,
@@ -52,7 +52,7 @@ export const SLOP_STEPS = [
     at: 1_798_920_900,
     name: 'The curveball',
     todo: 'One more thing that every game must have',
-    line: 'A curveball has been thrown. It has gone through a window. Kindly work it into your game.'
+    line: 'It is time for the curveball. Do mind the windows.'
   },
   {
     at: 1_798_923_600,
@@ -79,6 +79,23 @@ export const SLOP_STEPS = [
     line: 'The vote is over. I shall now count very slowly, for the drama.'
   }
 ];
+/** What the admin announces that every game must have, by index. `step` is when it's planned */
+export const RULES = [
+  {
+    step: 0,
+    name: 'The key element',
+    icon: '🔑',
+    line: 'Please begin not writing code.'
+  },
+  {
+    step: 3,
+    name: 'The curveball',
+    icon: '🌀',
+    line: 'Kindly work it into your game.'
+  }
+];
+/** Same as in the llm plugin */
+export const MAX_RULE_LENGTH = 80;
 const VOTE = 6;
 const WINNER = 7;
 
