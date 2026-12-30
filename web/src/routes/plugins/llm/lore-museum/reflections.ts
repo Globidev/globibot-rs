@@ -93,6 +93,9 @@ function createReflector(geometry: THREE.BufferGeometry, shader: typeof SHADER) 
   return { mirror, material: mirror.material as THREE.ShaderMaterial, drawPicture };
 }
 
+/** Floors are close to a multiple of this, see `MUSEUM_Z` */
+const FLOORS_EVERY = 500;
+
 /** Draws the scene once more in every frame it's visible in */
 export function createFloorMirror() {
   const { mirror, material, drawPicture } = createReflector(new THREE.BufferGeometry(), SHADER);
@@ -104,27 +107,46 @@ export function createFloorMirror() {
   // Before names, bubbles and glass
   mirror.renderOrder = -2;
   mirror.frustumCulled = false;
-  return {
-    mirror,
-    /** Over these rectangles, which don't overlap */
-    cover(rects: Rect[]) {
-      mirror.geometry.dispose();
-      mirror.geometry = mergeGeometries(
-        rects.map(({ left, right, north, south }) =>
+  let covered: Rect[] = [];
+  // Its shapes, seen from the middle of each floor. Graphics cards only keep about 7 digits: seen from
+  // the house, those of the other floors are off by enough to flicker against what's 1 cm below or above
+  const shapes = new Map<number, THREE.BufferGeometry>();
+  function showAround({ z }: THREE.Vector3) {
+    const middle = Math.round(z / FLOORS_EVERY) * FLOORS_EVERY;
+    let shape = shapes.get(middle);
+    if (!shape) {
+      shape = mergeGeometries(
+        covered.map(({ left, right, north, south }) =>
           new THREE.PlaneGeometry(right - left, south - north).translate(
             (left + right) / 2,
-            -(north + south) / 2,
+            middle - (north + south) / 2,
             0
           )
         )
       );
+      shapes.set(middle, shape);
+    }
+    mirror.geometry = shape;
+    mirror.position.z = middle;
+  }
+  function forget() {
+    for (const shape of shapes.values()) shape.dispose();
+    shapes.clear();
+  }
+  return {
+    mirror,
+    /** Over these rectangles, which don't overlap */
+    cover(rects: Rect[]) {
+      covered = rects;
+      forget();
     },
     /**
      * Before the scene is drawn, not while it is like reflectors do: three.js would look for the
      * shader of every material again, twice in each frame
      */
     draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
-      if (!mirror.visible) return;
+      if (!mirror.visible || covered.length === 0) return;
+      showAround(camera.position);
       camera.updateMatrixWorld();
       mirror.updateMatrixWorld();
       // A copy of ours, which also sees details and what's in our hand
@@ -140,7 +162,7 @@ export function createFloorMirror() {
       mirror.getRenderTarget().setSize(Math.ceil(width), Math.ceil(height));
     },
     dispose() {
-      mirror.geometry.dispose();
+      forget();
       mirror.dispose();
     }
   };

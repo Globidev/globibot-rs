@@ -673,7 +673,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.107.0';
+const MUSEUM_VERSION = '1.108.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -719,6 +719,8 @@ const BRAKING = 28;
 // Slowing down without braking, in meters per second each second
 const COASTING = 7;
 const NEAR = 0.05;
+// High up, for what's flat on the ground not to flicker. Closer than walls
+const HIGH_NEAR = 0.15;
 const DARTS_VIEW_SECONDS = 0.6;
 const POINT_SECONDS = 3;
 // How far, when there is nothing there
@@ -3005,7 +3007,7 @@ export function createLoreMuseum(
     if (tableView === 0) return;
     const { eye, near, ...angles } = tables[viewedTable].view(camera.fov, camera.aspect);
     lookCloser(tableView, eye, angles);
-    camera.near = tableView === 1 ? near : NEAR;
+    if (tableView === 1) camera.near = near;
     camera.updateProjectionMatrix();
   }
 
@@ -4733,6 +4735,7 @@ export function createLoreMuseum(
     const extraFov = camera.aspect < 1 ? PORTRAIT_EXTRA_FOV : 0;
     const deskFov = DEFAULT_SETTINGS.fov + extraFov;
     camera.fov = THREE.MathUtils.lerp(settings.fov + extraFov, deskFov, share);
+    camera.near = jump.height > 6 ? HIGH_NEAR : NEAR;
     camera.updateProjectionMatrix();
     updateActView(seconds);
     updateTvView(seconds);
