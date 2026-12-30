@@ -131,6 +131,7 @@ type LoggedMessage = {
   message_id: string | null;
   // Older versions don't count them
   pictures?: number;
+  reply_to?: string | null;
 };
 
 /** `onTv` is what plays: a clip, or the channel. `clips` is null when the plugin has none */
@@ -302,6 +303,7 @@ type ServerMessage =
       said_at?: number;
       message_id: string;
       pictures?: number;
+      reply_to?: string | null;
       lounger: SentLounger;
       text: string;
       emojis?: Emojis;
@@ -312,6 +314,7 @@ type ServerMessage =
       /** None for what he says in the house, as the bossman */
       message_id: string | null;
       pictures?: number;
+      reply_to?: string | null;
       member: DiscordMember;
       text: string;
       emojis?: Emojis;
@@ -682,13 +685,27 @@ export function connectVisitors(onlorechange: () => void) {
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
       const shown = withPictures(text, message.pictures);
       showSaid(member.user_id, sayPictures(shown));
-      keepMessage(message.said_at, member, shown.text, message.message_id, shown.pictures);
+      keepMessage(
+        message.said_at,
+        member,
+        shown.text,
+        message.message_id,
+        shown.pictures,
+        message.reply_to
+      );
     } else if (message.type === 'bot_said') {
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
       const shown = withPictures(text, message.pictures);
       bot = { member: message.member, said: sayPictures(shown) };
       if (message.message_id === null) lastHost = { host: 'bossman', at: Date.now() };
-      keepMessage(message.said_at, message.member, shown.text, message.message_id, shown.pictures);
+      keepMessage(
+        message.said_at,
+        message.member,
+        shown.text,
+        message.message_id,
+        shown.pictures,
+        message.reply_to
+      );
     } else if (message.type === 'discord_deleted') {
       const deleted = messages.find(({ discordId }) => discordId === message.message_id);
       if (!deleted) return;
@@ -728,12 +745,13 @@ export function connectVisitors(onlorechange: () => void) {
       keepMessage(message.said_at, message.member, message.text, null);
     } else if (message.type === 'chat_log') {
       const log = message.lines.map(
-        ({ said_at, member, text, emojis: own, message_id, pictures }) => ({
+        ({ said_at, member, text, emojis: own, message_id, pictures, reply_to }) => ({
           id: said_at,
           member: member ?? BUTLER,
           ...withPictures(withEmojis(text, own, emojis), message_id === null ? 0 : pictures),
           at: said_at,
-          discordId: message_id
+          discordId: message_id,
+          replyTo: reply_to
         })
       );
       messages = mergeLog(messages, log);
@@ -1004,9 +1022,11 @@ export function connectVisitors(onlorechange: () => void) {
     member: DiscordMember,
     text: string,
     discordId: string | null,
-    pictures = 0
+    pictures = 0,
+    replyTo: string | null = null
   ) {
-    const message = { id: saidAt ?? null, member, text, at: Date.now(), discordId, pictures };
+    const at = Date.now();
+    const message = { id: saidAt ?? null, member, text, at, discordId, pictures, replyTo };
     const added = addMessage(messages, message);
     // We had it already
     if (added === messages) return;

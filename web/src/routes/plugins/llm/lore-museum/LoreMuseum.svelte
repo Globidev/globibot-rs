@@ -2635,6 +2635,13 @@
     <span class="sr-only">On Discord:</span>
   {/if}
   <span class="font-semibold text-amber-200">{member.username}</span>
+  {#if message.replyTo}
+    <span class="text-xs text-gray-400">
+      <span class="icon-[mdi--reply] size-3.5 align-text-bottom" aria-hidden="true"></span>
+      <span class="sr-only">replying to</span>
+      {message.replyTo}
+    </span>
+  {/if}
   {#each splitLinks(text) as linked, l (l)}
     {#if typeof linked === 'string'}
       {#each splitMentions(linked, knownNames) as part, i (i)}

@@ -41,6 +41,9 @@ pub struct Line {
     /// How many it has, see [`chat_pictures`](crate::chat_pictures)
     #[serde(default)]
     pictures: usize,
+    /// The name of who it answers, on Discord
+    #[serde(default)]
+    reply_to: Option<String>,
 }
 
 impl StorageValue for ChatLog {
@@ -58,6 +61,7 @@ impl ChatLog {
         emojis: &Emojis,
         message_id: Option<MessageId>,
         pictures: usize,
+        reply_to: Option<&str>,
     ) -> u64 {
         let now = now_ms();
         let said_at = self.0.back().map_or(now, |last| now.max(last.said_at + 1));
@@ -68,6 +72,7 @@ impl ChatLog {
             emojis: emojis.clone(),
             message_id,
             pictures,
+            reply_to: reply_to.map(str::to_string),
         });
         if self.0.len() > MAX_LINES {
             self.0.pop_front();
@@ -120,7 +125,7 @@ mod tests {
     fn the_latest_lines_are_kept_each_with_its_own_time() {
         let mut log = ChatLog::default();
         for i in 0..MAX_LINES + 5 {
-            log.add(None, &i.to_string(), &Emojis::new(), None, 0);
+            log.add(None, &i.to_string(), &Emojis::new(), None, 0, None);
         }
         let lines = log.lines();
         assert_eq!(lines.len(), MAX_LINES);
@@ -133,7 +138,7 @@ mod tests {
         let mut log = ChatLog::default();
         for (i, text) in ["old", "deleted", "kept"].iter().enumerate() {
             let message_id = MessageId::new(i as u64 + 1);
-            log.add(None, text, &Emojis::new(), Some(message_id), i);
+            log.add(None, text, &Emojis::new(), Some(message_id), i, Some("Bob"));
         }
         log.0[0].said_at -= KEEP_FOR.as_millis() as u64 + 1000;
         assert_eq!(texts(&mut log), ["deleted", "kept"]);
@@ -145,5 +150,10 @@ mod tests {
         let saved = serde_json::to_string(&log).unwrap();
         let mut log: ChatLog = serde_json::from_str(&saved).unwrap();
         assert_eq!(texts(&mut log), ["kept"]);
+        assert_eq!(log.0[0].reply_to.as_deref(), Some("Bob"));
+
+        // Saved before pictures and replies were
+        let old = r#"[{"said_at":1,"member":null,"text":"hi","emojis":{},"message_id":null}]"#;
+        assert!(serde_json::from_str::<ChatLog>(old).is_ok());
     }
 }

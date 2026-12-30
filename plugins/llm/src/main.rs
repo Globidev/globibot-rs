@@ -2638,12 +2638,27 @@ impl LlmPlugin {
         count
     }
 
+    /// The name of who it answers, like the chat of the house shows them
+    fn replied_name(&self, message: &Message) -> Option<String> {
+        let author = &message.referenced_message.as_ref()?.author;
+        if author.id == self.bot_id {
+            return Some(self.museum.bot_name());
+        }
+        let lore = self.lore_book.read();
+        let known = lore.lore_by_user.get(&author.id);
+        Some(known.map_or_else(
+            || author.display_name().to_string(),
+            |lore| lore.member.username.clone(),
+        ))
+    }
+
     fn show_in_lounge(&self, message: &Message, user_name: &str, content_safe: &str) {
         // Nobody wrote it, e.g. the notice of a pinned message
         let Some(text) = lounge_text(message, content_safe) else {
             return;
         };
 
+        let reply_to = self.replied_name(message);
         let lore = self.lore_book.read();
         let member = match lore.lore_by_user.get(&message.author.id) {
             Some(lore) => lore.member.clone(),
@@ -2656,8 +2671,14 @@ impl LlmPlugin {
         };
         let emojis = museum::discord_emojis(&message.content);
         let pictures = self.keep_pictures(message);
-        self.museum
-            .discord_said(message.id, member, &text, &emojis, pictures);
+        self.museum.discord_said(
+            message.id,
+            member,
+            &text,
+            &emojis,
+            pictures,
+            reply_to.as_deref(),
+        );
     }
 
     /// False too when Discord doesn't say
@@ -2706,8 +2727,15 @@ impl LlmPlugin {
             .map_or_else(|| self.bot_profile.clone(), profile_from_member);
         let emojis = museum::discord_emojis(&message.content);
         let pictures = self.keep_pictures(message);
-        self.museum
-            .bot_said(message.id, profile, &text, &emojis, pictures);
+        let reply_to = self.replied_name(message);
+        self.museum.bot_said(
+            message.id,
+            profile,
+            &text,
+            &emojis,
+            pictures,
+            reply_to.as_deref(),
+        );
         Ok(())
     }
 

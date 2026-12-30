@@ -1192,6 +1192,8 @@ enum ToVisitor<'a> {
         emojis: &'a Emojis,
         /// How many
         pictures: usize,
+        /// The name of who it answers
+        reply_to: Option<&'a str>,
     },
     /// He's only in the house
     SalSaid {
@@ -1207,6 +1209,7 @@ enum ToVisitor<'a> {
         text: &'a str,
         emojis: &'a Emojis,
         pictures: usize,
+        reply_to: Option<&'a str>,
     },
     DiscordDeleted {
         message_id: MessageId,
@@ -1784,7 +1787,7 @@ impl Museum {
             Host::Sal => Some(sal()),
         };
         let emojis = &Emojis::new();
-        let said_at = people.chat_log.add(member, text, emojis, None, 0);
+        let said_at = people.chat_log.add(member, text, emojis, None, 0, None);
         self.chat_log_changed.notify_one();
         let sal = sal();
         self.send(match host {
@@ -1796,6 +1799,7 @@ impl Museum {
                 text,
                 emojis,
                 pictures: 0,
+                reply_to: None,
             },
             Host::Sal => ToVisitor::SalSaid {
                 said_at,
@@ -2679,6 +2683,7 @@ impl Museum {
         text: &str,
         emojis: &Emojis,
         pictures: usize,
+        reply_to: Option<&str>,
     ) {
         let mut people = self.people.lock();
         let said_at = people.chat_log.add(
@@ -2687,6 +2692,7 @@ impl Museum {
             emojis,
             Some(message_id),
             pictures,
+            reply_to,
         );
         self.chat_log_changed.notify_one();
         self.send(ToVisitor::DiscordSaid {
@@ -2696,6 +2702,7 @@ impl Museum {
             text,
             emojis,
             pictures,
+            reply_to,
         });
     }
 
@@ -2707,12 +2714,17 @@ impl Museum {
         text: &str,
         emojis: &Emojis,
         pictures: usize,
+        reply_to: Option<&str>,
     ) {
         let mut people = self.people.lock();
-        let said_at =
-            people
-                .chat_log
-                .add(Some(bot.clone()), text, emojis, Some(message_id), pictures);
+        let said_at = people.chat_log.add(
+            Some(bot.clone()),
+            text,
+            emojis,
+            Some(message_id),
+            pictures,
+            reply_to,
+        );
         self.chat_log_changed.notify_one();
         people.bot = bot;
         self.send(ToVisitor::BotSaid {
@@ -2722,6 +2734,7 @@ impl Museum {
             text,
             emojis,
             pictures,
+            reply_to,
         });
     }
 
@@ -2743,6 +2756,11 @@ impl Museum {
         let people = self.people.lock();
         let laps = people.best_laps.of(user_id);
         ToVisitor::OwnLaps { laps }.to_json()
+    }
+
+    /// Its name now, which changes with its personality
+    pub fn bot_name(&self) -> String {
+        self.people.lock().bot.username.clone()
     }
 
     /// Whether it's in the chat, with some
@@ -3039,7 +3057,7 @@ impl Museum {
                 if is_sendable && visitors.contains_key(&id) {
                     // Pages have the ones of our server, but maybe not all of the others
                     let emojis = others_in(&text, emojis);
-                    let said_at = chat_log.add(Some(member.clone()), &text, &emojis, None, 0);
+                    let said_at = chat_log.add(Some(member.clone()), &text, &emojis, None, 0, None);
                     self.chat_log_changed.notify_one();
                     self.send(ToVisitor::Said {
                         said_at,
@@ -3546,7 +3564,7 @@ mod tests {
         let museum = museum();
         let (_, mut messages) = museum.join(1);
         let emojis = discord_emojis("hi <a:dance:4>");
-        museum.discord_said(MessageId::new(5), member(), "hi :dance:", &emojis, 2);
+        museum.discord_said(MessageId::new(5), member(), "hi :dance:", &emojis, 2, None);
         let said = parse(&messages.try_recv().unwrap());
         let dance = json!({ "dance": { "id": "4", "is_animated": true } });
         assert_eq!(said["emojis"], dance);
@@ -3581,7 +3599,7 @@ mod tests {
             username: "Bossman".to_string(),
             ..bot()
         };
-        museum.bot_said(MessageId::new(6), bossman, "next!", &Emojis::new(), 0);
+        museum.bot_said(MessageId::new(6), bossman, "next!", &Emojis::new(), 0, None);
         let said = parse(&messages.try_recv().unwrap());
         assert_eq!(said["type"], "bot_said");
         assert_eq!(said["message_id"], "6");
@@ -4287,9 +4305,9 @@ mod tests {
         say("hi  there");
         museum.say_as(Host::Butler, "Good evening");
         let emojis = discord_emojis("<:dance:4>");
-        museum.discord_said(MessageId::new(5), member(), ":dance:", &emojis, 0);
-        museum.discord_said(MessageId::new(6), member(), "oops", &Emojis::new(), 0);
-        museum.bot_said(MessageId::new(7), bot(), "next!", &Emojis::new(), 0);
+        museum.discord_said(MessageId::new(5), member(), ":dance:", &emojis, 0, None);
+        museum.discord_said(MessageId::new(6), member(), "oops", &Emojis::new(), 0, None);
+        museum.bot_said(MessageId::new(7), bot(), "next!", &Emojis::new(), 0, None);
         museum.discord_deleted(MessageId::new(6));
 
         let log = parse(&museum.chat_log());

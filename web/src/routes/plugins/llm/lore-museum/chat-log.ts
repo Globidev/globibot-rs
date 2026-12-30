@@ -12,6 +12,8 @@ export type ChatMessage = {
   discordId: string | null;
   /** How many it has. Only from Discord */
   pictures?: number;
+  /** The name of who it answers. Only from Discord */
+  replyTo?: string | null;
 };
 
 /** Same as the plugin's */
