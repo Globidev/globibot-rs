@@ -89,6 +89,7 @@ function chancesFor(from: Piece, to: Piece) {
       jumpTo(at, to, start, wait, 1 / 60)
     );
     best = Math.max(best, works.length);
+    if (best >= 6) break;
   }
   return best;
 }

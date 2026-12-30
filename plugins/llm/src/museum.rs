@@ -63,6 +63,7 @@ use crate::{
     movie_nights::{Film, Link, MovieNights, Night, Plan},
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
+    parkour::{self, Climbs},
     pets::{self, Pets},
     photos::{self, Photos},
     purse::{self, Done, Purses},
@@ -155,6 +156,7 @@ pub struct Museum {
     pub lineup: Lineup,
     pub pictures: ChatPictures,
     best_laps_changed: Notify,
+    climbs_changed: Notify,
     whiteboard_changed: Notify,
     ideas_changed: Notify,
     movie_nights_changed: Notify,
@@ -263,6 +265,7 @@ struct People {
     is_trivia_wanted: bool,
     race: Option<Race>,
     best_laps: BestLaps,
+    climbs: Climbs,
     orders: Orders,
     pets: Pets,
     /// The post the cookbook of the kitchen lies open at, see [`food`](crate::food)
@@ -654,6 +657,13 @@ enum FromVisitor {
     SkipDartsTurn,
     NewDartsGame,
     LeaveDarts,
+    /// Up the parkour, see [`parkour`]
+    FinishClimb {
+        course: u8,
+        ms: u32,
+        /// Without going back to a ledge
+        is_clean: bool,
+    },
     /// At the end of a game, by index in the website's list
     ArcadeScore {
         game: u8,
@@ -929,6 +939,7 @@ enum ToVisitor<'a> {
         touches: [Touch; 7],
         race: Option<grand_prix::View<'a>>,
         best_laps: BTreeMap<u8, grand_prix::VehicleLaps<'a>>,
+        climbs: parkour::View<'a>,
         shooting: shooting::View<'a>,
         casino: casino::View<'a>,
         mall: purse::View<'a>,
@@ -1135,6 +1146,9 @@ enum ToVisitor<'a> {
     FoosballMoved {
         moment: foosball::Moment,
     },
+    ClimbsChanged {
+        climbs: parkour::View<'a>,
+    },
     ArcadeChanged {
         arcade: HighScores<'a>,
     },
@@ -1275,6 +1289,7 @@ impl Museum {
         arcade: Arcade,
         claw: claw::Players,
         best_laps: BestLaps,
+        climbs: Climbs,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
         laser_records: laser_tag::Records,
@@ -1325,6 +1340,7 @@ impl Museum {
                 is_trivia_wanted: false,
                 race: None,
                 best_laps,
+                climbs,
                 orders: Orders::new(Instant::now()),
                 pets: Pets::default(),
                 cookbook: None,
@@ -1360,6 +1376,7 @@ impl Museum {
             race_changed: Notify::new(),
             clips_changed: Notify::new(),
             best_laps_changed: Notify::new(),
+            climbs_changed: Notify::new(),
             whiteboard_changed: Notify::new(),
             ideas_changed: Notify::new(),
             movie_nights_changed: Notify::new(),
@@ -1427,6 +1444,12 @@ impl Museum {
     pub async fn changed_best_laps(&self) -> BestLaps {
         self.best_laps_changed.notified().await;
         self.people.lock().best_laps.clone()
+    }
+
+    /// Same for the times on the parkour
+    pub async fn changed_climbs(&self) -> Climbs {
+        self.climbs_changed.notified().await;
+        self.people.lock().climbs.clone()
     }
 
     /// Same for the shooting range
@@ -2874,6 +2897,7 @@ impl Museum {
             casino: people.casino.view(now),
             mall: people.casino.purses.view(),
             best_laps: people.best_laps.view(),
+            climbs: people.climbs.view(),
             orders: people.orders.view(now),
             hosts: Host::ALL,
             has_butler: true,
@@ -2921,6 +2945,7 @@ impl Museum {
             photos,
             darts,
             arcade,
+            climbs,
             claw,
             pets,
             cookbook,
@@ -3118,6 +3143,18 @@ impl Museum {
                         listeners[host as usize].hear(&member.username, &text, Instant::now());
                         self.host_heard[host as usize].notify_one();
                     }
+                }
+            }
+            FromVisitor::FinishClimb {
+                course,
+                ms,
+                is_clean,
+            } => {
+                if visitors.contains_key(&id) && climbs.add(member, course, ms, is_clean) {
+                    self.climbs_changed.notify_one();
+                    self.send(ToVisitor::ClimbsChanged {
+                        climbs: climbs.view(),
+                    });
                 }
             }
             FromVisitor::ArcadeScore { game, score } => {
@@ -3571,6 +3608,7 @@ mod tests {
             Arcade::default(),
             claw::Players::default(),
             BestLaps::default(),
+            Climbs::default(),
             Whiteboard::default(),
             shooting::Records::default(),
             laser_tag::Records::default(),
@@ -3984,6 +4022,26 @@ mod tests {
 
         send(json!({ "type": "leave" }));
         assert_eq!(parse(&museum.join(3).0)["darts"]["players"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn times_on_the_parkour_are_sent_and_saved() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let climb = json!({ "type": "finish_climb", "course": 1, "ms": 90_000, "is_clean": true });
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        send(climb.clone());
+        send(climb);
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["type"], "climbs_changed");
+        assert_eq!(changed["climbs"][0], json!([]));
+        assert_eq!(changed["climbs"][1][0]["ms"], 90_000);
+        assert_eq!(changed["climbs"][1][0]["member"]["username"], "Alice");
+        assert!(messages.try_recv().is_err());
+        assert_eq!(museum.changed_climbs().await.view()[1].len(), 1);
+        assert_eq!(parse(&museum.join(3).0)["climbs"], changed["climbs"]);
     }
 
     #[tokio::test]

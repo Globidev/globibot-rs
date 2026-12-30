@@ -1407,6 +1407,14 @@
             if (isRecord) visitors.emote(EMOTES.indexOf('🎉'));
           },
           arcade: () => visitors.arcade,
+          climbs: () => visitors.climbs,
+          onclimbed: (finish) => {
+            const best = visitors.climbs?.[finish.course];
+            visitors.finishClimb(finish);
+            if (best && finish.ms < (best[0]?.ms ?? Infinity)) {
+              visitors.emote(EMOTES.indexOf('🎉'));
+            }
+          },
           onnearboard: (isNear) => {
             isNearBoard = isNear;
             wantsToDraw = false;
@@ -3313,7 +3321,7 @@
     />
   {/if}
 
-  {#if isRiding && !isWatching}
+  {#if (isRiding || isOnParkour || fallenFrom !== null) && !isWatching}
     <LapTimer read={() => museum?.lapTime() ?? null} />
   {/if}
   {#if isRiding && !isPhoneShown}

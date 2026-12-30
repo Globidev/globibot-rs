@@ -237,7 +237,15 @@ export const TOWER: Piece[] = [
 /** Where people get from one piece to the next only between walls */
 export const CHIMNEYS = [NORTH, SOUTH];
 
+/** Next to its stairs, towards the paddock: the best times, and who's on it */
+export const SIGN = { left: 18.4, right: 25.6, z: -26, bottom: 2.8, top: 6.8 };
+const FRAME = 0x18181b;
+
 const OTHERS: Piece[] = [
+  piece([SIGN.left, SIGN.right], [SIGN.z, SIGN.z + 0.2], [SIGN.bottom, SIGN.top], FRAME),
+  ...[SIGN.left + 0.6, SIGN.right - 0.8].map((x) =>
+    piece([x, x + 0.2], [SIGN.z, SIGN.z + 0.2], [0, SIGN.bottom], FRAME)
+  ),
   ...Array.from({ length: STEPS }, (_, i) => {
     const top = (i + 1) * STEP;
     const at = north - (STEPS - i) * DEEP;
@@ -294,6 +302,12 @@ export function pieceUnder(at: Point & { height: number }, now: number, seconds:
   const [was, is] = [before, now].map((time) => shiftOf(piece, time));
   return { moved: { x: is.x - was.x, z: is.z - was.z }, bounce: piece.bounce, piece };
 }
+
+/** Whether someone who's that high is on the tower, or falls from it */
+export const isClimbing = (at: Point & { height: number }) =>
+  at.height > BRIDGE.height + 0.3 && isAroundTower(at);
+/** Where people land when they fall */
+export const isAroundTower = ({ x, z }: Point) => Math.hypot(x - MIDDLE.x, z - MIDDLE.z) < 28;
 
 /** What the track goes around there, in the east */
 export const isInInfield = (at: Point) =>

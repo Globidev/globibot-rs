@@ -3,6 +3,7 @@ import { TOUCHES, type TouchName } from './touches';
 import { VANISH } from './vanish';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import type { HighScores } from './arcade';
+import type { Climbs, Finish } from './climb';
 import type { Bedroom, Bedrooms } from './bedrooms';
 import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { BowlingAim, BowlingGame, BowlingThrow } from './bowling';
@@ -217,6 +218,7 @@ type ServerMessage =
       touches?: TouchName[];
       race?: Race | null;
       best_laps?: BestLaps;
+      climbs?: Climbs;
       orders?: Orders;
       pets?: Follow[];
       /** The post it's open at. Undefined from older versions */
@@ -269,6 +271,7 @@ type ServerMessage =
   | { type: 'trivia_changed'; trivia: Trivia | null }
   | { type: 'race_changed'; race: Race | null }
   | { type: 'best_laps_changed'; best_laps: BestLaps }
+  | { type: 'climbs_changed'; climbs: Climbs }
   | { type: 'own_laps'; laps: Record<number, Lap> }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
@@ -482,6 +485,7 @@ export function connectVisitors(onlorechange: () => void) {
   let race = $state.raw<RaceNow | null>(null);
   // Null when the plugin doesn't know about races
   let bestLaps = $state.raw<BestLaps | null>(null);
+  let climbs = $state.raw<Climbs | null>(null);
   /** Our best one, on a kart */
   let ownLap: Lap | null = null;
   // Who the pets follow. Null when the plugin doesn't know about them. Read with every frame
@@ -594,6 +598,7 @@ export function connectVisitors(onlorechange: () => void) {
       hasChatLog = false;
       race = null;
       bestLaps = null;
+      climbs = null;
       orders = null;
       pets = null;
       cookbook = undefined;
@@ -660,6 +665,7 @@ export function connectVisitors(onlorechange: () => void) {
       if (hasSecrets) void refreshSecrets();
       race = raceNow(message.race ?? null);
       bestLaps = message.best_laps ?? null;
+      climbs = message.climbs ?? null;
       orders = message.orders ? ordersNow(message.orders) : null;
       pets = message.pets
         ? new Map(
@@ -809,6 +815,8 @@ export function connectVisitors(onlorechange: () => void) {
       race = raceNow(message.race);
     } else if (message.type === 'own_laps') {
       ownLap = message.laps[KART] ?? null;
+    } else if (message.type === 'climbs_changed') {
+      climbs = message.climbs;
     } else if (message.type === 'best_laps_changed') {
       bestLaps = message.best_laps;
     } else if (message.type === 'trivia_changed') {
@@ -1301,6 +1309,13 @@ export function connectVisitors(onlorechange: () => void) {
     },
     get ownLap() {
       return ownLap;
+    },
+    /** On the parkour. Null with an older plugin */
+    get climbs() {
+      return climbs;
+    },
+    finishClimb(finish: Finish) {
+      if (climbs) send({ type: 'finish_climb', ...finish });
     },
     get bestLaps() {
       return bestLaps;

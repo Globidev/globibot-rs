@@ -38,6 +38,7 @@ mod nightly_lore;
 mod openrouter;
 mod orders;
 mod outfits;
+mod parkour;
 mod personalities;
 mod pets;
 mod photos;
@@ -92,6 +93,7 @@ use openrouter::{
 };
 use outfits::{OUTFITS_KEY, Outfits};
 use parking_lot::{Mutex, RwLock};
+use parkour::{Climbs, PARKOUR_KEY};
 use personalities::{PersonalityPrompt, personality_names};
 use purse::{PURSES_KEY, Purses};
 use reminders::{REMINDERS_KEY, Reminders};
@@ -229,6 +231,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the best laps of the Grand Prix")?
             .unwrap_or_default();
+        let climbs = storage
+            .get_opt::<Climbs>(PARKOUR_KEY)
+            .await
+            .context("Failed to load the times on the parkour")?
+            .unwrap_or_default();
         let whiteboard = storage
             .get_opt::<Whiteboard>(WHITEBOARD_KEY)
             .await
@@ -299,6 +306,7 @@ async fn main() -> anyhow::Result<()> {
             arcade,
             claw,
             best_laps,
+            climbs,
             whiteboard,
             shooting_records,
             laser_records,
@@ -424,6 +432,19 @@ async fn main() -> anyhow::Result<()> {
                 let best_laps = museum.changed_best_laps().await;
                 if let Err(err) = storage.set(BEST_LAPS_KEY, &best_laps).await {
                     tracing::error!("Failed to save the best laps of the Grand Prix: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_climbs = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let climbs = museum.changed_climbs().await;
+                if let Err(err) = storage.set(PARKOUR_KEY, &climbs).await {
+                    tracing::error!("Failed to save the times on the parkour: {err:?}");
                 }
             }
         }
@@ -784,6 +805,9 @@ async fn main() -> anyhow::Result<()> {
         }
         _ = boxing => {
             tracing::info!("Boxing task has shut down");
+        },
+        _ = save_climbs => {
+            tracing::info!("Parkour saving task has shut down");
         },
         _ = save_arcade => {
             tracing::info!("Arcade saving task has shut down");
@@ -2087,6 +2111,7 @@ impl LlmPlugin {
         arcade: Arcade,
         claw: claw::Players,
         best_laps: BestLaps,
+        climbs: Climbs,
         whiteboard: Whiteboard,
         shooting_records: shooting::Records,
         laser_records: laser_tag::Records,
@@ -2195,6 +2220,7 @@ impl LlmPlugin {
                 arcade,
                 claw,
                 best_laps,
+                climbs,
                 whiteboard,
                 shooting_records,
                 laser_records,

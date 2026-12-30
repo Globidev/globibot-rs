@@ -229,8 +229,9 @@ import {
   type Solid
 } from './ground';
 import { advance, newRunner, RUN_SPEED, WALK_SPEED } from './movement';
-import { isInInfield, parkourSolidsAt, pieceUnder } from './parkour';
+import { isAroundTower, isClimbing, isInInfield, parkourSolidsAt, pieceUnder } from './parkour';
 import { createParkourCourse } from './parkour-course';
+import { createClimb, type Climbs, type Finish } from './climb';
 import { createJukebox } from './jukebox';
 import { isNearJukebox, JUKEBOXES } from './jukebox-spots';
 import { createSpeakers } from './speakers';
@@ -502,6 +503,9 @@ type Callbacks = {
   onparkour: (isOnIt: boolean) => void;
   /** How high the ledge is they can go back to, null when they didn't fall from one */
   onfallen: (height: number | null) => void;
+  /** Null with an older plugin */
+  climbs: () => Climbs | null;
+  onclimbed: (finish: Finish) => void;
   own: () => Visitor | null;
   ownMember: () => DiscordMember | null;
   outfits: () => Outfits | null;
@@ -675,7 +679,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.108.0';
+const MUSEUM_VERSION = '1.109.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1362,6 +1366,7 @@ export function createLoreMuseum(
   // The highest one they got to, until they leave the arena
   let ledge: { x: number; z: number; height: number } | null = null;
   let fallenFrom: number | null = null;
+  const ownClimb = createClimb();
   // In the pool, or in the air above it
   let isSwimming = false;
   // On the slide or the board. Then how fast we fly off it
@@ -2722,6 +2727,21 @@ export function createLoreMuseum(
   arena.add(raceTrack.group);
   const parkour = createParkourCourse();
   raceTrack.group.add(parkour.group);
+  function showClimbers() {
+    const others = callbacks.others().flatMap(({ member, pose }) => {
+      if (pose.place !== null) return [];
+      return [{ name: member.username, x: pose.x, z: pose.z, height: pose.y }];
+    });
+    const name = callbacks.ownMember()?.username ?? 'You';
+    const us = { name, ...visitor.position, height: jump.height };
+    const everyone = isOnParkour ? [us, ...others] : others;
+    parkour.showTimes(
+      callbacks.climbs(),
+      everyone.filter(
+        (at) => floorAt(at) === 'arena' && isClimbing({ ...toCircuit(at), height: at.height })
+      )
+    );
+  }
   let wasNearStart = false;
   // Ours, from the green light to the end
   let ownDrive: ReturnType<typeof createDrive> | null = null;
@@ -3677,7 +3697,19 @@ export function createLoreMuseum(
         height: piece.top
       };
     }
-    if (floorAt(position) !== 'arena' || insideId !== null) ledge = null;
+    const isInArena = floorAt(position) === 'arena' && insideId === null;
+    const now = performance.now();
+    const finish = ownClimb.update(
+      now,
+      piece,
+      isInArena && isOnFoot && (jump.height > 0 || isAroundTower(at))
+    );
+    if (finish) {
+      ownClimb.showFinish(finish, callbacks.climbs(), callbacks.ownMember()?.user_id ?? null, now);
+      callbacks.onclimbed(finish);
+      playRaceSound([880, 1760, 0.5]);
+    }
+    if (!isInArena) ledge = null;
     const fallen = ledge && isOnFoot && jump.height < ledge.height - 1.5 ? ledge.height : null;
     if (fallen !== fallenFrom) callbacks.onfallen(fallen);
     fallenFrom = fallen;
@@ -3685,6 +3717,7 @@ export function createLoreMuseum(
 
   function backToLedge() {
     if (!ledge || fallenFrom === null) return;
+    ownClimb.goBack(ledge.height);
     visitor.position.set(ledge.x, EYE_HEIGHT, ledge.z);
     jump = { height: ledge.height, speed: 0 };
     path = [];
@@ -5102,6 +5135,7 @@ export function createLoreMuseum(
     arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
     // Also with less motion: people stand on it
     parkour.update(Date.now() / 1000);
+    showClimbers();
     city.update(reducedMotion.matches ? 0 : Date.now() / 1000, cityNews());
     updatePointing(seconds);
     if (seconds > 0) speed = before.distanceTo(visitor.position) / seconds;
@@ -5327,8 +5361,8 @@ export function createLoreMuseum(
     },
     pet: petIt,
     throwItem,
-    /** Null when we don't drive a lap */
-    lapTime: () => lapTime,
+    /** Also of the parkour. Null when we do neither */
+    lapTime: () => (ride ? lapTime : ownClimb.read(performance.now())),
     /** Of our kart, in meters per second. Null on foot and on other vehicles */
     kartSpeed: () =>
       ride?.index === KART ? { speed: ride.speed, isBoosted: boostLeft > 0 } : null,

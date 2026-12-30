@@ -173,6 +173,7 @@ const ADVICE = [
   'The telephone can order food for somebody else, on the ground floor. It arrives with your name on it. Choose wisely, or choose cheesy chips.',
   'One orders from the couch now, with the telephone. The bossman, Sal or I will bring it. Do not get up. We will find you.',
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',
+  'There is a tower above the go-karts, in the Arena. People climb it, and then they do not. The best times are on a board by the stairs. I use the elevator.',
   'The casino has opened, in the Arena. A hundred free chips a day. I disapprove, for the record.',
   'The shooting range is open, in the Arena. Ducks, not pigeons. The pigeons have a lawyer.',
   'They play laser tag now, behind the violet door of the Arena. Blue against red, on two floors, and robots for whoever has no friends. I was asked to wear a vest. I declined.',

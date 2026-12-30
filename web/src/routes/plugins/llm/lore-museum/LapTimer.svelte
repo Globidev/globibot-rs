@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Of the lap we drive, and how far we are from the best ones at the same place of the track
+  // Of the lap we drive, and how far we are from the best ones at the same place of the track. Also of
+  // the parkour we climb
   import { formatDiff, formatTime, type LapTime } from './grand-prix';
 
   type Props = {
@@ -25,7 +26,7 @@
 
 {#if time}
   <section
-    aria-label="Lap time"
+    aria-label="Time"
     class="pointer-events-none absolute top-36 left-3 w-34 rounded-lg bg-black/75 px-2 py-2 text-xs tabular-nums md:top-16 md:left-1/2 md:w-52 md:-translate-x-1/2 md:px-3 md:text-sm"
   >
     <p class="text-center text-3xl font-black md:text-4xl {time.isDone ? 'text-amber-300' : ''}">
