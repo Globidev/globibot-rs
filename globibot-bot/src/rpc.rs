@@ -723,11 +723,25 @@ async fn search_in_turn(request: reqwest::RequestBuilder) -> DiscordApiResult<re
             response.headers().get(name)?.to_str().ok()?.parse().ok()
         })
         .map(|pause| Instant::now() + pause);
-        if !is_limited || tries_left == 0 {
+        if !is_limited {
             return Ok(response);
+        }
+        // Often longer than what the header says
+        let body = response.text().await.unwrap_or_default();
+        *next = (*next).max(retry_after(&body).map(|pause| Instant::now() + pause));
+        if tries_left == 0 {
+            return Err(DiscordApiError(format!(
+                "Message search failed, too many of them: {body}"
+            )));
         }
     }
     unreachable!("the last try returns")
+}
+
+/// How long to wait, from the body of an answer that says there are too many
+fn retry_after(body: &str) -> Option<Duration> {
+    let body: serde_json::Value = serde_json::from_str(body).ok()?;
+    Duration::try_from_secs_f64(body.get("retry_after")?.as_f64()?).ok()
 }
 
 /// How long to wait before the next request, from the headers of an answer of Discord
@@ -869,6 +883,9 @@ mod tests {
         assert_eq!(pause(false, &left(3.)), None);
         assert_eq!(pause(false, &left(1.)), Some(1.));
         assert_eq!(pause(true, &[("retry-after", 3.)]), Some(3.));
+        let body = r#"{"message": "Limited.", "retry_after": 4.5, "global": false}"#;
+        assert_eq!(retry_after(body), Some(Duration::from_millis(4500)));
+        assert_eq!(retry_after("<html>"), None);
         assert_eq!(pause(true, &[]), Some(2.));
         assert_eq!(pause(false, &[]), None);
     }

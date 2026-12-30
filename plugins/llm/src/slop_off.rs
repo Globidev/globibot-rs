@@ -25,7 +25,11 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::Notify, time::Instant};
 
 use crate::{
-    LlmPlugin, images, museum::without_spoilers, optional_env, starboard::without_links, unix_now,
+    LlmPlugin, images,
+    museum::without_spoilers,
+    optional_env,
+    starboard::{search_patiently, without_links},
+    unix_now,
 };
 
 pub const SLOP_OFF_KEY: &str = "latest";
@@ -439,10 +443,7 @@ impl LlmPlugin {
                 offset: page * u32::from(POSTS_PER_PAGE),
                 ..Default::default()
             };
-            let context = rpc::context::current();
-            let found = rpc
-                .search_guild_messages(context, self.guild_id, self.bot_id, true, search)
-                .await??;
+            let found = search_patiently(rpc, self.guild_id, self.bot_id, search).await?;
             for message in &found.messages {
                 self.read_submission(rpc, message).await;
             }

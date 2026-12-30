@@ -14,7 +14,10 @@ use globibot_core::{
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
-use crate::museum::{Emoji, Emojis, discord_emojis};
+use crate::{
+    museum::{Emoji, Emojis, discord_emojis},
+    starboard::search_patiently,
+};
 
 pub const EMOJIS_KEY: &str = "latest";
 
@@ -168,11 +171,7 @@ impl PostedEmojis {
             }
             for _ in 0..MAX_SEARCHES {
                 let search = self.search(direction);
-                let context = rpc::context::current();
-                // Only in channels everyone in the server can read
-                let found = rpc
-                    .search_guild_messages(context, guild_id, bot_id, true, search)
-                    .await??;
+                let found = search_patiently(rpc, guild_id, bot_id, search).await?;
                 let now = globibot_core::serenity::all::Timestamp::now().unix_timestamp();
                 let has_more = self.read(&found.messages, direction, now);
                 self.check_pictures(http).await;

@@ -19,8 +19,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use globibot_core::{
-    rpc::{self, MessageSearch},
-    serenity::all::{ChannelId, Embed, GuildId, Message, MessageId},
+    rpc::{self, MessageSearch, MessageSearchResults},
+    serenity::all::{ChannelId, Embed, GuildId, Message, MessageId, UserId},
 };
 use itertools::Itertools;
 use parking_lot::RwLock;
@@ -157,15 +157,7 @@ impl LlmPlugin {
                 ..Default::default()
             };
             // Only if everyone in the server can read that channel
-            let found = rpc
-                .search_guild_messages(
-                    rpc::context::current(),
-                    self.guild_id,
-                    self.bot_id,
-                    true,
-                    search,
-                )
-                .await??;
+            let found = search_patiently(rpc, self.guild_id, self.bot_id, search).await?;
             let is_last = found.messages.len() < usize::from(POSTS_PER_PAGE);
             let read = |message: &Message| (board.read)(message, self.guild_id);
             for mut post in found.messages.iter().flat_map(read) {
@@ -204,6 +196,40 @@ impl LlmPlugin {
             }
         }
         Ok(posts)
+    }
+}
+
+/// Only in channels everyone in the server can read. For what nobody waits for: one after the other,
+/// and again after a pause. Discord counts the searches of all bots of the server together, so some
+/// are refused, and starting over from the first page would make it worse
+pub async fn search_patiently(
+    rpc: &rpc::ProtocolClient,
+    guild_id: GuildId,
+    bot_id: UserId,
+    search: MessageSearch,
+) -> anyhow::Result<MessageSearchResults> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    const TRIES: u32 = 6;
+    const PAUSE: Duration = Duration::from_secs(8);
+
+    let _turn = TURN.lock().await;
+    let mut tries = 1;
+    loop {
+        let context = rpc::context::current();
+        let found = rpc
+            .search_guild_messages(context, guild_id, bot_id, true, search.clone())
+            .await;
+        let err = match found {
+            Ok(Ok(found)) => return Ok(found),
+            Ok(Err(err)) => anyhow::Error::from(err),
+            Err(err) => err.into(),
+        };
+        if tries == TRIES {
+            return Err(err);
+        }
+        tracing::debug!("Search {tries} of {TRIES} failed: {err:?}");
+        tries += 1;
+        tokio::time::sleep(PAUSE).await;
     }
 }
 
