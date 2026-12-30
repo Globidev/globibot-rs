@@ -58,6 +58,7 @@ it('shows any time of the evening', () => {
   const now = 1_700_000_000_000;
   expect(now + shiftTo('19:00', now)).toBe(ELEMENT * 1000);
   expect(now + shiftTo('00:15', now)).toBe(WINNER * 1000);
+  expect(now + shiftTo('18:59:50', now)).toBe((ELEMENT - 10) * 1000);
   expect([shiftTo('', now), shiftTo('soon', now)]).toEqual([0, 0]);
 });
 

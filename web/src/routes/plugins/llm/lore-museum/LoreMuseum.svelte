@@ -68,6 +68,7 @@
   import { doorOf } from './bedrooms';
   import { guestbookNews, newNotes } from './guestbook';
   import {
+    isAlarmOn,
     playAlarm,
     playDoorbell,
     playFanfare,
@@ -772,7 +773,10 @@
 
   let wantsMusic = $state(false);
   const isSomeoneTalking = () =>
-    voices.isTalking || band.isHeard() || visitors.others().some(({ id }) => voices.isHeard(id));
+    isAlarmOn() ||
+    voices.isTalking ||
+    band.isHeard() ||
+    visitors.others().some(({ id }) => voices.isHeard(id));
   let hasRadioProblem = $state(false);
   const radio = createRadio((hasProblem) => (hasRadioProblem = hasProblem));
   let radioStation = $derived(

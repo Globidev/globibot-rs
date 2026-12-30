@@ -12,7 +12,7 @@ const STARTS_AT = Date.UTC(2027, 0, 1, 23);
 const ENDS_AT = Date.UTC(2027, 0, 3, 5);
 
 // `?slopoff` shows the decor before it's time, only to us, and `?slopoff=21:10` the evening as it is
-// at that time in Paris
+// at that time in Paris, also with seconds: `?slopoff=21:14:50`
 const preview =
   typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('slopoff');
 const isPreview = preview !== null;
@@ -20,10 +20,10 @@ const previewShift = shiftTo(preview ?? '', Date.now());
 
 /** How far it is from `now` to that time of the evening, or of the night after it */
 export function shiftTo(time: string, now: number): number {
-  const [, hours, minutes] = /^(\d\d):(\d\d)$/.exec(time) ?? [];
+  const [, hours, minutes, seconds = 0] = /^(\d\d):(\d\d)(?::(\d\d))?$/.exec(time) ?? [];
   if (!hours) return 0;
   const day = +hours < 6 ? 24 : 0;
-  return STARTS_AT + ((+hours + day) * 60 + +minutes) * 60_000 - now;
+  return STARTS_AT + (((+hours + day) * 60 + +minutes) * 60 + +seconds) * 1000 - now;
 }
 
 /** In milliseconds, like `Date.now()` */

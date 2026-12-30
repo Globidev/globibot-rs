@@ -79,60 +79,115 @@ export function playGong() {
   );
 }
 
-/** An airhorn for 3 seconds, and a robot that shouts between its blasts */
+/** Of a DJ: notes that clash, so loud that they're distorted, which fall when the air is gone */
+const HORN = { pitches: [554, 561, 698, 709], drive: 5, fall: 0.8, echo: 0.3 };
+const SHOUT_AFTER_MS = 1450;
+let alarmUntil = 0;
+// While it goes on: browsers forget to say that it's over when nothing refers to it
+let shouting: SpeechSynthesisUtterance | null = null;
+
+/** For the music to be quieter */
+export const isAlarmOn = () => performance.now() < alarmUntil;
+
+/** An airhorn, a voice, and the airhorn again: about 3 seconds */
 export function playAlarm(shout: string) {
   // All of it would come later, when nothing begins anymore
   if (audio?.state !== 'running') return;
-  const start = audio.currentTime + 0.02;
-  // Like its metal bell: no low notes, and a loud nasal middle
-  const [low, middle, volume] = [
-    audio.createBiquadFilter(),
-    audio.createBiquadFilter(),
-    audio.createGain()
-  ];
-  low.type = 'highpass';
-  low.frequency.value = 380;
-  middle.type = 'peaking';
-  middle.frequency.value = 1700;
-  middle.gain.value = 9;
-  volume.gain.value = 0.07;
-  low.connect(middle).connect(volume).connect(audio.destination);
-  // When each blast begins, and for how long
-  for (const [at, length] of [
-    [0, 0.13],
-    [0.18, 0.13],
-    [0.36, 0.62],
-    [2.3, 0.7]
-  ]) {
-    const [from, to] = [start + at, start + at + length];
-    const blast = audio.createGain();
-    blast.gain.setValueAtTime(0, from);
-    blast.gain.linearRampToValueAtTime(1, from + 0.012);
-    blast.gain.setValueAtTime(1, to - 0.05);
-    blast.gain.linearRampToValueAtTime(0, to);
-    blast.connect(low);
-    // Horns that aren't quite in tune
-    for (const pitch of [466, 470, 587, 592, 698]) {
-      const oscillator = audio.createOscillator();
-      oscillator.type = 'sawtooth';
-      // The air has to come first, and there's less of it at the end
-      oscillator.frequency.setValueAtTime(pitch * 0.82, from);
-      oscillator.frequency.exponentialRampToValueAtTime(pitch, from + 0.05);
-      oscillator.frequency.setValueAtTime(pitch, to - 0.08);
-      oscillator.frequency.exponentialRampToValueAtTime(pitch * 0.94, to);
-      oscillator.connect(blast);
-      oscillator.start(from);
-      oscillator.stop(to);
-    }
-  }
-  const speech = new SpeechSynthesisUtterance(shout);
+  alarmUntil = performance.now() + 5000;
+  const blow = createHorn(audio);
+  blow(0, 0.13);
+  blow(0.2, 0.13);
+  blow(0.4, 0.75);
+  const speech = (shouting = new SpeechSynthesisUtterance(shout));
   speech.lang = 'en-US';
-  speech.pitch = 0.4;
-  speech.rate = 1.05;
+  speech.voice = clearVoice();
+  const finish = () => {
+    if (shouting !== speech) return;
+    shouting = null;
+    blow(0.05, 0.9);
+    alarmUntil = performance.now() + 1200;
+  };
+  speech.onend = speech.onerror = finish;
   setTimeout(() => {
     speechSynthesis.cancel();
     speechSynthesis.speak(speech);
-  }, 1050);
+    // Without any voice
+    setTimeout(finish, 2600);
+  }, SHOUT_AFTER_MS);
+}
+
+/** The first one of a Mac is a joke, and they come in any order */
+function clearVoice(): SpeechSynthesisVoice | null {
+  const voices = speechSynthesis.getVoices().filter(({ lang }) => /^en[-_]/.test(lang));
+  for (const name of ['Samantha', 'Aria', 'Guy', 'Google US', 'Zira', 'David', 'Daniel', 'Karen']) {
+    const found = voices.find((voice) => voice.name.includes(name));
+    if (found) return found;
+  }
+  return null;
+}
+
+/** What it gives blows it in `delay` seconds */
+function createHorn(audio: AudioContext) {
+  const { pitches, drive, fall, echo } = HORN;
+  const filterOf = (type: BiquadFilterType, frequency: number, gain = 0) => {
+    const filter = audio.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.gain.value = gain;
+    return filter;
+  };
+  const gainOf = (value: number) => {
+    const gain = audio.createGain();
+    gain.gain.value = value;
+    return gain;
+  };
+  const bell = filterOf('highpass', 480);
+  const volume = gainOf(0.17);
+  bell
+    .connect(filterOf('peaking', 2700, 8))
+    .connect(filterOf('lowpass', 7500))
+    .connect(volume)
+    .connect(audio.destination);
+  const delay = audio.createDelay();
+  delay.delayTime.value = 0.17;
+  volume.connect(delay).connect(gainOf(echo)).connect(delay);
+  delay.connect(gainOf(echo)).connect(audio.destination);
+  const curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(drive * (i / 512 - 1)));
+  const air = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  air.getChannelData(0).forEach((_, i, samples) => (samples[i] = Math.random() * 2 - 1));
+
+  return (delay: number, length: number) => {
+    const from = audio.currentTime + 0.02 + delay;
+    const to = from + length;
+    const blast = audio.createGain();
+    blast.gain.setValueAtTime(0, from);
+    blast.gain.linearRampToValueAtTime(1, from + 0.006);
+    blast.gain.setValueAtTime(1, to - 0.03);
+    blast.gain.linearRampToValueAtTime(0, to + 0.05);
+    blast.connect(bell);
+    const loud = audio.createWaveShaper();
+    loud.curve = curve;
+    loud.oversample = '4x';
+    loud.connect(blast);
+    const together = gainOf(1 / pitches.length);
+    together.connect(loud);
+    for (const pitch of pitches) {
+      const oscillator = audio.createOscillator();
+      oscillator.type = 'sawtooth';
+      oscillator.frequency.setValueAtTime(pitch, from);
+      oscillator.frequency.setValueAtTime(pitch, to - Math.min(0.16, length / 2));
+      oscillator.frequency.exponentialRampToValueAtTime(pitch * fall, to + 0.05);
+      oscillator.connect(together);
+      oscillator.start(from);
+      oscillator.stop(to + 0.05);
+    }
+    const hiss = audio.createBufferSource();
+    hiss.buffer = air;
+    hiss.loop = true;
+    hiss.connect(gainOf(0.16)).connect(blast);
+    hiss.start(from);
+    hiss.stop(to + 0.05);
+  };
 }
 
 /** Someone won */
