@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { butlerAt, ROUND_SECONDS as BUTLER_ROUND } from './butler';
-import { CHRISTMAS_FURNITURE, DANCE_FLOOR, HOUSE_ZONES, isChristmas } from './house';
+import { CHRISTMAS_FURNITURE, DANCE_FLOOR, HOUSE_ZONES, isChristmas, SLOP_TROUGH } from './house';
 import { isSlopOff, slopPicks } from './slop-off';
 import type { StarboardPost } from './starboard';
 
@@ -43,9 +43,9 @@ it('hangs wide pictures on the day of the Slop-Off, the ones with reactions firs
   expect(slopPicks(posts).map(({ id }) => id)).toEqual(['3', '5', '1']);
 });
 
-it('puts the tree and the snowman in the way of nobody, whatever the season of the test', () => {
+it('puts the tree, the snowman and the trough in the way of nobody, whatever the season of the test', () => {
   const isIn = ({ x, z }: { x: number; z: number }) =>
-    CHRISTMAS_FURNITURE.some(
+    [...CHRISTMAS_FURNITURE, SLOP_TROUGH].some(
       ({ left, right, north, south }) =>
         x > left - 0.3 && x < right + 0.3 && z > north - 0.3 && z < south + 0.3
     );

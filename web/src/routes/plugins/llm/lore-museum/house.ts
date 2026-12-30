@@ -286,6 +286,9 @@ export const CHRISTMAS_FURNITURE: Rect[] = [
   around(TREE, 2 * TREE.radius, 2 * TREE.radius),
   around(SNOWMAN, 0.9, 0.9)
 ];
+/** Only at the Slop-Off, under its pictures, with two pigs in front */
+export const TROUGH_SPOT: Spot = { x: 17.45, y: 0, z: HOUSE.north, rotationY: 0 };
+export const SLOP_TROUGH: Rect = footprint(TROUGH_SPOT, 5.1, 2);
 /** On the terrace, in the corners by the end of the pool. They look at its middle */
 export const SPEAKER_POLES: Spot[] = [TERRACE.left + 0.6, TERRACE.right - 0.6].map((x) => ({
   x,
@@ -407,7 +410,8 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...STATION_PILLARS.map((spot) => around(spot, 0.3, 0.3)),
   ...STATION_BENCHES.map((spot) => ({ ...around(spot, 1.7, 0.6), top: 0.48 })),
   footprint(STATION_VENDING, 1.1, 0.8),
-  ...(isChristmas(Date.now()) || isSlopOff(Date.now()) ? CHRISTMAS_FURNITURE : [])
+  ...(isChristmas(Date.now()) || isSlopOff(Date.now()) ? CHRISTMAS_FURNITURE : []),
+  ...(isSlopOff(Date.now()) ? [SLOP_TROUGH] : [])
 ];
 
 /**

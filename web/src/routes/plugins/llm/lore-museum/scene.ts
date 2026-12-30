@@ -297,7 +297,7 @@ import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
 import { createWheel, isAtWheel, isCovered } from './slop-wheel';
 import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
-import { isSlopOff, slopNow } from './slop-off';
+import { isSlopOff, SLOP_NEWS, slopNow } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
@@ -628,7 +628,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.81.0';
+const MUSEUM_VERSION = '1.82.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1480,7 +1480,11 @@ export function createLoreMuseum(
       buildHall(city),
       mapBoard.group,
       buildPortrait(loadTexture(logoUrl), 'Hall of lore', PORTRAIT_SPOT),
-      buildHouseSign({ x: ARRIVAL.x, z: ARRIVAL.z - 5 }, version),
+      // Not in front of the countdown of the Slop-Off
+      buildHouseSign(
+        { x: ARRIVAL.x + (isSlopOff(Date.now()) ? 3.8 : 0), z: ARRIVAL.z - 5 },
+        version
+      ),
       ...[welcome, ...citySigns(city, names)].map((sign) => buildSign(sign, faces))
     );
     level.add(group);
@@ -3870,6 +3874,7 @@ export function createLoreMuseum(
         : []
     );
     return [
+      ...(isSlopOff(Date.now()) ? SLOP_NEWS : []),
       ...(singer ? [`${singer} is singing at the Movie House`] : []),
       ...(channel ? [`On the big screen: ${channel}`] : []),
       ...(film ? [`Next movie night: ${film}`] : []),

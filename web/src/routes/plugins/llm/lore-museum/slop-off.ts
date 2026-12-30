@@ -134,6 +134,15 @@ export const SLOP_OFF_LINES = [
   'One hears the Slop-Off of January the second may be shown on our television. I have asked it to be brave.'
 ];
 
+/** On the blimp */
+export const SLOP_NEWS = [
+  'Limits reset in 5 hours',
+  'Local house adds a feature, regrets it',
+  'Experts agree: swarm it',
+  'AI still bad at trees',
+  'Pigs file complaint: slop too sloppy'
+];
+
 /** And on the day itself */
 export const SLOP_DAY_LINES = [
   'It is raining em dashes on the terrace. I had asked for commas.',

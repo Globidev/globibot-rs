@@ -7,10 +7,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mesh } from './accessories';
 import { at, createFalling, garlands, hangingSpots, instances, pick, range } from './christmas';
 import { box, canvasTexture, DETAILS_LAYER, mergeBoxes, newCanvas, setLayer } from './furniture';
-import { DIVIDER, HOUSE, HOUSE_HEIGHT, SNOWMAN, TREE } from './house';
+import { DIVIDER, HOUSE, HOUSE_HEIGHT, SNOWMAN, TREE, TROUGH_SPOT } from './house';
 import { buildStarred } from './gallery';
-import { GALLERY_SPOTS, type StarboardPost } from './starboard';
-import { buildNeon, cylinder, glow, place, type Moving } from './living-room';
+import { fitIn, GALLERY, GALLERY_SPOTS, type StarboardPost } from './starboard';
+import { buildNeon, cylinder, glow, place, PLANT_SPOTS, type Moving } from './living-room';
+import { buildTrough, TROUGH } from './slop-props';
 
 const GOLD = 0xf2b632;
 const SLIME = 0xd946ef;
@@ -166,7 +167,7 @@ function buildController() {
     mesh(new THREE.SphereGeometry(0.036, 12, 10).scale(1, 1, 0.5), 0x0b0b12, [0, 0, 0.133])
   ]);
   eye.position.set(0, 0.06, 0.1);
-  return place({ x: 0, y: 3.75, z: 0, rotationY: 0 }, [solid, eye]);
+  return place({ x: 0, y: 3.72, z: 0, rotationY: 0 }, [solid, eye]);
 }
 
 /** Where the tree is at Christmas */
@@ -284,7 +285,7 @@ function createTrophy(): Moving {
         holder.rotation.x = -0.16 + 0.07 * Math.sin(seconds * (0.8 + pick(i)) + i);
         arm.position.y = 0.06 * Math.sin(seconds * 1.4 + i * 1.9);
       });
-      controller.position.y = 3.95 + 0.09 * Math.sin(seconds * 1.1);
+      controller.position.y = 3.72 + 0.09 * Math.sin(seconds * 1.1);
       const from = ({ x, z }: { x: number; z: number }) => Math.hypot(x - TREE.x, z - TREE.z);
       const closest = people.toSorted((a, b) => from(a) - from(b))[0];
       if (closest) controller.lookAt(closest.x, 1.6, closest.z);
@@ -439,10 +440,26 @@ function gearGeometry(): THREE.BufferGeometry {
   );
 }
 
+/** Around its lamps and its sign */
+const KITCHEN_SPOTS = [
+  [26.2, -12],
+  [27.4, -8.2],
+  [34, -5.6],
+  [35, -9],
+  [26.3, -4.4],
+  [30.4, -13],
+  [34.6, -3.4],
+  [28.4, -13.6]
+].map(([x, z], i) => at(x, 3.7 + 0.6 * pick(i + 70), z));
+
 /** Below the ceiling: crystals, sparkles, gears that move nothing, and hands */
 function createHanging(): Moving {
-  // Not in front of the board
-  const spots = hangingSpots().filter(({ x, z }) => x < DIVIDER.x || x > -3.6 || z > -4.5);
+  const isFree = ({ x, z }: THREE.Vector3) =>
+    // Not in front of the board, the name of the winner, nor the neon of the pictures
+    (x < DIVIDER.x || x > -3.6 || z > -4.5) &&
+    Math.hypot(x - TREE.x, z - TREE.z) > 2.6 &&
+    !(Math.abs(x - GALLERY.x) < 4 && z < -9);
+  const spots = [...hangingSpots().filter(isFree), ...KITCHEN_SPOTS];
   const every = (rest: number) => spots.filter((_, i) => i % 4 === rest);
   const shiny = (emissive: number) => new THREE.MeshStandardMaterial({ emissive, roughness: 0.15 });
   const kinds = [
@@ -528,8 +545,16 @@ const HELD_SPOTS = [
   { x: 9, z: 6.4 },
   { x: -18.4, z: 11.6 },
   { x: 18.4, z: 11.2 },
-  { x: -27.4, z: 9 },
+  // In the kitchen
+  { x: 33, z: -11.6 },
   { x: 34, z: 9 }
+];
+
+const BACKS = [
+  ['This side was', 'not generated'],
+  ['Prompt:', 'same, but better'],
+  ['404', 'Back not found'],
+  ['Upgrade to Pro', 'to see the other side']
 ];
 
 /** The next ones after those of the wall, each held by a hand from the ceiling */
@@ -543,6 +568,11 @@ export function buildHeldPictures(
     const { x, z } = HELD_SPOTS[i];
     const picture = buildStarred(post, loadTexture, 2.1, 1.25, 'slop');
     // Nobody hangs straight here
+    const size = fitIn(post.image ?? { width: 4, height: 3 }, 2.1, 1.25);
+    const back = buildCard(BACKS[i % BACKS.length], size.width + 0.12, size.height + 0.12);
+    back.rotation.y = Math.PI;
+    back.position.z = -0.005;
+    picture.add(back);
     picture.rotation.z = (pick(i + 5) - 0.5) * 0.24;
     // In front of the frame, down to its upper edge
     const arm = mesh(armGeometry(6 + (i % 4), 0.95), SKINS[i % SKINS.length], [0, 0, 0]);
@@ -651,9 +681,31 @@ export function createSlopDecor(): Moving {
       context.fill();
     }
   });
+  // Read by who arrives
+  const doormat = buildCard(
+    ['Allow this house to run?', '❯ 1. Yes', "   2. Yes, and don't ask again"],
+    2.9,
+    1.35
+  );
+  doormat.rotation.x = -Math.PI / 2;
+  doormat.position.set(0, 0.08, 8.1);
+  const trough = mergeBoxes([place(TROUGH_SPOT, buildTrough())]);
+  const slop = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 40, 10).scale(TROUGH.width / 2 - 0.05, 0.12, TROUGH.depth / 2),
+    slimeMaterial()
+  );
+  slop.position.set(TROUGH_SPOT.x, 0.5, TROUGH_SPOT.z + 0.43);
+  const label = buildCard(['ALL YOU CAN SLOP', 'Certified hand-free'], 1.5, 0.34);
+  label.position.set(TROUGH_SPOT.x, 0.36, TROUGH_SPOT.z + 0.86);
+  // Of the plants without a texture
+  const plates = PLANT_SPOTS.filter((_, i) => i % 3 === 2).map(([x, z]) => {
+    const plate = buildCard(['tree_final_2.obj'], 0.62, 0.15);
+    plate.position.z = 0.36;
+    return place({ x, y: 0.42, z, rotationY: Math.atan2(-Math.sign(x), -Math.sign(z)) }, [plate]);
+  });
   const trophy = createTrophy();
   const moving = [createHanging(), createSwarm(), trophy, dashes, sparkles];
-  for (const part of [noodles, lights, wizard]) part.raycast = () => {};
+  for (const part of [noodles, lights, wizard, trough, slop]) part.raycast = () => {};
   // Too small for the mirror on the floor
   for (const part of [noodles, dashes.group, sparkles.group]) setLayer(part, DETAILS_LAYER);
 
@@ -667,6 +719,11 @@ export function createSlopDecor(): Moving {
       puddles,
       neon,
       ...SIGNS.map(buildSign),
+      doormat,
+      trough,
+      slop,
+      label,
+      ...plates,
       ...moving.map((part) => part.group)
     ]),
     update(seconds, people) {

@@ -457,7 +457,7 @@ function createParty() {
     plate.position.z = 0.03;
     return place({ x: 0, y: 0, z: 0, rotationY }, [plate]);
   });
-  const sign = place({ x: TREE.x, y: 4.62, z: TREE.z, rotationY: 0 }, [
+  const sign = place({ x: TREE.x, y: 4.7, z: TREE.z, rotationY: 0 }, [
     ...plates,
     box([2.9, 0.92, 0.05], [0, 0, 0], 0xfbbf24)
   ]);

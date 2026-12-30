@@ -9,6 +9,7 @@ import { isChristmas, PIZZERIA, PIZZERIA_SPOT } from './house';
 import { cylinder, glow, place } from './living-room';
 import { KITCHENS, type Errand } from './orders';
 import { madeOf } from './surfaces';
+import { isSlopOff } from './slop-off';
 
 const GREEN = 0x15803d;
 const WHITE = 0xf8f5ec;
@@ -351,16 +352,25 @@ function drawMenu(): HTMLCanvasElement {
   context.fillStyle = '#b91c1c';
   context.fillRect(0, 448, 1012, 14);
   context.textBaseline = 'middle';
-  const lines = [
-    ['Plain slice', '$3'],
-    ['Pepperoni slice', '$4'],
-    ['Pineapple', 'get out'],
-    ['Deep dish', 'try Chicago'],
-    ['Fork', 'not here']
-  ];
+  const isSlop = isSlopOff(Date.now());
+  const lines = isSlop
+    ? [
+        ['Plain slice', '3,000 tokens'],
+        ['Pepperoni slice', '4,000 tokens'],
+        ['Pineapple', 'great question!'],
+        ['Deep dish', 'hallucinated'],
+        ['Fork', 'not in my data']
+      ]
+    : [
+        ['Plain slice', '$3'],
+        ['Pepperoni slice', '$4'],
+        ['Pineapple', 'get out'],
+        ['Deep dish', 'try Chicago'],
+        ['Fork', 'not here']
+      ];
   lines.forEach(([name, price], i) => {
     const y = 66 + i * 83;
-    context.font = '700 56px system-ui, sans-serif';
+    context.font = `700 ${isSlop ? 50 : 56}px system-ui, sans-serif`;
     context.fillStyle = '#231f22';
     context.textAlign = 'left';
     context.fillText(name, 44, y);

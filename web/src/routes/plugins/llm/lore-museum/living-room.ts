@@ -37,6 +37,7 @@ import { buildStandingMirror } from './bedroom-furniture';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
 import { isSlopOff, isSlopOffSoon, signText } from './slop-off';
+import { buildSlopPlant, drawTerminal } from './slop-props';
 import slopOffPoster from '$lib/assets/slop-off.webp';
 import type { Clip } from './clips';
 import type { StreamProblem } from './stream';
@@ -56,6 +57,18 @@ const RIG_COLORS = [0xdc2626, 0x2563eb, 0x16a34a, 0x9333ea, 0xea580c, 0x0891b2];
 
 export const SCREEN = { width: 1.15, height: 0.65 };
 
+export const PLANT_SPOTS = [
+  [-7.9, -5.6],
+  [-9.2, -14.4],
+  [6.6, -14.4],
+  [MUSIC_ROOM.left + 0.7, 14.4],
+  [23.3, -0.9],
+  [STUDIO.right - 0.7, 14.3],
+  [STUDIO.right - 0.7, -0.8],
+  [4, 14.4],
+  [-4, 14.4]
+];
+
 /** `update` moves what moves */
 export function createLivingRoom() {
   const group = new THREE.Group();
@@ -63,17 +76,11 @@ export function createLivingRoom() {
   const solid = [
     ...buildRugs(),
     ...RIG_SPOTS.map((spot, i) => place(spot, buildRig(RIG_COLORS[i % RIG_COLORS.length]))),
-    ...[
-      [-7.9, -5.6],
-      [-9.2, -14.4],
-      [6.6, -14.4],
-      [MUSIC_ROOM.left + 0.7, 14.4],
-      [23.3, -0.9],
-      [STUDIO.right - 0.7, 14.3],
-      [STUDIO.right - 0.7, -0.8],
-      [4, 14.4],
-      [-4, 14.4]
-    ].map(([x, z]) => place({ x, y: 0, z, rotationY: x }, buildPlant())),
+    ...PLANT_SPOTS.map(([x, z], i) =>
+      isSlopOff(Date.now())
+        ? place({ x, y: 0, z, rotationY: 0 }, buildSlopPlant(i))
+        : place({ x, y: 0, z, rotationY: x }, buildPlant())
+    ),
     place(FIRE_SPOT, buildFirePit()),
     ...[-3.9, 3.9].map((x) => place({ x, y: 0, z: -4.6, rotationY: 0 }, buildSideTable())),
     ...POUF_SPOTS.map((spot, i) => place(spot, [buildPouf(i < 2 ? 0xb45309 : 0x0e7490)])),
@@ -572,8 +579,9 @@ export function buildRig(color: number): THREE.Object3D[] {
 
 /** What a rig shows: a game, or what someone sees */
 function createScreen(spot: Spot, index: number) {
-  const idle = canvasTexture(drawGame(index));
-  idle.magFilter = THREE.NearestFilter;
+  const isSlop = isSlopOff(Date.now());
+  const idle = canvasTexture(isSlop ? drawTerminal(index) : drawGame(index));
+  if (!isSlop) idle.magFilter = THREE.NearestFilter;
   const screen = new THREE.Mesh(
     new THREE.PlaneGeometry(SCREEN.width, SCREEN.height),
     new THREE.MeshBasicMaterial({ map: idle })

@@ -8,6 +8,7 @@ import { BAR, PUB, PUB_DOOR, PUB_STOOLS, PUB_TABLES } from './house';
 import { cylinder, glow } from './living-room';
 import { createRound } from './rounds';
 import { madeOf } from './surfaces';
+import { isSlopOff } from './slop-off';
 
 export const PUB_HEIGHT = 3.2;
 const GREEN = 0x1f4034;
@@ -403,7 +404,8 @@ function buildBoard(): THREE.Mesh {
   context.fillText('ASK FOR ANYTHING', 512, 130);
   context.fillStyle = '#e8a9a0';
   context.font = '54px "Chalkboard SE", "Comic Sans MS", cursive';
-  context.fillText('you may even get it', 512, 230);
+  const small = isSlopOff(Date.now()) ? "as a language model, I can't pour" : 'you may even get it';
+  context.fillText(small, 512, 230, 940);
   const board = new THREE.Mesh(
     new THREE.PlaneGeometry(2.4, 0.75),
     new THREE.MeshStandardMaterial({ map: canvasTexture(canvas), roughness: 0.9 })
