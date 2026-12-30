@@ -5,6 +5,7 @@
     | 'wallet'
     | 'food'
     | 'music'
+    | 'lights'
     | 'tv'
     | 'tickets'
     | 'secrets';
@@ -22,6 +23,7 @@
   import type { Door } from './furniture';
   import { MALL_ZONES } from './mall';
   import type { Rooms } from './minimap';
+  import MoodPicker from './MoodPicker.svelte';
   import MusicNow from './MusicNow.svelte';
   import MusicPicker from './MusicPicker.svelte';
   import { FLOOR_NAMES } from './floors';
@@ -89,17 +91,19 @@
     { id: 'wallet', name: 'Wallet', icon: 'icon-[mdi--wallet]', color: 'bg-amber-600' },
     { id: 'food', name: 'Food', icon: 'icon-[mdi--food]', color: 'bg-red-600' },
     { id: 'music', name: 'Music', icon: 'icon-[mdi--music]', color: 'bg-violet-600' },
+    { id: 'lights', name: 'Lights', icon: 'icon-[mdi--lava-lamp]', color: 'bg-fuchsia-600' },
     { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' },
     { id: 'tickets', name: 'Tickets', icon: 'icon-[mdi--ticket]', color: 'bg-yellow-700' },
     { id: 'secrets', name: '???', icon: 'icon-[mdi--help]', color: 'bg-neutral-800' }
   ];
-  // Older plugins have no movie nights
+  // Older plugins have no movie nights nor moods
   let apps = $derived(
     APPS.filter(
       ({ id }) =>
         (id !== 'tv' || !place) &&
         (id !== 'secrets' || visitors.hasSecrets) &&
-        (id !== 'tickets' || visitors.movieNights)
+        (id !== 'tickets' || visitors.movieNights) &&
+        (id !== 'lights' || visitors.mood !== null)
     )
   );
   $effect(() => {
@@ -294,6 +298,8 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
           {:else}
             <p class="p-4 text-center text-gray-300">The jukebox doesn't answer.</p>
           {/if}
+        {:else if app === 'lights'}
+          <MoodPicker {visitors} {onaction} />
         {:else if app === 'tickets'}
           <PhoneTickets
             nights={visitors.movieNights ?? []}

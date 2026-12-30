@@ -64,6 +64,9 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     then sees on the island. The latest ones people reacted to are on the fridge, and a \
     different one hangs on the wall every day, as the dish of the day. \
     Finishing a doner, or a slice of the pizza of the dining table, makes one faster for a while.
+    - Between the couches of the cinema, a lava lamp: whoever touches it picks the mood of the \
+    lounge for everyone (fireplace, sunset, neon, deep sea, party, or the usual lights). The Lights \
+    app of the phone does the same.
     - By a pillar north-west of the dance floor, a jukebox: anyone queues music from YouTube, \
     which plays on the whole floor, and people vote for what's next. It also has web radios (FIP, \
     lo-fi, synthwave, and thousands more to search), which play while no songs are queued, quieter \

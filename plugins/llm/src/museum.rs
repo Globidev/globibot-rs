@@ -260,6 +260,8 @@ struct People {
     /// The post the cookbook of the kitchen lies open at, see [`food`](crate::food)
     // ponytail: not saved, it's at its cover after a restart
     cookbook: Option<MessageId>,
+    /// The lights of the lounge, by index in the website's list. The usual ones once nobody is there
+    mood: u8,
     instruments: Instruments,
     /// By `Host`
     listeners: [Listener; Host::ALL.len()],
@@ -269,6 +271,9 @@ struct People {
     chat_log: ChatLog,
     secrets: Secrets,
 }
+
+/// How many the website has
+const MOODS: u8 = 6;
 
 /// One of the TVs, with couches of its own
 // ponytail: not saved, someone has to turn it on again after a restart
@@ -752,6 +757,10 @@ enum FromVisitor {
     OpenCookbook {
         post: MessageId,
     },
+    /// The lights of the lounge, for everyone
+    SetMood {
+        mood: u8,
+    },
     /// Of the bossman's shop, by index in the website's menu
     OrderFood {
         dish: u8,
@@ -901,6 +910,7 @@ enum ToVisitor<'a> {
         /// The ones who follow someone
         pets: Vec<pets::Follow>,
         cookbook: Option<MessageId>,
+        mood: u8,
         instruments: &'a Instruments,
     },
     InstrumentsChanged {
@@ -913,6 +923,9 @@ enum ToVisitor<'a> {
     },
     CookbookOpened {
         post: MessageId,
+    },
+    MoodChanged {
+        mood: u8,
     },
     /// Someone did, whichever it is
     SecretFound {
@@ -1252,6 +1265,7 @@ impl Museum {
                 orders: Orders::new(Instant::now()),
                 pets: Pets::default(),
                 cookbook: None,
+                mood: 0,
                 instruments: Instruments::default(),
                 listeners: Host::ALL.map(Listener::new),
                 whiteboard,
@@ -2703,6 +2717,7 @@ impl Museum {
             has_film_links: true,
             pets: people.pets.view(now),
             cookbook: people.cookbook,
+            mood: people.mood,
             instruments: &people.instruments,
         };
         (everyone.to_json(), self.messages.subscribe())
@@ -2739,6 +2754,7 @@ impl Museum {
             claw,
             pets,
             cookbook,
+            mood: shown_mood,
             instruments,
             listeners,
             chat_log,
@@ -3063,6 +3079,12 @@ impl Museum {
                     self.send(ToVisitor::CookbookOpened { post });
                 }
             }
+            FromVisitor::SetMood { mood } => {
+                if visitors.contains_key(&id) && mood < MOODS && *shown_mood != mood {
+                    *shown_mood = mood;
+                    self.send(ToVisitor::MoodChanged { mood });
+                }
+            }
             FromVisitor::TakeInstrument { instrument } => {
                 if visitors.contains_key(&id) && instruments.take(id, instrument) {
                     self.send(ToVisitor::InstrumentsChanged { instruments });
@@ -3084,6 +3106,10 @@ impl Museum {
                 }
                 if visitors.remove(&id).is_some() {
                     self.send(ToVisitor::Left { id });
+                }
+                if visitors.is_empty() && *shown_mood != 0 {
+                    *shown_mood = 0;
+                    self.send(ToVisitor::MoodChanged { mood: 0 });
                 }
             }
         }
@@ -4611,6 +4637,36 @@ mod tests {
         // For who comes later
         let everyone: Value = serde_json::from_str(&museum.join(2).0).unwrap();
         assert_eq!(everyone["cookbook"], "20");
+    }
+
+    #[test]
+    fn the_mood_of_the_lounge_stays_until_the_house_is_empty() {
+        let museum = museum();
+        let mood = || {
+            let everyone: Value = serde_json::from_str(&museum.join(9).0).unwrap();
+            everyone["mood"].clone()
+        };
+        let set = |id, mood: u8| {
+            museum.receive(
+                id,
+                &member(),
+                message(json!({ "type": "set_mood", "mood": mood })),
+            );
+        };
+        // Not from outside
+        set(1, 3);
+        assert_eq!(mood(), 0);
+        for id in [1, 2] {
+            let enter = json!({ "type": "move", "pose": pose(1.0) });
+            museum.receive(id, &member(), message(enter));
+        }
+        set(1, MOODS);
+        assert_eq!(mood(), 0);
+        set(1, 3);
+        museum.receive(1, &member(), message(json!({ "type": "leave" })));
+        assert_eq!(mood(), 3);
+        museum.receive(2, &member(), message(json!({ "type": "leave" })));
+        assert_eq!(mood(), 0);
     }
 
     #[test]

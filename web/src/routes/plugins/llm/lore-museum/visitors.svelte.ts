@@ -194,6 +194,8 @@ type ServerMessage =
       pets?: Follow[];
       /** The post it's open at. Undefined from older versions */
       cookbook?: string | null;
+      /** By index in `MOODS`. Undefined from older versions */
+      mood?: number;
       instruments?: Players;
       has_butler?: boolean;
       hosts?: Host[];
@@ -221,6 +223,7 @@ type ServerMessage =
   | SlopNews
   | { type: 'butler_said'; said_at?: number; text: string }
   | { type: 'cookbook_opened'; post: string }
+  | { type: 'mood_changed'; mood: number }
   | { type: 'petted'; pet: number; id: number }
   | { type: 'instruments_changed'; instruments: Players }
   | { type: 'notes_played'; id: number; notes: Note[] }
@@ -437,6 +440,8 @@ export function connectVisitors(onlorechange: () => void) {
   let pets: Map<number, Following> | null = null;
   // The post the cookbook lies open at, null at its cover. Undefined when the plugin doesn't know
   let cookbook = $state.raw<string | null | undefined>(undefined);
+  // Of the lounge, by index in `MOODS`. Null when the plugin doesn't know about them
+  let mood = $state<number | null>(null);
   // Who plays which one. Null when the plugin doesn't know about them
   let instruments = $state.raw<Players | null>(null);
   let onnotes: ((id: number, notes: Note[]) => void) | null = null;
@@ -541,6 +546,7 @@ export function connectVisitors(onlorechange: () => void) {
       orders = null;
       pets = null;
       cookbook = undefined;
+      mood = null;
       instruments = null;
       if (!isClosed) reconnectTimeout = setTimeout(connect, RECONNECT_MS);
     };
@@ -607,6 +613,7 @@ export function connectVisitors(onlorechange: () => void) {
           )
         : null;
       cookbook = message.cookbook;
+      mood = message.mood ?? null;
       instruments = message.instruments ?? null;
       visitors.clear();
       for (const visitor of message.visitors)
@@ -713,6 +720,8 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.id !== ownId) onnotes?.(message.id, message.notes);
     } else if (message.type === 'cookbook_opened') {
       cookbook = message.post;
+    } else if (message.type === 'mood_changed') {
+      mood = message.mood;
     } else if (message.type === 'orders_changed') {
       orders = ordersNow(message.orders);
     } else if (message.type === 'race_changed') {
@@ -1212,6 +1221,11 @@ export function connectVisitors(onlorechange: () => void) {
     },
     /** Leaves it open there for everyone */
     openCookbook: (post: string) => send({ type: 'open_cookbook', post }),
+    get mood() {
+      return mood;
+    },
+    /** For everyone */
+    setMood: (mood: number) => send({ type: 'set_mood', mood }),
     get hasScreenSharing() {
       return hasScreenSharing;
     },

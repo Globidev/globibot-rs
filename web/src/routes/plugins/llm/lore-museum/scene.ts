@@ -299,6 +299,7 @@ import { createWheel, isAtWheel, isCovered } from './slop-wheel';
 import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
 import { isSlopOff, SLOP_NEWS, slopNow, SWARM_SECONDS } from './slop-off';
 import { createFireworks } from './fireworks';
+import { createMoodLights, isNearLavaLamp, loungeShare } from './mood';
 import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
 import { butlerLine, isCelebrating, type NewYear } from './newyear';
@@ -360,6 +361,8 @@ type Callbacks = {
   /** The table we could play at, null when there's none in front of us */
   onneartable: (table: TableName | null) => void;
   karaoke: () => Karaoke | null;
+  /** The lights of the lounge, by index in `MOODS` */
+  mood: () => number;
   /** Whether we hear the stage, and whether we're close enough to sing */
   onstage: (place: StagePlace) => void;
   trivia: () => TriviaNow | null;
@@ -557,6 +560,8 @@ export type Reach = {
   doorbell: number | null;
   /** The remote of the cinema can be used from the couches too */
   remote: boolean;
+  /** The lava lamp of the lounge */
+  mood: boolean;
   /** The live stream on the TV of the cinema is heard here */
   stream: boolean;
   /** Next to the boxing ring, not in it */
@@ -628,7 +633,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.88.1';
+const MUSEUM_VERSION = '1.89.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1047,7 +1052,8 @@ export function createLoreMuseum(
     const onTv = callbacks.screens()[0]?.onTv;
     return onTv?.site === 'house' && onTv.member.user_id === userId;
   });
-  house.group.add(stream.group, createRemote());
+  const moodLights = createMoodLights();
+  house.group.add(stream.group, createRemote(), moodLights.group);
   let gallery = new THREE.Group();
   let food = new THREE.Group();
   let cookbook = buildCookbook(null, loadTexture);
@@ -2476,6 +2482,7 @@ export function createLoreMuseum(
       guestbook: isFree && isAtOwnedGuestbook(),
       doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
+      mood: isFree && insideId === null && isNearLavaLamp(visitor.position.x, visitor.position.z),
       stream: stream.isHeard(),
       ring: isFree && isNearRing(visitor.position),
       laserDoor: isFree && isAtLaserDoor(visitor.position),
@@ -4473,6 +4480,16 @@ export function createLoreMuseum(
     if (floor === 'bedrooms') {
       upstairs.update(reducedMotion.matches ? 0 : performance.now() / 1000, visitor.position);
     }
+    const { x, z } = visitor.position;
+    moodLights.update(
+      seconds,
+      reducedMotion.matches ? 0 : performance.now() / 1000,
+      callbacks.mood(),
+      floor === 'house' && insideId === null && !isOnRide(visitor.position) ? loungeShare(x, z) : 0,
+      { sky, sun, lamps: house.lamps },
+      cinema.group.visible,
+      reducedMotion.matches
+    );
     const isSeated = isShown && isWatching;
     // A live stream is for the whole room
     const streamLight = stream.light();

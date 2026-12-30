@@ -166,6 +166,7 @@ const ADVICE = [
   'The guard dog patrols the house, between naps by the elevator. Pet him, and he will guard you instead, for half a minute.',
   'Write an @ in the chat, then a name, and that person hears a chime. Use it sparingly. Nobody else does.',
   'There is a gentleman from New York on the terrace, past the pub. He gives pizza to everyone, and advice to those who did not ask.',
+  'The lava lamp by the couches changes the lights of the whole lounge. I am told it is called a mood. I have one. It does not change.',
   'Mind what you write near the parrot. It has no discretion whatsoever.',
   'One orders from the couch now, with the telephone. The bossman, Sal or I will bring it. Do not get up. We will find you.',
   'There is a go-kart circuit in the Arena, below the museum. Three laps. The racing around the house has finally left the house.',

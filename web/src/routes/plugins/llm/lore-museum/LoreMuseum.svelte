@@ -103,6 +103,7 @@
   import { createVoices } from './voice.svelte';
   import ClipQueue from './ClipQueue.svelte';
   import JukeboxPanel from './JukeboxPanel.svelte';
+  import MoodPicker from './MoodPicker.svelte';
   import RemotePanel from './RemotePanel.svelte';
   import { clipOf, clipUrl, lookUpClip, MAX_CLIPS, MAX_CLIPS_EACH, type ClipLink } from './clips';
   import { createRadio, DUCKED, loudnessAt } from './radio';
@@ -670,6 +671,7 @@
     guestbook: false,
     doorbell: null,
     remote: false,
+    mood: false,
     stream: false,
     ring: false,
     laserDoor: false,
@@ -882,6 +884,12 @@
     channelHint = '';
   }
 
+  let wantsMood = $state(false);
+  let isPickingMood = $derived(wantsMood && reach.mood && visitors.mood !== null);
+  $effect(() => {
+    if (!reach.mood) wantsMood = false;
+  });
+
   // Group photos. Everyone sees the timer
   let photoTimer = $derived(visitors.photos?.timer ?? null);
   // Null without one, or when its picture never came
@@ -1008,6 +1016,7 @@
       !isTriviaShown &&
       !hasKaraoke &&
       !hasRemote &&
+      !isPickingMood &&
       counter === null &&
       secretPanel === null &&
       boxingSide === null &&
@@ -1265,6 +1274,10 @@
               return;
             }
             if (target.type === 'remote') return toggleRemote();
+            if (target.type === 'mood') {
+              if (reach.mood) wantsMood = !wantsMood;
+              return;
+            }
             if (target.type === 'mirror') {
               if (reach.mirror) wantsOutfit = wantsOutfit ? null : 'mirror';
               return;
@@ -1353,6 +1366,7 @@
           darts: () => visitors.darts,
           onneartable: (table) => (nearTable = table),
           karaoke: () => visitors.karaoke,
+          mood: () => visitors.mood ?? 0,
           trivia: () => visitors.trivia,
           race: () => ({
             race: visitors.race,
@@ -1837,6 +1851,7 @@
     else if (isTryingOn) wantsOutfit = null;
     else if (counter) wantsCounter = false;
     else if (isPickingMusic) wantsMusic = false;
+    else if (isPickingMood) wantsMood = false;
     else if (isDrawing) wantsToDraw = false;
     else if (isPhoneShown) putPhoneAway();
     else if (ownInstrument !== null) putDownInstrument();
@@ -2241,6 +2256,13 @@
     if (canVoteSlop && slopLive?.slop?.own_vote === null && !reach.slop) {
       add({ name: '🗳️ Vote for the Slop-Off', run: () => (shownSlop = null) });
     }
+    if (reach.mood && visitors.mood !== null) {
+      add({
+        icon: 'icon-[mdi--lava-lamp]',
+        name: 'Change the mood',
+        run: () => (wantsMood = !wantsMood)
+      });
+    }
     if (reach.cookbook) {
       add({
         use: 'cookbook',
@@ -2335,6 +2357,7 @@
       secretPanel !== null ||
       (isPhoneShown && isTypingOnPhone) ||
       hasRemote ||
+      isPickingMood ||
       isDrawing ||
       isPlayingDarts ||
       playedCabinet !== null ||
@@ -3116,10 +3139,26 @@
       bind:isSmall={settings.isMusicSmall}
       {hasRadioProblem}
       {isSomeoneTalking}
-      hasSidePanel={isDecorating || isTryingOn || hasRemote || counter !== null}
+      hasSidePanel={isDecorating || isTryingOn || hasRemote || isPickingMood || counter !== null}
       hasPhone={isPhoneShown}
       onaction={() => museumDialog.focus()}
     />
+  {/if}
+
+  {#if isPickingMood}
+    <section
+      aria-label="Mood of the lounge"
+      class="absolute inset-x-3 bottom-[calc(var(--bottom)+0.5rem)] flex flex-col gap-3 rounded-lg bg-gray-900/95 p-4 text-xs shadow-2xl ring-1 ring-[#b8862f] sm:top-16 sm:right-3 sm:bottom-auto sm:left-auto sm:w-80"
+    >
+      <header class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Mood of the lounge</h2>
+        <button
+          onclick={houseButton(() => (wantsMood = false))}
+          class="cursor-pointer text-gray-400 hover:text-white">Close</button
+        >
+      </header>
+      <MoodPicker {visitors} onaction={() => museumDialog.focus()} />
+    </section>
   {/if}
 
   {#if hasRemote}

@@ -89,6 +89,8 @@ export type Target =
   | { type: 'jukebox' }
   // Of the TV of the cinema
   | { type: 'remote' }
+  // The lava lamp: the lights of the lounge
+  | { type: 'mood' }
   // To try things on in front of it
   | { type: 'mirror' }
   // To shop in the mall, or go to its bank
