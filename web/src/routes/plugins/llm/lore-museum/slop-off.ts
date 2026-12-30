@@ -138,6 +138,23 @@ export const SLOP_OFF_LINES = [
 export const callsSwarm = (text: string) => /\bswarm/i.test(text);
 export const SWARM_SECONDS = 25;
 
+/** Shouted between the blasts of the airhorn at each step, one at random */
+const SHOUTS = [
+  'Swarm it!',
+  'Zerg it!',
+  'Mega cook!',
+  'Ultra cook!',
+  'Cook mode: on!',
+  'Let it cook!',
+  'Full send!',
+  'Just one more prompt!',
+  'No plan. Just ship!',
+  'Tokens go brrr!',
+  'Accept all!',
+  'Fix it! No mistakes!'
+];
+export const randomShout = () => SHOUTS[Math.floor(Math.random() * SHOUTS.length)];
+
 /** On the blimp */
 export const SLOP_NEWS = [
   'Limits reset in 5 hours',

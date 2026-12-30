@@ -79,6 +79,62 @@ export function playGong() {
   );
 }
 
+/** An airhorn for 3 seconds, and a robot that shouts between its blasts */
+export function playAlarm(shout: string) {
+  // All of it would come later, when nothing begins anymore
+  if (audio?.state !== 'running') return;
+  const start = audio.currentTime + 0.02;
+  // Like its metal bell: no low notes, and a loud nasal middle
+  const [low, middle, volume] = [
+    audio.createBiquadFilter(),
+    audio.createBiquadFilter(),
+    audio.createGain()
+  ];
+  low.type = 'highpass';
+  low.frequency.value = 380;
+  middle.type = 'peaking';
+  middle.frequency.value = 1700;
+  middle.gain.value = 9;
+  volume.gain.value = 0.07;
+  low.connect(middle).connect(volume).connect(audio.destination);
+  // When each blast begins, and for how long
+  for (const [at, length] of [
+    [0, 0.13],
+    [0.18, 0.13],
+    [0.36, 0.62],
+    [2.3, 0.7]
+  ]) {
+    const [from, to] = [start + at, start + at + length];
+    const blast = audio.createGain();
+    blast.gain.setValueAtTime(0, from);
+    blast.gain.linearRampToValueAtTime(1, from + 0.012);
+    blast.gain.setValueAtTime(1, to - 0.05);
+    blast.gain.linearRampToValueAtTime(0, to);
+    blast.connect(low);
+    // Horns that aren't quite in tune
+    for (const pitch of [466, 470, 587, 592, 698]) {
+      const oscillator = audio.createOscillator();
+      oscillator.type = 'sawtooth';
+      // The air has to come first, and there's less of it at the end
+      oscillator.frequency.setValueAtTime(pitch * 0.82, from);
+      oscillator.frequency.exponentialRampToValueAtTime(pitch, from + 0.05);
+      oscillator.frequency.setValueAtTime(pitch, to - 0.08);
+      oscillator.frequency.exponentialRampToValueAtTime(pitch * 0.94, to);
+      oscillator.connect(blast);
+      oscillator.start(from);
+      oscillator.stop(to);
+    }
+  }
+  const speech = new SpeechSynthesisUtterance(shout);
+  speech.lang = 'en-US';
+  speech.pitch = 0.4;
+  speech.rate = 1.05;
+  setTimeout(() => {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(speech);
+  }, 1050);
+}
+
 /** Someone won */
 export function playFanfare() {
   const notes = [523, 523, 523, 698, 880, 784, 880, 1047];

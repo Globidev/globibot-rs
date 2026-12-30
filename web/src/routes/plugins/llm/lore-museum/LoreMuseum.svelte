@@ -50,6 +50,7 @@
   import { loadArts, type Art } from './art';
   import {
     callsSwarm,
+    randomShout,
     isSlopOff,
     isVoteOpen,
     RULES,
@@ -66,7 +67,14 @@
   import Guestbook from './Guestbook.svelte';
   import { doorOf } from './bedrooms';
   import { guestbookNews, newNotes } from './guestbook';
-  import { playDoorbell, playFanfare, playGong, playMention, wakeSounds } from './sounds';
+  import {
+    playAlarm,
+    playDoorbell,
+    playFanfare,
+    playGong,
+    playMention,
+    wakeSounds
+  } from './sounds';
   import StarredView from './StarredView.svelte';
   import { lockOf, tryOn, type Counter, type Good } from './shop';
   import ShopPanel from './ShopPanel.svelte';
@@ -1059,7 +1067,7 @@
       const isRule = RULES.some((rule) => rule.step === step);
       if (rulesOf(slopLive.slop).some((rule) => rule.step === step)) return;
       const { name, todo, line } = SLOP_STEPS[step];
-      playGong();
+      playAlarm(randomShout());
       museum?.announce(line);
       doorNews = {
         text: isRule ? `${name}: any moment now.` : `${name}! ${todo}.`,
@@ -1117,7 +1125,7 @@
     toldRuleAt = Math.max(toldRuleAt ?? 0, latest?.at ?? 0);
     if (!isNew) return;
     untrack(() => {
-      playGong();
+      playAlarm(randomShout());
       museum?.announce(`${latest.name}: “${latest.text}”. ${latest.line}`);
       doorNews = { text: `${latest.name}: ${latest.text}`, room: null, icon: latest.icon };
     });
