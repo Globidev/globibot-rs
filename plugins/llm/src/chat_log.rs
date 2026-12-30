@@ -17,6 +17,9 @@ use crate::museum::Emojis;
 const MAX_LINES: usize = 200;
 const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Instead of the text of a message that is only that
+pub const PICTURE: &str = "[picture]";
+
 pub const CHAT_LOG_KEY: &str = "latest";
 
 /// The oldest first
@@ -35,6 +38,9 @@ pub struct Line {
     emojis: Emojis,
     /// When it's from Discord
     message_id: Option<MessageId>,
+    /// How many it has, see [`chat_pictures`](crate::chat_pictures)
+    #[serde(default)]
+    pictures: usize,
 }
 
 impl StorageValue for ChatLog {
@@ -51,6 +57,7 @@ impl ChatLog {
         text: &str,
         emojis: &Emojis,
         message_id: Option<MessageId>,
+        pictures: usize,
     ) -> u64 {
         let now = now_ms();
         let said_at = self.0.back().map_or(now, |last| now.max(last.said_at + 1));
@@ -60,6 +67,7 @@ impl ChatLog {
             text: text.to_string(),
             emojis: emojis.clone(),
             message_id,
+            pictures,
         });
         if self.0.len() > MAX_LINES {
             self.0.pop_front();
@@ -73,6 +81,13 @@ impl ChatLog {
         let count = self.0.len();
         self.0.retain(|line| line.message_id != Some(message_id));
         self.0.len() != count
+    }
+
+    pub fn has_pictures(&self, message_id: MessageId) -> bool {
+        self.0.iter().any(|line| {
+            // Older ones weren't counted
+            line.message_id == Some(message_id) && (line.pictures > 0 || line.text == PICTURE)
+        })
     }
 
     pub fn lines(&mut self) -> &VecDeque<Line> {
@@ -105,7 +120,7 @@ mod tests {
     fn the_latest_lines_are_kept_each_with_its_own_time() {
         let mut log = ChatLog::default();
         for i in 0..MAX_LINES + 5 {
-            log.add(None, &i.to_string(), &Emojis::new(), None);
+            log.add(None, &i.to_string(), &Emojis::new(), None, 0);
         }
         let lines = log.lines();
         assert_eq!(lines.len(), MAX_LINES);
@@ -118,12 +133,14 @@ mod tests {
         let mut log = ChatLog::default();
         for (i, text) in ["old", "deleted", "kept"].iter().enumerate() {
             let message_id = MessageId::new(i as u64 + 1);
-            log.add(None, text, &Emojis::new(), Some(message_id));
+            log.add(None, text, &Emojis::new(), Some(message_id), i);
         }
         log.0[0].said_at -= KEEP_FOR.as_millis() as u64 + 1000;
         assert_eq!(texts(&mut log), ["deleted", "kept"]);
         assert!(log.delete(MessageId::new(2)));
         assert!(!log.delete(MessageId::new(2)));
+        // Only of what's still there
+        assert!(!log.has_pictures(MessageId::new(2)) && log.has_pictures(MessageId::new(3)));
 
         let saved = serde_json::to_string(&log).unwrap();
         let mut log: ChatLog = serde_json::from_str(&saved).unwrap();

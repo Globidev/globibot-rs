@@ -10,12 +10,23 @@ export type ChatMessage = {
   at: number;
   // Null when it's from the museum
   discordId: string | null;
+  /** How many it has. Only from Discord */
+  pictures?: number;
 };
 
 /** Same as the plugin's */
 const MAX_MESSAGES = 200;
 /** Without a word for longer, the next message says at what time it was */
 const QUIET_MS = 10 * 60_000;
+
+const PICTURE = '[picture]';
+/** What to show of a message, and the pictures it has: the plugin only sends `[picture]` when there's no
+ * text. Older versions of it don't say how many */
+export const withPictures = (text: string, pictures: number | undefined) =>
+  text === PICTURE ? { text: '', pictures: pictures || 1 } : { text, pictures: pictures ?? 0 };
+/** In a few words, for above their head */
+export const sayPictures = ({ text, pictures }: { text: string; pictures: number }) =>
+  pictures > 0 ? `${text} ${pictures > 1 ? `[${pictures} pictures]` : PICTURE}`.trim() : text;
 
 /** For what the plugin doesn't keep: slaps, and everything with older plugins. Never one of its own,
  * which are whole */

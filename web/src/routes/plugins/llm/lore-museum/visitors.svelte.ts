@@ -40,7 +40,7 @@ import {
 } from './casino';
 import { type Emojis, withEmojis } from './chat-emojis';
 import type { Host } from './chat-mentions';
-import { addMessage, mergeLog, type ChatMessage } from './chat-log';
+import { addMessage, mergeLog, type ChatMessage, sayPictures, withPictures } from './chat-log';
 import { loadSecrets, type SecretNews, type SecretsCard } from './secrets-card';
 import type { Mall, MallAction, MallMessage, Wallet } from './shop';
 import { afterShot, type Range, type RangeNow, type SentShot, type Shot } from './shooting';
@@ -129,6 +129,8 @@ type LoggedMessage = {
   text: string;
   emojis: Emojis;
   message_id: string | null;
+  // Older versions don't count them
+  pictures?: number;
 };
 
 /** `onTv` is what plays: a clip, or the channel. `clips` is null when the plugin has none */
@@ -299,6 +301,7 @@ type ServerMessage =
       // Older plugins don't keep what's said, and don't tell
       said_at?: number;
       message_id: string;
+      pictures?: number;
       lounger: SentLounger;
       text: string;
       emojis?: Emojis;
@@ -308,6 +311,7 @@ type ServerMessage =
       said_at?: number;
       /** None for what he says in the house, as the bossman */
       message_id: string | null;
+      pictures?: number;
       member: DiscordMember;
       text: string;
       emojis?: Emojis;
@@ -676,13 +680,15 @@ export function connectVisitors(onlorechange: () => void) {
       sit(message.lounger);
       const { member } = message.lounger;
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
-      showSaid(member.user_id, text);
-      keepMessage(message.said_at, member, text, message.message_id);
+      const shown = withPictures(text, message.pictures);
+      showSaid(member.user_id, sayPictures(shown));
+      keepMessage(message.said_at, member, shown.text, message.message_id, shown.pictures);
     } else if (message.type === 'bot_said') {
       const text = withEmojis(message.text, message.emojis ?? {}, emojis);
-      bot = { member: message.member, said: text };
+      const shown = withPictures(text, message.pictures);
+      bot = { member: message.member, said: sayPictures(shown) };
       if (message.message_id === null) lastHost = { host: 'bossman', at: Date.now() };
-      keepMessage(message.said_at, message.member, text, message.message_id);
+      keepMessage(message.said_at, message.member, shown.text, message.message_id, shown.pictures);
     } else if (message.type === 'discord_deleted') {
       const deleted = messages.find(({ discordId }) => discordId === message.message_id);
       if (!deleted) return;
@@ -721,13 +727,15 @@ export function connectVisitors(onlorechange: () => void) {
       lastHost = { host: 'sal', at: Date.now() };
       keepMessage(message.said_at, message.member, message.text, null);
     } else if (message.type === 'chat_log') {
-      const log = message.lines.map(({ said_at, member, text, emojis: own, message_id }) => ({
-        id: said_at,
-        member: member ?? BUTLER,
-        text: withEmojis(text, own, emojis),
-        at: said_at,
-        discordId: message_id
-      }));
+      const log = message.lines.map(
+        ({ said_at, member, text, emojis: own, message_id, pictures }) => ({
+          id: said_at,
+          member: member ?? BUTLER,
+          ...withPictures(withEmojis(text, own, emojis), message_id === null ? 0 : pictures),
+          at: said_at,
+          discordId: message_id
+        })
+      );
       messages = mergeLog(messages, log);
     } else if (message.type === 'whiteboard') {
       const { whiteboard } = message;
@@ -995,9 +1003,10 @@ export function connectVisitors(onlorechange: () => void) {
     saidAt: number | undefined,
     member: DiscordMember,
     text: string,
-    discordId: string | null
+    discordId: string | null,
+    pictures = 0
   ) {
-    const message = { id: saidAt ?? null, member, text, at: Date.now(), discordId };
+    const message = { id: saidAt ?? null, member, text, at: Date.now(), discordId, pictures };
     const added = addMessage(messages, message);
     // We had it already
     if (added === messages) return;

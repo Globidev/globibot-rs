@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { addMessage, mergeLog, whenOf, type ChatMessage } from './chat-log';
+import {
+  addMessage,
+  mergeLog,
+  sayPictures,
+  whenOf,
+  withPictures,
+  type ChatMessage
+} from './chat-log';
 
 const member = { user_id: '1', username: 'Alice', avatar_url: null };
 const message = (id: number | null, text = String(id)) => ({
@@ -45,4 +52,13 @@ describe('chat log', () => {
     expect(whenOf(at(27, 9), null, now)).toEqual({ day: 'Sunday 27 December', time: '09:00' });
     expect(whenOf(at(28, 9), null, now)).toEqual({ day: null, time: '09:00' });
   });
+});
+
+it('tells pictures from texts', () => {
+  expect(withPictures('[picture]', 2)).toEqual({ text: '', pictures: 2 });
+  // From before they were counted
+  expect(withPictures('[picture]', 0)).toEqual({ text: '', pictures: 1 });
+  expect(withPictures('look', undefined)).toEqual({ text: 'look', pictures: 0 });
+  expect(sayPictures(withPictures('look', 1))).toBe('look [picture]');
+  expect(sayPictures(withPictures('[picture]', 3))).toBe('[3 pictures]');
 });

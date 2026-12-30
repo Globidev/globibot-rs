@@ -8,6 +8,7 @@ mod butler;
 mod cable;
 mod casino;
 mod chat_log;
+mod chat_pictures;
 mod chime_in;
 mod claw;
 mod clips;
@@ -914,6 +915,10 @@ impl WebServer {
             .route("/stream/share", axum::routing::post(stream::web_share))
             .route("/stream/stop", axum::routing::post(stream::web_stop))
             .route("/radio/search", axum::routing::get(radio::web_search))
+            .route(
+                "/chat/picture",
+                axum::routing::get(chat_pictures::web_picture),
+            )
             .route("/cable", axum::routing::get(cable::web_list))
             .route("/museum", axum::routing::any(museum::web_connect))
             .route(
@@ -1993,7 +1998,14 @@ fn lounge_text(message: &Message, content_safe: &str) -> Option<String> {
         if !message.sticker_items.is_empty() {
             Some("[sticker]".to_string())
         } else if message.attachments.iter().any(is_picture) {
-            Some("[picture]".to_string())
+            let is_spoiler = |file: &Attachment| images::is_spoiler(&file.filename);
+            let is_hidden = message.attachments.iter().all(is_spoiler);
+            let text = if is_hidden {
+                "[spoiler]"
+            } else {
+                chat_log::PICTURE
+            };
+            Some(text.to_string())
         } else {
             (!message.attachments.is_empty()).then(|| "[file]".to_string())
         }
@@ -2616,6 +2628,16 @@ impl LlmPlugin {
             .await
     }
 
+    /// For the chat of the house. How many there are
+    fn keep_pictures(&self, message: &Message) -> usize {
+        let links = chat_pictures::links(message);
+        let count = links.len();
+        if count > 0 {
+            self.museum.pictures.keep(message.id, links);
+        }
+        count
+    }
+
     fn show_in_lounge(&self, message: &Message, user_name: &str, content_safe: &str) {
         // Nobody wrote it, e.g. the notice of a pinned message
         let Some(text) = lounge_text(message, content_safe) else {
@@ -2633,7 +2655,9 @@ impl LlmPlugin {
             },
         };
         let emojis = museum::discord_emojis(&message.content);
-        self.museum.discord_said(message.id, member, &text, &emojis);
+        let pictures = self.keep_pictures(message);
+        self.museum
+            .discord_said(message.id, member, &text, &emojis, pictures);
     }
 
     /// False too when Discord doesn't say
@@ -2681,7 +2705,9 @@ impl LlmPlugin {
             .as_ref()
             .map_or_else(|| self.bot_profile.clone(), profile_from_member);
         let emojis = museum::discord_emojis(&message.content);
-        self.museum.bot_said(message.id, profile, &text, &emojis);
+        let pictures = self.keep_pictures(message);
+        self.museum
+            .bot_said(message.id, profile, &text, &emojis, pictures);
         Ok(())
     }
 

@@ -64,6 +64,8 @@
   import { loadPosts, type Board, type StarboardPost } from './starboard';
   import type { FoodPost } from './food';
   import ChatPanel from './ChatPanel.svelte';
+  import ChatPicture from './ChatPicture.svelte';
+  import { splitLinks } from './chat-links';
   import type { ChatMessage } from './chat-log';
   import Cookbook from './Cookbook.svelte';
   import EventsPanel from './EventsPanel.svelte';
@@ -401,7 +403,12 @@
     member.user_id !== ownUserId && hasMention(text, ownNames, knownNames);
   type Suggestion = {
     name: string;
-    emoji: ShownEmoji | null;
+    emoji?: ShownEmoji;
+    /** Before the name, for the ones that aren't one of Discord's */
+    icon?: string;
+    avatarUrl?: string | null;
+    /** What it does */
+    about?: string;
     completed: string;
     /** Done at once, there's nothing to add */
     isCommand?: boolean;
@@ -416,12 +423,14 @@
     const names = [...new Set(others.map(({ username }) => username))];
     const mentions = suggestMentions(chatText, names).map((name) => ({
       name: `@${name}`,
-      emoji: null,
+      icon: '👤',
+      avatarUrl: others.find(({ username }) => username === name)?.avatar_url,
       completed: completeMention(chatText, name)
     }));
     const commands = suggestCommands(chatText).map((command) => ({
       name: `/${command}`,
-      emoji: null,
+      icon: ACTS.find((act) => act.command === command)?.emoji ?? '💃',
+      about: ACTS.find((act) => act.command === command)?.name ?? 'Any dance',
       completed: `/${command}`,
       isCommand: true
     }));
@@ -1260,6 +1269,8 @@
     return builtLine(idea);
   }
   // The one we look at up close
+  // Whose pictures we look at
+  let pictured = $state.raw<ChatMessage | null>(null);
   let starredAt = $state.raw<{ board: Board; id: string } | null>(null);
   let starred = $derived(
     (starredAt ? { food, slop, starboard }[starredAt.board] : []).find(
@@ -1794,10 +1805,17 @@
     chatInput?.focus();
   }
 
+  const MAX_SUGGESTIONS_HEIGHT = 272;
+  /** Up to the player of the TV at most: nothing can be over it */
+  function fitSuggestions(list: HTMLElement) {
+    const { player, fits, column } = layout;
+    const top = isWatching && fits && !column ? player.top + player.height : 0;
+    const room = list.getBoundingClientRect().bottom - top - 6;
+    list.style.maxHeight = `${Math.max(Math.min(room, MAX_SUGGESTIONS_HEIGHT), 40)}px`;
+  }
+
   const PICK_KEYS: Record<string, number> = {
-    ArrowLeft: -1,
     ArrowUp: -1,
-    ArrowRight: 1,
     ArrowDown: 1
   };
   function pickSuggestion(event: KeyboardEvent) {
@@ -1912,6 +1930,7 @@
     if (wheel) closeWheel();
     else if (isMenuOpen) isMenuOpen = false;
     else if (isMapOpen) isMapOpen = false;
+    else if (pictured) pictured = null;
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
@@ -1948,6 +1967,7 @@
     if (
       isMenuOpen ||
       isMapOpen ||
+      pictured ||
       starred ||
       isReadingCookbook ||
       isReadingIdeas ||
@@ -1968,6 +1988,7 @@
   const areKeysForMuseum = () =>
     !isMenuOpen &&
     !isMapOpen &&
+    !pictured &&
     !starred &&
     !isReadingCookbook &&
     !isReadingIdeas &&
@@ -2604,7 +2625,8 @@
   />
 {/snippet}
 
-{#snippet chatLine(message: ChatMessage)}
+<!-- `isPlain` where nothing can be clicked -->
+{#snippet chatParts(message: ChatMessage, isPlain: boolean)}
   {@const { member, text, discordId } = message}
   {@const isOurs = isForUs(message)}
   {#if isOurs}<span class="sr-only">Mentions you:</span>{/if}
@@ -2613,47 +2635,97 @@
     <span class="sr-only">On Discord:</span>
   {/if}
   <span class="font-semibold text-amber-200">{member.username}</span>
-  {#each splitMentions(text, knownNames) as part, i (i)}
-    {#if typeof part === 'string'}
-      {#each splitEmojis(part) as piece, j (j)}
-        {#if typeof piece === 'string'}{piece}{:else}
-          {@render customEmoji(piece, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
+  {#each splitLinks(text) as linked, l (l)}
+    {#if typeof linked === 'string'}
+      {#each splitMentions(linked, knownNames) as part, i (i)}
+        {#if typeof part === 'string'}
+          {#each splitEmojis(part) as piece, j (j)}
+            {#if typeof piece === 'string'}{piece}{:else}
+              {@render customEmoji(piece, isOnlyEmojis(text) ? 'size-9' : 'size-5')}
+            {/if}
+          {/each}
+        {:else}
+          <span
+            class="rounded box-decoration-clone px-1 {isOurs && isOneOf(part.name, ownNames)
+              ? 'bg-amber-400 font-semibold text-amber-950 [text-shadow:none]'
+              : 'bg-white/20 font-medium text-amber-100'}">@{part.name}</span
+          >
         {/if}
       {/each}
+    {:else if isPlain}
+      <span class="wrap-anywhere text-sky-300">{linked.label}</span>
     {:else}
-      <span
-        class="rounded box-decoration-clone px-1 {isOurs && isOneOf(part.name, ownNames)
-          ? 'bg-amber-400 font-semibold text-amber-950 [text-shadow:none]'
-          : 'bg-white/20 font-medium text-amber-100'}">@{part.name}</span
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- another website -->
+      <a
+        href={linked.url}
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        title={linked.url}
+        class="wrap-anywhere text-sky-300 underline hover:text-sky-200">{linked.label}</a
       >
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
     {/if}
   {/each}
+  {#if message.pictures}
+    {@const label = message.pictures > 1 ? `${message.pictures} pictures` : 'picture'}
+    {#if isPlain}
+      <span class="text-sky-300">[{label}]</span>
+    {:else}
+      <button
+        onclick={() => (pictured = message)}
+        class="cursor-pointer text-sky-300 underline hover:text-sky-200">[{label}]</button
+      >
+    {/if}
+  {/if}
+{/snippet}
+{#snippet chatLine(message: ChatMessage)}{@render chatParts(message, false)}{/snippet}
+{#snippet plainChatLine(message: ChatMessage)}{@render chatParts(message, true)}{/snippet}
+<!-- Above its pictures: only the text and its links -->
+{#snippet picturedLine(message: ChatMessage)}
+  {@render chatParts({ ...message, pictures: 0 }, false)}
 {/snippet}
 
 {#snippet mentionLine()}
-  {#if mention}<span class="line-clamp-2 break-words">{@render chatLine(mention)}</span>{/if}
+  {#if mention}<span class="line-clamp-2 break-words">{@render plainChatLine(mention)}</span>{/if}
 {/snippet}
 
 {#snippet chatForm()}
   {#if suggested.length > 0}
     <ul
+      {@attach fitSuggestions}
       id="chat-suggestions"
       role="listbox"
       aria-label="Suggestions"
-      class="pointer-events-auto mx-auto flex max-w-lg flex-wrap justify-center gap-1 rounded-lg bg-black/80 p-1 text-xs"
+      class="pointer-events-auto absolute inset-x-0 bottom-full z-10 mb-1.5 flex flex-col overflow-y-auto rounded-lg bg-gray-900 p-1 text-sm shadow-2xl ring-1 ring-white/20"
     >
       {#each suggested as suggestion, i (suggestion.name)}
-        <li role="none">
+        <li
+          role="none"
+          {@attach i === picked && ((row) => row.scrollIntoView({ block: 'nearest' }))}
+        >
           <button
             onclick={() => complete(suggestion)}
             id="chat-suggestion-{i}"
             role="option"
             aria-selected={i === picked}
-            class="flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white/20 aria-selected:bg-white/20 aria-selected:ring-1 aria-selected:ring-amber-400"
+            class="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1 text-left hover:bg-white/10 aria-selected:bg-white/20 pointer-coarse:py-2"
           >
-            {#if suggestion.emoji}{@render customEmoji(suggestion.emoji, 'size-5')}{/if}
-            {suggestion.name}
-            {#if i === picked}<kbd class="text-gray-400 pointer-coarse:hidden">Enter</kbd>{/if}
+            <span class="grid size-5 shrink-0 place-items-center" aria-hidden="true">
+              {#if suggestion.emoji}
+                {@render customEmoji(suggestion.emoji, 'size-5')}
+              {:else if suggestion.avatarUrl}
+                <img src={suggestion.avatarUrl} alt="" class="size-5 rounded-full" />
+              {:else}
+                {suggestion.icon}
+              {/if}
+            </span>
+            <span class="min-w-0 truncate">{suggestion.name}</span>
+            {#if suggestion.about}
+              <span class="truncate text-xs text-gray-400">{suggestion.about}</span>
+            {/if}
+            {#if i === picked}
+              <kbd class="ml-auto shrink-0 text-xs text-gray-400 pointer-coarse:hidden">Enter</kbd>
+            {/if}
           </button>
         </li>
       {/each}
@@ -3591,7 +3663,7 @@
         />
         {#if isChatInCorner}
           {#if isChatting}
-            <div class="flex flex-col gap-2 p-2">{@render chatForm()}</div>
+            <div class="relative p-2">{@render chatForm()}</div>
           {:else if !isLooking}
             <button
               onclick={houseButton(() => (settings.hasChat = false))}
@@ -3643,7 +3715,7 @@
               ? 'border-l-4 border-amber-400 bg-amber-950/80'
               : 'bg-black/60'} {hasAudience ? 'line-clamp-2 shrink-0' : ''}"
           >
-            {@render chatLine(message)}
+            {@render plainChatLine(message)}
           </li>
         {/each}
       </ol>
@@ -3797,7 +3869,7 @@
           </div>
         {/if}
         {#if isChatting && !isChatInCorner}
-          {@render chatForm()}
+          <div class="relative mx-auto w-full max-w-lg">{@render chatForm()}</div>
         {:else}
           {#if !areActionsOnTop}
             {@render actions()}
@@ -3963,6 +4035,9 @@
     {/if}
   {/key}
 
+  {#if pictured}
+    <ChatPicture message={pictured} line={picturedLine} onclose={() => (pictured = null)} />
+  {/if}
   {#if starred && starredAt}
     <StarredView post={starred} board={starredAt.board} onclose={() => (starredAt = null)} />
   {/if}

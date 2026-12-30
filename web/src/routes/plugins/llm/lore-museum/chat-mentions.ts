@@ -1,5 +1,11 @@
 // `@name` in what people say. It stays plain text, also from Discord: each page finds the names it
 // knows by itself. They're the ones shown on the server, which can have spaces and anything else
+import { splitLinks } from './chat-links';
+
+const withoutLinks = (text: string) =>
+  splitLinks(text)
+    .map((part) => (typeof part === 'string' ? part : ' '))
+    .join('');
 const isInWord = (character: string | undefined) => /[\p{L}\p{N}_]/u.test(character ?? '');
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -30,7 +36,10 @@ export const isOneOf = (name: string, names: string[]) => names.some((some) => i
 
 /** Whether it mentions one of `wanted`, among all the `names` we know */
 export const hasMention = (text: string, wanted: string[], names: string[]) =>
-  splitMentions(text, names).some((part) => typeof part !== 'string' && isOneOf(part.name, wanted));
+  // Some links have an @ too
+  splitMentions(withoutLinks(text), names).some(
+    (part) => typeof part !== 'string' && isOneOf(part.name, wanted)
+  );
 
 /** The ones who answer in the house: Sir Globington, the bossman and Sal of the pizzeria */
 export type Host = 'butler' | 'bossman' | 'sal';
