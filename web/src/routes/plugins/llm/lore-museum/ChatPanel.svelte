@@ -1,16 +1,18 @@
 <!-- What was said in the house, to scroll through. It stays at the latest message, unless we went up -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { fullTime, whenOf, type ChatMessage } from './chat-log';
+  import { fullTime, shortTime, whenOf, type ChatMessage } from './chat-log';
 
   type Props = {
     messages: ChatMessage[];
     line: Snippet<[ChatMessage]>;
     /** Whether it mentions us */
     isForUs: (message: ChatMessage) => boolean;
+    /** The time of each, instead of only after some silence */
+    hasTimes: boolean;
     class?: string;
   };
-  const { messages, line, isForUs, class: size = '' }: Props = $props();
+  const { messages, line, isForUs, hasTimes, class: size = '' }: Props = $props();
 
   let list = $state<HTMLElement>();
   let height = $state(0);
@@ -63,7 +65,9 @@
         {#if day}
           <span class="block py-1 text-center text-xs text-gray-300">{day}</span>
         {/if}
-        {#if time}
+        {#if hasTimes}
+          <span class="mr-1 text-xs text-gray-300 tabular-nums">{shortTime(message.at)}</span>
+        {:else if time}
           <span class="float-right pt-0.5 pl-2 text-xs text-gray-300 tabular-nums">{time}</span>
         {/if}
         {@render line(message)}

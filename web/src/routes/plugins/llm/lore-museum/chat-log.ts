@@ -46,6 +46,8 @@ const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digi
 const day = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 const isSameDay = (a: number, b: number) =>
   new Date(a).toDateString() === new Date(b).toDateString();
+/** HH:mm */
+export const shortTime = (at: number) => time.format(at);
 export const fullTime = (at: number) => `${day.format(at)}, ${time.format(at)}`;
 
 /** What to say of when a message was: its day above it, only when the one before it is of another

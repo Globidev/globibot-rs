@@ -46,6 +46,8 @@ export type Settings = {
   seesActs: boolean;
   // What was said, at the bottom left. Without it, only what's new shows up for a moment
   hasChat: boolean;
+  // Before each message. Without them, only after some silence
+  hasChatTimes: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -74,7 +76,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hasArcadeSounds: true,
   hasMentionSound: true,
   seesActs: true,
-  hasChat: true
+  hasChat: true,
+  hasChatTimes: true
 };
 
 const STORAGE_KEY = 'lore_museum_settings';

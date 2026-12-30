@@ -3586,6 +3586,7 @@
           messages={visitors.messages}
           line={chatLine}
           {isForUs}
+          hasTimes={settings.hasChatTimes}
           class={houseChat ? 'grow' : ''}
         />
         {#if isChatInCorner}
@@ -4179,7 +4180,7 @@
               </label>
               <label class="flex flex-col gap-1">
                 <span class="flex justify-between">
-                  Live streams on the TV
+                  Live streams and cable on TV
                   <span class="text-gray-400 tabular-nums"
                     >{Math.round(settings.streamVolume * 100)}%</span
                   >
@@ -4214,6 +4215,14 @@
                 <input
                   type="checkbox"
                   bind:checked={settings.hasMentionSound}
+                  class="size-4 accent-amber-400"
+                />
+              </label>
+              <label class="flex cursor-pointer items-center justify-between gap-3">
+                Time of each message in the chat
+                <input
+                  type="checkbox"
+                  bind:checked={settings.hasChatTimes}
                   class="size-4 accent-amber-400"
                 />
               </label>
