@@ -42,6 +42,9 @@ import {
   type Stop
 } from './train';
 
+/** For its announcements not to look like someone standing there */
+const ON_SIGN = { paper: '#17130c', ink: '#ffb02e' };
+
 export const JAPANESE =
   '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif';
 const ORIGIN: Spot = { x: 0, y: 0, z: 0, rotationY: 0 };
@@ -322,7 +325,13 @@ function createCar() {
         said.bubble.material.map?.dispose();
         said.bubble.material.dispose();
       }
-      said = text === null ? null : { text, bubble: buildBubble(`Sir Globington: “${text}”`) };
+      said =
+        text === null
+          ? null
+          : {
+              text,
+              bubble: buildBubble(`🔊 Sir Globington, on the loudspeaker: “${text}”`, ON_SIGN)
+            };
       if (!said) return;
       said.bubble.scale.multiplyScalar(0.75);
       // From the loudspeaker, in the west: to be read from the benches

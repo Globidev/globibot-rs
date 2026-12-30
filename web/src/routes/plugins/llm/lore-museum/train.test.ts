@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { CAR, carried, canStandInTrain, isInside, isInTrain, isOnRide } from './train';
 import {
+  announcementAt,
   canCall,
   distanceFrom,
   platformAt,
@@ -129,6 +130,19 @@ it('comes earlier when it is called, not at the cost of who is in it or waits at
   expect(canCall('mall', timetable(30))).toBe(false);
   expect(platformAt({ x: house.x, z: house.z - 4 })).toBe('house');
   expect(platformAt(house)).toBeNull();
+});
+
+it('announces three things on each ride, and nothing in between', () => {
+  for (const start of [0, 40]) {
+    const said = new Set<string | null>();
+    for (let clock = start; clock < start + 40; clock += 0.1) {
+      const line = announcementAt(timetable(clock));
+      if (line !== null) expect(line.length).toBeGreaterThan(10);
+      said.add(line);
+    }
+    expect(said.size).toBe(4);
+    expect(announcementAt(timetable(start + 15.5))).toBeNull();
+  }
 });
 
 it('is always around who is in it, whatever their page missed', () => {

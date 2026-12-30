@@ -191,7 +191,7 @@ export const TRAIN_SEATS: Chair[] = PLACES.flatMap(({ x, z }) =>
   )
 );
 
-/** What Sir Globington says in it */
+/** What Sir Globington says on its loudspeaker */
 const ANNOUNCEMENTS: Record<Stop, string[]> = {
   mall: [
     'This is the local train for Globi Ginza. It is also the only train.',
@@ -204,10 +204,11 @@ const ANNOUNCEMENTS: Record<Stop, string[]> = {
     'Next stop: Movie House, for the terrace. Mind the gap, the pool and the bossman.'
   ]
 };
+/** In seconds of the ride, each for 6 of them */
+const ANNOUNCED_AT = [1, 10, 18];
 /** Null while he's quiet */
 export function announcementAt({ to, isStopped, ridden }: Timetable): string | null {
   if (isStopped) return null;
-  const index = [1, 10, 18].findLastIndex((start) => ridden >= start);
-  const start = [1, 10, 18][index] ?? Infinity;
-  return ridden < start + 6 ? ANNOUNCEMENTS[to][index] : null;
+  const index = ANNOUNCED_AT.findIndex((start) => ridden >= start && ridden < start + 6);
+  return ANNOUNCEMENTS[to][index] ?? null;
 }

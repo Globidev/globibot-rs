@@ -186,6 +186,8 @@ const ADVICE = [
   'There are three wings upstairs, with a library, a bathroom and a gymnasium. I have seen the first two used.',
   'Do ring before entering a bedroom. The owner hears it wherever they are hiding.',
   'Every bedroom has a guestbook by the door. Leave a note, or a present. Not another potato.',
+  'One may have a face of one’s own now, instead of a picture. At any mirror, or in the wardrobe. I have had mine for years. It has not helped.',
+  'The train can be called from its platform. It comes at once, unless someone is in it. I wish that worked on people.',
   'Stand before any mirror to change clothes. Do be honest with yourself.',
   'One may print a picture of the starboard on a shirt. I have seen things on shirts that I cannot unsee.',
   'There is a camera in front of the whiteboard and one on the terrace. It has a timer, so nobody has to be left out. Not even you.',
@@ -222,8 +224,6 @@ const CHRISTMAS_LINES = [
   'The presents under the tree are empty. So are most promises.',
   'I have counted the lights on the ceiling. It was that, or conversation.',
   'There is a snowman on the terrace. He is the quietest guest we have ever had.',
-  'One may have a face of one’s own now, instead of a picture. At any mirror, or in the wardrobe. I have had mine for years. It has not helped.',
-  'The train can be called from its platform. It comes at once, unless someone is in it. I wish that worked on people.',
   'The train around the tree is punctual. I find that deeply moving.'
 ];
 

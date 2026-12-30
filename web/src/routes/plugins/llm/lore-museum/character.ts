@@ -1013,7 +1013,10 @@ function buildName(username: string): THREE.Sprite {
 }
 
 /** What they said, above their name */
-export function buildBubble(text: string): THREE.Sprite {
+export function buildBubble(
+  text: string,
+  { paper, ink } = { paper: '#ffffff', ink: '#1f1720' }
+): THREE.Sprite {
   const font = 'system-ui, sans-serif';
   const width = 720;
   const padding = 28;
@@ -1039,11 +1042,11 @@ export function buildBubble(text: string): THREE.Sprite {
   const boxHeight = lines.length * fontSize * LINE_HEIGHT + 2 * padding;
 
   const { canvas, context } = newCanvas(Math.ceil(boxWidth), Math.ceil(boxHeight));
-  context.fillStyle = '#ffffff';
+  context.fillStyle = paper;
   context.beginPath();
   context.roundRect(0, 0, boxWidth, boxHeight, 28);
   context.fill();
-  context.fillStyle = '#1f1720';
+  context.fillStyle = ink;
   context.font = `${fontSize}px ${font}`;
   context.textBaseline = 'top';
   const map = canvasTexture(canvas);
