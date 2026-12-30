@@ -40,6 +40,7 @@ import { clockText, isCelebrating, type NewYear } from './newyear';
 import { isSlopOff, isSlopOffSoon, signText } from './slop-off';
 import { buildSlopPlant, drawTerminal } from './slop-props';
 import slopOffPoster from '$lib/assets/slop-off.webp';
+import { airingOn, nextOn } from './cable';
 import type { Clip } from './clips';
 import type { StreamProblem } from './stream';
 import type { OnTv } from './tv';
@@ -820,6 +821,18 @@ function tvLines(
       ['LIVE FROM THE HOUSE', '600 36px', '#fca5a5', 170],
       [shorten(tv.name, 24), '800 104px', '#ffffff', 285],
       ['Tuning in…', '400 38px', '#ddd6fe', 395]
+    ];
+  }
+  if (tv?.site === 'cable') {
+    const now = Date.now();
+    const show = airingOn(tv.cable, now)?.show;
+    const next = nextOn(tv.cable, now);
+    return [
+      [`CABLE${tv.cable ? ` ${tv.cable.dial}` : ''}`, '600 36px', '#c4b5fd', 120],
+      [shorten(tv.name, 24), '800 84px', '#ffffff', 225],
+      [show ? shorten(show.title, 44) : 'Back in a moment', '500 42px', '#ddd6fe', 325],
+      [show ? '' : next ? `Next: ${shorten(next.title, 38)}` : '', '400 36px', '#a5f3fc', 390],
+      [isWatching ? 'via Spelunkr' : watchHint, '600 38px', '#fcd34d', 480]
     ];
   }
   const waiting = `${clips.length} clip${clips.length > 1 ? 's' : ''} waiting`;

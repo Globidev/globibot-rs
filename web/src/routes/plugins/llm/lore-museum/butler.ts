@@ -160,6 +160,7 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 
 /** When someone asks him, one after the other */
 const ADVICE = [
+  'The televisions have cable now. Old cartoons, older computers, and a fireplace that never needs wood. Take a couch and change the channel. For everyone, I am afraid.',
   'Hold Y to dance, bow, or lie down on my clean floor. In the chat, /dance does the same. The dance floor is over there. It has been lonely.',
   'Everyone has a telephone now. Press P for yours. It has a map, your chips, and food: doner, pizza, or a glass from my own tray. I was not consulted.',
   'The telephone also shows what is on in the cinema, from any floor. One may now ignore the others in person.',

@@ -102,6 +102,7 @@
   import { WIDTHS, type Pen } from './whiteboard';
   import { callOf, DARTS_RULE, MAX_PLAYERS, SKIP_AFTER_MS } from './darts';
   import { createVoices } from './voice.svelte';
+  import CableTuner from './CableTuner.svelte';
   import ClipQueue from './ClipQueue.svelte';
   import JukeboxPanel from './JukeboxPanel.svelte';
   import MoodPicker from './MoodPicker.svelte';
@@ -150,7 +151,14 @@
   import { ACTS, actOf, suggestCommands } from './acts';
   import PickWheel from './PickWheel.svelte';
   import { radiusOf, TOUCHES, WHEEL, type TouchName } from './touches';
-  import { BUTLER, EMOTES, MAX_CHAT_CHARS, SAL, type VisitorConnection } from './visitors.svelte';
+  import {
+    BUTLER,
+    EMOTES,
+    MAX_CHAT_CHARS,
+    SAL,
+    type VisitorConnection,
+    type ScreenNow
+  } from './visitors.svelte';
 
   type Props = {
     content: MuseumContent;
@@ -581,13 +589,16 @@
     : 0;
   const getNewYear = () => newYearAt(Date.now() + clockShift);
   let newYear = $state.raw(getNewYear());
+  /** Cable that nobody picked isn't on during the countdown, like in `scene.ts` */
+  const isPlaying = (screen: ScreenNow | undefined) =>
+    screen?.onTv != null && !(screen.onTv.isDefault && newYear);
   $effect(() => {
     const interval = setInterval(() => (newYear = getNewYear()), 200);
     return () => clearInterval(interval);
   });
   // In big in the middle of the page, but never over Twitch's player
   let newYearText = $derived.by(() => {
-    if (!newYear || (isWatching && screen?.onTv)) return null;
+    if (!newYear || (isWatching && isPlaying(screen))) return null;
     if (newYear.latest && newYear.latest.seconds < 7) return `Happy ${newYear.year}!`;
     const left = Math.ceil(newYear.next?.seconds ?? Infinity);
     return left <= 10 ? `${left}` : null;
@@ -1124,7 +1135,7 @@
   let isShoutShown = $derived.by(() => {
     const { site } = visitors.screens[isWatching ? watchedTv : 0]?.onTv ?? {};
     const hasPlayer = isWatching || (phonePicture !== null && pageWidth < 640);
-    return shout !== null && !(hasPlayer && site && site !== 'house');
+    return shout !== null && !(hasPlayer && (site === 'twitch' || site === 'youtube'));
   });
   function soundAlarm() {
     const next = (shout = randomShout());
@@ -1948,7 +1959,7 @@
   });
   // With a TV or the karaoke there's enough to listen to
   let isMusicQuiet = $derived(
-    (isWatching && screen?.onTv != null) || hasKaraoke || phonePicture !== null
+    (isWatching && isPlaying(screen)) || hasKaraoke || phonePicture !== null
   );
 
   const areKeysForMuseum = () =>
@@ -2774,6 +2785,18 @@
 {/snippet}
 
 <!-- What the couches have under the TV, and the remote on the wall -->
+{#snippet tvVolume()}
+  <input
+    type="range"
+    min="0"
+    max="1"
+    step="0.05"
+    bind:value={settings.streamVolume}
+    aria-label="Volume of the TV"
+    class="w-24 accent-amber-400"
+  />
+{/snippet}
+
 {#snippet tuner()}
   {#if !isStream}
     <form
@@ -2811,6 +2834,9 @@
         {host !== null || (screen?.clips && clipOf(channelText)) ? 'Add' : 'Play'}
       </button>
     </form>
+  {/if}
+  {#if !isStream}
+    <CableTuner {visitors} tv={watchedTv} {screen} {host} onaction={() => museumDialog.focus()} />
   {/if}
   {#if channelHint}
     <p role="alert" class="flex items-center rounded bg-red-900/80 px-3">{channelHint}</p>
@@ -2865,7 +2891,11 @@
   {/if}
   {#if screen?.onTv && !isStream && host === null}
     <button
-      onclick={() => visitors.tune(watchedTv, '')}
+      onclick={() => {
+        // Or it goes on with that
+        if (screen.cable) visitors.tuneCable(watchedTv, null);
+        visitors.tune(watchedTv, '');
+      }}
       title="Turn the TV off for everyone"
       class="shrink-0 cursor-pointer rounded bg-black/60 px-3 hover:bg-black/80"
     >
@@ -3337,15 +3367,12 @@
         <span class="flex min-w-0 items-center gap-2 rounded bg-black/60 px-3">
           <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
           <span class="truncate">{screen?.onTv?.name} is live</span>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.05"
-            bind:value={settings.streamVolume}
-            aria-label="Volume of the stream"
-            class="w-24 accent-amber-400"
-          />
+          {@render tvVolume()}
+        </span>
+      {:else if screen?.onTv?.site === 'cable'}
+        <span class="flex shrink-0 items-center gap-2 rounded bg-black/60 px-3">
+          <span class="icon-[mdi--volume-high] size-4" aria-hidden="true"></span>
+          {@render tvVolume()}
         </span>
       {:else if screen?.tv}
         <a

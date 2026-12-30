@@ -29,6 +29,7 @@ import type { Note, Players } from './instruments';
 import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
+import { loadChannels, type Cable, type Channel } from './cable';
 import { addTo, type Drawn, type Line, type Stroke, type Whiteboard } from './whiteboard';
 import {
   type CasinoAction,
@@ -131,8 +132,18 @@ type LoggedMessage = {
 };
 
 /** `onTv` is what plays: a clip, or the channel. `clips` is null when the plugin has none */
-export type ScreenNow = { tv: Tv | null; clips: ClipsNow | null; onTv: OnTv | null };
-function screenNow(tv: Tv | null, clips: ClipsNow | null): ScreenNow {
+export type ScreenNow = {
+  tv: Tv | null;
+  clips: ClipsNow | null;
+  /** Null when it's off, undefined when the plugin has none */
+  cable: Cable | null | undefined;
+  onTv: OnTv | null;
+};
+function screenNow(
+  tv: Tv | null,
+  clips: ClipsNow | null,
+  cable: Cable | null | undefined
+): ScreenNow {
   const clip = clips?.playing?.clip;
   const channel: OnTv | null = tv && {
     name: tv.channel,
@@ -142,14 +153,24 @@ function screenNow(tv: Tv | null, clips: ClipsNow | null): ScreenNow {
   };
   const onTv = clip
     ? { name: clip.title, member: clip.member, site: clip.site, isClip: true }
-    : channel;
-  return { tv, clips, onTv };
+    : (channel ??
+      (cable
+        ? {
+            name: 'Cable',
+            member: cable.member,
+            site: 'cable' as const,
+            isClip: false,
+            isDefault: cable.is_default
+          }
+        : null));
+  return { tv, clips, cable, onTv };
 }
 
 /** While someone streams, clips wait and there's no channel */
-const streamedScreen = ({ clips }: ScreenNow, member: DiscordMember): ScreenNow => ({
+const streamedScreen = ({ clips, cable }: ScreenNow, member: DiscordMember): ScreenNow => ({
   tv: null,
   clips: clips && { ...clips, playing: null },
+  cable,
   onTv: { name: member.username, member, site: 'house', isClip: false }
 });
 
@@ -162,7 +183,7 @@ type ServerMessage =
       visitors: SentVisitor[];
       lounge: SentLounger[];
       /** By TV, see `TVS` */
-      screens?: { tv: Tv | null; clips: Clips | null }[];
+      screens?: { tv: Tv | null; clips: Clips | null; cable?: Cable | null }[];
       stream?: DiscordMember | null;
       can_share_screen?: boolean;
       /** Only the first TV. Same for `clips` */
@@ -264,6 +285,7 @@ type ServerMessage =
   | { type: 'photos_changed'; photos: SentPhotos }
   | { type: 'outfit_changed'; user_id: string; outfit: Outfit }
   | { type: 'tuned'; screen?: number; tv: Tv | null }
+  | { type: 'cable_tuned'; screen: number; cable: Cable | null }
   | { type: 'entered'; visitor: SentVisitor }
   | { type: 'moved'; id: number; pose: Pose }
   | { type: 'emoted'; id: number; emote: number }
@@ -342,10 +364,18 @@ export function connectVisitors(onlorechange: () => void) {
   // Null when it's off
   // Same order as `TVS`. Older plugins only have the first one
   let screens = $state.raw<ScreenNow[]>([]);
+  // Of cable
+  let channels = $state.raw<Channel[]>([]);
   // Who streams on the first one, instead of what's on there
   let stream = $state.raw<DiscordMember | null>(null);
   const shownScreens = $derived(
-    screens.map((screen, i) => (stream && i === 0 ? streamedScreen(screen, stream) : screen))
+    screens.map((screen, i) => {
+      if (stream && i === 0) return streamedScreen(screen, stream);
+      const { onTv, cable } = screen;
+      if (onTv?.site !== 'cable') return screen;
+      const channel = channels.find(({ id }) => id === cable?.channel);
+      return { ...screen, onTv: { ...onTv, name: channel?.name ?? onTv.name, cable: channel } };
+    })
   );
   // Everyone once, us included
   let members = $state.raw<DiscordMember[]>([]);
@@ -567,9 +597,14 @@ export function connectVisitors(onlorechange: () => void) {
       if (message.bot) bot = { member: message.bot, said: null };
       emojis = message.emojis ?? {};
       const { tv = null, clips = null } = message;
-      screens = (message.screens ?? [{ tv, clips }]).map((sent) =>
-        screenNow(sent.tv, sent.clips && { ...sent.clips, receivedAt: performance.now() })
+      screens = (message.screens ?? [{ tv, clips, cable: undefined }]).map((sent) =>
+        screenNow(
+          sent.tv,
+          sent.clips && { ...sent.clips, receivedAt: performance.now() },
+          sent.cable
+        )
       );
+      updateChannels();
       stream = message.stream ?? null;
       hasScreenSharing = message.can_share_screen ?? false;
       bedrooms = message.bedrooms ?? {};
@@ -784,7 +819,9 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'clips_changed') {
       const clips = { ...message.clips, receivedAt: performance.now() };
       const changed = message.screen ?? 0;
-      screens = screens.map((screen, i) => (i === changed ? screenNow(screen.tv, clips) : screen));
+      screens = screens.map((screen, i) =>
+        i === changed ? screenNow(screen.tv, clips, screen.cable) : screen
+      );
     } else if (message.type === 'stream_changed') {
       stream = message.stream;
     } else if (message.type === 'jukebox_changed') {
@@ -800,7 +837,14 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'tuned') {
       const { tv } = message;
       const changed = message.screen ?? 0;
-      screens = screens.map((screen, i) => (i === changed ? screenNow(tv, screen.clips) : screen));
+      screens = screens.map((screen, i) =>
+        i === changed ? screenNow(tv, screen.clips, screen.cable) : screen
+      );
+    } else if (message.type === 'cable_tuned') {
+      const { cable } = message;
+      screens = screens.map((screen, i) =>
+        i === message.screen ? screenNow(screen.tv, screen.clips, cable) : screen
+      );
     } else if (message.type === 'bedroom_changed') {
       const changed = { ...bedrooms };
       if (message.bedroom) changed[message.number] = message.bedroom;
@@ -837,6 +881,23 @@ export function connectVisitors(onlorechange: () => void) {
         keepMessage(message.said_at, visitor.member, visitor.said, null);
       } else visitor.emote = EMOTES[message.emote] ?? null;
     }
+  }
+
+  // Pages know the next hours: this is long before the end. Sooner when there's nothing yet
+  const CHANNELS_MS = 20 * 60_000;
+  const NO_CHANNELS_MS = 30_000;
+  let channelsTimeout: ReturnType<typeof setTimeout> | undefined;
+  async function updateChannels() {
+    clearTimeout(channelsTimeout);
+    if (screens[0]?.cable === undefined) {
+      channels = [];
+      return;
+    }
+    const loaded = await loadChannels();
+    if (isClosed) return;
+    if (loaded) channels = loaded;
+    clearTimeout(channelsTimeout);
+    channelsTimeout = setTimeout(updateChannels, loaded?.length ? CHANNELS_MS : NO_CHANNELS_MS);
   }
 
   function askForWhiteboard() {
@@ -1088,6 +1149,13 @@ export function connectVisitors(onlorechange: () => void) {
     },
     /** Empty to turn the TV off */
     tune: (screen: number, channel: string) => send({ type: 'tune', screen, channel }),
+    /** Null turns it off */
+    tuneCable: (screen: number, channel: string | null) =>
+      send({ type: 'tune_cable', screen, channel }),
+    /** Of cable, empty when there's none */
+    get channels() {
+      return channels;
+    },
     get ring() {
       return ring;
     },
@@ -1438,6 +1506,7 @@ export function connectVisitors(onlorechange: () => void) {
     close() {
       isClosed = true;
       clearTimeout(reconnectTimeout);
+      clearTimeout(channelsTimeout);
       socket.close();
     }
   };

@@ -266,6 +266,7 @@ import {
   type BoxingNow,
   type Stance
 } from './boxing';
+import { createCableScreen } from './cable-screen';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import { createCasino, type CasinoAction, type CasinoNow } from './casino';
@@ -299,7 +300,7 @@ import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
 import { createWheel, isAtWheel, isCovered } from './slop-wheel';
 import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
-import { isSlopOff, SLOP_NEWS, slopNow, SWARM_SECONDS } from './slop-off';
+import { isSlopOff, isSlopOffSoon, SLOP_NEWS, slopNow, SWARM_SECONDS } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createMoodLights, isNearLavaLamp, loungeShare } from './mood';
 import { createRemote, isNearRemote } from './remote';
@@ -640,7 +641,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.93.0';
+const MUSEUM_VERSION = '1.94.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -793,7 +794,9 @@ export function createLoreMuseum(
   callbacks: Callbacks,
   startAt: Destination
 ) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  // Only what `cable-screen.ts` leaves out is transparent
+  renderer.setClearColor(0x000000, 1);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -1066,6 +1069,8 @@ export function createLoreMuseum(
     return onTv?.site === 'house' && onTv.member.user_id === userId;
   });
   const moodLights = createMoodLights();
+  const cableScreen = createCableScreen(canvas);
+  scene.add(cableScreen.hole);
   house.group.add(stream.group, createRemote(), moodLights.group);
   let gallery = new THREE.Group();
   let food = new THREE.Group();
@@ -1331,7 +1336,13 @@ export function createLoreMuseum(
     const number = tv - FIRST_BEDROOM_TV;
     return TVS[tv]?.place ?? bedroomTv(number, bedrooms[number]);
   };
-  const onTvAt = (tv: number) => callbacks.screens()[tv]?.onTv ?? null;
+  const onTvAt = (tv: number) => {
+    const onTv = callbacks.screens()[tv]?.onTv ?? null;
+    if (!onTv?.isDefault) return onTv;
+    // Nobody picked it: the countdown goes first, and the poster of the Slop-Off for who doesn't watch
+    const hasPoster = isSlopOffSoon(Date.now()) && !(isWatching && watchedTv === tv);
+    return hasPoster || callbacks.newYear() ? null : onTv;
+  };
   const watchesWithUs = (seat: number | null | undefined) =>
     isWatching && seat != null && tvOfSeat(seat) === watchedTv;
   let ownSeat: Chair | null = null;
@@ -3942,6 +3953,33 @@ export function createLoreMuseum(
     show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null, null);
   }
 
+  // How far away the picture of cable starts, in meters: it's downloaded from there on
+  const CABLE_DISTANCE = 16;
+  /** Only on one TV: ours, or the closest */
+  function cableTv(): number | null {
+    if (insideId !== null || callbacks.isTvOnPhone()) return null;
+    if (isWatching) return watchedTv;
+    if (bedroomNumber !== null) return FIRST_BEDROOM_TV + bedroomNumber;
+    if (floorAt(visitor.position) !== 'house') return null;
+    const { x, z } = visitor.position;
+    const distanceTo = (tv: number) => Math.hypot(x - TVS[tv].place.x, z - TVS[tv].place.z);
+    const [closest] = TVS.map((_, i) => i)
+      .filter((tv) => onTvAt(tv)?.site === 'cable' && distanceTo(tv) < CABLE_DISTANCE)
+      .sort((a, b) => distanceTo(a) - distanceTo(b));
+    return closest ?? null;
+  }
+  function updateCable() {
+    const tv = cableTv();
+    const onTv = tv === null ? null : onTvAt(tv);
+    const isOn = onTv?.site === 'cable' && !(tv === 0 && callbacks.trivia());
+    cableScreen.update(
+      isOn ? placeOfTv(tv!) : null,
+      onTv?.cable,
+      // Only heard from its couches
+      isWatching ? settings.streamVolume : 0
+    );
+  }
+
   function updateNewYear(seconds: number) {
     const newYear = callbacks.newYear();
     house.tvs.forEach((tv, i) => {
@@ -3967,9 +4005,10 @@ export function createLoreMuseum(
       !isInHouse || callbacks.trivia() !== null,
       isOnPhone
     );
+    updateCable();
     // The butler isn't told about the ones of the bedrooms
     const screens = callbacks.screens().slice(0, FIRST_BEDROOM_TV);
-    const channel = screens.find(({ onTv }) => onTv && !onTv.isClip)?.onTv?.name;
+    const channel = screens.find(({ onTv }) => onTv && !onTv.isClip && !onTv.isDefault)?.onTv?.name;
     const isOn = newYear !== null && isCelebrating(newYear) && !reducedMotion.matches;
     const ceremony = reducedMotion.matches
       ? null
@@ -4893,7 +4932,9 @@ export function createLoreMuseum(
     updateWallMirror();
     floorMirror.draw(renderer, scene, camera);
     showOwnBody(seconds);
+    cableScreen.open(camera);
     renderer.render(scene, camera);
+    cableScreen.close();
     hideOwnBody();
   });
 
@@ -5196,6 +5237,7 @@ export function createLoreMuseum(
       cinema.dispose();
       city.dispose();
       stream.dispose();
+      cableScreen.dispose();
       for (const { doner } of ownDoners) disposeGroup(doner, new Set());
       for (const held of ownHeld.values()) disposeGroup(held, new Set());
       for (const picture of pictures) picture.dispose();

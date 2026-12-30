@@ -119,6 +119,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     one each, five at most) and take a free ticket, also with the Tickets app of the phone. Who has one is called on \
     Discord ten minutes before, and when it starts. With a link to a Twitch channel or a YouTube video, \
     the TV of the cinema plays it by itself then. Otherwise the host does.
+    - The TVs have cable: ten channels of Spelunkr, old cartoons, computer shows, game shows, B movies, trains, a \
+    fireplace, day and night. Whoever sits on a couch in front of one can change the channel, for everyone.
     - Mirrors show who stands in front of them, who can change \
     clothes there: hairstyles, dresses, skirts, shirts, jackets, trousers and shoes of any color, \
     jewelry, bags, hats, emojis on the chest, a \

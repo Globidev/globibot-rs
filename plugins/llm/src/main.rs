@@ -5,6 +5,7 @@ mod billiards;
 mod bowling;
 mod boxing;
 mod butler;
+mod cable;
 mod casino;
 mod chat_log;
 mod chime_in;
@@ -557,6 +558,7 @@ async fn main() -> anyhow::Result<()> {
     let museum = Arc::clone(&plugin.inner.museum);
     let races = museum.run_races();
     let clips = museum.run_clips();
+    let cable = cable::keep_fresh(Arc::clone(&plugin.inner), Arc::clone(&museum));
     let foosball = museum.run_foosball();
     let boxing = museum.run_boxing();
     let laser_tag = museum.run_laser_tag();
@@ -748,6 +750,9 @@ async fn main() -> anyhow::Result<()> {
         _ = save_chat_log => {
             tracing::info!("Chat log saving task has shut down");
         },
+        _ = cable => {
+            tracing::info!("Cable task has shut down");
+        },
         _ = clips => {
             tracing::info!("Clips task has shut down");
         },
@@ -909,6 +914,7 @@ impl WebServer {
             .route("/stream/share", axum::routing::post(stream::web_share))
             .route("/stream/stop", axum::routing::post(stream::web_stop))
             .route("/radio/search", axum::routing::get(radio::web_search))
+            .route("/cable", axum::routing::get(cable::web_list))
             .route("/museum", axum::routing::any(museum::web_connect))
             .route(
                 "/museum/photo",

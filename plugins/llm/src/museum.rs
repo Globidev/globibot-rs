@@ -45,6 +45,7 @@ use crate::{
     bowling,
     boxing::{self, Boxing},
     butler::{Host, Listener, Situation},
+    cable::{Cable, Lineup},
     casino::{self, Casino},
     chat_log::{self, ChatLog},
     claw::{self, Claw, Plushie},
@@ -147,6 +148,8 @@ pub struct Museum {
     race_changed: Notify,
     /// Another one is on, or how long it is. Also for the music
     clips_changed: Notify,
+    /// What's on cable
+    pub lineup: Lineup,
     best_laps_changed: Notify,
     whiteboard_changed: Notify,
     ideas_changed: Notify,
@@ -285,12 +288,16 @@ struct Screen {
     tv: Option<Tv>,
     /// Instead of the channel
     clips: Clips,
+    /// While there's nothing of the above
+    cable: Option<Cable>,
 }
 
 #[derive(Debug, serde::Serialize)]
 struct ScreenView<'a> {
     tv: Option<&'a Tv>,
     clips: clips::View<'a>,
+    /// Always there, also null: older versions have none
+    cable: Option<&'a Cable>,
 }
 
 /// Seats are numbered from the first of their TV: 0 in the cinema, 100 in the studio. Same on the
@@ -517,6 +524,11 @@ enum FromVisitor {
         #[serde(default)]
         screen: usize,
         channel: String,
+    },
+    /// Same with the channels of `cable`, instead of what's on. Null turns it off
+    TuneCable {
+        screen: usize,
+        channel: Option<String>,
     },
     /// To the queue of the TV
     AddClip {
@@ -1127,6 +1139,10 @@ enum ToVisitor<'a> {
         screen: usize,
         tv: Option<&'a Tv>,
     },
+    CableTuned {
+        screen: usize,
+        cable: Option<&'a Cable>,
+    },
     Entered {
         visitor: &'a Visitor,
     },
@@ -1249,15 +1265,18 @@ impl Museum {
             jukebox.radio.tune(&stations, &bot, Some(station));
             jukebox
         });
+        let mut screens: Vec<_> = std::iter::repeat_with(Screen::default)
+            .take(SCREENS)
+            .collect();
+        screens[0].cable = Some(Cable::default_of(&bot));
         Self {
+            lineup: Lineup::default(),
             people: Mutex::new(People {
                 emojis: Emojis::new(),
                 bot,
                 visitors: BTreeMap::new(),
                 lounge: Vec::new(),
-                screens: std::iter::repeat_with(Screen::default)
-                    .take(SCREENS)
-                    .collect(),
+                screens,
                 stream: None,
                 jukeboxes: jukeboxes.into(),
                 stations,
@@ -1430,7 +1449,7 @@ impl Museum {
         const CINEMA: usize = 0;
         let has_audience =
             people.stream.is_none() && !audience(&people.visitors, CINEMA).is_empty();
-        let Screen { tv, clips } = &mut people.screens[CINEMA];
+        let Screen { tv, clips, .. } = &mut people.screens[CINEMA];
         match film.link {
             Link::Twitch { channel } => {
                 *tv = channel_name(&channel).map(|channel| Tv {
@@ -1679,8 +1698,11 @@ impl Museum {
                 .filter_map(|(screen, name)| match screen.clips.title() {
                     Some(title) => Some(format!("A clip is on {name}: {title}")),
                     None => {
-                        let tv = screen.tv.as_ref()?;
-                        Some(format!("{} is on {name} (Twitch)", tv.channel))
+                        if let Some(tv) = &screen.tv {
+                            return Some(format!("{} is on {name} (Twitch)", tv.channel));
+                        }
+                        let channel = screen.cable.as_ref()?.channel();
+                        Some(format!("Cable is on {name}, the channel {channel}"))
                     }
                 });
         let race = people.race.as_ref().filter(|race| race.is_racing());
@@ -2332,11 +2354,12 @@ impl Museum {
             | FromVisitor::ClipLength { screen, .. }
             | FromVisitor::PlayClips { screen }
             | FromVisitor::StopClips { screen }
-            | FromVisitor::Tune { screen, .. } => Some(*screen),
+            | FromVisitor::Tune { screen, .. }
+            | FromVisitor::TuneCable { screen, .. } => Some(*screen),
             FromVisitor::Move { pose } => pose.screen(),
             _ => None,
         };
-        let Some((screen, Screen { tv, clips })) =
+        let Some((screen, Screen { tv, clips, cable })) =
             screen.and_then(|screen| Some((screen, screens.get_mut(screen)?)))
         else {
             return;
@@ -2348,6 +2371,7 @@ impl Museum {
         };
         let has_changed = match message {
             FromVisitor::Tune { .. }
+            | FromVisitor::TuneCable { .. }
             | FromVisitor::PlayClips { .. }
             | FromVisitor::StopClips { .. }
                 if !is_host =>
@@ -2386,6 +2410,29 @@ impl Museum {
                     tv: tv.as_ref(),
                 });
                 clips.stop()
+            }
+            FromVisitor::TuneCable { channel, .. } => {
+                let picked = channel
+                    .as_ref()
+                    .map(|channel| Cable::picked(channel, member));
+                // Not one of ours
+                if matches!(picked, Some(None)) {
+                    return;
+                }
+                *cable = picked.flatten();
+                self.send(ToVisitor::CableTuned {
+                    screen,
+                    cable: cable.as_ref(),
+                });
+                // Turning it off doesn't touch the rest
+                if cable.is_some() {
+                    if tv.take().is_some() {
+                        self.send(ToVisitor::Tuned { screen, tv: None });
+                    }
+                    clips.stop()
+                } else {
+                    false
+                }
             }
             FromVisitor::Move { .. } => false,
             _ => return,
@@ -2706,9 +2753,10 @@ impl Museum {
             screens: people
                 .screens
                 .iter()
-                .map(|Screen { tv, clips }| ScreenView {
+                .map(|Screen { tv, clips, cable }| ScreenView {
                     tv: tv.as_ref(),
                     clips: clips.view(now),
+                    cable: cable.as_ref(),
                 })
                 .collect(),
             stream: people.stream.as_ref(),
@@ -2839,6 +2887,10 @@ impl Museum {
             if bedrooms.get(*number).is_none() {
                 screens[screen] = Screen::default();
                 self.send(ToVisitor::Tuned { screen, tv: None });
+                self.send(ToVisitor::CableTuned {
+                    screen,
+                    cable: None,
+                });
                 self.send(ToVisitor::ClipsChanged {
                     screen,
                     clips: screens[screen].clips.view(Instant::now()),
@@ -3065,6 +3117,7 @@ impl Museum {
             | FromVisitor::ClipLength { .. }
             | FromVisitor::PlayClips { .. }
             | FromVisitor::Tune { .. }
+            | FromVisitor::TuneCable { .. }
             | FromVisitor::StopClips { .. }
             | FromVisitor::HearFloor { .. }
             | FromVisitor::AddMusic { .. }
@@ -3550,6 +3603,41 @@ mod tests {
         assert_eq!(parse(&museum.join(3).0)["tv"]["channel"], "some_channel1");
         tune("");
         assert_eq!(parse(&messages.try_recv().unwrap())["tv"], Value::Null);
+    }
+
+    #[test]
+    fn cable_is_on_until_someone_picks_something() {
+        let museum = museum();
+        let (everyone, mut messages) = museum.join(1);
+        let screens = &parse(&everyone)["screens"];
+        assert_eq!(screens[0]["cable"]["is_default"], true);
+        assert_eq!(screens[1]["cable"], Value::Null);
+        let send = |json: Value| museum.receive(2, &member(), message(json));
+        let mut sent = || {
+            let sent: Vec<_> = std::iter::from_fn(|| messages.try_recv().ok()).collect();
+            sent.iter().map(|text| parse(text)).collect::<Vec<_>>()
+        };
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        send(json!({ "type": "tune", "channel": "someone" }));
+        sent();
+        send(json!({ "type": "tune_cable", "screen": 0, "channel": "not-ours" }));
+        assert!(sent().is_empty());
+        // Instead of the channel of Twitch
+        send(json!({ "type": "tune_cable", "screen": 0, "channel": "yulelog" }));
+        let [cable, tuned, ..] = &sent()[..] else {
+            panic!("the TV didn't change");
+        };
+        assert_eq!(cable["cable"]["channel"], "yulelog");
+        assert_eq!(cable["cable"]["member"]["username"], "Alice");
+        assert_eq!(
+            (&tuned["type"], &tuned["tv"]),
+            (&json!("tuned"), &Value::Null)
+        );
+        // Not the bedrooms of others
+        send(json!({ "type": "tune_cable", "screen": 10, "channel": "yulelog" }));
+        assert!(sent().is_empty());
+        send(json!({ "type": "tune_cable", "screen": 0, "channel": null }));
+        assert_eq!(sent()[0]["cable"], Value::Null);
     }
 
     #[tokio::test]

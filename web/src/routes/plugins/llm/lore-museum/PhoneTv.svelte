@@ -3,6 +3,8 @@
   // card when there's nothing to play. The lights and the audience are only for the couches
   import { untrack } from 'svelte';
   import { authStore } from '../../../../lib/stores/auth.svelte';
+  import { SPELUNKR } from './cable';
+  import CablePlayer from './CablePlayer.svelte';
   import { clipUrl } from './clips';
   import { HOUSE_ZONES, tvOfSeat } from './house';
   import { PROBLEMS } from './living-room';
@@ -102,6 +104,8 @@
           {/if}
         </div>
       {/if}
+    {:else if onTv.site === 'cable'}
+      <CablePlayer channel={onTv.cable} {volume} />
     {:else}
       <TvPlayer {visitors} tv={0} rect={{ left: 0, top: 0, width, height }} />
     {/if}
@@ -117,11 +121,26 @@
         You're live, without sound here
       {:else}
         <span class="font-semibold">{onTv.name}</span>
-        {onTv.site === 'house' ? 'is live' : `· picked by ${onTv.member.username}`}
+        {onTv.site === 'house'
+          ? 'is live'
+          : onTv.isDefault
+            ? 'on cable'
+            : `· picked by ${onTv.member.username}`}
       {/if}
     </p>
+    {#if onTv.site === 'cable'}
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- another website -->
+      <a
+        href={SPELUNKR}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="All the channels are on Spelunkr. This is unofficial"
+        class="shrink-0 text-amber-200 underline">via Spelunkr</a
+      >
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+    {/if}
     {@render watching()}
-    {#if onTv.site === 'house' && !isOurs}
+    {#if (onTv.site === 'house' && !isOurs) || onTv.site === 'cable'}
       <span
         class="{volume > 0 ? 'icon-[mdi--volume-high]' : 'icon-[mdi--volume-off]'} size-4 shrink-0"
         aria-hidden="true"
@@ -133,7 +152,7 @@
         step="0.05"
         bind:value={volume}
         onchange={onaction}
-        aria-label="Volume of the stream"
+        aria-label="Volume of the TV"
         class="w-20 shrink-0 accent-amber-400"
       />
     {/if}
@@ -148,12 +167,16 @@
         <!-- To other websites -->
         <!-- eslint-disable svelte/no-navigation-without-resolve -->
         <a
-          href={clip ? clipUrl(clip) : `https://www.twitch.tv/${onTv.name}`}
+          href={onTv.site === 'cable'
+            ? SPELUNKR
+            : clip
+              ? clipUrl(clip)
+              : `https://www.twitch.tv/${onTv.name}`}
           target="_blank"
           rel="noreferrer"
           class="rounded bg-violet-700 px-3 py-2 hover:bg-violet-600"
         >
-          Watch on {onTv.site === 'youtube' ? 'YouTube' : 'Twitch'}
+          Watch on {{ youtube: 'YouTube', twitch: 'Twitch', cable: 'Spelunkr' }[onTv.site]}
         </a>
         <!-- eslint-enable svelte/no-navigation-without-resolve -->
       {/if}

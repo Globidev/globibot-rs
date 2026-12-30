@@ -1,6 +1,7 @@
 // The TVs of the house, see `TVS`: what they show, and where Twitch's player goes when someone watches one
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { isWorn, PHONE } from './accessories';
+import type { Channel } from './cable';
 
 const ASPECT = 16 / 9;
 
@@ -19,13 +20,17 @@ export const bottomMargin = (pageHeight: number) => Math.min(Math.max(pageHeight
 const CHAT_WIDTH = 340;
 const CHAT_BOTTOM = 64;
 
-/** What's on: a channel of Twitch, a clip, or the live stream of a member ('house') */
+/** What's on: a channel of Twitch, a clip, cable, or the live stream of a member ('house') */
 export type OnTv = {
   name: string;
   /** Who picked it */
   member: DiscordMember;
-  site: 'youtube' | 'twitch' | 'house';
+  site: 'youtube' | 'twitch' | 'house' | 'cable';
   isClip: boolean;
+  /** What's on that channel, once we know it */
+  cable?: Channel;
+  /** Nobody picked it: anything else goes first */
+  isDefault?: boolean;
 };
 
 export const watchOptions = (
@@ -46,7 +51,8 @@ export const watchOptions = (
       (settings.hasTwitchChat && onTv?.site === 'twitch' && !onTv.isClip),
     wantsHouseChat: onTv !== null && (onTv.site !== 'twitch' || onTv.isClip),
     wantsTheater: settings.isTheater && onTv !== null,
-    isOnYoutube: onTv?.site === 'youtube'
+    // Cable could be smaller, but not much
+    isOnYoutube: onTv?.site === 'youtube' || onTv?.site === 'cable'
   };
 };
 
@@ -170,7 +176,8 @@ export function phonePlayer(
   const maxHeight = pageHeight - PHONE_TOP - bottom - PHONE_AROUND;
   const maxWidth = Math.min(pageWidth - (isSmall ? 0 : 24), PHONE_WIDTH) - PHONE_BORDERS;
   // Ours can be as small as we want, but not too small to see anything
-  const min = { twitch: MIN_PLAYER, youtube: MIN_YOUTUBE, house: { width: 160, height: 90 } }[site];
+  const ours = { width: 160, height: 90 };
+  const min = { twitch: MIN_PLAYER, youtube: MIN_YOUTUBE, house: ours, cable: ours }[site];
   const width = Math.min(maxWidth, Math.max(maxHeight * ASPECT, min.width));
   const height = Math.max(width / ASPECT, min.height);
   return width >= min.width && height <= maxHeight ? { width, height } : null;
