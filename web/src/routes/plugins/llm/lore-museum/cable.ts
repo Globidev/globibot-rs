@@ -57,6 +57,14 @@ export function zap(channels: Channel[], id: string, by: 1 | -1): string {
   return channels[(index + by + channels.length) % channels.length].id;
 }
 
+/** From the TV, in meters: up to where it's as loud as it gets, and from where there's nothing of it */
+const LOUD = 6;
+export const CABLE_DISTANCE = 16;
+
+/** From 0 to 1, for who isn't on its couches. Not as far as live streams: it's always on, like the jukebox */
+export const loudnessAt = (distance: number) =>
+  Math.min(Math.max((CABLE_DISTANCE - distance) / (CABLE_DISTANCE - LOUD), 0), 1) ** 1.5;
+
 const CHECK_MS = 1000;
 // It isn't exactly in time, also because looking for another moment takes a while
 const MAX_DRIFT = 5;
@@ -86,6 +94,11 @@ export function createCableVideo() {
     video.load();
   }
 
+  function setVolume() {
+    video.muted = volume === 0 || isBlocked;
+    video.volume = volume;
+  }
+
   function follow() {
     const airing = airingOn(channel, Date.now());
     if (!airing) return stop();
@@ -108,8 +121,7 @@ export function createCableVideo() {
       wentAt = now;
       video.currentTime = at;
     }
-    video.muted = volume === 0 || isBlocked;
-    video.volume = volume;
+    setVolume();
     if (video.paused && !video.ended && !video.error)
       video.play().catch((err) => {
         if (err instanceof DOMException && err.name === 'NotAllowedError') isBlocked = true;
@@ -121,10 +133,11 @@ export function createCableVideo() {
     video,
     /** Without a channel it's off. `newVolume` is from 0 to 1 */
     tune(newChannel: Channel | undefined, newVolume: number) {
-      const isSame = channel?.id === newChannel?.id && volume === newVolume;
+      const isSame = channel?.id === newChannel?.id;
       channel = newChannel;
       volume = newVolume;
-      if (!isSame) follow();
+      if (isSame) setVolume();
+      else follow();
     },
     /** Not at the end of one that's shorter than planned */
     hasPicture: () =>

@@ -266,6 +266,7 @@ import {
   type BoxingNow,
   type Stance
 } from './boxing';
+import { CABLE_DISTANCE, loudnessAt } from './cable';
 import { createCableScreen } from './cable-screen';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
@@ -570,6 +571,8 @@ export type Reach = {
   mood: boolean;
   /** The live stream on the TV of the cinema is heard here */
   stream: boolean;
+  /** The channel of cable we hear without watching it */
+  cable: string | null;
   /** Next to the boxing ring, not in it */
   ring: boolean;
   /** In front of the door of the laser tag */
@@ -641,7 +644,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.94.0';
+const MUSEUM_VERSION = '1.95.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2510,6 +2513,7 @@ export function createLoreMuseum(
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
       mood: isFree && insideId === null && isNearLavaLamp(visitor.position.x, visitor.position.z),
       stream: stream.isHeard(),
+      cable: !isWatching && cableLoudness > 0 ? cableName : null,
       ring: isFree && isNearRing(visitor.position),
       laserDoor: isFree && isAtLaserDoor(visitor.position),
       mirror: isFree && isAtMirror(),
@@ -3953,8 +3957,6 @@ export function createLoreMuseum(
     show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null, null);
   }
 
-  // How far away the picture of cable starts, in meters: it's downloaded from there on
-  const CABLE_DISTANCE = 16;
   /** Only on one TV: ours, or the closest */
   function cableTv(): number | null {
     if (insideId !== null || callbacks.isTvOnPhone()) return null;
@@ -3968,16 +3970,18 @@ export function createLoreMuseum(
       .sort((a, b) => distanceTo(a) - distanceTo(b));
     return closest ?? null;
   }
+  // From 0 to 1, without the volume
+  let cableLoudness = 0;
+  let cableName = '';
   function updateCable() {
     const tv = cableTv();
     const onTv = tv === null ? null : onTvAt(tv);
     const isOn = onTv?.site === 'cable' && !(tv === 0 && callbacks.trivia());
-    cableScreen.update(
-      isOn ? placeOfTv(tv!) : null,
-      onTv?.cable,
-      // Only heard from its couches
-      isWatching ? settings.streamVolume : 0
-    );
+    const place = isOn ? placeOfTv(tv!) : null;
+    const { x, z } = visitor.position;
+    cableLoudness = !place ? 0 : isWatching ? 1 : loudnessAt(Math.hypot(x - place.x, z - place.z));
+    cableName = onTv?.name ?? '';
+    cableScreen.update(place, onTv?.cable, settings.streamVolume * cableLoudness);
   }
 
   function updateNewYear(seconds: number) {

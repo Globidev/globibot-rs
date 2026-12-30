@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
-import { airingOn, byOurClock, nextOn, zap, type Channel, type Show } from './cable';
+import { airingOn, byOurClock, loudnessAt, nextOn, zap, type Channel, type Show } from './cable';
 import { transformTo } from './cable-screen';
 
 const show = (start_ms: number, from_ms = 0): Show => ({
@@ -23,6 +23,11 @@ it('knows what is on, and where in the video', () => {
   expect(airingOn(undefined, 0)).toBeNull();
   // Our clock is 10 s ahead
   expect(airingOn(byOurClock([channel], 10_000)[0], 10_250)?.at).toBe(0.25);
+});
+
+it('gets louder on the way to the TV', () => {
+  expect([0, 6, 16, 40].map(loudnessAt)).toEqual([1, 1, 0, 0]);
+  expect(loudnessAt(9)).toBeGreaterThan(loudnessAt(12));
 });
 
 it('goes around the channels', () => {

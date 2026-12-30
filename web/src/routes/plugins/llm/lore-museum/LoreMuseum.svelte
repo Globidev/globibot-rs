@@ -705,6 +705,7 @@
     remote: false,
     mood: false,
     stream: false,
+    cable: null,
     ring: false,
     laserDoor: false,
     mirror: false,
@@ -813,6 +814,8 @@
   const isSomeoneTalking = () =>
     isAlarmOn() ||
     voices.isTalking ||
+    // Not someone, but it's the same for the music
+    (reach.cable !== null && settings.streamVolume > 0) ||
     band.isHeard() ||
     visitors.others().some(({ id }) => voices.isHeard(id));
   let hasRadioProblem = $state(false);
@@ -3047,13 +3050,15 @@
           {/if}
         </span>
       {/if}
-      {#if reach.stream && !isWatching}
+      {#if (reach.stream || reach.cable !== null) && !isWatching}
         <label
-          title="Volume of the stream"
+          title="Volume of the TV"
           class="flex items-center gap-2 rounded bg-black/60 px-3 py-2"
         >
-          <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
-          <span class="max-w-28 truncate">{visitors.screens[0]?.onTv?.name}</span>
+          {#if reach.cable === null}
+            <span class="size-2 shrink-0 rounded-full bg-red-500" aria-hidden="true"></span>
+          {/if}
+          <span class="max-w-28 truncate">{reach.cable ?? visitors.screens[0]?.onTv?.name}</span>
           <span
             class="{settings.streamVolume > 0
               ? 'icon-[mdi--volume-high]'
@@ -3067,7 +3072,7 @@
             step="0.05"
             bind:value={settings.streamVolume}
             onchange={() => museumDialog.focus()}
-            aria-label="Volume of the stream"
+            aria-label="Volume of the TV"
             class="w-24 accent-amber-400"
           />
         </label>
