@@ -51,8 +51,8 @@ it('drops the doner in the last minute of each city, and brings it back up for t
   expect(drop('2026-12-31T20:00:00Z')).toBe(0);
   expect(drop('2026-12-31T22:59:30Z')).toBeCloseTo(0.5);
   expect(drop('2026-12-31T23:00:00Z')).toBe(1);
-  expect(drop('2026-12-31T23:04:59Z')).toBe(1);
-  expect(drop('2026-12-31T23:05:06Z')).toBeCloseTo(0.5);
+  expect(drop('2026-12-31T23:02:29Z')).toBe(1);
+  expect(drop('2026-12-31T23:02:36Z')).toBeCloseTo(0.5);
   expect(drop('2026-12-31T23:30:00Z')).toBe(0);
   expect(drop('2026-12-31T23:59:30Z')).toBeCloseTo(0.5);
   // The last one stays
@@ -60,13 +60,13 @@ it('drops the doner in the last minute of each city, and brings it back up for t
 });
 
 it('has more fireworks at the end, all gone in time', () => {
-  for (let seconds = 0; seconds < 296; seconds += 0.37) {
+  for (let seconds = 0; seconds < FIREWORKS_SECONDS - 4; seconds += 0.37) {
     const newest = newestAt(seconds);
     expect(launchOf(newest)).toBeLessThanOrEqual(seconds + 1e-6);
     expect(launchOf(newest + 1)).toBeGreaterThan(seconds - 1e-6);
   }
   const during = (from: number, to: number) => newestAt(to) - newestAt(from);
-  expect(during(280, 290)).toBeGreaterThan(2 * during(100, 110));
+  expect(during(130, 140)).toBeGreaterThan(2 * during(80, 90));
   expect(launchOf(newestAt(FIREWORKS_SECONDS)) + 3.7).toBeLessThanOrEqual(FIREWORKS_SECONDS);
   expect(PICTURES.at(-1)!.at + PICTURE_SECONDS).toBeLessThanOrEqual(FIREWORKS_SECONDS);
 });

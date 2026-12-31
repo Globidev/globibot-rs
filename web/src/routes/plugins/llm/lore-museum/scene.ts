@@ -364,6 +364,7 @@ import {
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
 import { createConfetti, createDonerDrop } from './new-year-party';
+import { createNewYearReel } from './new-year-reel';
 import { createBalloons } from './party-balloons';
 import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
@@ -753,7 +754,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.121.0';
+const MUSEUM_VERSION = '1.122.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -4534,20 +4535,21 @@ export function createLoreMuseum(
   const isOutside = () => visitor.position.z > HOUSE.south;
   const fireworks = createFireworks((size) => {
     const loudness = settings.hasArcadeSounds ? skyLoudness() : 0;
-    if (loudness > 0) playFirework(1.2 * size * loudness, loudness < 1);
+    if (loudness > 0) playFirework(size * loudness, loudness < 1);
   });
   const confetti = createConfetti();
   house.group.add(confetti.mesh);
   const partyYear = callbacks.newYear()?.year;
   const balloons = partyYear === undefined ? null : createBalloons(partyYear);
   if (balloons) house.group.add(balloons.group);
+  const reel = partyYear === undefined ? null : createNewYearReel();
   scene.add(fireworks.points);
 
   // ponytail: only for the room we're in, the others show their usual picture
   const bedroomPicture = createTvPicture(BEDROOM_TV.screen.width, BEDROOM_TV.screen.height);
   bedroomPicture.screen.raycast = () => {};
   scene.add(bedroomPicture.screen);
-  function showBedroomTv(newYear: NewYear | null) {
+  function showBedroomTv(newYear: NewYear | null, reelTexture: THREE.Texture | null) {
     const tv = FIRST_BEDROOM_TV + (bedroomNumber ?? 0);
     const place = bedroomNumber !== null && callbacks.screens()[tv] ? placeOfTv(tv) : null;
     const { screen, show } = bedroomPicture;
@@ -4558,7 +4560,7 @@ export function createLoreMuseum(
     screen.position.set(x + 0.004 * Math.sin(rotationY), y, z + 0.004 * Math.cos(rotationY));
     screen.rotation.y = rotationY;
     const queue = callbacks.screens()[tv].clips?.queue ?? [];
-    show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null, null);
+    show(onTvAt(tv), queue, isWatching && watchedTv === tv, newYear, null, null, reelTexture);
   }
 
   /** Only on one TV: ours, or the closest */
@@ -4590,14 +4592,25 @@ export function createLoreMuseum(
 
   function updateNewYear(seconds: number) {
     const newYear = callbacks.newYear();
+    const hasTvs = bedroomNumber !== null || floorAt(visitor.position) === 'house';
+    const isReelOn = hasTvs && reel?.update(newYear, Date.now() / 1000, reducedMotion.matches);
+    const reelTexture = isReelOn ? reel!.texture : null;
     house.tvs.forEach((tv, i) => {
       const queue = callbacks.screens()[i]?.clips?.queue ?? [];
       // The trivia is on the one in front of the dance floor
       const trivia = i === 0 ? callbacks.trivia() : null;
       const problem = i === 0 ? stream.problem() : null;
-      tv.show(onTvAt(i), queue, isWatching && watchedTv === i, newYear, trivia, problem);
+      tv.show(
+        onTvAt(i),
+        queue,
+        isWatching && watchedTv === i,
+        newYear,
+        trivia,
+        problem,
+        reelTexture
+      );
     });
-    showBedroomTv(newYear);
+    showBedroomTv(newYear, reelTexture);
     const onMainTv = onTvAt(0);
     const { place: mainTv } = TVS[0];
     const isInHouse = floorAt(visitor.position) === 'house' && insideId === null;
@@ -5626,6 +5639,7 @@ export function createLoreMuseum(
     /** `slop` is what else hangs in the house, on the day of the Slop-Off */
     showStarboard(posts: StarboardPost[], slop: StarboardPost[]) {
       starboardPosts = new Map(posts.map((post) => [post.id, post]));
+      reel?.setPosts({ starboard: posts });
       house.group.remove(gallery);
       disposeGroup(gallery, new Set(textures.values()));
       gallery = buildGallery(posts, slop, loadTexture);
@@ -5645,6 +5659,7 @@ export function createLoreMuseum(
       house.group.add(cookbook);
     },
     showFood(posts: FoodPost[]) {
+      reel?.setPosts({ food: posts });
       house.group.remove(food);
       disposeGroup(food, new Set(textures.values()));
       food = buildFood(posts, loadTexture);

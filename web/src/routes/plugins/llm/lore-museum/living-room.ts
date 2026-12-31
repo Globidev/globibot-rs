@@ -726,15 +726,20 @@ export function createTvPicture(
 
   return {
     screen,
-    /** `newYear` is only shown when nothing else is on, and `trivia` instead of everything */
+    /** `newYear` is only shown when nothing else is on, and `trivia` instead of everything.
+     * `reel` is instead of the countdown, see `new-year-reel.ts` */
     show(
       tv: OnTv | null,
       clips: Clip[],
       isWatching: boolean,
       newYear: NewYear | null,
       trivia: TriviaNow | null,
-      problem: StreamProblem | null
+      problem: StreamProblem | null,
+      reel: THREE.Texture | null
     ) {
+      const isReel = reel !== null && !trivia && !tv && clips.length === 0;
+      screen.material.map = isReel ? reel : texture;
+      if (isReel) return;
       if (trivia) {
         showTrivia(trivia);
         return;

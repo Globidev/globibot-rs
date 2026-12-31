@@ -1,7 +1,7 @@
 // Over the city, around the terrace. Every rocket only depends on the time: everyone sees the same
 import * as THREE from 'three';
 import { canvasTexture, newCanvas } from './furniture';
-import { FIREWORKS_SECONDS } from './newyear';
+import { FINALE_SECONDS, FIREWORKS_SECONDS } from './newyear';
 
 const EVERY_SECONDS = 0.42;
 const RISE_SECONDS = 1.1;
@@ -9,7 +9,7 @@ const BURST_SECONDS = 2.6;
 const SPARKS = 150;
 /** The finale: they come faster, until the last ones are gone in time */
 const FINALE_EVERY_SECONDS = 0.15;
-const BEFORE_FINALE = Math.round((FIREWORKS_SECONDS - 30) / EVERY_SECONDS);
+const BEFORE_FINALE = Math.round((FIREWORKS_SECONDS - FINALE_SECONDS) / EVERY_SECONDS);
 const FINALE_AT = BEFORE_FINALE * EVERY_SECONDS;
 const LAST_SECONDS = FIREWORKS_SECONDS - RISE_SECONDS - BURST_SECONDS;
 const AT_ONCE = Math.ceil((RISE_SECONDS + BURST_SECONDS) / FINALE_EVERY_SECONDS) + 1;
@@ -152,13 +152,11 @@ type Picture = 'year' | 'doner' | 'pigeon';
 /** When they burst, in seconds. The last ones are in the finale */
 export const PICTURES: { at: number; picture: Picture }[] = [
   { at: 3, picture: 'year' },
-  { at: 60, picture: 'doner' },
-  { at: 120, picture: 'pigeon' },
-  { at: 180, picture: 'doner' },
-  { at: 240, picture: 'pigeon' },
-  { at: 273, picture: 'doner' },
-  { at: 281, picture: 'pigeon' },
-  { at: 289, picture: 'year' }
+  { at: 42, picture: 'doner' },
+  { at: 82, picture: 'pigeon' },
+  { at: 123, picture: 'doner' },
+  { at: 131, picture: 'pigeon' },
+  { at: 139, picture: 'year' }
 ];
 export const PICTURE_SECONDS = 6;
 const PICTURE_SPARKS = 900;

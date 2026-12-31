@@ -1,0 +1,39 @@
+import { expect, it } from 'vitest';
+import type { FoodPost } from './food';
+import { PER_SPIN, reelAt, reelOf } from './new-year-reel';
+
+const post = (id: string, stars: number) =>
+  ({ id, stars, author: 'Alice', image: { width: 4, height: 3 } }) as FoodPost;
+const posts = (kind: string, count: number) =>
+  Array.from({ length: count }, (_, i) => post(`${kind}${i}`, i));
+
+it('mixes both kinds, and lets each of them win', () => {
+  for (const [starred, food] of [
+    [50, 50],
+    [10, 8],
+    [28, 0],
+    [20, 8]
+  ]) {
+    const slots = reelOf(posts('s', starred), posts('f', food), 2027);
+    const winners = new Set(slots.map((_, spin) => (spin * PER_SPIN) % slots.length));
+    expect(winners.size).toBe(slots.length);
+  }
+  const boards = reelOf(posts('s', 50), posts('f', 50), 2027).map((slot) =>
+    'emoji' in slot ? 'joke' : slot.board
+  );
+  expect(new Set(boards)).toEqual(new Set(['starboard', 'food', 'joke']));
+  expect(reelOf(posts('s', 3), [], 2027)).toEqual([]);
+});
+
+it('goes on from where it stopped, and stops on a picture', () => {
+  const start = 1798700000;
+  let before = reelAt(start).position;
+  for (let seconds = start; seconds < start + 40; seconds += 1 / 60) {
+    const { spin, position, stopped } = reelAt(seconds);
+    // Fast, but never back nor suddenly somewhere else
+    expect(position).toBeGreaterThanOrEqual(before - 1e-6);
+    expect(position - before).toBeLessThan(0.5);
+    if (stopped !== null) expect(Math.round(position)).toBe(spin * PER_SPIN);
+    before = position;
+  }
+});

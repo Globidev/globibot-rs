@@ -134,28 +134,29 @@ export async function playMidnight(shout: string) {
   }
 }
 
-/** Of fireworks: a boom, and some crackle after it. `isMuffled` through the walls */
+/** Of fireworks, far away over the city: a low rumble that comes after the light. `isMuffled`
+ * through the walls */
 export function playFirework(volume: number, isMuffled: boolean) {
   // All of them would come at once later
   if (audio?.state !== 'running') return;
-  playNoise(volume, 0.11, isMuffled ? 180 : 600);
-  if (isMuffled || Math.random() < 0.6) return;
-  const { sampleRate, currentTime, destination } = audio;
-  const buffer = audio.createBuffer(1, sampleRate * 1.3, sampleRate);
+  const start = audio.currentTime + 0.35 + 0.5 * Math.random();
+  const seconds = 1.8;
+  const buffer = audio.createBuffer(1, audio.sampleRate * seconds, audio.sampleRate);
   const samples = buffer.getChannelData(0);
-  for (let i = 0; i < 90; i++) {
-    const at = Math.floor(Math.random() ** 1.5 * (samples.length - 60));
-    const loudness = Math.random() * (1 - at / samples.length);
-    for (let j = 0; j < 60; j++) {
-      samples[at + j] += (Math.random() * 2 - 1) * loudness * Math.exp(-j / 14);
-    }
-  }
-  const [source, gain] = [audio.createBufferSource(), audio.createGain()];
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  const source = audio.createBufferSource();
   source.buffer = buffer;
-  gain.gain.value = 0.15 * volume;
-  source.connect(gain).connect(destination);
-  source.start(currentTime + 0.5);
+  const [filter, gain] = [audio.createBiquadFilter(), audio.createGain()];
+  // Lower and lower, without a bang
+  filter.frequency.setValueAtTime(isMuffled ? 110 : 210, start);
+  filter.frequency.exponentialRampToValueAtTime(60, start + seconds);
+  gain.gain.setValueAtTime(0.0005, start);
+  gain.gain.exponentialRampToValueAtTime(FIREWORK_VOLUME * volume + 0.001, start + 0.07);
+  gain.gain.exponentialRampToValueAtTime(0.0005, start + seconds);
+  source.connect(filter).connect(gain).connect(audio.destination);
+  source.start(start);
 }
+const FIREWORK_VOLUME = 0.35;
 
 let alarmUntil = 0;
 /** For the music to be quieter */

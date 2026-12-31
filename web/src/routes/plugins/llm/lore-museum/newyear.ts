@@ -17,8 +17,9 @@ const MIDNIGHTS = [
 const HOUR_MS = 3600 * 1000;
 const STARTS_BEFORE_MS = 12 * HOUR_MS;
 const ENDS_AFTER_MS = HOUR_MS;
-/** After each midnight */
-export const FIREWORKS_SECONDS = 300;
+/** After each midnight: two minutes, then the finale */
+export const FINALE_SECONDS = 30;
+export const FIREWORKS_SECONDS = 120 + FINALE_SECONDS;
 
 export type NewYear = {
   year: number;
