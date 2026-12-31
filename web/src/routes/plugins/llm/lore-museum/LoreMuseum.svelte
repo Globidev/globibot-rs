@@ -95,6 +95,7 @@
   import ChorePanel from './ChorePanel.svelte';
   import {
     choreLine,
+    inChips,
     isPlayed,
     isQuick,
     isSameChore,
@@ -2564,7 +2565,7 @@
       };
       add({
         use: 'chore',
-        name: `${names[next.kind]}${isOwn || chore ? '' : `, ${PAY[next.kind]} chips`}`,
+        name: `${names[next.kind]}${isOwn || chore ? '' : `, ${inChips(PAY[next.kind])}`}`,
         run: houseButton(() => startChore(next))
       });
     }

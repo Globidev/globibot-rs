@@ -73,11 +73,10 @@ impl Chore {
     /// Same on the website
     fn pay(self) -> u32 {
         match self {
-            Chore::Plate => 3,
-            Chore::Dropping { .. } => 5,
-            Chore::Rubbish { .. } => 5,
-            Chore::Doner { .. } | Chore::Pins => 8,
-            Chore::Bed { .. } | Chore::Walk | Chore::Lost => 10,
+            Chore::Plate | Chore::Dropping { .. } => 1,
+            Chore::Rubbish { .. } => 2,
+            Chore::Bed { .. } | Chore::Walk | Chore::Pins | Chore::Lost => 5,
+            Chore::Doner { .. } => 7,
         }
     }
 
@@ -443,7 +442,7 @@ mod tests {
         assert!(chores.saved.beds.contains(&2));
         assert!(chores.start(1, bed, now));
         now += bed.takes();
-        assert_eq!(chores.finish(1, &alice, nobody, now), Some((bed, 10)));
+        assert_eq!(chores.finish(1, &alice, nobody, now), Some((bed, 5)));
         assert_eq!(chores.finish(1, &alice, nobody, now), None, "only once");
         assert!(!chores.start(1, bed, now), "it's made");
         // One's own
@@ -452,7 +451,11 @@ mod tests {
         now += own.takes();
         assert_eq!(chores.finish(2, &bob, |n| n == 3, now), Some((own, 0)));
 
-        let mut earned = 10;
+        // Nearly all of them for today
+        let mut earned = CHIPS_PER_DAY - 4;
+        for helper in chores.saved.helpers.values_mut() {
+            helper.chips = earned;
+        }
         for spot in 0..DROPPING_SPOTS {
             let chore = Chore::Dropping { spot };
             assert!(chores.start(1, chore, now));
@@ -468,7 +471,7 @@ mod tests {
         now += Chore::Plate.takes();
         assert_eq!(
             chores.finish(1, &alice, nobody, now),
-            Some((Chore::Plate, 3))
+            Some((Chore::Plate, 1))
         );
     }
 
@@ -491,14 +494,14 @@ mod tests {
         for (id, chore) in [(4, Chore::Walk), (5, Chore::Lost)] {
             assert_eq!(
                 chores.finish(id, &member(id), nobody, later),
-                Some((chore, 10))
+                Some((chore, 5))
             );
             assert!(!chores.start(id, chore, later), "it's done");
         }
         assert!(chores.start(1, Chore::Doner { to: None }, later));
         let later = later + Duration::from_secs(5);
         let done = chores.finish(1, &member(1), nobody, later);
-        assert_eq!(done, Some((Chore::Doner { to: None }, 8)));
+        assert_eq!(done, Some((Chore::Doner { to: None }, 7)));
         assert_eq!(chores.saved.doners, MAX_DONERS - 1);
         // The dog wants to go out again, an hour later
         assert!(chores.pile_up(0..0, (START + WALK_EVERY, later)));

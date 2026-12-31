@@ -75,7 +75,7 @@ it('lets the marker cross each zone, not too early', () => {
 });
 
 it('says why there are no chips', () => {
-  expect(choreLine({ kind: 'plate' }, 3, 12)).toContain('+3 chips (12 of 50');
+  expect(choreLine({ kind: 'plate' }, 1, 12)).toContain('+1 chip (12 of 50');
   expect(choreLine({ kind: 'plate' }, 0, 50)).toContain('for today');
   expect(choreLine({ kind: 'bed', number: 1 }, 0, 10)).toContain('own bed');
 });

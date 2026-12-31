@@ -1,7 +1,7 @@
 <script lang="ts">
   // What there is to do in the house, and who did the most today: on the board of the kitchen, and
   // the Chores app of the phone
-  import { CHIPS_PER_DAY, PAY, type Chores } from './chores';
+  import { CHIPS_PER_DAY, inChips, PAY, type Chores } from './chores';
   import type { Bedrooms } from './bedrooms';
   import type { Destination } from './scene';
   import { ARENA_ZONES } from './arena';
@@ -59,7 +59,7 @@
       chores.plates === 0
         ? 'The dishes are done'
         : `${chores.plates} dirty ${chores.plates === 1 ? 'plate' : 'plates'}`,
-      `In the kitchen, ${PAY.plate} chips each`,
+      `In the kitchen, ${inChips(PAY.plate)} each`,
       chores.plates > 0 ? zone('Kitchen') : null
     )}
     {@render row(
@@ -67,7 +67,7 @@
       chores.droppings.length === 0
         ? 'The terrace is clean'
         : `${chores.droppings.length}× what pigeons do`,
-      `On the terrace, ${PAY.dropping} chips each`,
+      `On the terrace, ${inChips(PAY.dropping)} each`,
       chores.droppings.length > 0 ? zone('Terrace') : null
     )}
     {#each beds as number (number)}
@@ -76,11 +76,11 @@
       {@render row(
         '🛏️',
         isOwn ? 'Your own bed' : `${member.username}'s bed`,
-        isOwn ? 'Nobody pays you for that one' : `Upstairs, ${PAY.bed} chips`,
+        isOwn ? 'Nobody pays you for that one' : `Upstairs, ${inChips(PAY.bed)}`,
         { bedroom: number }
       )}
     {:else}
-      {@render row('🛏️', 'All the beds are made', `Upstairs, ${PAY.bed} chips each`, null)}
+      {@render row('🛏️', 'All the beds are made', `Upstairs, ${inChips(PAY.bed)} each`, null)}
     {/each}
     {#if chores.rubbish}
       {@render row(
@@ -88,7 +88,7 @@
         chores.rubbish.length === 0
           ? 'The pool is clean'
           : `${chores.rubbish.length} ${chores.rubbish.length === 1 ? 'thing' : 'things'} in the pool`,
-        `From the edge, with the net, ${PAY.rubbish} chips each`,
+        `From the edge, with the net, ${inChips(PAY.rubbish)} each`,
         chores.rubbish.length > 0 ? zone('Pool') : null
       )}
       {@render row(
@@ -96,30 +96,30 @@
         chores.doners
           ? `${chores.doners} ${chores.doners === 1 ? 'doner' : 'doners'} to bring`
           : 'Everyone has their doner',
-        `On the bossman's counter, ${PAY.doner} chips each`,
+        `On the bossman's counter, ${inChips(PAY.doner)} each`,
         chores.doners ? zone('Doner') : null
       )}
       {@render row(
         '🐕',
         chores.is_dog_bored ? 'The dog wants to go out' : 'The dog had his walk',
-        `Find him in the house, ${PAY.walk} chips`,
+        `Find him in the house, ${inChips(PAY.walk)}`,
         chores.is_dog_bored ? 'somewhere' : null
       )}
       {@render row(
         '🎳',
         chores.has_pins ? 'Pins to set up' : 'The pins stand',
-        `In the bowling alley, ${PAY.pins} chips`,
+        `In the bowling alley, ${inChips(PAY.pins)}`,
         chores.has_pins ? zone('Bowling') : null
       )}
       {#if chores.lost && LOST_ITEMS[chores.lost.item] && LOST_PLACES[chores.lost.place]}
         {@render row(
           LOST_ITEMS[chores.lost.item].emoji,
           `Lost: the ${LOST_ITEMS[chores.lost.item].name}`,
-          `Seen ${LOST_PLACES[chores.lost.place].area}. Bring it back: ${homeOf(chores.lost.item).name}, ${PAY.lost} chips`,
+          `Seen ${LOST_PLACES[chores.lost.place].area}. Bring it back: ${homeOf(chores.lost.item).name}, ${inChips(PAY.lost)}`,
           'somewhere'
         )}
       {:else}
-        {@render row('🔎', 'Nothing is lost', `${PAY.lost} chips when something is`, null)}
+        {@render row('🔎', 'Nothing is lost', `${inChips(PAY.lost)} when something is`, null)}
       {/if}
     {/if}
   </ul>
@@ -134,7 +134,8 @@
             <span class="truncate">{member.username}</span>
             <span class="shrink-0 text-gray-300 tabular-nums">
               {done}
-              {done === 1 ? 'chore' : 'chores'}, <span class="text-amber-300">{chips} chips</span>
+              {done === 1 ? 'chore' : 'chores'},
+              <span class="text-amber-300">{inChips(chips)}</span>
             </span>
           </li>
         {/each}

@@ -46,15 +46,16 @@ export type ChoreDone = { id: number; chore: Chore; chips: number };
 
 // Same as in the llm plugin
 export const PAY: Record<Chore['kind'], number> = {
-  plate: 3,
-  dropping: 5,
-  rubbish: 5,
-  doner: 8,
-  pins: 8,
-  bed: 10,
-  walk: 10,
-  lost: 10
+  plate: 1,
+  dropping: 1,
+  rubbish: 2,
+  doner: 7,
+  pins: 5,
+  bed: 5,
+  walk: 5,
+  lost: 5
 };
+export const inChips = (count: number) => `${count} ${count === 1 ? 'chip' : 'chips'}`;
 export const CHIPS_PER_DAY = 50;
 const MAX_PLATES = 12;
 export const DROPPING_SPOTS = [
@@ -182,7 +183,7 @@ export function choreLine(chore: Chore, chips: number, earned: number): string {
     pins: '🎳 Straight as soldiers',
     lost: '🔎 Back where it belongs'
   }[chore.kind];
-  if (chips > 0) return `${what}: +${chips} chips (${earned} of ${CHIPS_PER_DAY} today)`;
+  if (chips > 0) return `${what}: +${inChips(chips)} (${earned} of ${CHIPS_PER_DAY} today)`;
   return earned >= CHIPS_PER_DAY
     ? `${what}. You have all your chips for today, this one was for love`
     : `${what}. Nobody pays for one's own bed`;
@@ -354,7 +355,7 @@ function drawBoard(context: CanvasRenderingContext2D, chores: Chores, owners: st
     line(emoji, 34, y, '400 32px', '#ffffff', 60);
     line(name, 92, y, '700 34px', isLeft ? '#f5f5f0' : '#7f9186', 330);
     context.textAlign = 'right';
-    line(`${pay} chips`, width - 110, y, '500 26px', '#a9bdb0', 130);
+    line(inChips(pay), width - 110, y, '500 26px', '#a9bdb0', 130);
     line(isLeft ? `${count}` : '✓', width - 40, y, '800 38px', isLeft ? '#fbbf24' : '#4ade80', 60);
   });
   context.strokeStyle = '#5c7365';
@@ -375,7 +376,7 @@ function drawBoard(context: CanvasRenderingContext2D, chores: Chores, owners: st
     context.textAlign = 'left';
     line(member.username, 40, y, '600 36px', '#f5f5f0', 440);
     context.textAlign = 'right';
-    line(`${chips} chips`, width - 40, y, '600 34px', '#fbbf24', 160);
+    line(inChips(chips), width - 40, y, '600 34px', '#fbbf24', 160);
   });
   context.textAlign = 'center';
   line(

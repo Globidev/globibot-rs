@@ -4888,12 +4888,12 @@ mod tests {
         let done = parse(&messages.try_recv().unwrap());
         assert_eq!(
             (&done["type"], &done["chips"]),
-            (&json!("chore_done"), &json!(3))
+            (&json!("chore_done"), &json!(1))
         );
         assert_eq!(done["chores"]["plates"], 0);
         assert_eq!(
             museum.people.lock().casino.purses.chips(UserId::new(7)),
-            Some(103)
+            Some(101)
         );
         museum.changed_chores().await;
         // They weren't in a bed, and nobody lives there

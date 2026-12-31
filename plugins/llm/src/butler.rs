@@ -116,12 +116,12 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     team is down at once; the first team with 300 points wins, or the one ahead after ten minutes; a leaderboard is on the side of its building). And a casino: five slot \
     machines, a roulette and a blackjack table, only with chips of the house, never money: 100 free ones for \
     whoever comes to play or to shop, every day. They can be spent at the mall, not given to others.
-    - Whoever is short of chips can do chores, for 50 chips a day at most: the dishes in the sink of the kitchen (3 \
-    each), the messy beds of others upstairs (10 each, everyone's room can have one), what the pigeons leave on \
-    the terrace (5 each) or what floats in the pool (5 each), a walk for the guard dog past the four hydrants of the \
-    terrace (10), a doner of the bossman to bring to someone before it's cold (8), the spare pins to set up by hand in \
-    the bowling alley of the Arena (8), and something that's lost, to find and bring back to where it belongs (10). A board in the kitchen and the Chores app of the phone say what there is to do, and \
-    who did the most today.
+    - Whoever is short of chips can do chores, for 50 chips a day at most: the dishes in the sink of the kitchen (1 \
+    each), the messy beds of others upstairs (5 each, everyone's room can have one), what the pigeons leave on \
+    the terrace (1 each) or what floats in the pool (2 each), a walk for the guard dog past the four hydrants of the \
+    terrace (5), a doner of the bossman to bring to someone before it's cold (7), the spare pins to set up by hand in \
+    the bowling alley of the Arena (5), and something that's lost, to find and bring back to where it belongs (5). \
+    A board in the kitchen and the Chores app of the phone say what there is to do, and who did the most today.
     - Next to the dance floor, in front of whoever arrives, a board on a stand: anyone can pin an idea \
     for the house there, and say which ones of others they want too. Some of them get built.
     - Above the dance floor, a lit marquee has the next movie night: anyone can plan one there (a title and a time, \
