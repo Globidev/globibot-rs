@@ -82,6 +82,48 @@ export function playGong() {
   );
 }
 
+/** For each of the last seconds of the year */
+export function playCountdown(left: number) {
+  if (audio?.state !== 'running') return;
+  playBells(0.6, [[left <= 3 ? 1047 : 784, 0]]);
+}
+
+const STRIKE_SECONDS = 1.6;
+/** Twelve times, of a clock tower */
+export function playMidnight() {
+  if (audio?.state !== 'running') return;
+  playBells(
+    0.4,
+    Array.from({ length: 12 }, (_, i) =>
+      [131, 262, 314, 392, 523].map((pitch) => [pitch, i * STRIKE_SECONDS])
+    ).flat(),
+    3.6
+  );
+}
+
+/** Of fireworks: a boom, and some crackle after it. `isMuffled` through the walls */
+export function playFirework(volume: number, isMuffled: boolean) {
+  // All of them would come at once later
+  if (audio?.state !== 'running') return;
+  playNoise(volume, 0.11, isMuffled ? 180 : 600);
+  if (isMuffled || Math.random() < 0.6) return;
+  const { sampleRate, currentTime, destination } = audio;
+  const buffer = audio.createBuffer(1, sampleRate * 1.3, sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < 90; i++) {
+    const at = Math.floor(Math.random() ** 1.5 * (samples.length - 60));
+    const loudness = Math.random() * (1 - at / samples.length);
+    for (let j = 0; j < 60; j++) {
+      samples[at + j] += (Math.random() * 2 - 1) * loudness * Math.exp(-j / 14);
+    }
+  }
+  const [source, gain] = [audio.createBufferSource(), audio.createGain()];
+  source.buffer = buffer;
+  gain.gain.value = 0.15 * volume;
+  source.connect(gain).connect(destination);
+  source.start(currentTime + 0.5);
+}
+
 let alarmUntil = 0;
 /** For the music to be quieter */
 export const isAlarmOn = () => performance.now() < alarmUntil;
@@ -125,7 +167,7 @@ export function playFanfare() {
 }
 
 /** Each is a pitch, and in how many seconds it comes */
-function playBells(volume: number, bells: number[][]) {
+function playBells(volume: number, bells: number[][], seconds = 1.2) {
   audio ??= new AudioContext();
   for (const [pitch, delay] of bells) {
     const start = audio.currentTime + delay;
@@ -133,10 +175,10 @@ function playBells(volume: number, bells: number[][]) {
     oscillator.frequency.value = pitch;
     gain.gain.setValueAtTime(0.0005, start);
     gain.gain.exponentialRampToValueAtTime(0.25 * volume + 0.001, start + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0005, start + 1.2);
+    gain.gain.exponentialRampToValueAtTime(0.0005, start + seconds);
     oscillator.connect(gain).connect(audio.destination);
     oscillator.start(start);
-    oscillator.stop(start + 1.2);
+    oscillator.stop(start + seconds);
   }
 }
 

@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { madeOf } from './surfaces';
-import { buildSantaHat, DONER, SECOND_DONER, mesh } from './accessories';
+import { buildPartyHat, buildSantaHat, DONER, SECOND_DONER, mesh } from './accessories';
 import { createCharacter } from './character';
 import { KITCHENS, type Errand } from './orders';
 import { isSlopOff } from './slop-off';
@@ -20,19 +20,29 @@ const SHOP_SHOUTS = [
   'OPEN OR WRAPPED, BOSS?',
   'CHILLI SAUCE? BIT OF GARLIC MAYO?'
 ];
-export function createBossman(userId: string, avatar: THREE.Texture) {
+const PARTY_SHOUTS = [
+  'NEW YEAR, SAME SAUCE, BOSS?',
+  'ANY RESOLUTIONS, BOSS? SALAD?',
+  'SEEN THE BIG DONER OUTSIDE? MINE IS BIGGER, BOSS!',
+  'NO CHAMPAGNE HERE, BOSS. AYRAN?'
+];
+/** `isParty` on New Year's Eve */
+export function createBossman(userId: string, avatar: THREE.Texture, isParty: boolean) {
+  const shoutLines = isParty ? PARTY_SHOUTS : SHOP_SHOUTS;
   const character = createCharacter(userId, 'The bossman', avatar);
   const { head, body, leftArm } = character.parts;
   body.add(mergeBoxes(buildApron()));
   head.add(
     mergeBoxes(
-      isChristmas(Date.now())
-        ? buildSantaHat()
-        : // Generated with one too many, twice
-          (isSlopOff(Date.now()) ? [0, 1, 2] : [0]).flatMap((i) => [
-            box([0.47, 0.1, 0.47], [0.02 * (i % 2), 0.26 + i * 0.125, 0], 0xf8f8f5),
-            box([0.475, 0.025, 0.475], [0.02 * (i % 2), 0.235 + i * 0.125, 0], 0xdc2626)
-          ])
+      isParty
+        ? buildPartyHat(0xdc2626)
+        : isChristmas(Date.now())
+          ? buildSantaHat()
+          : // Generated with one too many, twice
+            (isSlopOff(Date.now()) ? [0, 1, 2] : [0]).flatMap((i) => [
+              box([0.47, 0.1, 0.47], [0.02 * (i % 2), 0.26 + i * 0.125, 0], 0xf8f8f5),
+              box([0.475, 0.025, 0.475], [0.02 * (i % 2), 0.235 + i * 0.125, 0], 0xdc2626)
+            ])
     )
   );
   const tongs = buildTongs();
@@ -70,7 +80,7 @@ export function createBossman(userId: string, avatar: THREE.Texture) {
       // What the bot says on Discord goes first
       const isGuestClose = !errand && closest !== undefined && closest.distance < NOTICE_DISTANCE;
       if (isGuestClose && !hasGuest && !character.isTalking()) {
-        character.say(SHOP_SHOUTS[shouts++ % SHOP_SHOUTS.length], true);
+        character.say(shoutLines[shouts++ % shoutLines.length], true);
       }
       hasGuest = isGuestClose;
 

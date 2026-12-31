@@ -100,10 +100,7 @@ export const ACCESSORIES: Accessory[] = [
     name: 'Party hat',
     place: 'hat',
     on: 'head',
-    build: () => [
-      mesh(new THREE.ConeGeometry(0.16, 0.32, 24), 0xe0488b, [0, 0.38, 0]),
-      mesh(new THREE.SphereGeometry(0.045, 12, 8), 0xfde047, [0, 0.55, 0])
-    ]
+    build: () => buildPartyHat(0xe0488b)
   },
   {
     name: 'Crown',
@@ -799,6 +796,12 @@ export function putOn(worn: number, parts: Parts, phoneCase = 0): THREE.Group[] 
 }
 
 /** On a head, its tip falls to the side */
+/** On a head. Smaller ones for the pets */
+export const buildPartyHat = (color: number): THREE.Object3D[] => [
+  mesh(new THREE.ConeGeometry(0.16, 0.32, 24), color, [0, 0.38, 0]),
+  mesh(new THREE.SphereGeometry(0.045, 12, 8), 0xfde047, [0, 0.55, 0])
+];
+
 export function buildSantaHat(): THREE.Object3D[] {
   const RED = 0xb91c2c;
   const lower = mesh(new THREE.CylinderGeometry(0.15, 0.235, 0.2, 20), RED, [0, 0.35, 0.01]);

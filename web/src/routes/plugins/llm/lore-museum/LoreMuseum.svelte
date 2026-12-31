@@ -80,7 +80,9 @@
     playAlarm,
     playDoorbell,
     playFanfare,
+    playCountdown,
     playGong,
+    playMidnight,
     playMention,
     wakeSounds
   } from './sounds';
@@ -89,7 +91,7 @@
   import ShopPanel from './ShopPanel.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { canShareScreen, shareScreen, type SharedScreen } from './stream';
-  import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
+  import { clockText, isCelebrating, newYearAt, PREVIEW_SECONDS, previewShift } from './newyear';
   import { GAMES } from './arcade-games';
   import ChoreList from './ChoreList.svelte';
   import ChorePanel from './ChorePanel.svelte';
@@ -611,10 +613,11 @@
     const timeout = setTimeout(() => (doorNews = null), doorNews.room === null ? 6000 : 20_000);
     return () => clearTimeout(timeout);
   });
-  // `?newyear` shows it before it's time, only to us
-  const clockShift = new URLSearchParams(location.search).has('newyear')
-    ? previewShift(Date.now(), 40)
-    : 0;
+  // `?newyear` shows it before it's time, only to us. `?newyear=20` from 20 seconds before
+  // midnight, `?newyear=-260` from 260 after
+  const preview = new URLSearchParams(location.search).get('newyear');
+  const clockShift =
+    preview === null ? 0 : previewShift(Date.now(), Number(preview) || PREVIEW_SECONDS);
   const getNewYear = () => newYearAt(Date.now() + clockShift);
   let newYear = $state.raw(getNewYear());
   /** Cable that nobody picked isn't on during the countdown, like in `scene.ts` */
@@ -630,6 +633,13 @@
     if (newYear.latest && newYear.latest.seconds < 7) return `Happy ${newYear.year}!`;
     const left = Math.ceil(newYear.next?.seconds ?? Infinity);
     return left <= 10 ? `${left}` : null;
+  });
+
+  $effect(() => {
+    const text = newYearText;
+    if (text === null || !untrack(() => settings.hasArcadeSounds)) return;
+    if (Number(text)) playCountdown(Number(text));
+    else playMidnight();
   });
 
   // By index in `GAMES`: the one in front of us, and the one we play
@@ -848,6 +858,7 @@
   let wantsMusic = $state(false);
   const isSomeoneTalking = () =>
     isAlarmOn() ||
+    newYearText !== null ||
     voices.isTalking ||
     // Not someone, but it's the same for the music
     (reach.cable !== null && settings.streamVolume > 0) ||

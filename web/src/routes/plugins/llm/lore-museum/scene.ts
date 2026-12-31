@@ -218,6 +218,7 @@ import {
   playRails,
   playShutter,
   playSlap,
+  playFirework,
   playSplash,
   playTick,
   playTrainDoors
@@ -362,6 +363,7 @@ import {
 } from './whiteboard';
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
+import { createConfetti, createDonerDrop } from './new-year-party';
 import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
 import { createWheel, isAtWheel, isCovered } from './slop-wheel';
@@ -750,7 +752,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.117.0';
+const MUSEUM_VERSION = '1.118.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -926,6 +928,8 @@ export function createLoreMuseum(
   scene.add(sun);
   const city = createSkyline();
   scene.add(city.group);
+  const donerDrop = createDonerDrop();
+  city.group.add(donerDrop.group);
   /** `eye` is where the floor is looked at from */
   function light(floor: Floor, eye: THREE.Vector3) {
     city.showFrom(floor);
@@ -1256,7 +1260,8 @@ export function createLoreMuseum(
   const elevatorMusic = createElevatorMusic();
   const pub = createPub();
   house.group.add(pub.group);
-  const pizzeria = createPizzeria();
+  const isPartyNight = callbacks.newYear() !== null;
+  const pizzeria = createPizzeria(isPartyNight);
   house.group.add(pizzeria.group);
   const museumHub = createMuseumHub();
   scene.add(museumHub.group);
@@ -1289,13 +1294,13 @@ export function createLoreMuseum(
   const elevator = createElevator();
   scene.add(elevator.group);
   const elevatorRide = createRide();
-  const butler = createButler();
+  const butler = createButler(isPartyNight);
   scene.add(butler.group);
   const pets = createPets((pet, distance) => {
     const volume = 0.05 * (1 - distance / 12);
     if (!settings.hasArcadeSounds || volume <= 0 || floorAt(visitor.position) !== 'house') return;
     beep(PET_SOUNDS[pet], volume);
-  });
+  }, isPartyNight);
   scene.add(pets.group);
   const secrets = createSecrets({
     find: callbacks.onsecret,
@@ -4473,7 +4478,10 @@ export function createLoreMuseum(
       bossman = null;
     }
     if (!bossman) {
-      bossman = { ...createBossman(bot.member.user_id, loadTexture(avatarUrl)), avatarUrl };
+      bossman = {
+        ...createBossman(bot.member.user_id, loadTexture(avatarUrl), isPartyNight),
+        avatarUrl
+      };
       scene.add(bossman.group);
     }
     if (bot.said !== null) bossman.say(bot.said);
@@ -4510,7 +4518,23 @@ export function createLoreMuseum(
     ];
   }
 
-  const fireworks = createFireworks();
+  /** From 0 to 1, how loud what's in the sky is where we are */
+  function skyLoudness() {
+    if (insideId !== null) return 0;
+    const floor = floorAt(visitor.position);
+    if (floor === 'arena') return 1;
+    if (floor === 'bedrooms') return 0.35;
+    if (floor !== 'house') return 0;
+    // Quieter for who watches something
+    return isOutside() ? 1 : isWatching ? 0.15 : 0.45;
+  }
+  const isOutside = () => visitor.position.z > HOUSE.south;
+  const fireworks = createFireworks((size) => {
+    const loudness = settings.hasArcadeSounds ? skyLoudness() : 0;
+    if (loudness > 0) playFirework(1.2 * size * loudness, loudness < 1);
+  });
+  const confetti = createConfetti();
+  house.group.add(confetti.mesh);
   scene.add(fireworks.points);
 
   // ponytail: only for the room we're in, the others show their usual picture
@@ -4591,10 +4615,15 @@ export function createLoreMuseum(
     const ceremony = reducedMotion.matches
       ? null
       : ceremonySeconds(callbacks.slop(), Date.now() / 1000);
-    fireworks.update(isOn ? newYear.latest!.seconds : ceremony);
-    // Around whichever windows we look through
-    const isUpstairs = floorAt(visitor.position) === 'bedrooms';
-    fireworks.points.position.set(0, isUpstairs ? -4 : 0, isUpstairs ? visitor.position.z : 0);
+    fireworks.update(isOn ? newYear.latest!.seconds : ceremony, isOn ? newYear.year : null);
+    // Around whichever windows we look through, or the grounds of the Arena
+    const floor = floorAt(visitor.position);
+    if (floor === 'bedrooms') fireworks.points.position.set(0, -4, visitor.position.z);
+    else if (floor === 'arena') {
+      fireworks.points.position.set(0, 14, (GROUNDS.north + GROUNDS.south) / 2);
+    } else fireworks.points.position.set(0, 0, 0);
+    donerDrop.update(newYear, reducedMotion.matches ? 0 : Date.now() / 1000);
+    confetti.update(newYear, reducedMotion.matches);
     const { karaoke, race } = { karaoke: callbacks.karaoke(), race: callbacks.race().race };
     const [own, ...others] = positions();
     const ownName = callbacks.ownMember()?.username;
@@ -5884,6 +5913,7 @@ export function createLoreMuseum(
       laser.dispose();
       shooting.dispose();
       cinema.dispose();
+      donerDrop.dispose();
       city.dispose();
       stream.dispose();
       cableScreen.dispose();

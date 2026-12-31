@@ -1,7 +1,7 @@
 // Sal's, the pizza stand of the terrace: free slices, New York style. He only leaves his counter to
 // bring one to who ordered it
 import * as THREE from 'three';
-import { buildSantaHat, mesh, PIZZA, SNACK_ACCESSORIES } from './accessories';
+import { buildPartyHat, buildSantaHat, mesh, PIZZA, SNACK_ACCESSORIES } from './accessories';
 import { createCharacter } from './character';
 import { box, buildNamePlate, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { inFrontOf } from './bedrooms';
@@ -50,9 +50,17 @@ const SERVED = [
   'On the house. What are you, crazy? Put that away.'
 ];
 
-export function createPizzeria() {
+const PARTY_SHOUTS = [
+  'In Times Square they drop a ball. Here, a sandwich. I miss home.',
+  'New year, same dough. It’s from 1987.',
+  'At midnight you kiss somebody. Me, I kiss the oven.',
+  'My resolution? No pineapple. Thirty-nine years strong.'
+];
+
+/** `isParty` on New Year's Eve */
+export function createPizzeria(isParty: boolean) {
   const stand = buildStand();
-  const sal = createSal();
+  const sal = createSal(isParty);
   const group = new THREE.Group();
   group.add(stand.group, sal.group);
   return {
@@ -70,17 +78,20 @@ export function createPizzeria() {
   };
 }
 
-function createSal() {
+function createSal(isParty: boolean) {
+  const shouts = isParty ? PARTY_SHOUTS : SHOUTS;
   const character = createCharacter('1987', 'Sal', buildFace());
   const { head, body, leftArm, rightArm } = character.parts;
   head.add(
     mergeBoxes(
-      isChristmas(Date.now())
-        ? buildSantaHat()
-        : [
-            box([0.47, 0.13, 0.47], [0, 0.28, 0], WHITE),
-            box([0.475, 0.04, 0.475], [0, 0.235, 0], GREEN)
-          ]
+      isParty
+        ? buildPartyHat(GREEN)
+        : isChristmas(Date.now())
+          ? buildSantaHat()
+          : [
+              box([0.47, 0.13, 0.47], [0, 0.28, 0], WHITE),
+              box([0.475, 0.04, 0.475], [0, 0.235, 0], GREEN)
+            ]
     ),
     // His moustache
     mergeBoxes([
@@ -148,7 +159,7 @@ function createSal() {
 
       const shout = Math.floor(Date.now() / 1000 / SHOUT_EVERY_SECONDS);
       if (shout !== shoutedAt && isSeen && !character.isTalking()) {
-        character.say(SHOUTS[shout % SHOUTS.length]);
+        character.say(shouts[shout % shouts.length]);
       }
       shoutedAt = shout;
       character.update(seconds, {

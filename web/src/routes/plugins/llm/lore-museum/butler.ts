@@ -9,7 +9,7 @@ import { cabinAt, CABINS, floorAt, inFrontOfCabin, RIDES } from './floors';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { createRound, type RoutePoint } from './rounds';
 import { cylinder } from './living-room';
-import { buildSantaHat, mesh } from './accessories';
+import { buildPartyHat, buildSantaHat, mesh } from './accessories';
 import { KITCHENS, type Errand } from './orders';
 import { isChristmas } from './house';
 import { cityLines } from './city-life';
@@ -284,11 +284,18 @@ export function greeting(name: string, hour: number, visit: number): string {
 
 type Person = { id: number | null; x: number; z: number; username: string };
 
-export function createButler() {
+/** `isPartyNight` on New Year's Eve */
+export function createButler(isPartyNight: boolean) {
   const character = createCharacter('0', 'Sir Globington', buildFace());
   const { head, body, leftArm, rightArm } = character.parts;
   const isSlopDay = isSlopOff(Date.now());
-  const hat = isSlopDay ? buildWizardHat() : isChristmas(Date.now()) ? buildSantaHat() : [];
+  const hat = isSlopDay
+    ? buildWizardHat()
+    : isPartyNight
+      ? buildPartyHat(0x8b5cf6)
+      : isChristmas(Date.now())
+        ? buildSantaHat()
+        : [];
   head.add(mergeBoxes([...buildHair(), ...hat]));
   if (isSlopDay) rightArm.add(mergeBoxes(buildLargeGlove()));
   body.add(mergeBoxes(buildTails()));

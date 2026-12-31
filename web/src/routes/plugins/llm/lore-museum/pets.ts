@@ -2,9 +2,11 @@
 // more pride. The llm plugin knows who that is, every page moves them by itself
 import * as THREE from 'three';
 import { buildBubble, buildEmote } from './character';
+import { buildPartyHat } from './accessories';
 import { box, mergeBoxes, setTarget } from './furniture';
 import { FIRE_SPOT, isChristmas, PERCH_SPOT } from './house';
 import { isSlopOff } from './slop-off';
+import { place } from './living-room';
 import { createRound, type RoutePoint } from './rounds';
 import { createWalker, findWay } from './way';
 
@@ -165,11 +167,11 @@ function removeSprite(sprite: THREE.Sprite) {
   sprite.material.dispose();
 }
 
-/** `onsound` is called with how far away it is */
-export function createPets(onsound: (pet: number, distance: number) => void) {
+/** `onsound` is called with how far away it is. `isParty` on New Year's Eve */
+export function createPets(onsound: (pet: number, distance: number) => void, isParty: boolean) {
   const group = new THREE.Group();
-  const [dog, parrot, pigeon] = [buildDog(), buildParrot(), buildPigeon()];
-  const cat = buildCat();
+  const [dog, parrot, pigeon] = [buildDog(isParty), buildParrot(), buildPigeon()];
+  const cat = buildCat(isParty);
   const pets = [dog.group, parrot.group, pigeon.group, cat.group].map((body, index) => {
     const { x, y, z, yaw } = PETS[index].home;
     body.position.set(x, y, z);
@@ -390,7 +392,14 @@ const buildAntlers = () => [
   })
 ];
 
-function buildDog() {
+/** Between their ears */
+function buildPetHat(color: number) {
+  const hat = place({ x: 0, y: 0, z: 0, rotationY: 0 }, buildPartyHat(color));
+  hat.scale.setScalar(0.75);
+  return hat;
+}
+
+function buildDog(isParty: boolean) {
   const [FUR, DARK] = [0xb98a55, 0x2f2620];
   return buildAnimal({
     size: 1,
@@ -412,7 +421,7 @@ function buildDog() {
         box([0.07, 0.15, 0.05], [side * 0.09, 0.2, 0.03], DARK),
         box([0.035, 0.035, 0.02], [side * 0.07, 0.07, -0.12], 0x111111)
       ]),
-      ...(isChristmas(Date.now()) ? buildAntlers() : [])
+      ...(isParty ? [buildPetHat(0x2563eb)] : isChristmas(Date.now()) ? buildAntlers() : [])
     ],
     tail: [box([0.06, 0.06, 0.28], [0, 0, 0.13], DARK)],
     tailLift: 0.7,
@@ -420,7 +429,7 @@ function buildDog() {
   });
 }
 
-function buildCat() {
+function buildCat(isParty: boolean) {
   const [FUR, STRIPE, WHITE] = [0xd98236, 0x9a4f1c, 0xf2ead8];
   return buildAnimal({
     size: 0.68,
@@ -444,7 +453,8 @@ function buildCat() {
         box([0.018, 0.05, 0.02], [side * 0.08, 0.08, -0.115], 0x111111),
         // Whiskers
         box([0.13, 0.008, 0.008], [side * 0.15, 0, -0.13], WHITE)
-      ])
+      ]),
+      ...(isParty ? [buildPetHat(0x10b981)] : [])
     ],
     tail: [
       box([0.055, 0.055, 0.34], [0, 0, 0.16], FUR),

@@ -46,6 +46,9 @@ export function newYearAt(now: number): NewYear | null {
   };
 }
 
+/** Before midnight, for the doner to come down */
+export const PREVIEW_SECONDS = 75;
+
 /** How far the clock has to be moved to see it `seconds` before the first midnight */
 export const previewShift = (now: number, seconds: number) =>
   midnightOf(yearAt(now), MIDNIGHTS[0].offset) - seconds * 1000 - now;
@@ -73,6 +76,8 @@ const WAITING_LINES = [
   'I have asked the fireworks to begin precisely on time. They were most agreeable.',
   'The bossman offered to garnish the champagne. I declined on your behalf.',
   'Do stay close to the railing. The view is excellent, and the railing is new.',
+  'A doner of nine metres will descend from the sky at midnight. I was outvoted.',
+  'I am wearing the hat. We shall not speak of the hat.',
   'One hears there will be resolutions. I shall forget them all by Tuesday.'
 ];
 const LINE_SECONDS = 24;

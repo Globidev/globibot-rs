@@ -444,7 +444,7 @@ function createBlimp() {
   };
 }
 
-function haloTexture() {
+export function haloTexture() {
   const { canvas, context } = newCanvas(128, 128);
   const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
   gradient.addColorStop(0, 'rgb(255 255 255 / 0.9)');

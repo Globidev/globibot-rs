@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest';
-import { clockText, isCelebrating, isNewYearSoon, newYearAt, previewShift } from './newyear';
+import { launchOf, newestAt, PICTURE_SECONDS, PICTURES } from './fireworks';
+import { dropAt } from './new-year-party';
+import {
+  clockText,
+  FIREWORKS_SECONDS,
+  isCelebrating,
+  isNewYearSoon,
+  newYearAt,
+  previewShift
+} from './newyear';
 
 const at = (iso: string) => Date.parse(iso);
 
@@ -34,4 +43,29 @@ it('writes the time left', () => {
   expect(clockText(3 * 3600 + 7 * 60 + 8.2)).toBe('03:07:09');
   expect(clockText(59.5)).toBe('01:00');
   expect(clockText(0.1)).toBe('00:01');
+});
+
+it('drops the doner in the last minute of each city, and brings it back up for the next', () => {
+  const drop = (date: string) => dropAt(newYearAt(at(date))!);
+  expect(drop('2026-12-31T20:00:00Z')).toBe(0);
+  expect(drop('2026-12-31T22:59:30Z')).toBeCloseTo(0.5);
+  expect(drop('2026-12-31T23:00:00Z')).toBe(1);
+  expect(drop('2026-12-31T23:04:59Z')).toBe(1);
+  expect(drop('2026-12-31T23:05:06Z')).toBeCloseTo(0.5);
+  expect(drop('2026-12-31T23:30:00Z')).toBe(0);
+  expect(drop('2026-12-31T23:59:30Z')).toBeCloseTo(0.5);
+  // The last one stays
+  expect(drop('2027-01-01T08:30:00Z')).toBe(1);
+});
+
+it('has more fireworks at the end, all gone in time', () => {
+  for (let seconds = 0; seconds < 296; seconds += 0.37) {
+    const newest = newestAt(seconds);
+    expect(launchOf(newest)).toBeLessThanOrEqual(seconds + 1e-6);
+    expect(launchOf(newest + 1)).toBeGreaterThan(seconds - 1e-6);
+  }
+  const during = (from: number, to: number) => newestAt(to) - newestAt(from);
+  expect(during(280, 290)).toBeGreaterThan(2 * during(100, 110));
+  expect(launchOf(newestAt(FIREWORKS_SECONDS)) + 3.7).toBeLessThanOrEqual(FIREWORKS_SECONDS);
+  expect(PICTURES.at(-1)!.at + PICTURE_SECONDS).toBeLessThanOrEqual(FIREWORKS_SECONDS);
 });
