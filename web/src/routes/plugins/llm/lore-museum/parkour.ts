@@ -66,7 +66,7 @@ export const WALLS: Piece[] = [
 ];
 
 /** The tower goes around it, on a circle that stays above the ground of the arena */
-const MIDDLE = { x: 24, z: 2, radius: 12 };
+export const MIDDLE = { x: 24, z: 2, radius: 12 };
 type Step = [
   /** From the one before it, in degrees around the middle. The other way than a clock, from above */
   turn: number,
@@ -126,7 +126,7 @@ const soft = (bounce: number): More => ({ bounce });
 const moving = (x: number, z: number, seconds: number): More => ({ moves: { x, z, seconds } });
 
 // Simple jumps
-const FIRST = after(COURSE, [
+export const FIRST = after(COURSE, [
   [20, 0.9, 2.2, BLOCK],
   [20, 0.9, 2, BLOCK],
   [20, 1, 2, BLOCK],
@@ -151,7 +151,7 @@ export const HOPS = after(FIRST, [
   [28, 2.6, 4, START, LEDGE]
 ]);
 // From cushion to cushion
-const CUSHIONS = after(HOPS, [
+export const CUSHIONS = after(HOPS, [
   [27, 0.6, 2.4, CUSHION, soft(12)],
   [26, 2.4, 2.4, CUSHION, soft(12)],
   [26, 2.4, 2.4, CUSHION, soft(12)],
@@ -160,7 +160,7 @@ const CUSHIONS = after(HOPS, [
   [26, 2.6, 4, START, LEDGE]
 ]);
 // What moves
-const MOVERS = after(CUSHIONS, [
+export const MOVERS = after(CUSHIONS, [
   [25, 0.6, 2.4, MOVING, moving(1.5, 0, 5)],
   [25, 0.7, 2, BLOCK],
   [26, 0.7, 2.4, MOVING, moving(0, 2, 6)],
@@ -171,7 +171,7 @@ const MOVERS = after(CUSHIONS, [
   [26, 0.8, 4, START, LEDGE]
 ]);
 // Small ones, then up between walls, twice
-const SMALL = after(MOVERS, [
+export const SMALL = after(MOVERS, [
   [20, 0.7, 1, BLOCK],
   [17, 0.8, 1, BLOCK],
   [17, 0.8, 1, BLOCK, { radius: 10.5 }],
@@ -184,7 +184,7 @@ const SMALL = after(MOVERS, [
   [20, 0.7, 1.4, BLOCK]
 ]);
 const NORTH = chimney(24.7, -9, SMALL[SMALL.length - 1].top + 0.7, 1);
-const BETWEEN = after(
+export const BETWEEN = after(
   [NORTH.to],
   [
     [20, 0.9, 1.8, BLOCK],
@@ -196,7 +196,7 @@ const BETWEEN = after(
 );
 const SOUTH = chimney(24.5, 13.5, BETWEEN[BETWEEN.length - 1].top + 0.7, -1);
 // Higher cushions, then towards the middle
-const LAST = after(
+export const LAST = after(
   [SOUTH.to],
   [
     [24, 0.5, 2.6, CUSHION, soft(16)],

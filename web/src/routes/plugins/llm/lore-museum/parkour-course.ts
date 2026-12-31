@@ -1,9 +1,11 @@
-// What the parkour of the arena looks like, for now in plain blocks. From the middle of the circuit
+// The parkour of the arena, with its signs and the UFO at the top. What each piece looks like is in
+// `parkour-looks.ts`. From the middle of the circuit
 import * as THREE from 'three';
 import { buildDoner } from './accessories';
 import { activityOf } from './arena';
 import { atNight } from './city-life';
 import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
+import { buildStageSigns, createLandmarks, LOOKS } from './parkour-looks';
 import { buildNeon, cylinder, glow } from './living-room';
 import { CLIMB_NAMES, climbLine, type Climbs } from './climb';
 import { BRIDGE, GOAL, PARKOUR_PIECES, shiftOf, SIGNS, type Piece } from './parkour';
@@ -172,10 +174,15 @@ function createGoal() {
 export function createParkourCourse() {
   const group = new THREE.Group();
   group.add(buildGlow(PARKOUR_PIECES.filter(({ moves, bottom }) => !moves && bottom > 3)));
-  group.add(mergeBoxes(PARKOUR_PIECES.filter(({ moves }) => !moves).flatMap(buildPiece)));
+  const still = PARKOUR_PIECES.filter(({ moves }) => !moves);
+  // The stairs and the signs are lit by the lamps around them, the rest is too high for that
+  group.add(mergeBoxes(still.filter((piece) => !LOOKS.has(piece)).flatMap(buildPiece)));
+  group.add(atNight(still.flatMap((piece) => LOOKS.get(piece)?.() ?? [])));
+  const landmarks = createLandmarks();
+  group.add(landmarks.group, ...buildStageSigns());
   const moving = PARKOUR_PIECES.filter(({ moves }) => moves).map((piece) => {
     const mesh = new THREE.Group();
-    mesh.add(mergeBoxes(buildPiece(piece)), buildGlow([piece]));
+    mesh.add(atNight([LOOKS.get(piece)!()]), buildGlow([piece]));
     group.add(mesh);
     return { piece, mesh };
   });
@@ -195,6 +202,7 @@ export function createParkourCourse() {
     /** `now` is the time in seconds, the same for what people stand on */
     update(now: number) {
       goal.update(now);
+      landmarks.update(now);
       for (const { piece, mesh } of moving) {
         const { x, z } = shiftOf(piece, now);
         mesh.position.set(x, 0, z);

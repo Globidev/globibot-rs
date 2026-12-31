@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import { atNight } from './city-life';
+import { createLandmarks, LOOKS } from './parkour-looks';
 import { expect, it } from 'vitest';
 import { CIRCUIT } from './arena';
 import { nearestOnTrack } from './circuit';
@@ -252,4 +255,23 @@ it('has its stairs in the paddock, and nothing in the way of karts', () => {
   expect(isInInfield({ x: 28, z: 8 })).toBe(true);
   // Next to the track, in the west and in the paddock
   expect(isInInfield({ x: 5, z: 8 }) || isInInfield({ x: 28, z: -25 })).toBe(false);
+});
+
+it('looks as wide and as high as what people stand on', () => {
+  for (const piece of [...ROUTE, ...WALLS, ...CHIMNEYS.flatMap(({ walls }) => walls)]) {
+    const { min, max } = new THREE.Box3().setFromObject(LOOKS.get(piece)!());
+    const name = `${piece.top.toFixed(1)} m`;
+    expect([name, max.y - piece.top < 0.06 && max.y >= piece.top - 0.001]).toEqual([name, true]);
+    // Not wider by more than what can't be seen while running
+    const out = [piece.left - min.x, max.x - piece.right, piece.north - min.z, max.z - piece.south];
+    expect([name, Math.max(...out) < 0.25, Math.min(...out) > -0.001]).toEqual([name, true, true]);
+  }
+});
+
+it('can be drawn at once', () => {
+  const count = (part: THREE.Mesh) => part.geometry.attributes.position.count;
+  expect(count(atNight([...LOOKS.values()].map((build) => build())))).toBeGreaterThan(10_000);
+  for (const landmark of createLandmarks().group.children) {
+    expect(count(landmark as THREE.Mesh)).toBeGreaterThan(100);
+  }
 });
