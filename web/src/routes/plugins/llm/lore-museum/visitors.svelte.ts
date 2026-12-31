@@ -9,6 +9,7 @@ import type { BilliardsGame, BilliardsShot } from './billiards';
 import type { BowlingAim, BowlingGame, BowlingThrow } from './bowling';
 import type { BoxingMove, BoxingNow, Stance } from './boxing';
 import type { LaserBot, LaserLight, LaserNow, LaserShot, LaserTag } from './laser-tag';
+import type { Chore, ChoreDone, Chores } from './chores';
 import type { ClawDrop, ClawPlayers, Plushie } from './claw';
 import type { Clip, ClipLink, Clips, ClipsNow } from './clips';
 import type { Outfit, Outfits } from './outfits';
@@ -206,6 +207,7 @@ type ServerMessage =
       emojis?: Emojis;
       foosball?: FoosballGame;
       claw?: ClawPlayers;
+      chores?: Chores;
       clips?: Clips;
       jukeboxes?: Jukebox[];
       music?: Clips;
@@ -274,6 +276,8 @@ type ServerMessage =
   | { type: 'climbs_changed'; climbs: Climbs }
   | { type: 'own_laps'; laps: Record<number, Lap> }
   | ({ type: 'claw_dropped'; claw: ClawPlayers } & ClawDrop)
+  | { type: 'chores_changed'; chores: Chores }
+  | ({ type: 'chore_done'; chores: Chores } & ChoreDone)
   | { type: 'billiards_changed'; billiards: BilliardsGame; shot: BilliardsShot | null }
   | { type: 'bowling_changed'; lane: number; game: BowlingGame; throw: BowlingThrow | null }
   | { type: 'foosball_changed'; foosball: FoosballGame }
@@ -534,6 +538,9 @@ export function connectVisitors(onlorechange: () => void) {
     isNew: boolean;
   } | null>(null);
   let claw = $state.raw<ClawPlayers | null>(null);
+  let chores = $state.raw<Chores | null>(null);
+  // The last one we saw
+  let choreDone = $state.raw<ChoreDone | null>(null);
   // The last one we saw
   let clawDrop = $state.raw<ClawDrop | null>(null);
   // Many times a second: only for who asks
@@ -585,6 +592,7 @@ export function connectVisitors(onlorechange: () => void) {
       isCapsuleComing = false;
       foosball = null;
       claw = null;
+      chores = null;
       karaoke = null;
       trivia = null;
       hasTrivia = false;
@@ -637,6 +645,7 @@ export function connectVisitors(onlorechange: () => void) {
       casino = message.casino ? casinoNow(message.casino, null, null, performance.now()) : null;
       foosball = message.foosball ?? null;
       claw = message.claw ?? null;
+      chores = message.chores ?? null;
       karaoke = message.karaoke ? { ...message.karaoke, receivedAt: performance.now() } : null;
       const { music, radio } = message;
       stations = radio?.presets ?? null;
@@ -826,6 +835,11 @@ export function connectVisitors(onlorechange: () => void) {
     } else if (message.type === 'claw_dropped') {
       claw = message.claw;
       clawDrop = message;
+    } else if (message.type === 'chores_changed') {
+      chores = message.chores;
+    } else if (message.type === 'chore_done') {
+      chores = message.chores;
+      choreDone = message;
     } else if (message.type === 'casino_changed') {
       casino = casinoNow(message.casino, message.spin, casino, performance.now());
     } else if (message.type === 'shooting_changed') {
@@ -1515,6 +1529,20 @@ export function connectVisitors(onlorechange: () => void) {
     },
     get clawDrop() {
       return clawDrop;
+    },
+    /** What there is to do in the house, null from an older plugin */
+    get chores() {
+      return chores;
+    },
+    get choreDone() {
+      return choreDone;
+    },
+    startChore: (chore: Chore) => send({ type: 'start_chore', chore }),
+    stopChore: () => send({ type: 'stop_chore' }),
+    finishChore: () => send({ type: 'finish_chore' }),
+    /** The bed we get up from, in this bedroom */
+    leaveBed(number: number) {
+      if (chores) send({ type: 'leave_bed', number });
     },
     dropClaw: (drop: { x: number; z: number; prize: Plushie | null; accuracy: number }) =>
       send({ type: 'drop_claw', ...drop }),

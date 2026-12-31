@@ -10,6 +10,7 @@ mod casino;
 mod chat_log;
 mod chat_pictures;
 mod chime_in;
+mod chores;
 mod claw;
 mod clips;
 mod commands;
@@ -71,6 +72,7 @@ use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 use bedrooms::{BEDROOMS_KEY, Bedrooms};
 use chat_log::{CHAT_LOG_KEY, ChatLog};
 use chime_in::{Candidate, ChimeIn};
+use chores::CHORES_KEY;
 use claw::CLAW_KEY;
 use commands::{
     AddToLore, AddUserContext, Hype, Llm, LlmCommands, LoreTrivia, ModelCommand, PersonalityChoice,
@@ -226,6 +228,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the plushies of the claw machine")?
             .unwrap_or_default();
+        let chores = storage
+            .get_opt::<chores::Saved>(CHORES_KEY)
+            .await
+            .context("Failed to load the chores")?
+            .unwrap_or_default();
         let best_laps = storage
             .get_opt::<BestLaps>(BEST_LAPS_KEY)
             .await
@@ -305,6 +312,7 @@ async fn main() -> anyhow::Result<()> {
             darts_records,
             arcade,
             claw,
+            chores,
             best_laps,
             climbs,
             whiteboard,
@@ -419,6 +427,19 @@ async fn main() -> anyhow::Result<()> {
                 let players = museum.changed_claw().await;
                 if let Err(err) = storage.set(CLAW_KEY, &players).await {
                     tracing::error!("Failed to save the plushies of the claw machine: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_chores = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let chores = museum.changed_chores().await;
+                if let Err(err) = storage.set(CHORES_KEY, &chores).await {
+                    tracing::error!("Failed to save the chores: {err:?}");
                 }
             }
         }
@@ -561,6 +582,7 @@ async fn main() -> anyhow::Result<()> {
     let foosball = museum.run_foosball();
     let boxing = museum.run_boxing();
     let laser_tag = museum.run_laser_tag();
+    let chores = museum.run_chores();
     let shooting = museum.run_shooting();
     let casino = museum.run_casino();
     let streams = {
@@ -742,6 +764,12 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_claw => {
             tracing::info!("Claw machine saving task has shut down");
+        },
+        _ = save_chores => {
+            tracing::info!("Chores saving task has shut down");
+        },
+        _ = chores => {
+            tracing::info!("Chores task has shut down");
         },
         _ = save_best_laps => {
             tracing::info!("Best laps saving task has shut down");
@@ -2110,6 +2138,7 @@ impl LlmPlugin {
         darts_records: darts::Records,
         arcade: Arcade,
         claw: claw::Players,
+        chores: chores::Saved,
         best_laps: BestLaps,
         climbs: Climbs,
         whiteboard: Whiteboard,
@@ -2219,6 +2248,7 @@ impl LlmPlugin {
                 darts_records,
                 arcade,
                 claw,
+                chores,
                 best_laps,
                 climbs,
                 whiteboard,

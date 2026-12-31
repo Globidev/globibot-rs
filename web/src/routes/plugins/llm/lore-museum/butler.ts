@@ -160,6 +160,7 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 
 /** When someone asks him, one after the other */
 const ADVICE = [
+  'Short of chips? There are dishes in the kitchen, beds to make upstairs, and pigeons on the terrace. It pays fifty a day. I have done it for free since 1974.',
   'There are binoculars in the Arena, on the way to the circuit, to watch people fall off the parkour. A screen by its stairs shows what the highest one sees. I look away.',
   'The televisions have cable now. Old cartoons, older computers, and a fireplace that never needs wood. Take a couch and change the channel. For everyone, I am afraid.',
   'Hold Y to dance, bow, or lie down on my clean floor. In the chat, /dance does the same. The dance floor is over there. It has been lonely.',
@@ -239,9 +240,19 @@ export type News = {
   film: string | null;
   /** Of Discord, today */
   event: string | null;
+  /** In the sink of the kitchen */
+  plates: number;
 };
 
-export function newsLines({ channel, singer, isRacing, asleep, film, event }: News): string[] {
+export function newsLines({
+  channel,
+  singer,
+  isRacing,
+  asleep,
+  film,
+  event,
+  plates
+}: News): string[] {
   return [
     ...(singer ? [`${singer} is singing. I have removed my hearing aid.`] : []),
     ...(isRacing ? ['There are motor vehicles in the drawing room. Again.'] : []),
@@ -249,6 +260,9 @@ export function newsLines({ channel, singer, isRacing, asleep, film, event }: Ne
     ...(film ? [`“${film}” is next on the marquee. I have ironed the curtain.`] : []),
     ...(event
       ? [`“${event}” is today, on Discord. It is on the board. I have polished the board.`]
+      : []),
+    ...(plates >= 8
+      ? [`There are ${plates} dirty plates in the sink. I counted them. I did not touch them.`]
       : []),
     ...(channel ? [`${channel} is on the television. I have seen worse. Not often.`] : [])
   ];

@@ -178,6 +178,22 @@ impl Bedrooms {
         vec![number]
     }
 
+    /// Tells the owner who made their bed. The latest time only, and never instead of another note
+    pub fn note_made_bed(&mut self, by: &DiscordProfile, number: u16, at: u64) -> Vec<u16> {
+        const MADE: &str = "Made your bed 🛏️";
+        let Some(bedroom) = self.0.get_mut(&number) else {
+            return Vec::new();
+        };
+        let guestbook = &mut bedroom.guestbook;
+        let is_theirs = |note: &Note| note.by.user_id == by.user_id;
+        guestbook.retain(|note| !is_theirs(note) || note.text != MADE || note.present.is_some());
+        let theirs = guestbook.iter().filter(|note| is_theirs(note)).count();
+        if theirs >= MAX_NOTES_EACH || guestbook.len() >= MAX_NOTES {
+            return vec![number];
+        }
+        self.write_note(by, number, MADE, None, at)
+    }
+
     /// Whoever wrote it can, and the owner of the room
     pub fn remove_note(&mut self, user_id: UserId, number: u16, id: u32) -> Vec<u16> {
         let Some(bedroom) = self.0.get_mut(&number) else {
@@ -322,6 +338,29 @@ mod tests {
         );
         assert_ne!(old, json);
         assert!(serde_json::from_str::<Bedrooms>(&old).is_ok());
+    }
+
+    #[test]
+    fn who_makes_a_bed_says_so_without_taking_the_place_of_a_note() {
+        let mut bedrooms = Bedrooms::default();
+        bedrooms.claim(&member(1), 4);
+        let guest = member(2);
+        let texts = |bedrooms: &Bedrooms| {
+            let guestbook = &bedrooms.get(4).unwrap().guestbook;
+            guestbook.iter().map(|note| note.text.clone()).collect_vec()
+        };
+        assert_eq!(bedrooms.note_made_bed(&guest, 3, 0), [0u16; 0], "nobody's");
+        bedrooms.write_note(&guest, 4, "a", None, 0);
+        bedrooms.note_made_bed(&guest, 4, 1);
+        bedrooms.note_made_bed(&guest, 4, 2);
+        assert_eq!(texts(&bedrooms).len(), 2);
+        assert_eq!(bedrooms.get(4).unwrap().guestbook[1].at, 2);
+        bedrooms.write_note(&guest, 4, "b", None, 3);
+        bedrooms.note_made_bed(&guest, 4, 4);
+        bedrooms.remove_note(guest.user_id, 4, 4);
+        bedrooms.write_note(&guest, 4, "c", None, 5);
+        bedrooms.note_made_bed(&guest, 4, 6);
+        assert_eq!(texts(&bedrooms), ["a", "b", "c"]);
     }
 
     #[test]

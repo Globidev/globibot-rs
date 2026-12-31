@@ -49,6 +49,7 @@ use crate::{
     casino::{self, Casino},
     chat_log::{self, ChatLog},
     chat_pictures::ChatPictures,
+    chores::{self, Chore, Chores},
     claw::{self, Claw, Plushie},
     clips::{self, Clips},
     darts::{self, Darts},
@@ -109,6 +110,7 @@ const MAX_VOICE_PACKET_BYTES: usize = 400;
 const MAX_LATE_VOICE_PACKETS: usize = 64;
 /// After the first change to a bedroom, or the first message, which is often followed by others
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+const PILE_UP_EVERY: Duration = Duration::from_secs(20);
 /// Less than the `kill_timeout` of our Nomad job, which also has to be enough to save everything
 pub const RESTART_WARNING: Duration = Duration::from_secs(10);
 /// People draw for a while, and all of it is saved each time
@@ -137,6 +139,7 @@ pub struct Museum {
     darts_records_changed: Notify,
     arcade_changed: Notify,
     claw_changed: Notify,
+    chores_changed: Notify,
     foosball_started: Notify,
     boxing_started: Notify,
     laser_started: Notify,
@@ -259,6 +262,7 @@ struct People {
     shooting: Shooting,
     casino: Casino,
     claw: Claw,
+    chores: Chores,
     karaoke: Karaoke,
     trivia: Option<Trivia>,
     /// Someone started one, its questions are on their way
@@ -800,6 +804,17 @@ enum FromVisitor {
     SetMood {
         mood: u8,
     },
+    /// One at a time: another one replaces it
+    StartChore {
+        chore: Chore,
+    },
+    StopChore,
+    /// The one they started
+    FinishChore,
+    /// They get up from the bed of this bedroom, before they say so in their pose
+    LeaveBed {
+        number: u16,
+    },
     /// Calls the train. The website knows by how much it can be earlier, from `from`, which has to
     /// be how it still is: two people can call it at once
     ShiftTrain {
@@ -928,6 +943,7 @@ enum ToVisitor<'a> {
         /// this one
         laser_battle: laser_tag::View<'a>,
         claw: claw::View<'a>,
+        chores: chores::View<'a>,
         clips: clips::View<'a>,
         jukeboxes: Vec<JukeboxView<'a>>,
         /// For older pages, what's on in the house. The stations are for all
@@ -1089,6 +1105,16 @@ enum ToVisitor<'a> {
         prize: Option<&'a Plushie>,
         is_won: bool,
         claw: claw::View<'a>,
+    },
+    ChoresChanged {
+        chores: chores::View<'a>,
+    },
+    ChoreDone {
+        /// By a visitor
+        id: u64,
+        chore: Chore,
+        chips: u32,
+        chores: chores::View<'a>,
     },
     /// Many times a second
     /// Several times per second during a fight
@@ -1289,6 +1315,7 @@ impl Museum {
         darts: darts::Records,
         arcade: Arcade,
         claw: claw::Players,
+        chores: chores::Saved,
         best_laps: BestLaps,
         climbs: Climbs,
         whiteboard: Whiteboard,
@@ -1336,6 +1363,7 @@ impl Museum {
                 shooting: Shooting::new(shooting_records),
                 casino: Casino::new(purses),
                 claw: Claw::new(claw),
+                chores: Chores::new(chores),
                 karaoke: Karaoke::default(),
                 trivia: None,
                 is_trivia_wanted: false,
@@ -1364,6 +1392,7 @@ impl Museum {
             darts_records_changed: Notify::new(),
             arcade_changed: Notify::new(),
             claw_changed: Notify::new(),
+            chores_changed: Notify::new(),
             foosball_started: Notify::new(),
             boxing_started: Notify::new(),
             laser_started: Notify::new(),
@@ -2337,6 +2366,7 @@ impl Museum {
             visitors,
             orders,
             secrets,
+            chores,
             ..
         } = people;
         let now = Instant::now();
@@ -2356,7 +2386,13 @@ impl Museum {
                 }
                 is_ordered
             }
-            FromVisitor::TakeOrder => orders.take(id, now).is_some(),
+            FromVisitor::TakeOrder => {
+                let is_taken = orders.take(id, now).is_some();
+                if is_taken && chores.add_plate() {
+                    self.tell_chores(chores);
+                }
+                is_taken
+            }
             FromVisitor::BinOrder { number } => orders.bin(*number, now).is_some(),
             FromVisitor::CancelOrder { number } => orders.cancel(id, *number, now),
             FromVisitor::Leave => orders.leave(id, now),
@@ -2367,6 +2403,105 @@ impl Museum {
                 orders: orders.view(now),
             });
         }
+    }
+
+    fn tell_chores(&self, chores: &Chores) {
+        self.chores_changed.notify_one();
+        self.send(ToVisitor::ChoresChanged {
+            chores: chores.view(),
+        });
+    }
+
+    fn do_chores(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let People {
+            visitors,
+            chores,
+            bedrooms,
+            casino,
+            ..
+        } = people;
+        let now = Instant::now();
+        let visitor = visitors.get(&id);
+        let has_changed = match message {
+            FromVisitor::StartChore { chore } => visitor.is_some() && chores.start(id, *chore, now),
+            FromVisitor::StopChore | FromVisitor::Leave => chores.stop(id),
+            FromVisitor::LeaveBed { number } => {
+                visitor.is_some_and(|visitor| visitor.pose.rest.is_some())
+                    && bedrooms.get(*number).is_some()
+                    && chores.mess_up(*number)
+            }
+            FromVisitor::FinishChore if visitor.is_some() => {
+                let is_own = |number| {
+                    let room = bedrooms.get(number);
+                    room.is_some_and(|room| room.member.user_id == member.user_id)
+                };
+                let Some((chore, chips)) = chores.finish(id, member, is_own, now) else {
+                    // They may have been too fast, or too late
+                    return self.tell_chores(chores);
+                };
+                let made = match chore {
+                    Chore::Bed { number } => (bedrooms.get(number))
+                        .filter(|room| room.member.user_id != member.user_id)
+                        .map(|_| number),
+                    _ => None,
+                };
+                for number in made.map_or_else(Vec::new, |number| {
+                    bedrooms.note_made_bed(member, number, unix_now())
+                }) {
+                    self.bedrooms_changed.notify_one();
+                    self.send(ToVisitor::BedroomChanged {
+                        number,
+                        bedroom: bedrooms.get(number),
+                    });
+                }
+                let purses = &mut casino.purses;
+                purses.open(member, claw::today());
+                purses.give(member.user_id, chips);
+                self.purses_changed.notify_one();
+                self.tell_purses(purses);
+                self.chores_changed.notify_one();
+                self.send(ToVisitor::ChoreDone {
+                    id,
+                    chore,
+                    chips,
+                    chores: chores.view(),
+                });
+                false
+            }
+            _ => false,
+        };
+        if has_changed {
+            self.tell_chores(chores);
+        }
+    }
+
+    /// They pile up by the clock
+    pub async fn run_chores(&self) {
+        loop {
+            {
+                let mut people = self.people.lock();
+                let People {
+                    chores, bedrooms, ..
+                } = &mut *people;
+                let rooms = bedrooms.all().keys().copied();
+                if chores.pile_up(rooms, (unix_now(), Instant::now())) {
+                    self.tell_chores(chores);
+                }
+            }
+            tokio::time::sleep(PILE_UP_EVERY).await;
+        }
+    }
+
+    /// To save them: waits until there are changes
+    pub async fn changed_chores(&self) -> chores::Saved {
+        self.chores_changed.notified().await;
+        self.people.lock().chores.saved.clone()
     }
 
     fn sing(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
@@ -2883,6 +3018,7 @@ impl Museum {
             boxing: people.boxing.view(),
             laser_battle: people.laser_tag.view(),
             claw: people.claw.view(),
+            chores: people.chores.view(),
             clips: people.screens[0].clips.view(now),
             jukeboxes: (people.jukeboxes.iter())
                 .map(|jukebox| jukebox.view(now))
@@ -2935,6 +3071,7 @@ impl Museum {
         self.shop(id, member, &message, &mut people);
         self.drive(id, member, &message, &mut people);
         self.serve(id, member, &message, &mut people);
+        self.do_chores(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
         self.hear_idea(id, member, &message, &mut people);
         self.plan_movies(id, member, &message, &mut people);
@@ -3192,7 +3329,11 @@ impl Museum {
                     });
                 }
             }
-            FromVisitor::ClaimBedroom { .. }
+            FromVisitor::StartChore { .. }
+            | FromVisitor::StopChore
+            | FromVisitor::FinishChore
+            | FromVisitor::LeaveBed { .. }
+            | FromVisitor::ClaimBedroom { .. }
             | FromVisitor::GiveUpBedroom
             | FromVisitor::DecorateBedroom { .. }
             | FromVisitor::WriteNote { .. }
@@ -3610,6 +3751,7 @@ mod tests {
             darts::Records::default(),
             Arcade::default(),
             claw::Players::default(),
+            chores::Saved::default(),
             BestLaps::default(),
             Climbs::default(),
             Whiteboard::default(),
@@ -4708,6 +4850,55 @@ mod tests {
         find(5);
         assert_eq!(chips(), 300);
         museum.changed_purses().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn chores_pay_whoever_does_them() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let send = |json: Value| museum.receive(1, &member(), message(json));
+        send(json!({ "type": "start_chore", "chore": { "kind": "plate" } }));
+        assert!(messages.try_recv().is_err(), "they aren't there");
+        send(json!({ "type": "move", "pose": pose(1.0) }));
+        messages.try_recv().unwrap();
+        let mut chores = {
+            let mut people = museum.people.lock();
+            people.chores.add_plate();
+            people.chores.clone()
+        };
+        send(json!({ "type": "start_chore", "chore": { "kind": "plate" } }));
+        let changed = parse(&messages.try_recv().unwrap());
+        assert_eq!(changed["type"], "chores_changed");
+        assert_eq!(
+            changed["chores"]["doing"],
+            json!([{ "id": 1, "kind": "plate" }])
+        );
+        // Not that fast
+        send(json!({ "type": "finish_chore" }));
+        let refused = parse(&messages.try_recv().unwrap());
+        assert_eq!(refused["chores"]["plates"], 1);
+        assert_eq!(refused["chores"]["doing"], json!([]));
+        chores.start(1, Chore::Plate, Instant::now() - Duration::from_secs(5));
+        museum.people.lock().chores = chores;
+        send(json!({ "type": "finish_chore" }));
+        assert_eq!(
+            parse(&messages.try_recv().unwrap())["type"],
+            "wallet_changed"
+        );
+        let done = parse(&messages.try_recv().unwrap());
+        assert_eq!(
+            (&done["type"], &done["chips"]),
+            (&json!("chore_done"), &json!(3))
+        );
+        assert_eq!(done["chores"]["plates"], 0);
+        assert_eq!(
+            museum.people.lock().casino.purses.chips(UserId::new(7)),
+            Some(103)
+        );
+        museum.changed_chores().await;
+        // They weren't in a bed, and nobody lives there
+        send(json!({ "type": "leave_bed", "number": 2 }));
+        assert!(messages.try_recv().is_err());
     }
 
     #[tokio::test]

@@ -308,6 +308,7 @@ import {
 } from './boxing';
 import { CABLE_DISTANCE, loudnessAt } from './cable';
 import { createCableScreen } from './cable-screen';
+import { choreAt, createChores, isAtChoreBoard, type Chore, type Chores } from './chores';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import { createCasino, type CasinoAction, type CasinoNow } from './casino';
@@ -416,6 +417,11 @@ type Callbacks = {
   /** Who the pets follow, null when they can't be petted */
   pets: () => ReadonlyMap<number, Following> | null;
   onpet: (pet: number) => void;
+  /** Null from an older plugin */
+  chores: () => Chores | null;
+  onchore: (chore: Chore) => void;
+  /** We got up from the bed of this bedroom */
+  onleavebed: (number: number) => void;
   /** What we hold from now on, by index in `SNACKS`. Null once it's empty */
   onhold: (drink: number | null) => void;
   /** One doner less in our hands */
@@ -605,6 +611,9 @@ export type Reach = {
   pizza: boolean;
   jukebox: boolean;
   cookbook: boolean;
+  /** The one to do here */
+  chore: Chore | null;
+  choreBoard: boolean;
   ideas: boolean;
   events: boolean;
   marquee: boolean;
@@ -663,6 +672,8 @@ export type Use =
   | 'whiteboard'
   | 'jukebox'
   | 'cookbook'
+  | 'chore'
+  | 'choreBoard'
   | 'ideas'
   | 'events'
   | 'marquee'
@@ -701,7 +712,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.113.0';
+const MUSEUM_VERSION = '1.114.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1170,7 +1181,9 @@ export function createLoreMuseum(
     artsToHang = [];
   }
   const shop = createShop();
-  house.group.add(shop.group, createKitchen());
+  const chores = createChores();
+  house.group.add(shop.group, createKitchen(), chores.ground);
+  scene.add(chores.beds);
   const puffs = createPuffs();
   scene.add(puffs.group);
   // By visitor, for how long they're still gone
@@ -2464,6 +2477,7 @@ export function createLoreMuseum(
   }
 
   function getUp() {
+    if (ownBed && bedroomNumber !== null) callbacks.onleavebed(bedroomNumber);
     ownBed = null;
     if (!ownBlanket) return;
     scene.remove(ownBlanket);
@@ -2601,6 +2615,8 @@ export function createLoreMuseum(
       tv: isFree && closeTv() !== -1,
       jukebox: isFree && isAtJukebox(),
       cookbook: isFree && isAtCookbook(),
+      chore: isFree ? closeChore() : null,
+      choreBoard: isFree && isNearChoreBoard(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
       events: isFree && isAtEventBoard(),
       marquee: isFree && insideId === null && isAtMarquee(visitor.position),
@@ -2646,6 +2662,23 @@ export function createLoreMuseum(
     const host = bedrooms[number ?? -1]?.member.user_id;
     return host === callbacks.ownMember()?.user_id ? null : number;
   };
+  const isNearChoreBoard = () =>
+    insideId === null && callbacks.chores() !== null && isAtChoreBoard(visitor.position);
+  const closeChore = () => {
+    const chores = insideId === null && !isSwimming ? callbacks.chores() : null;
+    const isBedFree = (number: number) =>
+      callbacks.others().every(({ pose }) => pose.rest == null || !isNearBed(number, pose));
+    return (
+      chores &&
+      choreAt(
+        chores,
+        callbacks.ownId(),
+        visitor.position,
+        bedroomNumber,
+        bedroomNumber !== null && isBedFree(bedroomNumber)
+      )
+    );
+  };
   const isAtEventBoard = () =>
     insideId === null && callbacks.events() !== null && isAtEvents(visitor.position);
   const isAtCookbook = () =>
@@ -2659,6 +2692,8 @@ export function createLoreMuseum(
     if (freeInstrument() !== null) return 'instrument';
     if (ownChair) return 'leaveChair';
     if (inReach.tuck !== null) return 'tuck';
+    // Before lying down in it
+    if (closeChore()) return 'chore';
     if (inReach.bed) return 'bed';
     // Before the couches: some are right behind them
     if (secrets.reach(visitor.position) !== null) return 'thing';
@@ -2679,6 +2714,7 @@ export function createLoreMuseum(
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
     if (isAtCookbook()) return 'cookbook';
+    if (isNearChoreBoard()) return 'choreBoard';
     if (insideId === null && isAtIdeas(visitor.position)) return 'ideas';
     if (isAtEventBoard()) return 'events';
     if (closeCounter() !== null) return 'counter';
@@ -2728,6 +2764,10 @@ export function createLoreMuseum(
     else if (use === 'guestbook') callbacks.onselect({ type: 'guestbook' });
     else if (use === 'doorbell')
       callbacks.onselect({ type: 'doorbell', number: doorToRing() ?? 0 });
+    else if (use === 'chore') {
+      const chore = closeChore();
+      if (chore) callbacks.onchore(chore);
+    } else if (use === 'choreBoard') callbacks.onselect({ type: 'chores' });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
     else if (use === 'events') callbacks.onselect({ type: 'events' });
@@ -4420,6 +4460,7 @@ export function createLoreMuseum(
         asleep:
           callbacks.others().find(({ pose }) => pose.rest === 'tucked_in')?.member.username ?? null,
         film: nextFilm() ?? null,
+        plates: callbacks.chores()?.plates ?? 0,
         event: eventOfTheDay(callbacks.events() ?? [], Date.now() / 1000)
       },
       newYear && butlerLine(newYear),
@@ -5254,6 +5295,7 @@ export function createLoreMuseum(
     updateInstruments(seconds);
     updateWhiteboard(now);
     ideaBoard.show(callbacks.ideas());
+    chores.show(callbacks.chores(), bedrooms);
     eventBoard.show(callbacks.events() ?? [], Date.now() / 1000);
     const slopLines = slopBoard ? slopSign(callbacks.slop(), slopNow() / 1000) : null;
     marquee.update(callbacks.movieNights(), Date.now(), now, slopLines);

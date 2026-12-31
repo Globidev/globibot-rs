@@ -76,6 +76,7 @@
   import { guestbookNews, newNotes } from './guestbook';
   import {
     isAlarmOn,
+    beep,
     playAlarm,
     playDoorbell,
     playFanfare,
@@ -90,6 +91,9 @@
   import { canShareScreen, shareScreen, type SharedScreen } from './stream';
   import { clockText, isCelebrating, newYearAt, previewShift } from './newyear';
   import { GAMES } from './arcade-games';
+  import ChoreList from './ChoreList.svelte';
+  import ChorePanel from './ChorePanel.svelte';
+  import { choreLine, isSameChore, LEAST_CHORE_MS, PAY, type Chore } from './chores';
   import { DROP_MS, triesLeft } from './claw';
   import type { TableName } from './table-game';
   import KaraokePanel from './KaraokePanel.svelte';
@@ -709,6 +713,8 @@
     pizza: false,
     jukebox: false,
     cookbook: false,
+    chore: null,
+    choreBoard: false,
     ideas: false,
     events: false,
     marquee: false,
@@ -942,6 +948,66 @@
   let isPickingMood = $derived(wantsMood && reach.mood && visitors.mood !== null);
   $effect(() => {
     if (!reach.mood) wantsMood = false;
+  });
+
+  // The chores: the one we do, until the plugin says that it's done, or that it isn't ours
+  let chore = $state.raw<Chore | null>(null);
+  let choreCount = $state(0);
+  let isAtChore = $derived(chore !== null && chore.kind !== 'dropping');
+  let isReadingChores = $state(false);
+  let choreNotice = $state<string | null>(null);
+  let choreNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let wasAtChore = false;
+  function startChore(next: Chore) {
+    if (isSameChore(chore, next)) return;
+    chore = next;
+    choreCount++;
+    wasAtChore = false;
+    if (next.kind !== 'dropping') museum?.stopWalking();
+    visitors.startChore(next);
+  }
+  function leaveChore() {
+    if (!chore) return;
+    chore = null;
+    visitors.stopChore();
+  }
+  function finishChore() {
+    wasAtChore = true;
+    visitors.finishChore();
+  }
+  $effect(() => {
+    const { choreDone: done } = visitors;
+    untrack(() => {
+      if (!done || done.id !== visitors.ownId) return;
+      const ownUserId = authStore.user?.user_id;
+      const own = visitors.chores?.helpers.find(({ member }) => member.user_id === ownUserId);
+      choreNotice = choreLine(done.chore, done.chips, own?.chips ?? 0);
+      clearTimeout(choreNoticeTimer);
+      choreNoticeTimer = setTimeout(() => (choreNotice = null), 4000);
+      if (done.chips > 0 && settings.hasArcadeSounds) beep([900, 1500, 0.12]);
+      const wasWashing = chore?.kind === 'plate';
+      chore = null;
+      // One after the other
+      if (wasWashing && reach.chore?.kind === 'plate' && visitors.chores?.plates) {
+        startChore({ kind: 'plate' });
+      }
+    });
+  });
+  $effect(() => {
+    const isOurs = visitors.chores?.doing.some(({ id }) => id === visitors.ownId) ?? false;
+    untrack(() => {
+      if (isOurs) wasAtChore = true;
+      else if (wasAtChore) chore = null;
+    });
+  });
+  // Nothing to play for these: only to stay there
+  $effect(() => {
+    if (chore?.kind !== 'dropping') return;
+    const timer = setTimeout(finishChore, LEAST_CHORE_MS);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    if (chore?.kind === 'dropping' && !isSameChore(reach.chore, chore)) untrack(leaveChore);
   });
 
   // Group photos. Everyone sees the timer
@@ -1387,6 +1453,7 @@
             starredAt = target.type === 'starred' ? target : null;
             isReadingCookbook = target.type === 'cookbook';
             isReadingEvents = target.type === 'events' && visitors.events !== null;
+            isReadingChores = target.type === 'chores';
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
             isPlanning = target.type === 'marquee';
             shownSlop = target.type === 'slop' ? (reach.slop?.game ?? null) : undefined;
@@ -1446,6 +1513,9 @@
           }),
           pets: visitors.pets,
           onpet: visitors.pet,
+          chores: () => visitors.chores,
+          onchore: startChore,
+          onleavebed: visitors.leaveBed,
           onhold: (snack) => {
             const held = heldSnack(settings.accessories);
             // Putting something in a hand takes out what was there
@@ -1937,6 +2007,7 @@
 
   function travel(to: Destination) {
     isMapOpen = false;
+    isReadingChores = false;
     arrivedAt = null;
     closePanel();
     if (isPlayingDarts) visitors.leaveDarts();
@@ -1966,6 +2037,8 @@
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
     else if (isReadingEvents) isReadingEvents = false;
+    else if (isReadingChores) isReadingChores = false;
+    else if (chore) leaveChore();
     else if (shownSlop !== undefined) shownSlop = undefined;
     else if (isReadingWheel) isReadingWheel = false;
     else if (isPlanning) isPlanning = false;
@@ -2004,6 +2077,8 @@
       isReadingCookbook ||
       isReadingIdeas ||
       isReadingEvents ||
+      isReadingChores ||
+      isAtChore ||
       shownSlop !== undefined ||
       isReadingWheel ||
       isPlanning ||
@@ -2025,6 +2100,8 @@
     !isReadingCookbook &&
     !isReadingIdeas &&
     !isReadingEvents &&
+    !isReadingChores &&
+    !isAtChore &&
     shownSlop === undefined &&
     !isReadingWheel &&
     !isPlanning &&
@@ -2432,6 +2509,29 @@
         icon: 'icon-[mdi--lava-lamp]',
         name: 'Change the mood',
         run: () => (wantsMood = !wantsMood)
+      });
+    }
+    if (reach.chore) {
+      const next = reach.chore;
+      const owner = next.kind === 'bed' ? visitors.bedrooms[next.number]?.member : undefined;
+      const isOwn = owner?.user_id === authStore.user?.user_id;
+      const names = {
+        plate: `🍽️ Wash the dishes (${visitors.chores?.plates ?? 0})`,
+        dropping: chore ? '🧽 Cleaning…' : '🧽 Clean this up',
+        bed: `🛏️ Make ${isOwn ? 'your' : `${owner?.username ?? 'this'}'s`} bed`
+      };
+      add({
+        use: 'chore',
+        name: `${names[next.kind]}${isOwn || chore ? '' : `, ${PAY[next.kind]} chips`}`,
+        run: houseButton(() => startChore(next))
+      });
+    }
+    if (reach.choreBoard) {
+      add({
+        use: 'choreBoard',
+        icon: 'icon-[mdi--broom]',
+        name: 'See the chores',
+        run: () => (isReadingChores = true)
       });
     }
     if (reach.cookbook) {
@@ -3263,6 +3363,9 @@
         </span>
       {:else if photoNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{photoNotice}</span
+        >
+      {:else if choreNotice}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{choreNotice}</span
         >
       {:else if mallNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{mallNotice}</span>
@@ -4168,6 +4271,50 @@
 
   {#if isReadingEvents && visitors.events}
     <EventsPanel events={visitors.events} onclose={() => (isReadingEvents = false)} />
+  {/if}
+
+  {#if isReadingChores && visitors.chores}
+    <dialog
+      {@attach (dialog) => dialog.showModal()}
+      onclose={() => (isReadingChores = false)}
+      onclick={(event) => {
+        // The backdrop
+        if (event.target === event.currentTarget) isReadingChores = false;
+      }}
+      aria-labelledby="chores-title"
+      class="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md rounded-lg border-2 border-[#8a5a33] bg-[#26352d] text-white shadow-2xl backdrop:bg-black/50"
+    >
+      <div class="flex flex-col gap-4 p-4 sm:p-6">
+        <div class="flex items-center justify-between gap-6">
+          <h2 id="chores-title" class="text-2xl font-extrabold">Chores</h2>
+          <button
+            onclick={() => (isReadingChores = false)}
+            class="cursor-pointer text-xs hover:underline">Close</button
+          >
+        </div>
+        <ChoreList
+          chores={visitors.chores}
+          bedrooms={visitors.bedrooms}
+          ownUserId={authStore.user?.user_id}
+          ontravel={travel}
+        />
+      </div>
+    </dialog>
+  {/if}
+
+  {#if chore && chore.kind !== 'dropping'}
+    {#key choreCount}
+      <ChorePanel
+        {chore}
+        owner={chore.kind === 'bed'
+          ? (visitors.bedrooms[chore.number]?.member.username ?? 'Someone')
+          : ''}
+        plates={visitors.chores?.plates ?? 1}
+        hasSounds={settings.hasArcadeSounds}
+        onfinish={finishChore}
+        onclose={leaveChore}
+      />
+    {/key}
   {/if}
 
   {#if isReadingIdeas}

@@ -1,0 +1,375 @@
+// The chores of the house, for a few chips: the dishes in the kitchen, the beds of others, and what
+// the pigeons leave on the terrace. The llm plugin (`chores.rs`) says what there is to do and pays,
+// `ChorePanel.svelte` has the small games. Here is what these need, and what it all looks like
+import * as THREE from 'three';
+import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
+import { BED_SPOT, inBedroom, isNearBed, mattressOf, type Bedrooms } from './bedrooms';
+import { box, canvasTexture, disposeGroup, mergeBoxes, newCanvas, setTarget } from './furniture';
+import type { Spot } from './geometry';
+import { ISLAND, KITCHEN } from './house';
+
+export type Chore =
+  | { kind: 'plate' }
+  /** By index in `DROPPING_SPOTS` */
+  | { kind: 'dropping'; spot: number }
+  /** Of the bedroom with this number */
+  | { kind: 'bed'; number: number };
+/** Same as in the llm plugin */
+export type Chores = {
+  /** In the sink */
+  plates: number;
+  droppings: number[];
+  beds: number[];
+  /** By visitor: nobody else can do these */
+  doing: ({ id: number } & Chore)[];
+  /** Of today, the best first */
+  helpers: { member: DiscordMember; chips: number; done: number }[];
+};
+export type ChoreDone = { id: number; chore: Chore; chips: number };
+
+// Same as in the llm plugin
+export const PAY = { plate: 3, dropping: 5, bed: 10 };
+export const CHIPS_PER_DAY = 50;
+const MAX_PLATES = 12;
+export const DROPPING_SPOTS = [
+  [-15.5, 21],
+  [-8.6, 17.6],
+  [-1.6, 22.4],
+  [2.6, 26.8],
+  [-9.4, 28.4],
+  [-16.6, 36.4],
+  [-11.6, 42.2],
+  [5.2, 42.9],
+  [15, 43.2],
+  [11, 17]
+].map(([x, z]) => ({ x, z }));
+/** The plugin doesn't believe who is faster than about that */
+export const LEAST_CHORE_MS = 1500;
+
+type Point = { x: number; z: number };
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+
+export const SINK = { x: ISLAND.x, z: KITCHEN.north + 0.36 };
+/** On the wall between the pantry and the door */
+export const CHORE_BOARD: Spot = {
+  x: KITCHEN.left + 0.23,
+  y: 1.65,
+  z: -5.9,
+  rotationY: Math.PI / 2
+};
+export const isAtSink = (position: Point) => distance(position, SINK) < 1.5;
+export const isAtChoreBoard = (position: Point) =>
+  position.x > KITCHEN.left && distance(position, CHORE_BOARD) < 2.2;
+
+/** The one we could do where we stand. `bedroom` is the one we're in, `isBedFree` if nobody lies there */
+export function choreAt(
+  chores: Chores,
+  ownId: number | null,
+  position: Point,
+  bedroom: number | null,
+  isBedFree: boolean
+): Chore | null {
+  const others = chores.doing.filter(({ id }) => id !== ownId);
+  if (isAtSink(position)) {
+    const washed = others.filter(({ kind }) => kind === 'plate').length;
+    return chores.plates > washed ? { kind: 'plate' } : null;
+  }
+  if (bedroom !== null) {
+    const isTaken = others.some((chore) => chore.kind === 'bed' && chore.number === bedroom);
+    const isMessy = chores.beds.includes(bedroom) && !isTaken && isBedFree;
+    return isMessy && isNearBed(bedroom, position) ? { kind: 'bed', number: bedroom } : null;
+  }
+  const spot = chores.droppings.find(
+    (spot) =>
+      DROPPING_SPOTS[spot] &&
+      distance(position, DROPPING_SPOTS[spot]) < 1.8 &&
+      !others.some((chore) => chore.kind === 'dropping' && chore.spot === spot)
+  );
+  return spot === undefined ? null : { kind: 'dropping', spot };
+}
+
+export const isSameChore = (a: Chore | null, b: Chore | null) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+export function choreLine(chore: Chore, chips: number, earned: number): string {
+  const what = { plate: '🍽️ Spotless', dropping: '🐦 All clean', bed: '🛏️ Like in a hotel' }[
+    chore.kind
+  ];
+  if (chips > 0) return `${what}: +${chips} chips (${earned} of ${CHIPS_PER_DAY} today)`;
+  return earned >= CHIPS_PER_DAY
+    ? `${what}. You have all your chips for today, this one was for love`
+    : `${what}. Nobody pays for one's own bed`;
+}
+
+/** Of a dirty plate, whose middle is 0 and whose edge is 1 away from it */
+export type Stain = { x: number; y: number; radius: number; color: string; left: number };
+const SAUCES = ['#b91c1c', '#c2410c', '#a16207', '#4d7c0f', '#7c2d12', '#ca8a04'];
+const SPONGE = 0.2;
+export function createStains(random = Math.random): Stain[] {
+  const color = SAUCES[Math.floor(random() * SAUCES.length)];
+  return Array.from({ length: 9 }, (_, i) => {
+    const [angle, far] = [i * 2.4 + random(), 0.7 * Math.sqrt((i + 0.5) / 9)];
+    return {
+      x: far * Math.cos(angle),
+      y: far * Math.sin(angle),
+      radius: 0.12 + 0.13 * random(),
+      color: i % 4 === 3 ? SAUCES[Math.floor(random() * SAUCES.length)] : color,
+      left: 1
+    };
+  });
+}
+/** Moves the sponge. The further, the cleaner */
+export function scrub(
+  stains: Stain[],
+  from: { x: number; y: number },
+  to: { x: number; y: number }
+) {
+  const moved = Math.min(Math.hypot(to.x - from.x, to.y - from.y), 0.6);
+  for (const stain of stains) {
+    if (Math.hypot(to.x - stain.x, to.y - stain.y) > SPONGE + stain.radius) continue;
+    stain.left = Math.max(stain.left - moved * 0.9, 0);
+    if (stain.left < 0.1) stain.left = 0;
+  }
+}
+export const isClean = (stains: Stain[]) => stains.every(({ left }) => left === 0);
+
+export const BED_STEPS = ['Pull the sheet', 'Tuck the corners', 'Fluff the pillows'];
+const SWING_MS = 1000;
+/** From 0 to 1 and back */
+export const markerAt = (ms: number) => 1 - Math.abs(1 - ((ms / SWING_MS) % 2));
+/** Where it has to be. Smaller at each step */
+export function zoneOf(step: number, random = Math.random) {
+  const width = 0.3 - step * 0.06;
+  return { from: 0.45 + random() * (0.5 - width), width };
+}
+
+const BOARD = { width: 1.15, height: 1.45 };
+
+export function createChores() {
+  const ground = new THREE.Group();
+  const beds = new THREE.Group();
+  const { canvas, context } = newCanvas(690, 870);
+  const texture = canvasTexture(canvas);
+  const board = new THREE.Group();
+  board.position.set(CHORE_BOARD.x, CHORE_BOARD.y, CHORE_BOARD.z);
+  board.rotation.y = CHORE_BOARD.rotationY;
+  const slate = new THREE.Mesh(
+    new THREE.PlaneGeometry(BOARD.width, BOARD.height),
+    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.95 })
+  );
+  slate.position.z = 0.03;
+  board.add(
+    mergeBoxes([box([BOARD.width + 0.1, BOARD.height + 0.1, 0.05], [0, 0, 0], 0x8a5a33)]),
+    slate
+  );
+  setTarget(board, { type: 'chores' });
+
+  const plates = Array.from({ length: MAX_PLATES }, (_, i) => buildDirtyPlate(i));
+  const droppings = DROPPING_SPOTS.map(({ x, z }, i) => {
+    const dropping = buildDropping(i);
+    dropping.position.set(x, 0, z);
+    return dropping;
+  });
+  ground.add(board, ...plates, ...droppings);
+  ground.visible = false;
+
+  let shownBeds = '';
+  let shownBoard = '';
+  return {
+    ground,
+    beds,
+    /** Null from an older plugin */
+    show(chores: Chores | null, bedrooms: Bedrooms) {
+      ground.visible = beds.visible = chores !== null;
+      if (!chores) return;
+      plates.forEach((plate, i) => (plate.visible = i < chores.plates));
+      droppings.forEach((dropping, i) => (dropping.visible = chores.droppings.includes(i)));
+
+      const messy = chores.beds.flatMap((number) => {
+        const bedroom = bedrooms[number];
+        return bedroom ? [{ number, bedroom, height: mattressOf(bedroom) }] : [];
+      });
+      const bedsKey = JSON.stringify(messy.map(({ number, height }) => [number, height]));
+      if (bedsKey !== shownBeds) {
+        shownBeds = bedsKey;
+        disposeGroup(beds, new Set());
+        beds.clear();
+        for (const { number, height } of messy) {
+          const { x, z, rotationY } = inBedroom(number, BED_SPOT);
+          const mess = buildMess(number, height);
+          mess.position.set(x, 0, z);
+          mess.rotation.y = rotationY;
+          beds.add(mess);
+        }
+      }
+
+      const owners = messy.map(({ bedroom }) => bedroom.member.username);
+      const boardKey = JSON.stringify([
+        chores.plates,
+        chores.droppings.length,
+        owners,
+        chores.helpers
+      ]);
+      if (boardKey === shownBoard) return;
+      shownBoard = boardKey;
+      drawBoard(context, chores, owners);
+      texture.needsUpdate = true;
+    }
+  };
+}
+
+function drawBoard(context: CanvasRenderingContext2D, chores: Chores, owners: string[]) {
+  const { width, height } = context.canvas;
+  context.fillStyle = '#26352d';
+  context.fillRect(0, 0, width, height);
+  const line = (
+    text: string,
+    x: number,
+    y: number,
+    font: string,
+    color: string,
+    maxWidth: number
+  ) => {
+    context.font = `${font} system-ui, sans-serif`;
+    context.fillStyle = color;
+    context.fillText(text, x, y, maxWidth);
+  };
+  context.textBaseline = 'middle';
+  context.textAlign = 'center';
+  line('🧽 CHORES', width / 2, 62, '800 66px', '#f5f5f0', width - 60);
+  const rows = [
+    ['🍽️', 'Dirty plates', chores.plates, PAY.plate],
+    ['🛏️', 'Beds to make', owners.length, PAY.bed],
+    ['🐦', 'Pigeon business', chores.droppings.length, PAY.dropping]
+  ] as const;
+  rows.forEach(([emoji, name, count, pay], i) => {
+    const y = 160 + i * 92;
+    context.textAlign = 'left';
+    line(emoji, 34, y, '400 48px', '#ffffff', 70);
+    line(name, 112, y - 14, '700 40px', count > 0 ? '#f5f5f0' : '#7f9186', 400);
+    line(`${pay} chips each`, 112, y + 24, '500 26px', '#a9bdb0', 400);
+    context.textAlign = 'right';
+    line(
+      count > 0 ? `${count}` : '✓',
+      width - 40,
+      y,
+      '800 62px',
+      count > 0 ? '#fbbf24' : '#4ade80',
+      120
+    );
+  });
+  context.strokeStyle = '#5c7365';
+  context.lineWidth = 3;
+  context.setLineDash([12, 10]);
+  context.beginPath();
+  context.moveTo(34, 425);
+  context.lineTo(width - 34, 425);
+  context.stroke();
+  context.setLineDash([]);
+  context.textAlign = 'center';
+  line("Today's help", width / 2, 470, '700 40px', '#fde68a', width - 60);
+  if (chores.helpers.length === 0) {
+    line('Nobody. The butler sighs.', width / 2, 580, '500 34px', '#a9bdb0', width - 60);
+  }
+  chores.helpers.slice(0, 5).forEach(({ member, chips }, i) => {
+    const y = 540 + i * 56;
+    context.textAlign = 'left';
+    line(member.username, 40, y, '600 36px', '#f5f5f0', 440);
+    context.textAlign = 'right';
+    line(`${chips} chips`, width - 40, y, '600 34px', '#fbbf24', 160);
+  });
+  context.textAlign = 'center';
+  line(
+    `${CHIPS_PER_DAY} chips a day at most`,
+    width / 2,
+    height - 34,
+    '500 26px',
+    '#a9bdb0',
+    width - 60
+  );
+}
+
+/** The first ones lie in the sink, the next ones on top, a bit less straight each time */
+function buildDirtyPlate(i: number): THREE.Group {
+  const [side, level] = [i % 2 === 0 ? -0.17 : 0.17, Math.floor(i / 2)];
+  const plate = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.15, 0.1, 0.022, 20),
+    new THREE.MeshStandardMaterial({ color: 0xf0ebdd, roughness: 0.4 })
+  );
+  const sauce = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06 + (i % 3) * 0.014, 0.05, 0.004, 9),
+    new THREE.MeshStandardMaterial({ color: [0x9a3412, 0xa16207, 0x991b1b, 0x4d5b1c][i % 4] })
+  );
+  sauce.position.set(0.02 * ((i % 3) - 1), 0.012, 0.02);
+  const group = mergeBoxes([plate, sauce]);
+  const [dx, dz] = [0.025 * Math.sin(i * 2.3), 0.025 * Math.cos(i * 3.1)];
+  const placed = new THREE.Group();
+  placed.add(group);
+  placed.position.set(SINK.x + side + dx, 0.975 + level * 0.04, SINK.z + dz);
+  placed.rotation.set(0.07 * Math.sin(i * 1.7), i, 0.07 * Math.cos(i * 2.9));
+  return placed;
+}
+
+function buildDropping(i: number): THREE.Group {
+  const blob = (x: number, z: number, radius: number, color: number, y = 0.012) => {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 12, 6),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.6 })
+    );
+    mesh.scale.set(1, 0.09, 0.8);
+    mesh.position.set(x, y, z);
+    return mesh;
+  };
+  const group = new THREE.Group();
+  group.add(
+    mergeBoxes([
+      blob(0, 0, 0.2, 0xf4f4ee),
+      blob(0.03, 0.02, 0.09, 0x59613f, 0.026),
+      ...Array.from({ length: 6 }, (_, k) => {
+        const [angle, far] = [k * 1.13 + i, 0.24 + 0.05 * ((k * 7 + i) % 4)];
+        return blob(far * Math.cos(angle), far * Math.sin(angle), 0.03 + 0.012 * (k % 4), 0xf4f4ee);
+      })
+    ])
+  );
+  return group;
+}
+
+/** On top of a bed whose headboard is at z = 0: a blanket in a heap, and a pillow on the floor */
+function buildMess(number: number, height: number): THREE.Group {
+  const fabric = new THREE.MeshStandardMaterial({
+    color: new THREE.Color().setHSL((number * 0.37) % 1, 0.32, 0.55),
+    roughness: 1,
+    side: THREE.DoubleSide
+  });
+  const blanket = new THREE.PlaneGeometry(1.75, 1.5, 28, 24);
+  const at = blanket.getAttribute('position');
+  for (let i = 0; i < at.count; i++) {
+    const [u, v] = [at.getX(i), at.getY(i)];
+    const folds =
+      0.09 * Math.sin(u * 7 + v * 4 + number) +
+      0.07 * Math.sin(v * 11 - u * 5) +
+      0.05 * Math.sin(u * 17 + number);
+    // Gathered to one side, where it hangs down
+    const x = u * 0.85 + 0.42 + 0.12 * Math.sin(v * 5);
+    const over = Math.max(x - 0.86, 0);
+    const fall = Math.min(over * 1.7, height - 0.06);
+    at.setXYZ(
+      i,
+      Math.min(x, 0.86) + over * 0.25 + (over > 0 ? Math.abs(folds) * 0.6 : 0),
+      height + 0.16 + folds - fall,
+      1.25 + v * 0.8 + 0.1 * Math.sin(u * 6)
+    );
+  }
+  blanket.computeVertexNormals();
+  const pillow = (x: number, y: number, z: number, turn: number, lean: number) => {
+    const mesh = box([0.6, 0.15, 0.38], [x, y, z], 0xffffff);
+    mesh.rotation.set(lean, turn, 0);
+    return mesh;
+  };
+  const group = new THREE.Group();
+  group.add(
+    new THREE.Mesh(blanket, fabric),
+    mergeBoxes([pillow(1.3, 0.1, 0.75, 0.7, 0), pillow(-0.3, height + 0.2, 0.55, -0.6, 0.35)])
+  );
+  return group;
+}

@@ -109,6 +109,8 @@ export type Target =
   // To see it bigger
   | { type: 'starred'; board: Board; id: string }
   | { type: 'cookbook' }
+  /** Their board in the kitchen */
+  | { type: 'chores' }
   // To pin ours on the board, or say which ones we want too
   | { type: 'ideas' }
   // The ones of Discord

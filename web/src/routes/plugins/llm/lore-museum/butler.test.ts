@@ -27,7 +27,7 @@ it('knows what time it is, and what goes on', () => {
     'Good evening'
   ]);
   const nobody = { singer: null, asleep: null };
-  const quiet = { ...nobody, channel: null, isRacing: false, film: null, event: null };
+  const quiet = { ...nobody, channel: null, isRacing: false, film: null, event: null, plates: 0 };
   expect(newsLines(quiet)).toEqual([]);
   expect(newsLines({ ...quiet, singer: 'Zelda', isRacing: true })).toHaveLength(2);
 });

@@ -8,6 +8,7 @@
     | 'lights'
     | 'tv'
     | 'tickets'
+    | 'chores'
     | 'secrets';
 </script>
 
@@ -23,6 +24,7 @@
   import type { Door } from './furniture';
   import { MALL_ZONES } from './mall';
   import { closestFirst, type Rooms } from './minimap';
+  import ChoreList from './ChoreList.svelte';
   import EventCards from './EventCards.svelte';
   import MoodPicker from './MoodPicker.svelte';
   import MusicNow from './MusicNow.svelte';
@@ -95,6 +97,7 @@
     { id: 'lights', name: 'Lights', icon: 'icon-[mdi--lava-lamp]', color: 'bg-fuchsia-600' },
     { id: 'tv', name: 'TV', icon: 'icon-[mdi--television]', color: 'bg-rose-600' },
     { id: 'tickets', name: 'Tickets', icon: 'icon-[mdi--ticket]', color: 'bg-yellow-700' },
+    { id: 'chores', name: 'Chores', icon: 'icon-[mdi--broom]', color: 'bg-teal-600' },
     { id: 'secrets', name: '???', icon: 'icon-[mdi--help]', color: 'bg-neutral-800' }
   ];
   // Older plugins have no movie nights nor moods
@@ -104,6 +107,7 @@
         (id !== 'tv' || !place) &&
         (id !== 'secrets' || visitors.hasSecrets) &&
         (id !== 'tickets' || visitors.movieNights) &&
+        (id !== 'chores' || visitors.chores) &&
         (id !== 'lights' || visitors.mood !== null)
     )
   );
@@ -318,6 +322,13 @@ side, `phonePlayer` knows how big all of this is. The TV app leaves at once, or 
             <h3 class="font-semibold">Discord events</h3>
             <EventCards events={visitors.events} />
           {/if}
+        {:else if app === 'chores' && visitors.chores}
+          <ChoreList
+            chores={visitors.chores}
+            bedrooms={visitors.bedrooms}
+            ownUserId={authStore.user?.user_id}
+            {ontravel}
+          />
         {:else if app === 'secrets'}
           <PhoneSecrets card={visitors.secrets} />
         {:else if app === 'tv'}

@@ -381,7 +381,7 @@ export const BED = { width: 1.7, length: 2.2 };
 // From the ground to the top of the mattress, by what's picked for `bed`
 export const MATTRESS_HEIGHTS = [0.55, 0.55, 0.62, 0.62, 0.24, 0.32, 0.62, 0.62];
 
-const mattressOf = (bedroom: Bedroom) =>
+export const mattressOf = (bedroom: Bedroom) =>
   MATTRESS_HEIGHTS[choiceOf(bedroom, 'bed')] ?? MATTRESS_HEIGHTS[0];
 
 /** How someone lies in a bed: where their feet are, what they lie on, and where they'd look to */
