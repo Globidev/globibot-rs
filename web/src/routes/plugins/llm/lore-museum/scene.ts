@@ -83,7 +83,8 @@ import {
   type HouseZone,
   TRIPODS,
   isChristmas,
-  WHEEL_SPOT
+  WHEEL_SPOT,
+  EASEL
 } from './house';
 import {
   buildDoner,
@@ -310,6 +311,14 @@ import { CABLE_DISTANCE, loudnessAt } from './cable';
 import { createCableScreen } from './cable-screen';
 import { choreAt, createChores, isAtChoreBoard, type Chore, type Chores } from './chores';
 import { createChoreThings } from './chore-things';
+import {
+  createEasel,
+  isNearEasel,
+  placeOnEasel,
+  pointOnEasel,
+  shownPainting,
+  type Paintings
+} from './easel';
 import { pickCustomer, type Errand, type ErrandNow, type Customer, type Place } from './errands';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
@@ -510,12 +519,19 @@ type Callbacks = {
   onfoosball: (at: number, kicks: boolean) => void;
   foosball: () => { game: FoosballGame | null; moment: FoosballMoment | null };
   claw: () => { isPlaying: boolean; triesLeft: number; drop: ClawDrop | null };
+  /** Of the easel */
+  paintings: () => Paintings | null;
+  paintedAt: ReadonlyMap<number, number>;
+  takePainted: (id: number, isNew: boolean) => { lines: Line[]; isAll: boolean } | null;
+  /** Ours, while we're at it. The pen draws there then */
+  ownPainting: () => number | null;
   /** We could draw on the whiteboard, or not anymore */
   onnearboard: (isNear: boolean) => void;
   /** Null when we aren't drawing */
   pen: () => Pen | null;
   takeDrawn: () => { lines: Line[]; isAll: boolean };
-  ondraw: (line: Line & { is_new: boolean }) => void;
+  /** On the whiteboard, or on one of our own drawings */
+  ondraw: (line: Line & { is_new: boolean }, painting: number | null) => void;
   /** With how well the claw is above its prize, from 0 to 1 */
   ondropclaw: (drop: { x: number; z: number; prize: Plushie | null; accuracy: number }) => void;
   /** Our connection, by which games know us */
@@ -619,6 +635,8 @@ export type Reach = {
   /** The one to do here */
   chore: Chore | null;
   choreBoard: boolean;
+  /** To draw something of our own */
+  easel: boolean;
   ideas: boolean;
   events: boolean;
   marquee: boolean;
@@ -675,6 +693,7 @@ export type Use =
   | 'boxing'
   | 'laserTag'
   | 'whiteboard'
+  | 'easel'
   | 'jukebox'
   | 'cookbook'
   | 'chore'
@@ -717,7 +736,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.115.1';
+const MUSEUM_VERSION = '1.116.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1288,6 +1307,8 @@ export function createLoreMuseum(
   const whiteboard = createWhiteboard();
   house.group.add(whiteboard.group);
   let isAtBoard = false;
+  // From further away, or through the walls, nobody can tell what's on it
+  const EASEL_SEEN = 30;
   // Ours, while the button is down
   let penLine: ReturnType<typeof createPenLine> | null = null;
   function updateWhiteboard(now: number) {
@@ -1302,14 +1323,44 @@ export function createLoreMuseum(
     penLine?.update(now);
   }
 
+  const easel = createEasel();
+  house.group.add(easel.group);
+  // The one that's drawn on it
+  let onEasel: number | null = null;
+  function updateEasel() {
+    const paintings = callbacks.paintings();
+    easel.group.visible = paintings !== null;
+    const { x, z } = visitor.position;
+    if (!paintings || Math.hypot(x - EASEL.x, z - EASEL.z) > EASEL_SEEN) return;
+    const own = callbacks.ownPainting();
+    const shown = shownPainting(paintings, callbacks.paintedAt, Date.now());
+    const id = own ?? shown?.painting.id ?? null;
+    if (own !== null) easel.write('Yours: nobody else can touch it');
+    else if (!shown) easel.write('A drawing of your own? Yours could be here');
+    else if (shown.isBusy) easel.write(`✏️ ${shown.painting.artist.username} is drawing…`);
+    else easel.write(`by ${shown.painting.artist.username}`);
+    if (id === null) {
+      if (onEasel !== null) easel.redraw([]);
+      onEasel = null;
+      return;
+    }
+    const painted = callbacks.takePainted(id, id !== onEasel);
+    // The one before stays until it's there
+    if (!painted) return;
+    if (painted.isAll) easel.redraw(painted.lines);
+    else painted.lines.forEach(easel.draw);
+    onEasel = id;
+  }
+
   /** True when it's on the board */
   function drawTo(event: PointerEvent): boolean {
-    const at = pointOnBoard(rayOf(event));
+    const isOnEasel = callbacks.ownPainting() !== null;
+    const at = (isOnEasel ? pointOnEasel : pointOnBoard)(rayOf(event));
     if (!at || !penLine) return false;
     const line = penLine.add(at);
-    if (line) whiteboard.draw(line);
+    if (line) (isOnEasel ? easel : whiteboard).draw(line);
     // Others see who draws
-    pointing = { at: placeOnBoard(at), secondsLeft: 0.6 };
+    pointing = { at: (isOnEasel ? placeOnEasel : placeOnBoard)(at), secondsLeft: 0.6 };
     return true;
   }
 
@@ -2623,6 +2674,7 @@ export function createLoreMuseum(
       cookbook: isFree && isAtCookbook(),
       chore: isFree ? closeChore() : null,
       choreBoard: isFree && isNearChoreBoard(),
+      easel: isFree && isAtEasel(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
       events: isFree && isAtEventBoard(),
       marquee: isFree && insideId === null && isAtMarquee(visitor.position),
@@ -2668,6 +2720,10 @@ export function createLoreMuseum(
     const host = bedrooms[number ?? -1]?.member.user_id;
     return host === callbacks.ownMember()?.user_id ? null : number;
   };
+  const isAtEasel = () =>
+    insideId === null &&
+    callbacks.paintings() !== null &&
+    isNearEasel(visitor.position.x, visitor.position.z);
   const isNearChoreBoard = () =>
     insideId === null && callbacks.chores() !== null && isAtChoreBoard(visitor.position);
   const closeChore = () => {
@@ -2757,6 +2813,7 @@ export function createLoreMuseum(
     }
     if (nearCabinet !== null) return 'arcade';
     if (nearTable !== null) return 'table';
+    if (isAtEasel()) return 'easel';
     if (isAtBoard) return 'whiteboard';
     if (isAtJukebox()) return 'jukebox';
     if (isAtCookbook()) return 'cookbook';
@@ -2800,6 +2857,7 @@ export function createLoreMuseum(
     else if (use === 'table' && nearTable !== null)
       callbacks.onselect({ type: 'table', table: nearTable });
     else if (use === 'whiteboard') callbacks.onselect({ type: 'whiteboard' });
+    else if (use === 'easel') callbacks.onselect({ type: 'easel' });
     else if (use === 'mirror') callbacks.onselect({ type: 'mirror' });
     else if (use === 'counter') {
       const counter = closeCounter();
@@ -3271,7 +3329,8 @@ export function createLoreMuseum(
       return;
     }
     if (!hover || press || isWriting || isWatching || now - hoveredAt < HOVER_MS) return;
-    const isOnBoard = callbacks.pen() !== null && pointOnBoard(rayOf(hover)) !== null;
+    const pointOnIt = callbacks.ownPainting() === null ? pointOnBoard : pointOnEasel;
+    const isOnBoard = callbacks.pen() !== null && pointOnIt(rayOf(hover)) !== null;
     canvas.style.cursor = isOnBoard ? 'crosshair' : pick(hover)?.target ? 'pointer' : 'grab';
     hover = null;
     hoveredAt = now;
@@ -3336,7 +3395,10 @@ export function createLoreMuseum(
     const pen = callbacks.pen();
     // The other button still looks around
     if (pen && event.button === 0) {
-      penLine = createPenLine(pen, callbacks.ondraw, performance.now());
+      // Where it started, also for what's left of it once the pen is down
+      const painting = callbacks.ownPainting();
+      const ondraw = (line: Line & { is_new: boolean }) => callbacks.ondraw(line, painting);
+      penLine = createPenLine(pen, ondraw, performance.now());
       if (drawTo(event)) return;
       penLine = null;
     }
@@ -5340,6 +5402,7 @@ export function createLoreMuseum(
     updateStage(seconds, now);
     updateInstruments(seconds);
     updateWhiteboard(now);
+    updateEasel();
     ideaBoard.show(callbacks.ideas());
     chores.show(callbacks.chores(), bedrooms);
     eventBoard.show(callbacks.events() ?? [], Date.now() / 1000);

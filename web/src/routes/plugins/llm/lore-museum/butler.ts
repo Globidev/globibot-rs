@@ -199,6 +199,7 @@ const ADVICE = [
   'The darts are to the west. Kindly throw them in that direction only.',
   'Take the elevator down for the Museum of Lore. Everything in it is true, allegedly.',
   'The television accepts clips now. One pastes a link, the others vote. It is democracy, with cats.',
+  'Above the paints in the studio, you can have a drawing of your own, which nobody else can improve. Five of them, even.',
   'There is a whiteboard in the studio, past the dining table. Everyone draws on it at once. The results speak for themselves.',
   'The jukebox has radios now. FIP is civilised. The others may be found with its search, at your own risk.',
   'People have discovered that they can jump on the couches. And the dining table. I have ordered plastic covers.',

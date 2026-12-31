@@ -205,9 +205,7 @@ const PENDANTS = [
   [TABLE_SPOT.x, TABLE_SPOT.z - 1.2],
   [TABLE_SPOT.x, TABLE_SPOT.z + 1.2],
   [BILLIARDS_SPOT.x - 0.7, BILLIARDS_SPOT.z],
-  [BILLIARDS_SPOT.x + 0.7, BILLIARDS_SPOT.z],
-  [PAINT_TABLE.x - 0.9, PAINT_TABLE.z],
-  [PAINT_TABLE.x + 0.9, PAINT_TABLE.z]
+  [BILLIARDS_SPOT.x + 0.7, BILLIARDS_SPOT.z]
 ];
 /** From the house to the edge of the large pool */
 const TERRACE_STRINGS = [-16, -10, -4, 2, 8, 14].map((x) => ({

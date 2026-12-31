@@ -39,6 +39,7 @@ mod nightly_lore;
 mod openrouter;
 mod orders;
 mod outfits;
+mod paintings;
 mod parkour;
 mod personalities;
 mod pets;
@@ -94,6 +95,7 @@ use openrouter::{
     ContentPart, Message as LlmMessage, Role, TextContentPart, ToolOutput, UrlCitation,
 };
 use outfits::{OUTFITS_KEY, Outfits};
+use paintings::{PAINTINGS_KEY, Paintings};
 use parking_lot::{Mutex, RwLock};
 use parkour::{Climbs, PARKOUR_KEY};
 use personalities::{PersonalityPrompt, personality_names};
@@ -248,6 +250,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the whiteboard")?
             .unwrap_or_default();
+        let paintings = storage
+            .get_opt::<Paintings>(PAINTINGS_KEY)
+            .await
+            .context("Failed to load the drawings of the easel")?
+            .unwrap_or_default();
         let ideas = storage
             .get_opt::<Ideas>(IDEAS_KEY)
             .await
@@ -316,6 +323,7 @@ async fn main() -> anyhow::Result<()> {
             best_laps,
             climbs,
             whiteboard,
+            paintings,
             shooting_records,
             laser_records,
             purses,
@@ -562,6 +570,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let save_paintings = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let paintings = museum.changed_paintings().await;
+                if let Err(err) = storage.set(PAINTINGS_KEY, &paintings).await {
+                    tracing::error!("Failed to save the drawings of the easel: {err:?}");
+                }
+            }
+        }
+    };
+
     let save_chat_log = {
         let museum = Arc::clone(&plugin.inner.museum);
         let mut storage = storage.clone();
@@ -789,6 +810,9 @@ async fn main() -> anyhow::Result<()> {
         _ = save_whiteboard => {
             tracing::info!("Whiteboard saving task has shut down");
         },
+        _ = save_paintings => {
+            tracing::info!("Easel saving task has shut down");
+        },
         _ = save_chat_log => {
             tracing::info!("Chat log saving task has shut down");
         },
@@ -879,7 +903,7 @@ async fn save_lore(plugin: &LlmPlugin, storage: &mut RedisStorage) {
 
 /// What the house saves a bit after it changes, for the last changes not to be lost
 async fn save_house(museum: &Museum, storage: &mut RedisStorage) {
-    let (bedrooms, outfits, whiteboard, chat_log) = museum.saved_later();
+    let (bedrooms, outfits, whiteboard, paintings, chat_log) = museum.saved_later();
     if let Err(err) = storage.set(BEDROOMS_KEY, &bedrooms).await {
         tracing::error!("Failed to save the bedrooms: {err:?}");
     }
@@ -888,6 +912,9 @@ async fn save_house(museum: &Museum, storage: &mut RedisStorage) {
     }
     if let Err(err) = storage.set(WHITEBOARD_KEY, &whiteboard).await {
         tracing::error!("Failed to save the whiteboard: {err:?}");
+    }
+    if let Err(err) = storage.set(PAINTINGS_KEY, &paintings).await {
+        tracing::error!("Failed to save the drawings of the easel: {err:?}");
     }
     if let Err(err) = storage.set(CHAT_LOG_KEY, &chat_log).await {
         tracing::error!("Failed to save the chat of the house: {err:?}");
@@ -2142,6 +2169,7 @@ impl LlmPlugin {
         best_laps: BestLaps,
         climbs: Climbs,
         whiteboard: Whiteboard,
+        paintings: Paintings,
         shooting_records: shooting::Records,
         laser_records: laser_tag::Records,
         purses: Purses,
@@ -2252,6 +2280,7 @@ impl LlmPlugin {
                 best_laps,
                 climbs,
                 whiteboard,
+                paintings,
                 shooting_records,
                 laser_records,
                 purses,

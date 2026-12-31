@@ -97,6 +97,7 @@ export type Target =
   | { type: 'counter'; counter: Counter }
   // To draw on
   | { type: 'whiteboard' }
+  | { type: 'easel' }
   // For a group photo
   | { type: 'tripod'; tripod: number }
   // To watch the TV

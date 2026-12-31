@@ -124,6 +124,16 @@ export function createPenLine(
 const PANELS = 4;
 const PANEL_WIDTH = PIXELS.width / PANELS;
 
+/** Also a dot, when there's only one point */
+export function drawLine(context: CanvasRenderingContext2D, { color, width, points }: Line) {
+  context.strokeStyle = COLORS[color]?.color ?? '#000000';
+  context.lineWidth = width;
+  context.beginPath();
+  context.moveTo(points[0], points[1]);
+  for (let k = 0; k < points.length; k += 2) context.lineTo(points[k], points[k + 1]);
+  context.stroke();
+}
+
 export function createWhiteboard() {
   const panels = Array.from({ length: PANELS }, () => {
     const { canvas, context } = newCanvas(PANEL_WIDTH, PIXELS.height);
@@ -161,19 +171,14 @@ export function createWhiteboard() {
   const group = place({ ...WHITEBOARD, rotationY: -Math.PI / 2 }, [...pictures, frame, neon]);
   setTarget(group, { type: 'whiteboard' });
 
-  function draw({ color, width, points }: Line) {
+  function draw(line: Line) {
+    const { width, points } = line;
     const xs = points.filter((_, i) => i % 2 === 0);
     const [left, right] = [Math.min(...xs) - width, Math.max(...xs) + width];
     panels.forEach(({ context, texture }, i) => {
       if (right < i * PANEL_WIDTH || left > (i + 1) * PANEL_WIDTH) return;
       context.setTransform(1, 0, 0, 1, -i * PANEL_WIDTH, 0);
-      context.strokeStyle = COLORS[color]?.color ?? '#000000';
-      context.lineWidth = width;
-      context.beginPath();
-      context.moveTo(points[0], points[1]);
-      // Also a dot, when there's only one
-      for (let k = 0; k < points.length; k += 2) context.lineTo(points[k], points[k + 1]);
-      context.stroke();
+      drawLine(context, line);
       texture.needsUpdate = true;
     });
   }

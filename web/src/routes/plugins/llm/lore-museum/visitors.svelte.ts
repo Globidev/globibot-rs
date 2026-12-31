@@ -32,6 +32,7 @@ import type { Trivia, TriviaNow } from './trivia';
 import type { DartsGame } from './darts';
 import type { FoosballGame, FoosballMoment } from './foosball';
 import { loadChannels, type Cable, type Channel } from './cable';
+import type { Paintings } from './easel';
 import { addTo, type Drawn, type Line, type Stroke, type Whiteboard } from './whiteboard';
 import {
   type CasinoAction,
@@ -233,6 +234,7 @@ type ServerMessage =
       has_butler?: boolean;
       hosts?: Host[];
       has_whiteboard?: boolean;
+      paintings?: Paintings;
       ideas?: Idea[];
       /** Null until they were read, undefined from older versions */
       events?: DiscordEvent[] | null;
@@ -252,6 +254,11 @@ type ServerMessage =
   | ({ type: 'drawn' } & Drawn)
   | { type: 'erased'; ids: number[] }
   | { type: 'whiteboard_changed' }
+  | { type: 'paintings_changed'; paintings: Paintings }
+  | { type: 'painting'; painting: number; whiteboard: Whiteboard }
+  | ({ type: 'painted'; painting: number } & Drawn)
+  | { type: 'paint_erased'; painting: number; ids: number[] }
+  | { type: 'painting_changed'; painting: number }
   | { type: 'idea_changed'; id: number; idea: Idea | null }
   | { type: 'can_answer_ideas' }
   | { type: 'events_changed'; events: DiscordEvent[] }
@@ -462,6 +469,19 @@ export function connectVisitors(onlorechange: () => void) {
   let lastHost: { host: Host; at: number } | null = null;
   // Whether the plugin knows about it
   let hasWhiteboard = $state(false);
+  // Of the easel. Null from an older plugin
+  let paintings = $state.raw<Paintings | null>(null);
+  /** What's on the ones we showed. Without strokes until they come, `drawn` is null to draw it all */
+  type Canvas = { strokes: Stroke[] | null; drawn: Line[] | null };
+  const canvases = new Map<number, Canvas>();
+  let cleared = $state.raw<number[]>([]);
+  const paintedAt = new Map<number, number>();
+  function showPaintings(next: Paintings | null) {
+    for (const id of next?.open ?? []) {
+      if (!paintings?.open.includes(id)) paintedAt.set(id, Date.now());
+    }
+    paintings = next;
+  }
   // Undefined when the plugin doesn't know about them
   let ideas = $state.raw<Idea[] | undefined>(undefined);
   // Of Discord. Null when the plugin doesn't know about them
@@ -599,6 +619,8 @@ export function connectVisitors(onlorechange: () => void) {
       knownTouches = [];
       hosts = [];
       hasWhiteboard = false;
+      showPaintings(null);
+      canvases.clear();
       ideas = undefined;
       events = null;
       movieNights = undefined;
@@ -661,6 +683,8 @@ export function connectVisitors(onlorechange: () => void) {
       // Older plugins only have the butler
       hosts = message.hosts ?? (message.has_butler ? ['butler'] : []);
       hasWhiteboard = message.has_whiteboard ?? false;
+      canvases.clear();
+      showPaintings(message.paintings ?? null);
       ideas = message.ideas;
       events = message.events ?? null;
       movieNights = message.movie_nights;
@@ -806,6 +830,28 @@ export function connectVisitors(onlorechange: () => void) {
       canAnswerIdeas = true;
     } else if (message.type === 'whiteboard_changed') {
       askForWhiteboard();
+    } else if (message.type === 'paintings_changed') {
+      showPaintings(message.paintings);
+    } else if (message.type === 'painting') {
+      const { strokes, can_bring_back } = message.whiteboard;
+      canvases.set(message.painting, { strokes, drawn: null });
+      cleared = cleared.filter((id) => id !== message.painting);
+      if (can_bring_back) cleared = [...cleared, message.painting];
+    } else if (message.type === 'painted') {
+      paintedAt.set(message.painting, Date.now());
+      const canvas = canvases.get(message.painting);
+      const line = canvas?.strokes && addTo(canvas.strokes, message);
+      if (line) canvas.drawn?.push(line);
+    } else if (message.type === 'paint_erased') {
+      const canvas = canvases.get(message.painting);
+      if (!canvas?.strokes) return;
+      canvas.strokes = canvas.strokes.filter(({ id }) => !message.ids.includes(id));
+      canvas.drawn = null;
+    } else if (message.type === 'painting_changed') {
+      // What it was stays there until it comes
+      if (canvases.has(message.painting)) {
+        send({ type: 'show_painting', painting: message.painting });
+      }
     } else if (message.type === 'petted') {
       pets?.set(message.pet, { id: message.id, petted: performance.now() });
     } else if (message.type === 'instruments_changed') {
@@ -1488,6 +1534,38 @@ export function connectVisitors(onlorechange: () => void) {
       return taken;
     },
     draw: (line: Line & { is_new: boolean }) => send({ type: 'draw', line }),
+    get paintings() {
+      return paintings;
+    },
+    /** When each was last drawn on */
+    paintedAt: paintedAt as ReadonlyMap<number, number>,
+    /** The ones whose strokes can come back after they were cleared */
+    get clearedPaintings() {
+      return cleared;
+    },
+    /** Same as `takeDrawn`, for one of the easel. Null until it's there. All of it when it's `new` there */
+    takePainted(id: number, isNew: boolean): { lines: Line[]; isAll: boolean } | null {
+      const canvas = canvases.get(id);
+      if (!canvas) {
+        canvases.set(id, { strokes: null, drawn: null });
+        send({ type: 'show_painting', painting: id });
+        return null;
+      }
+      if (!canvas.strokes) return null;
+      const lines = isNew ? null : canvas.drawn;
+      canvas.drawn = [];
+      return lines ? { lines, isAll: false } : { lines: canvas.strokes, isAll: true };
+    },
+    addPainting: () => send({ type: 'add_painting' }),
+    removePainting: (painting: number) => send({ type: 'remove_painting', painting }),
+    openPainting(painting: number | null) {
+      if (paintings) send({ type: 'open_painting', painting });
+    },
+    paint: (painting: number, line: Line & { is_new: boolean }) =>
+      send({ type: 'paint', painting, line }),
+    undoPainting: (painting: number) => send({ type: 'undo_painting', painting }),
+    wipePainting: (painting: number) => send({ type: 'wipe_painting', painting }),
+    bringBackPainting: (painting: number) => send({ type: 'bring_back_painting', painting }),
     undoDrawing: () => send({ type: 'undo_drawing' }),
     /** All of it, or what one person drew */
     wipeWhiteboard: (by: string | null) => send({ type: 'wipe_whiteboard', by }),

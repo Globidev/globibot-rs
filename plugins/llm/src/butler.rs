@@ -75,7 +75,9 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     further from it. Every other floor has its own jukebox, with its own music: the hall of the \
     bedrooms, the museum, the Arena and the mall. The phone picks music for the floor one is on.
     - East of the dining table, the studio: a whiteboard as wide as the room, on which everyone \
-    draws at once. Whatever is wiped can be brought back. It also has a second TV with couches, \
+    draws at once. Whatever is wiped can be brought back. Above the paints next to it, a smaller board has \
+    drawings of one's own, up to five each, that nobody else can change: it shows whoever is drawing, or \
+    else everyone's, one after the other. It also has a second TV with couches, \
     which works like the one of the cinema, with its own channel and queue.
     - The terrace, with a large pool to swim in: a spiral slide, a diving board for cannonballs, \
     floats to sit in (a duck, a flamingo), and a bridge to dive under. \

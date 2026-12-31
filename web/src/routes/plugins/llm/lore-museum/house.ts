@@ -88,6 +88,7 @@ export const HOUSE_ZONES = [
   { name: 'Kitchen', x: 29, z: -5, yaw: -0.6 },
   { name: 'Dining', x: 16, z: 6, yaw: 0 },
   { name: 'Studio TV', x: 28.5, z: 4.2, yaw: 0 },
+  { name: 'Easel', x: 36.6, z: 1.2, yaw: 0 },
   { name: 'Whiteboard', x: 34.6, z: 6.75, yaw: -Math.PI / 2 },
   { name: 'Hall of Fame', x: 17.5, z: -10.6, yaw: 0 },
   { name: 'Terrace', x: -8, z: 22, yaw: Math.PI },
@@ -245,6 +246,8 @@ export const BEANBAG_SPOTS: Spot[] = [
 export const WHITEBOARD = { x: STUDIO.right - 0.05, y: 2.35, z: 6.75, width: 12.8, height: 3.2 };
 /** With what's needed to paint, along the north wall of the studio */
 export const PAINT_TABLE = { x: 36.6, z: STUDIO.north + 0.55, width: 3.6, depth: 0.8 };
+/** The middle of the drawing, on the wall above the paints, see `easel.ts` */
+export const EASEL = { x: PAINT_TABLE.x, y: 2.75, z: STUDIO.north + 0.06, width: 3.3, height: 2.2 };
 export const PILLAR_SPOTS: Spot[] = [-8.5, 8.5].map((x) => ({ x, y: 0, z: 0.6, rotationY: 0 }));
 export const POPCORN_SPOT: Spot = { x: -7.4, y: 0, z: -14, rotationY: 0 };
 /** Of the curveball, instead of the popcorn on the day of the Slop-Off. Not in front of its board for

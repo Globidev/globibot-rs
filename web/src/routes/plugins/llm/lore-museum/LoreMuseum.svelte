@@ -725,6 +725,7 @@
     cookbook: false,
     chore: null,
     choreBoard: false,
+    easel: false,
     ideas: false,
     events: false,
     marquee: false,
@@ -1111,6 +1112,41 @@
   let isNearBoard = $state(false);
   let wantsToDraw = $state(false);
   let isDrawing = $derived(wantsToDraw && isNearBoard && visitors.hasWhiteboard);
+  // Our own drawings, on the easel
+  let wantsToPaint = $state(false);
+  let ownPaintings = $derived(
+    (visitors.paintings?.list ?? []).filter(
+      ({ artist }) => artist.user_id === authStore.user?.user_id
+    )
+  );
+  // The latest one until we pick another
+  let pickedPainting = $state<number | null>(null);
+  let painting = $derived(
+    wantsToPaint && reach.easel
+      ? (ownPaintings.find(({ id }) => id === pickedPainting) ?? ownPaintings.at(-1))
+      : undefined
+  );
+  let isPainting = $derived(painting !== undefined);
+  let paintingId = $derived(painting?.id ?? null);
+  function startPainting() {
+    if (ownPaintings.length === 0) visitors.addPainting();
+    wantsToPaint = true;
+  }
+  function newPainting() {
+    const empty = ownPaintings.find(({ is_empty }) => is_empty);
+    pickedPainting = empty?.id ?? null;
+    if (!empty) visitors.addPainting();
+  }
+  $effect(() => {
+    if (!reach.easel) wantsToPaint = false;
+  });
+  $effect(() => {
+    const id = paintingId;
+    if (id === null) return;
+    // The list changes with it: only for another drawing
+    untrack(() => visitors.openPainting(id));
+    return () => untrack(() => visitors.openPainting(null));
+  });
   let pen = $state.raw<Pen>({ color: 1, width: WIDTHS[1].width });
 
   let isNearDarts = $state(false);
@@ -1168,6 +1204,7 @@
       !isDecorating &&
       !isTryingOn &&
       !isDrawing &&
+      !isPainting &&
       !isPlayingDarts &&
       !isTriviaShown &&
       !hasKaraoke &&
@@ -1454,6 +1491,11 @@
               if (isNearBoard && visitors.hasWhiteboard) wantsToDraw = !wantsToDraw;
               return;
             }
+            if (target.type === 'easel') {
+              if (isPainting) wantsToPaint = false;
+              else if (reach.easel) startPainting();
+              return;
+            }
             if (target.type === 'boxing') {
               if (reach.ring) joinBoxing();
               return;
@@ -1528,9 +1570,16 @@
             isNearBoard = isNear;
             wantsToDraw = false;
           },
-          pen: () => (isDrawing ? pen : null),
+          pen: () => (isDrawing || isPainting ? pen : null),
+          paintings: () => visitors.paintings,
+          paintedAt: visitors.paintedAt,
+          takePainted: visitors.takePainted,
+          ownPainting: () => paintingId,
           takeDrawn: visitors.takeDrawn,
-          ondraw: visitors.draw,
+          ondraw: (line, painting) => {
+            if (painting === null) visitors.draw(line);
+            else visitors.paint(painting, line);
+          },
           onneardarts: (isNear) => (isNearDarts = isNear),
           instruments: () => visitors.instruments,
           onputdown: visitors.putDownInstrument,
@@ -2093,6 +2142,7 @@
     else if (isPickingMusic) wantsMusic = false;
     else if (isPickingMood) wantsMood = false;
     else if (isDrawing) wantsToDraw = false;
+    else if (isPainting) wantsToPaint = false;
     else if (isPhoneShown) putPhoneAway();
     else if (ownInstrument !== null) putDownInstrument();
     else if (reach.zoom) museum?.putBinocularsDown();
@@ -2394,7 +2444,15 @@
         run: houseButton(() => joinTable(table))
       });
     }
-    if (isNearBoard && visitors.hasWhiteboard && !isDrawing) {
+    if (reach.easel && !isPainting && !isDrawing) {
+      add({
+        use: 'easel',
+        icon: 'icon-[mdi--palette]',
+        name: ownPaintings.length === 0 ? 'Make a drawing of your own' : 'Go on with your drawings',
+        run: houseButton(startPainting)
+      });
+    }
+    if (isNearBoard && visitors.hasWhiteboard && !isDrawing && !isPainting) {
       add({
         use: 'whiteboard',
         icon: 'icon-[mdi--brush]',
@@ -2676,6 +2734,7 @@
       hasRemote ||
       isPickingMood ||
       isDrawing ||
+      isPainting ||
       isPlayingDarts ||
       playedCabinet !== null ||
       playedTable !== null ||
@@ -2763,6 +2822,15 @@
     if (isDrawing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       visitors.undoDrawing();
+      return;
+    }
+    if (
+      paintingId !== null &&
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === 'z'
+    ) {
+      event.preventDefault();
+      visitors.undoPainting(paintingId);
       return;
     }
     if (!areKeysForMuseum() || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -3295,6 +3363,7 @@
       isPlayingDarts ||
       playedTable ||
       isDrawing ||
+      isPainting ||
       hasKaraoke ||
       isTriviaShown ||
       playedCabinet !== null
@@ -4054,6 +4123,19 @@
             {visitors}
             bind:pen
             onleave={() => (wantsToDraw = false)}
+            onaction={() => museumDialog.focus()}
+          />
+        {:else if painting}
+          <WhiteboardPanel
+            {visitors}
+            bind:pen
+            easel={{
+              painting,
+              own: ownPaintings,
+              onpick: (id) => (pickedPainting = id),
+              onnew: newPainting
+            }}
+            onleave={() => (wantsToPaint = false)}
             onaction={() => museumDialog.focus()}
           />
         {/if}

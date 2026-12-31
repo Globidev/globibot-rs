@@ -117,9 +117,23 @@ impl Whiteboard {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.strokes.is_empty()
+    }
+
     /// `visitor` is their connection. Also returns the strokes that made space for it
     pub fn draw(
         &mut self,
+        visitor: u64,
+        member: &DiscordProfile,
+        line: &Line,
+    ) -> Option<(Drawn, Vec<u64>)> {
+        self.draw_up_to(MAX_POINTS, visitor, member, line)
+    }
+
+    pub fn draw_up_to(
+        &mut self,
+        max_points: usize,
         visitor: u64,
         member: &DiscordProfile,
         line: &Line,
@@ -173,10 +187,10 @@ impl Whiteboard {
 
         // ponytail: counted again with every line, a few thousand strokes at most
         let total = self.strokes.iter().map(Stroke::weight).sum::<usize>();
-        let kept = if total > MAX_POINTS {
-            MAX_POINTS - FREED_POINTS
+        let kept = if total > max_points {
+            max_points - FREED_POINTS
         } else {
-            MAX_POINTS
+            max_points
         };
         let mut excess = total;
         let gone = self

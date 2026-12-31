@@ -64,6 +64,7 @@ use crate::{
     movie_nights::{Film, Link, MovieNights, Night, Plan},
     orders::{self, Orders},
     outfits::{Outfit, Outfits},
+    paintings::{self, Paintings},
     parkour::{self, Climbs},
     pets::{self, Pets},
     photos::{self, Photos},
@@ -161,6 +162,7 @@ pub struct Museum {
     best_laps_changed: Notify,
     climbs_changed: Notify,
     whiteboard_changed: Notify,
+    paintings_changed: Notify,
     ideas_changed: Notify,
     movie_nights_changed: Notify,
     /// Who answers the ideas
@@ -285,6 +287,7 @@ struct People {
     /// By `Host`
     listeners: [Listener; Host::ALL.len()],
     whiteboard: Whiteboard,
+    paintings: Paintings,
     ideas: Ideas,
     movie_nights: MovieNights,
     /// Of Discord. `None` until they were read once
@@ -892,6 +895,32 @@ enum FromVisitor {
         by: Option<UserId>,
     },
     BringBackDrawing,
+    /// One of the easel. Only they get it, see [`paintings`]
+    ShowPainting {
+        painting: u32,
+    },
+    AddPainting,
+    RemovePainting {
+        painting: u32,
+    },
+    /// The one they're at, `None` when they put the pen down
+    OpenPainting {
+        painting: Option<u32>,
+    },
+    Paint {
+        painting: u32,
+        line: whiteboard::Line,
+    },
+    /// Their last stroke
+    UndoPainting {
+        painting: u32,
+    },
+    WipePainting {
+        painting: u32,
+    },
+    BringBackPainting {
+        painting: u32,
+    },
     /// Of the music room, by index in the website's list
     TakeInstrument {
         instrument: u8,
@@ -967,6 +996,7 @@ enum ToVisitor<'a> {
         has_butler: bool,
         /// Same for the whiteboard. It's only sent to who asks for it: it's big
         has_whiteboard: bool,
+        paintings: paintings::View<'a>,
         ideas: Vec<&'a Idea>,
         movie_nights: Vec<&'a Night>,
         /// Same for what was said before
@@ -1025,6 +1055,27 @@ enum ToVisitor<'a> {
     },
     /// A lot changed: who wants to see it has to ask again
     WhiteboardChanged,
+    PaintingsChanged {
+        paintings: paintings::View<'a>,
+    },
+    /// All of one, only to who asks for it
+    Painting {
+        painting: u32,
+        whiteboard: whiteboard::View<'a>,
+    },
+    Painted {
+        painting: u32,
+        #[serde(flatten)]
+        drawn: whiteboard::Drawn,
+    },
+    PaintErased {
+        painting: u32,
+        ids: Vec<u64>,
+    },
+    /// Who shows it has to ask again
+    PaintingChanged {
+        painting: u32,
+    },
     IdeaChanged {
         id: u32,
         /// `None` when it's gone
@@ -1319,6 +1370,7 @@ impl Museum {
         best_laps: BestLaps,
         climbs: Climbs,
         whiteboard: Whiteboard,
+        paintings: Paintings,
         shooting_records: shooting::Records,
         laser_records: laser_tag::Records,
         purses: Purses,
@@ -1378,6 +1430,7 @@ impl Museum {
                 instruments: Instruments::default(),
                 listeners: Host::ALL.map(Listener::new),
                 whiteboard,
+                paintings,
                 chat_log,
                 secrets,
                 ideas,
@@ -1408,6 +1461,7 @@ impl Museum {
             best_laps_changed: Notify::new(),
             climbs_changed: Notify::new(),
             whiteboard_changed: Notify::new(),
+            paintings_changed: Notify::new(),
             ideas_changed: Notify::new(),
             movie_nights_changed: Notify::new(),
             admin_id,
@@ -1561,6 +1615,13 @@ impl Museum {
         self.people.lock().whiteboard.clone()
     }
 
+    /// Same for the ones of the easel
+    pub async fn changed_paintings(&self) -> Paintings {
+        self.paintings_changed.notified().await;
+        tokio::time::sleep(SAVE_WHITEBOARD_AFTER).await;
+        self.people.lock().paintings.clone()
+    }
+
     /// Same for what was said
     pub async fn changed_chat_log(&self) -> ChatLog {
         self.chat_log_changed.notified().await;
@@ -1569,12 +1630,13 @@ impl Museum {
     }
 
     /// Everything that isn't saved right after it changes
-    pub fn saved_later(&self) -> (Bedrooms, Outfits, Whiteboard, ChatLog) {
+    pub fn saved_later(&self) -> (Bedrooms, Outfits, Whiteboard, Paintings, ChatLog) {
         let people = self.people.lock();
         (
             people.bedrooms.clone(),
             people.outfits.clone(),
             people.whiteboard.clone(),
+            people.paintings.clone(),
             people.chat_log.clone(),
         )
     }
@@ -2765,6 +2827,65 @@ impl Museum {
         self.whiteboard_changed.notify_one();
     }
 
+    fn paint(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
+        let People {
+            visitors,
+            paintings,
+            ..
+        } = people;
+        if !visitors.contains_key(&id) {
+            return;
+        }
+        let user_id = member.user_id;
+        // Of the list
+        let has_changed = match message {
+            FromVisitor::AddPainting => paintings.add(member),
+            FromVisitor::RemovePainting { painting } => paintings.remove(*painting, user_id),
+            FromVisitor::OpenPainting { painting } => paintings.open(id, user_id, *painting),
+            FromVisitor::Leave => paintings.open(id, user_id, None),
+            &FromVisitor::Paint { painting, ref line } => {
+                let Some((drawn, gone, is_first)) = paintings.draw(id, member, painting, line)
+                else {
+                    return;
+                };
+                self.send(ToVisitor::Painted { painting, drawn });
+                if !gone.is_empty() {
+                    self.send(ToVisitor::PaintErased {
+                        painting,
+                        ids: gone,
+                    });
+                }
+                is_first
+            }
+            &FromVisitor::UndoPainting { painting } => {
+                let Some((stroke, is_empty)) = paintings.undo(user_id, painting) else {
+                    return;
+                };
+                let ids = vec![stroke];
+                self.send(ToVisitor::PaintErased { painting, ids });
+                is_empty
+            }
+            &(FromVisitor::WipePainting { painting }
+            | FromVisitor::BringBackPainting { painting }) => {
+                let has_changed = match message {
+                    FromVisitor::WipePainting { .. } => paintings.wipe(user_id, painting),
+                    _ => paintings.bring_back(user_id, painting),
+                };
+                if has_changed {
+                    self.send(ToVisitor::PaintingChanged { painting });
+                }
+                has_changed
+            }
+            _ => return,
+        };
+        if has_changed {
+            self.send(ToVisitor::PaintingsChanged {
+                paintings: paintings.view(),
+            });
+        }
+        self.paintings_changed.notify_one();
+    }
+
     fn plan_movies(
         &self,
         id: u64,
@@ -2845,6 +2966,16 @@ impl Museum {
         let people = self.people.lock();
         let whiteboard = people.whiteboard.view();
         ToVisitor::Whiteboard { whiteboard }.to_json()
+    }
+
+    fn painting(&self, painting: u32) -> Option<Utf8Bytes> {
+        let people = self.people.lock();
+        let whiteboard = people.paintings.board(painting)?;
+        let all = ToVisitor::Painting {
+            painting,
+            whiteboard,
+        };
+        Some(all.to_json())
     }
 
     pub fn slop_off_changed(&self) {
@@ -3039,6 +3170,7 @@ impl Museum {
             hosts: Host::ALL,
             has_butler: true,
             has_whiteboard: true,
+            paintings: people.paintings.view(),
             ideas: people.ideas.all(ideas::now()),
             movie_nights: people.movie_nights.all(unix_now()),
             has_chat_log: true,
@@ -3073,6 +3205,7 @@ impl Museum {
         self.serve(id, member, &message, &mut people);
         self.do_chores(id, member, &message, &mut people);
         self.draw(id, member, &message, &mut people);
+        self.paint(id, member, &message, &mut people);
         self.hear_idea(id, member, &message, &mut people);
         self.plan_movies(id, member, &message, &mut people);
         let People {
@@ -3424,7 +3557,15 @@ impl Museum {
             | FromVisitor::Draw { .. }
             | FromVisitor::UndoDrawing
             | FromVisitor::WipeWhiteboard { .. }
-            | FromVisitor::BringBackDrawing => {}
+            | FromVisitor::BringBackDrawing
+            | FromVisitor::ShowPainting { .. }
+            | FromVisitor::AddPainting
+            | FromVisitor::RemovePainting { .. }
+            | FromVisitor::OpenPainting { .. }
+            | FromVisitor::Paint { .. }
+            | FromVisitor::UndoPainting { .. }
+            | FromVisitor::WipePainting { .. }
+            | FromVisitor::BringBackPainting { .. } => {}
             FromVisitor::Pet { pet } => {
                 if visitors.contains_key(&id) && pets.pet(pet, id, Instant::now()) {
                     self.send(ToVisitor::Petted { pet, id });
@@ -3574,6 +3715,12 @@ impl Museum {
                             // it has
                             if matches!(message, FromVisitor::ShowWhiteboard) {
                                 send(socket, Message::Text(self.whiteboard())).await?;
+                            }
+                            // Same
+                            if let FromVisitor::ShowPainting { painting } = message
+                                && let Some(painting) = self.painting(painting)
+                            {
+                                send(socket, Message::Text(painting)).await?;
                             }
                             // Same
                             if matches!(message, FromVisitor::ShowChatLog) {
@@ -3755,6 +3902,7 @@ mod tests {
             BestLaps::default(),
             Climbs::default(),
             Whiteboard::default(),
+            Paintings::default(),
             shooting::Records::default(),
             laser_tag::Records::default(),
             Purses::default(),
@@ -4778,7 +4926,7 @@ mod tests {
         let museum = museum();
         assert!(!museum.say_restarting(), "to nobody");
         museum.say_back();
-        assert!(museum.saved_later().3.lines().is_empty());
+        assert!(museum.saved_later().4.lines().is_empty());
 
         let (_, mut messages) = museum.join(1);
         let moves = json!({ "type": "move", "pose": pose(1.0) });
@@ -4787,11 +4935,11 @@ mod tests {
         assert!(museum.say_restarting());
         let told = parse(&messages.try_recv().unwrap());
         assert_eq!(told["type"], "butler_said");
-        assert!(museum.saved_later().3.is_restarting());
+        assert!(museum.saved_later().4.is_restarting());
         // Only once
         museum.say_back();
         museum.say_back();
-        assert_eq!(museum.saved_later().3.lines().len(), 2);
+        assert_eq!(museum.saved_later().4.lines().len(), 2);
     }
 
     #[tokio::test]
@@ -5110,6 +5258,39 @@ mod tests {
         assert_eq!(board["whiteboard"]["strokes"][0]["by"], "7");
         museum.receive(1, &member(), message(json!({ "type": "undo_drawing" })));
         assert_eq!(next(), json!({ "type": "erased", "ids": [1] }));
+    }
+
+    #[test]
+    fn everyone_has_their_own_drawings() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(1);
+        let mut next = || -> Value { serde_json::from_str(&messages.try_recv().unwrap()).unwrap() };
+        let line = json!({ "is_new": true, "color": 2, "width": 10, "points": [1, 2, 3, 4] });
+        let enter = json!({ "type": "move", "pose": pose(1.0) });
+        for sent in [enter, json!({ "type": "add_painting" })] {
+            museum.receive(1, &member(), message(sent));
+        }
+        assert_eq!(next()["type"], "entered");
+        assert_eq!(next()["paintings"]["list"][0]["is_empty"], true);
+        for sent in [
+            json!({ "type": "open_painting", "painting": 1 }),
+            json!({ "type": "paint", "painting": 1, "line": line }),
+        ] {
+            museum.receive(1, &member(), message(sent));
+        }
+        assert_eq!(next()["paintings"]["open"], json!([1]));
+        let painted = next();
+        assert_eq!(
+            (&painted["type"], &painted["painting"], &painted["from"]),
+            (&json!("painted"), &json!(1), &json!(0))
+        );
+        assert_eq!(next()["paintings"]["list"][0]["is_empty"], false);
+        let shown = parse(&museum.painting(1).unwrap());
+        assert_eq!(shown["whiteboard"]["strokes"][0]["color"], 2);
+        assert!(museum.painting(2).is_none());
+        // Whoever leaves puts the pen down
+        museum.receive(1, &member(), message(json!({ "type": "leave" })));
+        assert_eq!(next()["paintings"]["open"], json!([]));
     }
 
     #[test]
