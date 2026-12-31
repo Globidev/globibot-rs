@@ -154,6 +154,8 @@ type State = {
   lastSaid: { id: number; text: string } | null;
   // For a while, for reasons of its own
   catFollowsUs?: boolean;
+  /** By this visitor: one of the chores */
+  dogWalker?: number | null;
   pigeonNods?: boolean;
 };
 
@@ -267,6 +269,7 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
 
   return {
     group,
+    dogAt: (): Point => pets[DOG].body.position,
     /** The closest one we can reach */
     near(own: Point): number | null {
       let best: number | null = null;
@@ -279,7 +282,16 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
     },
     update(
       seconds: number,
-      { now, follows, placeOf, own, lastSaid, catFollowsUs = false, pigeonNods = false }: State
+      {
+        now,
+        follows,
+        placeOf,
+        own,
+        lastSaid,
+        catFollowsUs = false,
+        dogWalker = null,
+        pigeonNods = false
+      }: State
     ) {
       const clock = Date.now() / 1000;
       const owners = pets.map((pet, index) => {
@@ -304,7 +316,9 @@ export function createPets(onsound: (pet: number, distance: number) => void) {
       const isPetted = (index: number) => now - pets[index].petted < 3000 && pets[index].times > 0;
       for (const pet of walkers) {
         // The cat follows nobody, or nearly
-        const owner = pet.index === CAT ? (catFollowsUs ? own : null) : owners[pet.index];
+        const walked = dogWalker === null ? null : placeOf(dogWalker);
+        const owner =
+          pet.index === CAT ? (catFollowsUs ? own : null) : (walked ?? owners[pet.index]);
         moveWalker(pet, seconds, clock, owner, isPetted(pet.index));
       }
       moveParrot(seconds, clock, owners[PARROT]);

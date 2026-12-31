@@ -112,6 +112,9 @@ export const ALLEY_COUCHES: Spot[] = BALL_RETURNS.map(({ z }) =>
 /** With the shoes to rent */
 export const SHOE_COUNTER = { ...spot(ALLEY.left + 7, -6.4), width: 5, depth: 0.7 };
 
+/** With the spare pins, which someone has to set up: one of the chores */
+export const PIN_CRATE = spot(-29.4, -25.8);
+
 /** Lamp posts on both sides of the way to the circuit, with lights hanging across it */
 // Not closer to the elevator: they'd be in front of the laser tag
 export const LAMP_POSTS: Spot[] = [-5, 5, 15].flatMap((z) => [spot(-5.6, z), spot(5.6, z)]);
@@ -264,6 +267,7 @@ export const ARENA_FURNITURE: Rect[] = [
   ...BALL_RETURNS.map((at) => around(at, BALL_RETURN.length, BALL_RETURN.width)),
   ...ALLEY_COUCHES.map((at) => ({ ...footprint(at, 3, 0.9), top: 0.45 })),
   around(SHOE_COUNTER, SHOE_COUNTER.width, SHOE_COUNTER.depth),
+  around(PIN_CRATE, 0.9, 0.6),
   ...LAMP_POSTS.map((at) => around(at, 0.4, 0.4)),
   ...[...AVENUE_BENCHES, ...RING_BENCHES].map((at) => ({ ...footprint(at, 1.7, 0.6), top: 0.48 })),
   ...PADDOCK_BENCHES.map((at) => ({ ...around(at, 1.7, 0.6), top: 0.48 })),

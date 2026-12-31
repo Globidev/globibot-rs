@@ -309,6 +309,8 @@ import {
 import { CABLE_DISTANCE, loudnessAt } from './cable';
 import { createCableScreen } from './cable-screen';
 import { choreAt, createChores, isAtChoreBoard, type Chore, type Chores } from './chores';
+import { createChoreThings } from './chore-things';
+import { pickCustomer, type Errand, type ErrandNow, type Customer, type Place } from './errands';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import { createCasino, type CasinoAction, type CasinoNow } from './casino';
@@ -420,6 +422,9 @@ type Callbacks = {
   /** Null from an older plugin */
   chores: () => Chores | null;
   onchore: (chore: Chore) => void;
+  /** The one we're doing on foot */
+  errand: () => Errand | null;
+  onerrand: (now: ErrandNow) => void;
   /** We got up from the bed of this bedroom */
   onleavebed: (number: number) => void;
   /** What we hold from now on, by index in `SNACKS`. Null once it's empty */
@@ -712,7 +717,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.114.0';
+const MUSEUM_VERSION = '1.115.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1182,8 +1187,9 @@ export function createLoreMuseum(
   }
   const shop = createShop();
   const chores = createChores();
+  const choreThings = createChoreThings();
   house.group.add(shop.group, createKitchen(), chores.ground);
-  scene.add(chores.beds);
+  scene.add(chores.beds, choreThings.group);
   const puffs = createPuffs();
   scene.add(puffs.group);
   // By visitor, for how long they're still gone
@@ -2665,7 +2671,9 @@ export function createLoreMuseum(
   const isNearChoreBoard = () =>
     insideId === null && callbacks.chores() !== null && isAtChoreBoard(visitor.position);
   const closeChore = () => {
-    const chores = insideId === null && !isSwimming ? callbacks.chores() : null;
+    // One at a time
+    const isBusy = isSwimming || callbacks.errand() !== null;
+    const chores = insideId === null && !isBusy ? callbacks.chores() : null;
     const isBedFree = (number: number) =>
       callbacks.others().every(({ pose }) => pose.rest == null || !isNearBed(number, pose));
     return (
@@ -2675,10 +2683,48 @@ export function createLoreMuseum(
         callbacks.ownId(),
         visitor.position,
         bedroomNumber,
-        bedroomNumber !== null && isBedFree(bedroomNumber)
+        bedroomNumber !== null && isBedFree(bedroomNumber),
+        pets.dogAt()
       )
     );
   };
+  /** Who a doner can be for: the others, then who lives here, without an id */
+  const customers = (): Customer[] =>
+    [
+      ...positions().flatMap(({ id, x, z, username }) =>
+        id === null ? [] : [{ id, x, z, name: username }]
+      ),
+      ...[
+        { name: 'Sir Globington', group: butler.group },
+        { name: 'Sal', group: pizzeria.sal }
+      ].map(({ name, group }) => ({ id: null, x: group.position.x, z: group.position.z, name }))
+    ].filter((person) => floorAt(person) === 'house');
+  /** For what's carried, or the net. Ours are below what we see */
+  const handsOf = (id: number): THREE.Vector3 | null => {
+    if (id === callbacks.ownId()) {
+      return new THREE.Vector3(0.3, -0.42, -0.95).applyEuler(camera.rotation).add(camera.position);
+    }
+    const body = characters.get(id)?.group;
+    return body ? body.localToWorld(new THREE.Vector3(0.2, 1, -0.4)) : null;
+  };
+  let shownErrand = '';
+  function updateErrand() {
+    const errand = callbacks.errand();
+    let goals: Place[] = [];
+    if (errand) {
+      const now = errand.update(performance.now(), {
+        own: visitor.position,
+        dog: pets.dogAt(),
+        people: customers(),
+        lostItem: callbacks.chores()?.lost?.item ?? null
+      });
+      goals = now.goals;
+      const key = JSON.stringify([now.text, now.secondsLeft, now.result]);
+      if (key !== shownErrand) callbacks.onerrand(now);
+      shownErrand = key;
+    } else shownErrand = '';
+    choreThings.show(callbacks.chores(), goals, handsOf, performance.now() / 1000);
+  }
   const isAtEventBoard = () =>
     insideId === null && callbacks.events() !== null && isAtEvents(visitor.position);
   const isAtCookbook = () =>
@@ -5368,8 +5414,10 @@ export function createLoreMuseum(
       own: visitor.position,
       lastSaid: callbacks.lastSaid(),
       catFollowsUs: secrets.catFollowsUs() && floorAt(visitor.position) === 'house',
+      dogWalker: callbacks.chores()?.doing.find(({ kind }) => kind === 'walk')?.id ?? null,
       pigeonNods: secrets.pigeonNods()
     });
+    updateErrand();
     shop.update(reducedMotion.matches ? 0 : now / 1000, []);
     for (const jukebox of jukeboxes)
       jukebox.update(reducedMotion.matches ? 0 : now / 1000, callbacks.music());
@@ -5624,6 +5672,7 @@ export function createLoreMuseum(
         group ? [{ name, emoji, x: group.position.x, z: group.position.z }] : []
       ),
     errandDoing: () => errandDoing,
+    donerCustomer: () => pickCustomer(visitor.position, customers()),
     /** The live stream of the first TV, for our phone */
     streamSource: stream.source,
     streamProblem: stream.problem,

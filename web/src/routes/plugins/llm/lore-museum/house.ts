@@ -299,6 +299,13 @@ export const SPEAKER_POLES: Spot[] = [TERRACE.left + 0.6, TERRACE.right - 0.6].m
   z: TERRACE.south - 0.6,
   rotationY: Math.atan2(-x, -14)
 }));
+/** For the walk of the dog, see `errands.ts` */
+export const HYDRANTS = [
+  { x: 13.6, z: 16.6 },
+  { x: -17.4, z: 25.8 },
+  { x: -17.4, z: 40.4 },
+  { x: 19, z: 38.6 }
+];
 /** The machines people walk between, and what's on the platform: all of it faces the train */
 export const TICKET_GATES = [16.55, 18.55, 20.55].map((z) => ({ x: 21.3, z }));
 export const STATION_PILLARS = [24.4, 30, 35.6].map((x) => ({ x, z: STATION.north + 0.6 }));
@@ -394,6 +401,7 @@ export const HOUSE_FURNITURE: Rect[] = [
   ...TRIPODS.map((spot) => around(spot, 0.4, 0.4)),
   around(PERCH_SPOT, 0.46, 0.46),
   ...SPEAKER_POLES.map((spot) => around(spot, 0.3, 0.3)),
+  ...HYDRANTS.map((spot) => around(spot, 0.4, 0.4)),
   around(PAINT_TABLE, PAINT_TABLE.width, PAINT_TABLE.depth),
   // Nobody goes behind the counter
   {

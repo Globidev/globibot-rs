@@ -1,25 +1,42 @@
-// The chores of the house, for a few chips: the dishes in the kitchen, the beds of others, and what
-// the pigeons leave on the terrace. The llm plugin (`chores.rs`) says what there is to do and pays,
-// `ChorePanel.svelte` has the small games. Here is what these need, and what it all looks like
+// The chores of the house, for a few chips. The llm plugin (`chores.rs`) says what there is to do and
+// pays, `ChorePanel.svelte` has the small games, `errands.ts` what's done on foot. Here is what these
+// need, and what the first ones look like: the others are in `chore-things.ts`
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { BED_SPOT, inBedroom, isNearBed, mattressOf, type Bedrooms } from './bedrooms';
+import { BED_SPOT, inBedroom, inFrontOf, isNearBed, mattressOf, type Bedrooms } from './bedrooms';
 import { box, canvasTexture, disposeGroup, mergeBoxes, newCanvas, setTarget } from './furniture';
 import type { Spot } from './geometry';
-import { ISLAND, KITCHEN } from './house';
+import { PIN_CRATE } from './arena';
+import { LOST_PLACES } from './errands';
+import { ISLAND, KITCHEN, SHOP_DEPTH, SHOP_SPOT } from './house';
 
 export type Chore =
   | { kind: 'plate' }
   /** By index in `DROPPING_SPOTS` */
   | { kind: 'dropping'; spot: number }
   /** Of the bedroom with this number */
-  | { kind: 'bed'; number: number };
+  | { kind: 'bed'; number: number }
+  /** By index in `RUBBISH_SPOTS` */
+  | { kind: 'rubbish'; spot: number }
+  /** Of the dog */
+  | { kind: 'walk' }
+  /** To a visitor, or to someone who lives there when it's null */
+  | { kind: 'doner'; to: number | null }
+  | { kind: 'pins' }
+  | { kind: 'lost' };
 /** Same as in the llm plugin */
 export type Chores = {
   /** In the sink */
   plates: number;
   droppings: number[];
   beds: number[];
+  /** An older plugin has none of these */
+  rubbish?: number[];
+  doners?: number;
+  is_dog_bored?: boolean;
+  has_pins?: boolean;
+  /** By index in `LOST_ITEMS` and `LOST_PLACES` */
+  lost?: { item: number; place: number } | null;
   /** By visitor: nobody else can do these */
   doing: ({ id: number } & Chore)[];
   /** Of today, the best first */
@@ -28,7 +45,16 @@ export type Chores = {
 export type ChoreDone = { id: number; chore: Chore; chips: number };
 
 // Same as in the llm plugin
-export const PAY = { plate: 3, dropping: 5, bed: 10 };
+export const PAY: Record<Chore['kind'], number> = {
+  plate: 3,
+  dropping: 5,
+  rubbish: 5,
+  doner: 8,
+  pins: 8,
+  bed: 10,
+  walk: 10,
+  lost: 10
+};
 export const CHIPS_PER_DAY = 50;
 const MAX_PLATES = 12;
 export const DROPPING_SPOTS = [
@@ -43,6 +69,37 @@ export const DROPPING_SPOTS = [
   [15, 43.2],
   [11, 17]
 ].map(([x, z]) => ({ x, z }));
+/** In the pools, close enough to the edge. Not where the floats and the slide are */
+export const RUBBISH_SPOTS = [
+  [6.6, 21],
+  [10.4, 23.8],
+  [15, 23.9],
+  [-4.4, 30.4],
+  [8, 30.4],
+  [16.4, 36.4],
+  [6.4, 39.4],
+  [-4.4, 39]
+].map(([x, z]) => ({ x, z }));
+export const rubbishAt = (spot: number, seconds: number) => ({
+  x: RUBBISH_SPOTS[spot].x + 0.5 * Math.sin(seconds * 0.21 + spot * 2),
+  z: RUBBISH_SPOTS[spot].z + 0.5 * Math.cos(seconds * 0.17 + spot * 3)
+});
+const NET_REACH = 3.6;
+/** Where the bossman leaves the doners to bring to people: at the end of his counter */
+export const DONER_PASS: Spot = {
+  ...inFrontOf(SHOP_SPOT, 0.8, SHOP_DEPTH - 0.38),
+  y: 1.05,
+  rotationY: SHOP_SPOT.rotationY
+};
+/** Played in `ChorePanel.svelte` */
+export const isPlayed = (
+  chore: Chore | null
+): chore is Extract<Chore, { kind: 'plate' | 'bed' | 'pins' }> =>
+  chore?.kind === 'plate' || chore?.kind === 'bed' || chore?.kind === 'pins';
+/** Only takes to stay there for a moment */
+export const isQuick = (chore: Chore | null) =>
+  chore?.kind === 'dropping' || chore?.kind === 'rubbish';
+
 /** The plugin doesn't believe who is faster than about that */
 export const LEAST_CHORE_MS = 1500;
 
@@ -67,9 +124,11 @@ export function choreAt(
   ownId: number | null,
   position: Point,
   bedroom: number | null,
-  isBedFree: boolean
+  isBedFree: boolean,
+  dog: Point | null = null
 ): Chore | null {
   const others = chores.doing.filter(({ id }) => id !== ownId);
+  const isFree = (kind: Chore['kind']) => others.every((chore) => chore.kind !== kind);
   if (isAtSink(position)) {
     const washed = others.filter(({ kind }) => kind === 'plate').length;
     return chores.plates > washed ? { kind: 'plate' } : null;
@@ -79,22 +138,50 @@ export function choreAt(
     const isMessy = chores.beds.includes(bedroom) && !isTaken && isBedFree;
     return isMessy && isNearBed(bedroom, position) ? { kind: 'bed', number: bedroom } : null;
   }
-  const spot = chores.droppings.find(
-    (spot) =>
-      DROPPING_SPOTS[spot] &&
-      distance(position, DROPPING_SPOTS[spot]) < 1.8 &&
-      !others.some((chore) => chore.kind === 'dropping' && chore.spot === spot)
-  );
-  return spot === undefined ? null : { kind: 'dropping', spot };
+  const lost = LOST_PLACES[chores.lost?.place ?? -1];
+  if (lost && distance(position, lost) < 1.8 && isFree('lost')) return { kind: 'lost' };
+  const brought = others.filter(({ kind }) => kind === 'doner').length;
+  if ((chores.doners ?? 0) > brought && distance(position, DONER_PASS) < 1.8) {
+    return { kind: 'doner', to: null };
+  }
+  if (chores.has_pins && distance(position, PIN_CRATE) < 1.9 && isFree('pins')) {
+    return { kind: 'pins' };
+  }
+  // The closest one of each
+  const closest = (kind: 'dropping' | 'rubbish', left: number[], spots: Point[], reach: number) => {
+    const [spot] = left
+      .filter(
+        (spot) =>
+          spots[spot] &&
+          distance(position, spots[spot]) < reach &&
+          !others.some((chore) => chore.kind === kind && chore.spot === spot)
+      )
+      .toSorted((a, b) => distance(position, spots[a]) - distance(position, spots[b]));
+    return spot === undefined ? null : { kind, spot };
+  };
+  const nearby =
+    closest('dropping', chores.droppings, DROPPING_SPOTS, 1.8) ??
+    closest('rubbish', chores.rubbish ?? [], RUBBISH_SPOTS, NET_REACH);
+  if (nearby) return nearby;
+  // Last: he may lie next to any of these
+  const isBored = chores.is_dog_bored && dog && distance(position, dog) < 2;
+  return isBored && isFree('walk') ? { kind: 'walk' } : null;
 }
 
 export const isSameChore = (a: Chore | null, b: Chore | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 export function choreLine(chore: Chore, chips: number, earned: number): string {
-  const what = { plate: '🍽️ Spotless', dropping: '🐦 All clean', bed: '🛏️ Like in a hotel' }[
-    chore.kind
-  ];
+  const what = {
+    plate: '🍽️ Spotless',
+    dropping: '🐦 All clean',
+    bed: '🛏️ Like in a hotel',
+    rubbish: '🦆 Got it',
+    walk: '🐕 The best walk of his life',
+    doner: '🥙 Still warm',
+    pins: '🎳 Straight as soldiers',
+    lost: '🔎 Back where it belongs'
+  }[chore.kind];
   if (chips > 0) return `${what}: +${chips} chips (${earned} of ${CHIPS_PER_DAY} today)`;
   return earned >= CHIPS_PER_DAY
     ? `${what}. You have all your chips for today, this one was for love`
@@ -133,13 +220,17 @@ export function scrub(
 }
 export const isClean = (stains: Stain[]) => stains.every(({ left }) => left === 0);
 
-export const BED_STEPS = ['Pull the sheet', 'Tuck the corners', 'Fluff the pillows'];
+/** What to do at each step, in these games. A miss in the bowling alley knocks a row over */
+export const STEPS = {
+  bed: ['Pull the sheet', 'Tuck the corners', 'Fluff the pillows'],
+  pins: ['The back row, four pins', 'Three pins', 'Two pins', 'The one in front']
+};
 const SWING_MS = 1000;
 /** From 0 to 1 and back */
 export const markerAt = (ms: number) => 1 - Math.abs(1 - ((ms / SWING_MS) % 2));
 /** Where it has to be. Smaller at each step */
 export function zoneOf(step: number, random = Math.random) {
-  const width = 0.3 - step * 0.06;
+  const width = 0.3 - step * 0.05;
   return { from: 0.45 + random() * (0.5 - width), width };
 }
 
@@ -208,7 +299,12 @@ export function createChores() {
         chores.plates,
         chores.droppings.length,
         owners,
-        chores.helpers
+        chores.helpers,
+        chores.rubbish?.length,
+        chores.doners,
+        chores.is_dog_bored,
+        chores.has_pins,
+        chores.lost
       ]);
       if (boardKey === shownBoard) return;
       shownBoard = boardKey;
@@ -237,42 +333,45 @@ function drawBoard(context: CanvasRenderingContext2D, chores: Chores, owners: st
   context.textBaseline = 'middle';
   context.textAlign = 'center';
   line('🧽 CHORES', width / 2, 62, '800 66px', '#f5f5f0', width - 60);
-  const rows = [
+  const rows: [string, string, number, number][] = [
     ['🍽️', 'Dirty plates', chores.plates, PAY.plate],
     ['🛏️', 'Beds to make', owners.length, PAY.bed],
     ['🐦', 'Pigeon business', chores.droppings.length, PAY.dropping]
-  ] as const;
-  rows.forEach(([emoji, name, count, pay], i) => {
-    const y = 160 + i * 92;
-    context.textAlign = 'left';
-    line(emoji, 34, y, '400 48px', '#ffffff', 70);
-    line(name, 112, y - 14, '700 40px', count > 0 ? '#f5f5f0' : '#7f9186', 400);
-    line(`${pay} chips each`, 112, y + 24, '500 26px', '#a9bdb0', 400);
-    context.textAlign = 'right';
-    line(
-      count > 0 ? `${count}` : '✓',
-      width - 40,
-      y,
-      '800 62px',
-      count > 0 ? '#fbbf24' : '#4ade80',
-      120
+  ];
+  if (chores.rubbish) {
+    rows.push(
+      ['🦆', 'Things in the pool', chores.rubbish.length, PAY.rubbish],
+      ['🥙', 'Doners to bring', chores.doners ?? 0, PAY.doner],
+      ['🐕', 'Walk the dog', chores.is_dog_bored ? 1 : 0, PAY.walk],
+      ['🎳', 'Pins to set up', chores.has_pins ? 1 : 0, PAY.pins],
+      ['🔎', 'Lost property', chores.lost ? 1 : 0, PAY.lost]
     );
+  }
+  rows.forEach(([emoji, name, count, pay], i) => {
+    const y = 134 + i * 46;
+    const isLeft = count > 0;
+    context.textAlign = 'left';
+    line(emoji, 34, y, '400 32px', '#ffffff', 60);
+    line(name, 92, y, '700 34px', isLeft ? '#f5f5f0' : '#7f9186', 330);
+    context.textAlign = 'right';
+    line(`${pay} chips`, width - 110, y, '500 26px', '#a9bdb0', 130);
+    line(isLeft ? `${count}` : '✓', width - 40, y, '800 38px', isLeft ? '#fbbf24' : '#4ade80', 60);
   });
   context.strokeStyle = '#5c7365';
   context.lineWidth = 3;
   context.setLineDash([12, 10]);
   context.beginPath();
-  context.moveTo(34, 425);
-  context.lineTo(width - 34, 425);
+  context.moveTo(34, 494);
+  context.lineTo(width - 34, 494);
   context.stroke();
   context.setLineDash([]);
   context.textAlign = 'center';
-  line("Today's help", width / 2, 470, '700 40px', '#fde68a', width - 60);
+  line("Today's help", width / 2, 536, '700 40px', '#fde68a', width - 60);
   if (chores.helpers.length === 0) {
-    line('Nobody. The butler sighs.', width / 2, 580, '500 34px', '#a9bdb0', width - 60);
+    line('Nobody. The butler sighs.', width / 2, 630, '500 34px', '#a9bdb0', width - 60);
   }
   chores.helpers.slice(0, 5).forEach(({ member, chips }, i) => {
-    const y = 540 + i * 56;
+    const y = 592 + i * 46;
     context.textAlign = 'left';
     line(member.username, 40, y, '600 36px', '#f5f5f0', 440);
     context.textAlign = 'right';

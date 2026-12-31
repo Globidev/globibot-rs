@@ -1,5 +1,6 @@
-//! The chores of the Movie House, for a few chips: the dishes, the beds of others, and what the
-//! pigeons leave on the terrace. They pile up by the clock. The website has the small game of each,
+//! The chores of the Movie House, for a few chips: the dishes, the beds of others, what the pigeons
+//! leave on the terrace, what floats in the pool, the walk of the dog, doners to bring to someone,
+//! the pins of the bowling alley and what's lost. They pile up by the clock. The website has the small game of each,
 //! this decides what there is to do, and what it pays: at most [`CHIPS_PER_DAY`] a day.
 
 use std::{
@@ -22,11 +23,21 @@ const MAX_PLATES: u8 = 12;
 /// How many places pigeons have on the terrace. Same on the website
 const DROPPING_SPOTS: u8 = 10;
 const BEDS_PER_DAY: usize = 4;
+/// Where things float in the pool. Same on the website
+const RUBBISH_SPOTS: u8 = 8;
+/// For the bossman's customers who can't come. Same on the website
+const MAX_DONERS: u8 = 3;
+/// What can be lost, and where it can be found. Same on the website
+const LOST_ITEMS: u8 = 7;
+const LOST_PLACES: u8 = 10;
 /// In seconds
 const PLATE_EVERY: u64 = 15 * 60;
 const DROPPING_EVERY: u64 = 20 * 60;
-/// Someone who doesn't finish leaves it to others
-const GIVEN_UP_AFTER: Duration = Duration::from_secs(60);
+const RUBBISH_EVERY: u64 = 20 * 60;
+const DONER_EVERY: u64 = 10 * 60;
+const WALK_EVERY: u64 = 60 * 60;
+const PINS_EVERY: u64 = 60 * 60;
+const LOST_EVERY: u64 = 30 * 60;
 
 pub const CHORES_KEY: &str = "latest";
 
@@ -42,6 +53,20 @@ pub enum Chore {
     Bed {
         number: u16,
     },
+    /// By index in the website's list
+    Rubbish {
+        spot: u8,
+    },
+    /// Of the dog
+    Walk,
+    /// To a visitor, or to someone who lives there when it's `None`. The website picks who
+    Doner {
+        to: Option<u64>,
+    },
+    /// Of the bowling alley
+    Pins,
+    /// Back to where it belongs
+    Lost,
 }
 
 impl Chore {
@@ -50,8 +75,24 @@ impl Chore {
         match self {
             Chore::Plate => 3,
             Chore::Dropping { .. } => 5,
-            Chore::Bed { .. } => 10,
+            Chore::Rubbish { .. } => 5,
+            Chore::Doner { .. } | Chore::Pins => 8,
+            Chore::Bed { .. } | Chore::Walk | Chore::Lost => 10,
         }
+    }
+
+    /// Whoever isn't done by then leaves it to others. A bit more than on the website
+    fn given_up_after(self) -> Duration {
+        Duration::from_secs(match self {
+            Chore::Walk => 190,
+            Chore::Lost => 250,
+            _ => 60,
+        })
+    }
+
+    /// There can be many of these, but one of any other
+    fn is_same_as(self, other: Chore) -> bool {
+        self == other || matches!((self, other), (Chore::Doner { .. }, Chore::Doner { .. }))
     }
 
     /// Nobody is that fast. A bit less than on the website
@@ -59,7 +100,9 @@ impl Chore {
     fn takes(self) -> Duration {
         Duration::from_millis(match self {
             Chore::Plate => 1_000,
-            Chore::Dropping { .. } | Chore::Bed { .. } => 1_200,
+            Chore::Dropping { .. } | Chore::Bed { .. } | Chore::Rubbish { .. } => 1_200,
+            Chore::Doner { .. } | Chore::Lost | Chore::Pins => 2_500,
+            Chore::Walk => 6_000,
         })
     }
 }
@@ -72,8 +115,16 @@ struct Helper {
     done: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct LostItem {
+    /// Both by index in the website's lists
+    item: u8,
+    place: u8,
+}
+
 /// What's saved. Times are in seconds since 1970, days too, in UTC
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Saved {
     plates: u8,
     plated_at: u64,
@@ -82,6 +133,17 @@ pub struct Saved {
     dropped_at: u64,
     /// By number of the bedroom
     beds: BTreeSet<u16>,
+    /// By index in the website's list
+    rubbish: BTreeSet<u8>,
+    littered_at: u64,
+    doners: u8,
+    grilled_at: u64,
+    is_dog_bored: bool,
+    walked_at: u64,
+    has_pins: bool,
+    pins_at: u64,
+    lost: Option<LostItem>,
+    lost_at: u64,
     day: u64,
     helpers: BTreeMap<UserId, Helper>,
 }
@@ -111,10 +173,38 @@ pub struct View<'a> {
     plates: u8,
     droppings: &'a BTreeSet<u8>,
     beds: &'a BTreeSet<u16>,
+    rubbish: &'a BTreeSet<u8>,
+    doners: u8,
+    is_dog_bored: bool,
+    has_pins: bool,
+    lost: Option<LostItem>,
     /// Nobody else can do these
     doing: Vec<Doing>,
     /// Today's, the best first
     helpers: Vec<&'a Helper>,
+}
+
+/// In places by index, of which there are `count`, at random. Returns whether there are more
+fn scatter(taken: &mut BTreeSet<u8>, count: u8, more: u64) -> bool {
+    let free = (0..count).filter(|spot| !taken.contains(spot));
+    let spots = free.choose_multiple(&mut rand::rng(), more.min(count.into()) as usize);
+    let is_more = !spots.is_empty();
+    taken.extend(spots);
+    is_more
+}
+
+/// Same for what only has a number
+fn add(count: &mut u8, max: u8, more: u64) -> bool {
+    let before = *count;
+    *count = more.saturating_add(before.into()).min(max.into()) as u8;
+    *count != before
+}
+
+/// Whether there was one
+fn take_one(count: &mut u8) -> bool {
+    let left = count.checked_sub(1);
+    *count = left.unwrap_or(0);
+    left.is_some()
 }
 
 /// How many times something happened since `since`, which moves on by as much
@@ -137,6 +227,11 @@ impl Chores {
             plates: self.saved.plates,
             droppings: &self.saved.droppings,
             beds: &self.saved.beds,
+            rubbish: &self.saved.rubbish,
+            doners: self.saved.doners,
+            is_dog_bored: self.saved.is_dog_bored,
+            has_pins: self.saved.has_pins,
+            lost: self.saved.lost,
             doing: (self.doing.iter())
                 .map(|(&id, &(chore, _))| Doing { id, chore })
                 .collect(),
@@ -153,41 +248,51 @@ impl Chores {
         (seconds, now): (u64, Instant),
     ) -> bool {
         let was_doing = self.doing.len();
-        self.doing
-            .retain(|_, (_, since)| now.saturating_duration_since(*since) < GIVEN_UP_AFTER);
+        self.doing.retain(|_, (chore, since)| {
+            now.saturating_duration_since(*since) < chore.given_up_after()
+        });
+        let mut has_changed = self.doing.len() != was_doing;
 
-        let Saved {
-            plates,
-            plated_at,
-            droppings,
-            dropped_at,
-            beds,
-            day,
-            helpers,
-        } = &mut self.saved;
-        let before = (*plates, droppings.len(), beds.clone(), *day);
-        let new_plates = due(plated_at, seconds, PLATE_EVERY);
-        *plates = new_plates
-            .saturating_add((*plates).into())
-            .min(MAX_PLATES.into()) as u8;
-
-        let new_droppings = due(dropped_at, seconds, DROPPING_EVERY);
-        let new_droppings = new_droppings.min(DROPPING_SPOTS.into()) as usize;
-        let clean = (0..DROPPING_SPOTS).filter(|spot| !droppings.contains(spot));
-        let spots = clean.choose_multiple(&mut rand::rng(), new_droppings);
-        droppings.extend(spots);
+        let saved = &mut self.saved;
+        let new = due(&mut saved.plated_at, seconds, PLATE_EVERY);
+        has_changed |= add(&mut saved.plates, MAX_PLATES, new);
+        let new = due(&mut saved.grilled_at, seconds, DONER_EVERY);
+        has_changed |= add(&mut saved.doners, MAX_DONERS, new);
+        let new = due(&mut saved.dropped_at, seconds, DROPPING_EVERY);
+        has_changed |= scatter(&mut saved.droppings, DROPPING_SPOTS, new);
+        let new = due(&mut saved.littered_at, seconds, RUBBISH_EVERY);
+        has_changed |= scatter(&mut saved.rubbish, RUBBISH_SPOTS, new);
+        for (is_there, since, every) in [
+            (&mut saved.is_dog_bored, &mut saved.walked_at, WALK_EVERY),
+            (&mut saved.has_pins, &mut saved.pins_at, PINS_EVERY),
+        ] {
+            if due(since, seconds, every) > 0 && !*is_there {
+                *is_there = true;
+                has_changed = true;
+            }
+        }
+        if due(&mut saved.lost_at, seconds, LOST_EVERY) > 0 && saved.lost.is_none() {
+            saved.lost = Some(LostItem {
+                item: rand::random_range(0..LOST_ITEMS),
+                place: rand::random_range(0..LOST_PLACES),
+            });
+            has_changed = true;
+        }
 
         let rooms: BTreeSet<u16> = rooms.collect();
-        beds.retain(|number| rooms.contains(number));
+        let beds = saved.beds.len();
+        saved.beds.retain(|number| rooms.contains(number));
+        has_changed |= saved.beds.len() != beds;
         let today = seconds / (24 * 60 * 60);
-        if *day != today {
-            *day = today;
-            helpers.clear();
-            let made = rooms.into_iter().filter(|number| !beds.contains(number));
+        if saved.day != today {
+            saved.day = today;
+            saved.helpers.clear();
+            let made = (rooms.into_iter()).filter(|number| !saved.beds.contains(number));
             let messy = made.choose_multiple(&mut rand::rng(), BEDS_PER_DAY);
-            beds.extend(messy);
+            saved.beds.extend(messy);
+            has_changed = true;
         }
-        self.doing.len() != was_doing || before != (*plates, droppings.len(), beds.clone(), *day)
+        has_changed
     }
 
     /// Someone ate from it
@@ -206,17 +311,20 @@ impl Chores {
 
     /// One at a time. Returns whether they can
     pub fn start(&mut self, id: u64, chore: Chore, now: Instant) -> bool {
-        let others =
-            |chore| (self.doing.iter()).filter(move |&(&by, &(c, _))| by != id && c == chore);
-        let is_there = match chore {
-            Chore::Plate => others(chore).count() < self.saved.plates.into(),
-            Chore::Dropping { spot } => {
-                self.saved.droppings.contains(&spot) && others(chore).next().is_none()
-            }
-            Chore::Bed { number } => {
-                self.saved.beds.contains(&number) && others(chore).next().is_none()
-            }
+        let others = (self.doing.iter())
+            .filter(|&(&by, &(other, _))| by != id && other.is_same_as(chore))
+            .count();
+        let count = match chore {
+            Chore::Plate => self.saved.plates.into(),
+            Chore::Doner { .. } => self.saved.doners.into(),
+            Chore::Dropping { spot } => self.saved.droppings.contains(&spot).into(),
+            Chore::Rubbish { spot } => self.saved.rubbish.contains(&spot).into(),
+            Chore::Bed { number } => self.saved.beds.contains(&number).into(),
+            Chore::Walk => self.saved.is_dog_bored.into(),
+            Chore::Pins => self.saved.has_pins.into(),
+            Chore::Lost => self.saved.lost.is_some().into(),
         };
+        let is_there = others < count;
         if is_there {
             self.doing.insert(id, (chore, now));
         }
@@ -241,11 +349,12 @@ impl Chores {
             return None;
         }
         let was_there = match chore {
-            Chore::Plate => {
-                let left = self.saved.plates.checked_sub(1);
-                self.saved.plates = left.unwrap_or(0);
-                left.is_some()
-            }
+            Chore::Plate => take_one(&mut self.saved.plates),
+            Chore::Doner { .. } => take_one(&mut self.saved.doners),
+            Chore::Rubbish { spot } => self.saved.rubbish.remove(&spot),
+            Chore::Walk => std::mem::take(&mut self.saved.is_dog_bored),
+            Chore::Pins => std::mem::take(&mut self.saved.has_pins),
+            Chore::Lost => self.saved.lost.take().is_some(),
             Chore::Dropping { spot } => self.saved.droppings.remove(&spot),
             Chore::Bed { number } => self.saved.beds.remove(&number),
         };
@@ -288,7 +397,15 @@ mod tests {
     fn piles_up_by_the_clock_within_limits() {
         let now = Instant::now();
         let mut chores = Chores::default();
+        // Saved by the first version
+        let saved = r#"{"plates":2,"plated_at":0,"droppings":[1],"dropped_at":0,"beds":[],"day":0,"helpers":{}}"#;
+        chores.saved = serde_json::from_str(saved).unwrap();
         assert!(chores.pile_up(0..6, (START, now)));
+        assert_eq!(chores.saved.rubbish.len(), RUBBISH_SPOTS as usize);
+        assert_eq!(chores.saved.doners, MAX_DONERS);
+        assert!(chores.saved.is_dog_bored && chores.saved.has_pins);
+        let lost = chores.saved.lost.unwrap();
+        assert!(lost.item < LOST_ITEMS && lost.place < LOST_PLACES);
         // Nobody was there for a while
         assert_eq!(chores.saved.plates, MAX_PLATES);
         assert_eq!(chores.saved.droppings.len(), DROPPING_SPOTS as usize);
@@ -356,6 +473,39 @@ mod tests {
     }
 
     #[test]
+    fn errands_take_longer_and_there_can_be_several_doners() {
+        let now = Instant::now();
+        let mut chores = Chores::default();
+        chores.pile_up(0..0, (START, now));
+        let nobody = |_| false;
+        // Whoever they're for
+        for (id, to) in [(1, Some(9)), (2, None), (3, Some(9))] {
+            assert!(chores.start(id, Chore::Doner { to }, now));
+        }
+        assert!(!chores.start(4, Chore::Doner { to: Some(1) }, now));
+        assert!(chores.start(4, Chore::Walk, now) && !chores.start(5, Chore::Walk, now));
+        assert!(chores.start(5, Chore::Lost, now) && chores.start(6, Chore::Pins, now));
+        let later = now + Duration::from_secs(100);
+        assert!(chores.pile_up(0..0, (START, later)));
+        assert_eq!(chores.doing.keys().copied().collect_vec(), [4, 5]);
+        for (id, chore) in [(4, Chore::Walk), (5, Chore::Lost)] {
+            assert_eq!(
+                chores.finish(id, &member(id), nobody, later),
+                Some((chore, 10))
+            );
+            assert!(!chores.start(id, chore, later), "it's done");
+        }
+        assert!(chores.start(1, Chore::Doner { to: None }, later));
+        let later = later + Duration::from_secs(5);
+        let done = chores.finish(1, &member(1), nobody, later);
+        assert_eq!(done, Some((Chore::Doner { to: None }, 8)));
+        assert_eq!(chores.saved.doners, MAX_DONERS - 1);
+        // The dog wants to go out again, an hour later
+        assert!(chores.pile_up(0..0, (START + WALK_EVERY, later)));
+        assert!(chores.start(4, Chore::Walk, later));
+    }
+
+    #[test]
     fn who_gives_up_leaves_it_to_others() {
         let now = Instant::now();
         let mut chores = Chores::default();
@@ -363,7 +513,7 @@ mod tests {
         chores.saved.plates = 1;
         assert!(chores.start(1, Chore::Plate, now));
         assert!(!chores.start(2, Chore::Plate, now), "there's only one");
-        assert!(chores.pile_up(0..0, (START, now + GIVEN_UP_AFTER)));
+        assert!(chores.pile_up(0..0, (START, now + Chore::Plate.given_up_after())));
         assert!(chores.start(2, Chore::Plate, now));
         assert!(chores.stop(2) && !chores.stop(2));
         assert!(!chores.start(

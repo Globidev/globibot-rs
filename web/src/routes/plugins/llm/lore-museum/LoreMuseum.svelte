@@ -93,7 +93,16 @@
   import { GAMES } from './arcade-games';
   import ChoreList from './ChoreList.svelte';
   import ChorePanel from './ChorePanel.svelte';
-  import { choreLine, isSameChore, LEAST_CHORE_MS, PAY, type Chore } from './chores';
+  import {
+    choreLine,
+    isPlayed,
+    isQuick,
+    isSameChore,
+    LEAST_CHORE_MS,
+    PAY,
+    type Chore
+  } from './chores';
+  import { createErrand, failLine, isErrand, LOST_ITEMS, type ErrandNow } from './errands';
   import { DROP_MS, triesLeft } from './claw';
   import type { TableName } from './table-game';
   import KaraokePanel from './KaraokePanel.svelte';
@@ -953,17 +962,27 @@
   // The chores: the one we do, until the plugin says that it's done, or that it isn't ours
   let chore = $state.raw<Chore | null>(null);
   let choreCount = $state(0);
-  let isAtChore = $derived(chore !== null && chore.kind !== 'dropping');
+  let isAtChore = $derived(isPlayed(chore));
+  let errand = $derived(isErrand(chore) ? createErrand(chore, performance.now()) : null);
+  let errandNow = $state.raw<ErrandNow | null>(null);
   let isReadingChores = $state(false);
   let choreNotice = $state<string | null>(null);
   let choreNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let wasAtChore = false;
-  function startChore(next: Chore) {
-    if (isSameChore(chore, next)) return;
+  function noticeChore(line: string) {
+    choreNotice = line;
+    clearTimeout(choreNoticeTimer);
+    choreNoticeTimer = setTimeout(() => (choreNotice = null), 4000);
+  }
+  function startChore(asked: Chore) {
+    const next: Chore =
+      asked.kind === 'doner' ? { ...asked, to: museum?.donerCustomer() ?? null } : asked;
+    if (isErrand(chore) || isSameChore(chore, next)) return;
     chore = next;
+    errandNow = null;
     choreCount++;
     wasAtChore = false;
-    if (next.kind !== 'dropping') museum?.stopWalking();
+    if (isPlayed(next)) museum?.stopWalking();
     visitors.startChore(next);
   }
   function leaveChore() {
@@ -975,15 +994,31 @@
     wasAtChore = true;
     visitors.finishChore();
   }
+  function moveErrand(now: ErrandNow) {
+    if (!isErrand(chore) || errandNow?.result) return;
+    if (now.visited > (errandNow?.visited ?? 0) && settings.hasArcadeSounds) {
+      beep([700, 1100, 0.12]);
+    }
+    errandNow = now;
+    if (now.result === 'done') finishChore();
+    else if (now.result) {
+      noticeChore(failLine(chore.kind, now.result));
+      leaveChore();
+    }
+  }
   $effect(() => {
     const { choreDone: done } = visitors;
     untrack(() => {
-      if (!done || done.id !== visitors.ownId) return;
+      if (!done) return;
+      if (done.chore.kind === 'doner' && done.chore.to === visitors.ownId) {
+        const from = visitors.others().find(({ id }) => id === done.id)?.member.username;
+        noticeChore(`🥙 ${from ?? 'Someone'} brought you a doner`);
+        if (heldDoners === 0) holdDoners(1);
+      }
+      if (done.id !== visitors.ownId) return;
       const ownUserId = authStore.user?.user_id;
       const own = visitors.chores?.helpers.find(({ member }) => member.user_id === ownUserId);
-      choreNotice = choreLine(done.chore, done.chips, own?.chips ?? 0);
-      clearTimeout(choreNoticeTimer);
-      choreNoticeTimer = setTimeout(() => (choreNotice = null), 4000);
+      noticeChore(choreLine(done.chore, done.chips, own?.chips ?? 0));
       if (done.chips > 0 && settings.hasArcadeSounds) beep([900, 1500, 0.12]);
       const wasWashing = chore?.kind === 'plate';
       chore = null;
@@ -1002,12 +1037,12 @@
   });
   // Nothing to play for these: only to stay there
   $effect(() => {
-    if (chore?.kind !== 'dropping') return;
+    if (!isQuick(chore)) return;
     const timer = setTimeout(finishChore, LEAST_CHORE_MS);
     return () => clearTimeout(timer);
   });
   $effect(() => {
-    if (chore?.kind === 'dropping' && !isSameChore(reach.chore, chore)) untrack(leaveChore);
+    if (isQuick(chore) && !isSameChore(reach.chore, chore)) untrack(leaveChore);
   });
 
   // Group photos. Everyone sees the timer
@@ -1515,6 +1550,8 @@
           onpet: visitors.pet,
           chores: () => visitors.chores,
           onchore: startChore,
+          errand: () => errand,
+          onerrand: moveErrand,
           onleavebed: visitors.leaveBed,
           onhold: (snack) => {
             const held = heldSnack(settings.accessories);
@@ -2518,13 +2555,21 @@
       const names = {
         plate: `🍽️ Wash the dishes (${visitors.chores?.plates ?? 0})`,
         dropping: chore ? '🧽 Cleaning…' : '🧽 Clean this up',
-        bed: `🛏️ Make ${isOwn ? 'your' : `${owner?.username ?? 'this'}'s`} bed`
+        bed: `🛏️ Make ${isOwn ? 'your' : `${owner?.username ?? 'this'}'s`} bed`,
+        rubbish: chore ? '🥅 Fishing…' : '🥅 Fish it out',
+        walk: '🐕 Walk the dog',
+        doner: '🥙 Bring a doner to someone',
+        pins: '🎳 Set up the pins',
+        lost: `${LOST_ITEMS[visitors.chores?.lost?.item ?? 0]?.emoji ?? '🔎'} Pick up what someone lost`
       };
       add({
         use: 'chore',
         name: `${names[next.kind]}${isOwn || chore ? '' : `, ${PAY[next.kind]} chips`}`,
         run: houseButton(() => startChore(next))
       });
+    }
+    if (errand) {
+      add({ icon: 'icon-[mdi--close]', name: 'Give up the chore', run: leaveChore });
     }
     if (reach.choreBoard) {
       add({
@@ -3353,6 +3398,13 @@
           📸 {by === visitors.ownId ? 'Your' : `${member.username}'s`} group photo
           {TRIPODS[tripod]?.name ?? 'in the house'}, for the general channel:
           {photoSeconds > 0 ? `${photoSeconds} s` : 'cheese!'}
+        </span>
+      {:else if errand && errandNow}
+        <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">
+          {errandNow.text} ·
+          <span class="tabular-nums" class:text-red-400={errandNow.secondsLeft <= 10}
+            >{errandNow.secondsLeft} s</span
+          >
         </span>
       {:else if actNotice}
         <span class="rounded bg-black/60 px-3 py-2 text-amber-200" role="status">{actNotice}</span>
@@ -4302,7 +4354,7 @@
     </dialog>
   {/if}
 
-  {#if chore && chore.kind !== 'dropping'}
+  {#if isPlayed(chore)}
     {#key choreCount}
       <ChorePanel
         {chore}

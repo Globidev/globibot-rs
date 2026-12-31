@@ -161,6 +161,7 @@ export const { roundSeconds: ROUND_SECONDS, at: butlerAt } = createRound(ROUTE, 
 /** When someone asks him, one after the other */
 const ADVICE = [
   'Short of chips? There are dishes in the kitchen, beds to make upstairs, and pigeons on the terrace. It pays fifty a day. I have done it for free since 1974.',
+  'The dog has not been out today, someone has lost something again, and there is a duck in the pool. The board in the kitchen has the details. It pays.',
   'There are binoculars in the Arena, on the way to the circuit, to watch people fall off the parkour. A screen by its stairs shows what the highest one sees. I look away.',
   'The televisions have cable now. Old cartoons, older computers, and a fireplace that never needs wood. Take a couch and change the channel. For everyone, I am afraid.',
   'Hold Y to dance, bow, or lie down on my clean floor. In the chat, /dance does the same. The dance floor is over there. It has been lonely.',
