@@ -126,6 +126,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     A board in the kitchen and the Chores app of the phone say what there is to do, and who did the most today.
     - Next to the dance floor, in front of whoever arrives, a board on a stand: anyone can pin an idea \
     for the house there, and say which ones of others they want too. Some of them get built.
+    - Next to the door of the terrace, a board of resolutions for the new year: everyone can write one, signed, and \
+    change it later.
     - Above the dance floor, a lit marquee has the next movie night: anyone can plan one there (a title and a time, \
     one each, five at most) and take a free ticket, also with the Tickets app of the phone. Who has one is called on \
     Discord ten minutes before, and when it starts. With a link to a Twitch channel or a YouTube video, \
@@ -143,7 +145,7 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     parrot, who repeats what people write, and a cat who naps by the fire.
     - Keys: E to use what's close, G to slap someone (held, it opens a wheel to hug \
     them, high five them, blow a kiss, pat or poke them instead), Y to dance (held, it opens a wheel to sit on the floor, lie down, \
-    bow, shrug, wave a sparkler and more, also with /dance, /sit, /sparkler... in the chat), R to eat or drink what's in \
+    bow, shrug, wave a sparkler and more, also with /dance, /sit, /sparkler, /lantern to let a sky lantern go, /cheers for a toast... in the chat), R to eat or drink what's in \
     one's hands, M for the map, Escape for the menu.";
 
 const BUTLER: &str = "You are Sir Globington Globsworth, the butler of the Movie House: \

@@ -310,6 +310,7 @@ import { closestCabinet, createArcade, playerSpot, type HighScores } from './arc
 import { createMarquee, isAtMarquee, nightOnSign, type MovieNight } from './movie-nights';
 import { createEventBoard, eventOfTheDay, isAtEvents, type DiscordEvent } from './events';
 import { createIdeaBoard, isAtIdeas, type Idea } from './ideas';
+import { createResolutionBoard, isAtResolutions, type Resolution } from './resolutions';
 import type { Host } from './chat-mentions';
 import { createButler, HEARING_DISTANCE, TALK_DISTANCE } from './butler';
 import { createBilliards, type BilliardsGame, type BilliardsShot } from './billiards';
@@ -466,6 +467,8 @@ type Callbacks = {
   takeSecretHint: () => string | null;
   /** Sorted */
   ideas: () => Idea[];
+  /** Undefined when the plugin doesn't know about them */
+  resolutions: () => Resolution[] | undefined;
   /** Of Discord. Null when the plugin doesn't know */
   events: () => DiscordEvent[] | null;
   /** Null without it */
@@ -658,6 +661,7 @@ export type Reach = {
   /** To draw something of our own */
   easel: boolean;
   ideas: boolean;
+  resolutions: boolean;
   events: boolean;
   marquee: boolean;
   /** The board of the Slop-Off is what we look at, `game` is whose, by user */
@@ -719,6 +723,7 @@ export type Use =
   | 'chore'
   | 'choreBoard'
   | 'ideas'
+  | 'resolutions'
   | 'events'
   | 'marquee'
   | 'slop'
@@ -756,7 +761,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.123.1';
+const MUSEUM_VERSION = '1.124.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1350,11 +1355,12 @@ export function createLoreMuseum(
   const tripods = createTripods();
   house.group.add(tripods.group);
   const ideaBoard = createIdeaBoard();
+  const resolutionBoard = createResolutionBoard();
   const eventBoard = createEventBoard();
-  house.group.add(ideaBoard.group, eventBoard.group);
+  house.group.add(ideaBoard.group, resolutionBoard.group, eventBoard.group);
   const marquee = createMarquee();
   house.group.add(marquee.group);
-  const whiteboard = createWhiteboard(callbacks.newYear()?.year ?? null);
+  const whiteboard = createWhiteboard();
   house.group.add(whiteboard.group);
   let isAtBoard = false;
   // From further away, or through the walls, nobody can tell what's on it
@@ -2728,6 +2734,7 @@ export function createLoreMuseum(
       choreBoard: isFree && isNearChoreBoard(),
       easel: isFree && isAtEasel(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
+      resolutions: isFree && isAtResolutionBoard(),
       events: isFree && isAtEventBoard(),
       marquee: isFree && insideId === null && isAtMarquee(visitor.position),
       slop: isFree ? lookedAtSlop() : null,
@@ -2834,6 +2841,8 @@ export function createLoreMuseum(
     } else shownErrand = '';
     choreThings.show(callbacks.chores(), goals, handsOf, performance.now() / 1000);
   }
+  const isAtResolutionBoard = () =>
+    insideId === null && callbacks.resolutions() !== undefined && isAtResolutions(visitor.position);
   const isAtEventBoard = () =>
     insideId === null && callbacks.events() !== null && isAtEvents(visitor.position);
   const isAtCookbook = () =>
@@ -2872,6 +2881,7 @@ export function createLoreMuseum(
     if (isAtCookbook()) return 'cookbook';
     if (isNearChoreBoard()) return 'choreBoard';
     if (insideId === null && isAtIdeas(visitor.position)) return 'ideas';
+    if (isAtResolutionBoard()) return 'resolutions';
     if (isAtEventBoard()) return 'events';
     if (closeCounter() !== null) return 'counter';
     if (isAtMirror()) return 'mirror';
@@ -2927,6 +2937,7 @@ export function createLoreMuseum(
     } else if (use === 'choreBoard') callbacks.onselect({ type: 'chores' });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
+    else if (use === 'resolutions') callbacks.onselect({ type: 'resolutions' });
     else if (use === 'events') callbacks.onselect({ type: 'events' });
     else if (use === 'marquee') callbacks.onselect({ type: 'marquee' });
     else if (use === 'slop') callbacks.onselect({ type: 'slop' });
@@ -5547,6 +5558,7 @@ export function createLoreMuseum(
     updateWhiteboard(now);
     updateEasel();
     ideaBoard.show(callbacks.ideas());
+    resolutionBoard.show(callbacks.resolutions());
     chores.show(callbacks.chores(), bedrooms);
     eventBoard.show(callbacks.events() ?? [], Date.now() / 1000);
     const slopLines = slopBoard ? slopSign(callbacks.slop(), slopNow() / 1000) : null;

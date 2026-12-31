@@ -75,9 +75,9 @@ pub fn now() -> u64 {
 }
 
 /// On one line
-fn cleaned(text: &str) -> Option<String> {
+pub fn cleaned(text: &str, max_chars: usize) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let is_text = text.chars().count() <= MAX_CHARS && !text.chars().any(char::is_control);
+    let is_text = text.chars().count() <= max_chars && !text.chars().any(char::is_control);
     is_text.then_some(text)
 }
 
@@ -88,7 +88,7 @@ impl Ideas {
     }
 
     pub fn suggest(&mut self, member: &DiscordProfile, text: &str, now: u64) -> Option<&Idea> {
-        let text = cleaned(text).filter(|text| !text.is_empty())?;
+        let text = cleaned(text, MAX_CHARS).filter(|text| !text.is_empty())?;
         self.ideas.retain(|idea| !idea.is_gone(now));
         let is_waiting =
             |idea: &&Idea| idea.status == Status::New && idea.member.user_id == member.user_id;
@@ -135,7 +135,7 @@ impl Ideas {
 
     /// By the admin. `None` when nothing changed
     pub fn answer(&mut self, id: u32, status: Status, note: &str, now: u64) -> Option<&Idea> {
-        let note = cleaned(note)?;
+        let note = cleaned(note, MAX_CHARS)?;
         let idea = self.ideas.iter_mut().find(|idea| idea.id == id)?;
         if idea.status == status && idea.note == note {
             return None;

@@ -15,6 +15,7 @@
   import { saveVisit, wasLongAway } from './last-visit';
   import type { LookMode } from './mouse-look';
   import Ideas from './Ideas.svelte';
+  import Resolutions from './Resolutions.svelte';
   import MovieNights from './MovieNights.svelte';
   import SlopBoard from './SlopBoard.svelte';
   import SlopSticker from './SlopSticker.svelte';
@@ -748,6 +749,7 @@
     choreBoard: false,
     easel: false,
     ideas: false,
+    resolutions: false,
     events: false,
     marquee: false,
     slop: null,
@@ -1413,6 +1415,7 @@
   let leftOpenAt = $derived(food.find(({ id }) => id === visitors.cookbook) ?? null);
   let isReadingCookbook = $state(false);
   let isReadingIdeas = $state(false);
+  let isReadingResolutions = $state(false);
   let isReadingEvents = $state(false);
   // The movie nights of the marquee
   let isPlanning = $state(false);
@@ -1555,6 +1558,8 @@
             isReadingEvents = target.type === 'events' && visitors.events !== null;
             isReadingChores = target.type === 'chores';
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
+            isReadingResolutions =
+              target.type === 'resolutions' && visitors.resolutions !== undefined;
             isPlanning = target.type === 'marquee';
             shownSlop = target.type === 'slop' ? (reach.slop?.game ?? null) : undefined;
             isReadingWheel = target.type === 'wheel' && slopLive?.slop?.wheel !== undefined;
@@ -1637,6 +1642,7 @@
           takeSalAnswer: visitors.takeSalAnswer,
           takeSecretHint: visitors.takeSecretHint,
           ideas: () => ideas,
+          resolutions: () => visitors.resolutions,
           events: () => visitors.events,
           slop: () => slopLive?.slop ?? null,
           takeSlopThrows: () => slopLive?.takeThrows() ?? [],
@@ -2136,6 +2142,7 @@
     else if (starred) starredAt = null;
     else if (isReadingCookbook) isReadingCookbook = false;
     else if (isReadingIdeas) isReadingIdeas = false;
+    else if (isReadingResolutions) isReadingResolutions = false;
     else if (isReadingEvents) isReadingEvents = false;
     else if (isReadingChores) isReadingChores = false;
     else if (chore) leaveChore();
@@ -2177,6 +2184,7 @@
       starred ||
       isReadingCookbook ||
       isReadingIdeas ||
+      isReadingResolutions ||
       isReadingEvents ||
       isReadingChores ||
       isAtChore ||
@@ -2200,6 +2208,7 @@
     !starred &&
     !isReadingCookbook &&
     !isReadingIdeas &&
+    !isReadingResolutions &&
     !isReadingEvents &&
     !isReadingChores &&
     !isAtChore &&
@@ -2563,6 +2572,16 @@
         icon: 'icon-[mdi--lightbulb-on-outline]',
         name: 'Pin an idea',
         run: () => (isReadingIdeas = true)
+      });
+    }
+    if (reach.resolutions && visitors.resolutions) {
+      const ownUserId = authStore.user?.user_id;
+      const hasOne = visitors.resolutions.some(({ member }) => member.user_id === ownUserId);
+      add({
+        use: 'resolutions',
+        icon: 'icon-[mdi--draw-pen]',
+        name: hasOne ? 'Read the resolutions' : 'Write your resolution',
+        run: () => (isReadingResolutions = true)
       });
     }
     if (reach.events) {
@@ -4477,6 +4496,16 @@
     {/key}
   {/if}
 
+  {#if isReadingResolutions}
+    <Resolutions
+      resolutions={visitors.resolutions ?? []}
+      ownUserId={authStore.user?.user_id}
+      isAdmin={visitors.canAnswerIdeas}
+      onwrite={visitors.writeResolution}
+      onremove={visitors.removeResolution}
+      onclose={() => (isReadingResolutions = false)}
+    />
+  {/if}
   {#if isReadingIdeas}
     <Ideas
       {ideas}

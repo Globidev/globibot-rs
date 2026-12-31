@@ -115,6 +115,7 @@ export type Target =
   | { type: 'chores' }
   // To pin ours on the board, or say which ones we want too
   | { type: 'ideas' }
+  | { type: 'resolutions' }
   // The ones of Discord
   | { type: 'events' }
   // To see it up close, and vote

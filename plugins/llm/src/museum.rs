@@ -70,6 +70,7 @@ use crate::{
     photos::{self, Photos},
     purse::{self, Done, Purses},
     radio::{self, Radio, Station, Stations},
+    resolutions::{Resolution, Resolutions},
     secrets::{self, Secrets},
     shooting::{self, Shooting},
     unix_now,
@@ -164,6 +165,7 @@ pub struct Museum {
     whiteboard_changed: Notify,
     paintings_changed: Notify,
     ideas_changed: Notify,
+    resolutions_changed: Notify,
     movie_nights_changed: Notify,
     /// Who answers the ideas
     admin_id: UserId,
@@ -289,6 +291,7 @@ struct People {
     whiteboard: Whiteboard,
     paintings: Paintings,
     ideas: Ideas,
+    resolutions: Resolutions,
     movie_nights: MovieNights,
     /// Of Discord. `None` until they were read once
     events: Option<Vec<DiscordEvent>>,
@@ -855,6 +858,14 @@ enum FromVisitor {
         idea: u32,
         is_wanted: bool,
     },
+    /// Instead of the one they had
+    WriteResolution {
+        text: String,
+    },
+    /// Their own, or anyone's for the admin
+    RemoveResolution {
+        user_id: UserId,
+    },
     /// See [`movie_nights`]
     PlanMovieNight {
         plan: Plan,
@@ -998,6 +1009,7 @@ enum ToVisitor<'a> {
         has_whiteboard: bool,
         paintings: paintings::View<'a>,
         ideas: Vec<&'a Idea>,
+        resolutions: &'a [Resolution],
         movie_nights: Vec<&'a Night>,
         /// Same for what was said before
         has_chat_log: bool,
@@ -1080,6 +1092,11 @@ enum ToVisitor<'a> {
         id: u32,
         /// `None` when it's gone
         idea: Option<&'a Idea>,
+    },
+    ResolutionChanged {
+        user_id: UserId,
+        /// `None` when it's gone
+        resolution: Option<&'a Resolution>,
     },
     MovieNightsChanged {
         movie_nights: Vec<&'a Night>,
@@ -1377,6 +1394,7 @@ impl Museum {
         chat_log: ChatLog,
         secrets: Secrets,
         ideas: Ideas,
+        resolutions: Resolutions,
         movie_nights: MovieNights,
         admin_id: UserId,
     ) -> Self {
@@ -1434,6 +1452,7 @@ impl Museum {
                 chat_log,
                 secrets,
                 ideas,
+                resolutions,
                 movie_nights,
                 events: None,
             }),
@@ -1463,6 +1482,7 @@ impl Museum {
             whiteboard_changed: Notify::new(),
             paintings_changed: Notify::new(),
             ideas_changed: Notify::new(),
+            resolutions_changed: Notify::new(),
             movie_nights_changed: Notify::new(),
             admin_id,
             chat_log_changed: Notify::new(),
@@ -1558,6 +1578,12 @@ impl Museum {
     pub async fn changed_ideas(&self) -> Ideas {
         self.ideas_changed.notified().await;
         self.people.lock().ideas.clone()
+    }
+
+    /// Same for the board of resolutions
+    pub async fn changed_resolutions(&self) -> Resolutions {
+        self.resolutions_changed.notified().await;
+        self.people.lock().resolutions.clone()
     }
 
     /// Same for the movie nights
@@ -2962,6 +2988,36 @@ impl Museum {
         }
     }
 
+    fn hear_resolution(
+        &self,
+        id: u64,
+        member: &DiscordProfile,
+        message: &FromVisitor,
+        people: &mut People,
+    ) {
+        let resolutions = &mut people.resolutions;
+        let (user_id, resolution) = match message {
+            FromVisitor::WriteResolution { text } if people.visitors.contains_key(&id) => {
+                let Some(resolution) = resolutions.write(member, text) else {
+                    return;
+                };
+                (member.user_id, Some(resolution))
+            }
+            FromVisitor::RemoveResolution { user_id: of }
+                if (*of == member.user_id || member.user_id == self.admin_id)
+                    && resolutions.remove(*of) =>
+            {
+                (*of, None)
+            }
+            _ => return,
+        };
+        self.resolutions_changed.notify_one();
+        self.send(ToVisitor::ResolutionChanged {
+            user_id,
+            resolution,
+        });
+    }
+
     fn whiteboard(&self) -> Utf8Bytes {
         let people = self.people.lock();
         let whiteboard = people.whiteboard.view();
@@ -3172,6 +3228,7 @@ impl Museum {
             has_whiteboard: true,
             paintings: people.paintings.view(),
             ideas: people.ideas.all(ideas::now()),
+            resolutions: people.resolutions.all(),
             movie_nights: people.movie_nights.all(unix_now()),
             has_chat_log: true,
             has_secrets: true,
@@ -3207,6 +3264,7 @@ impl Museum {
         self.draw(id, member, &message, &mut people);
         self.paint(id, member, &message, &mut people);
         self.hear_idea(id, member, &message, &mut people);
+        self.hear_resolution(id, member, &message, &mut people);
         self.plan_movies(id, member, &message, &mut people);
         let People {
             visitors,
@@ -3550,6 +3608,8 @@ impl Museum {
             | FromVisitor::RemoveIdea { .. }
             | FromVisitor::VoteIdea { .. }
             | FromVisitor::AnswerIdea { .. }
+            | FromVisitor::WriteResolution { .. }
+            | FromVisitor::RemoveResolution { .. }
             | FromVisitor::ShowChatLog
             | FromVisitor::ShowWallet
             | FromVisitor::FindSecret { .. }
@@ -3909,6 +3969,7 @@ mod tests {
             ChatLog::default(),
             Secrets::default(),
             Ideas::default(),
+            Resolutions::default(),
             MovieNights::default(),
             UserId::new(1),
         )
@@ -4524,6 +4585,33 @@ mod tests {
             message(json!({ "type": "remove_idea", "idea": 1 })),
         );
         assert!(parse(&messages.try_recv().unwrap())["idea"].is_null());
+    }
+
+    #[tokio::test]
+    async fn resolutions_are_removed_by_who_wrote_them_or_the_admin() {
+        let museum = museum();
+        let (_, mut messages) = museum.join(9);
+        let (author, mut other, mut admin) = (member(), member(), member());
+        other.user_id = UserId::new(77);
+        admin.user_id = UserId::new(1);
+        let write = json!({ "type": "write_resolution", "text": "Fewer doners" });
+        // Only once they're in the house
+        museum.receive(1, &author, message(write.clone()));
+        assert!(messages.try_recv().is_err());
+        let moved = json!({ "type": "move", "pose": pose(0.0) });
+        museum.receive(1, &author, message(moved));
+        messages.try_recv().unwrap();
+        for by in [&author, &admin] {
+            museum.receive(1, &author, message(write.clone()));
+            let changed = parse(&messages.try_recv().unwrap());
+            assert_eq!(changed["type"], "resolution_changed");
+            assert_eq!(changed["resolution"]["text"], "Fewer doners");
+            let remove = json!({ "type": "remove_resolution", "user_id": changed["user_id"] });
+            museum.receive(2, &other, message(remove.clone()));
+            assert!(messages.try_recv().is_err());
+            museum.receive(3, by, message(remove));
+            assert!(parse(&messages.try_recv().unwrap())["resolution"].is_null());
+        }
     }
 
     #[tokio::test]

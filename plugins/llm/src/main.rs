@@ -47,6 +47,7 @@ mod photos;
 mod purse;
 mod radio;
 mod reminders;
+mod resolutions;
 mod secrets;
 mod settings;
 mod shooting;
@@ -101,6 +102,7 @@ use parkour::{Climbs, PARKOUR_KEY};
 use personalities::{PersonalityPrompt, personality_names};
 use purse::{PURSES_KEY, Purses};
 use reminders::{REMINDERS_KEY, Reminders};
+use resolutions::{RESOLUTIONS_KEY, Resolutions};
 use secrets::{SECRETS_KEY, Secrets};
 use settings::{LlmSettings, SETTINGS_KEY};
 use shooting::SHOOTING_KEY;
@@ -260,6 +262,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("Failed to load the ideas for the house")?
             .unwrap_or_default();
+        let resolutions = storage
+            .get_opt::<Resolutions>(RESOLUTIONS_KEY)
+            .await
+            .context("Failed to load the resolutions")?
+            .unwrap_or_default();
         let movie_nights = storage
             .get_opt::<MovieNights>(NIGHTS_KEY)
             .await
@@ -330,6 +337,7 @@ async fn main() -> anyhow::Result<()> {
             chat_log,
             secrets,
             ideas,
+            resolutions,
             movie_nights,
             slop_off,
             storage.clone(),
@@ -539,6 +547,19 @@ async fn main() -> anyhow::Result<()> {
                 let ideas = museum.changed_ideas().await;
                 if let Err(err) = storage.set(IDEAS_KEY, &ideas).await {
                     tracing::error!("Failed to save the ideas for the house: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_resolutions = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let resolutions = museum.changed_resolutions().await;
+                if let Err(err) = storage.set(RESOLUTIONS_KEY, &resolutions).await {
+                    tracing::error!("Failed to save the resolutions: {err:?}");
                 }
             }
         }
@@ -797,6 +818,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_ideas => {
             tracing::info!("Idea saving task has shut down");
+        },
+        _ = save_resolutions => {
+            tracing::info!("Resolution saving task has shut down");
         },
         _ = save_movie_nights => {
             tracing::info!("Movie night saving task has shut down");
@@ -2176,6 +2200,7 @@ impl LlmPlugin {
         chat_log: ChatLog,
         secrets: Secrets,
         ideas: Ideas,
+        resolutions: Resolutions,
         movie_nights: MovieNights,
         slop_off: slop_off::Saved,
         storage: RedisStorage,
@@ -2287,6 +2312,7 @@ impl LlmPlugin {
                 chat_log,
                 secrets,
                 ideas,
+                resolutions,
                 movie_nights,
                 admin_id,
             )),

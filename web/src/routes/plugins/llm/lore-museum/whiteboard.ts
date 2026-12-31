@@ -134,8 +134,7 @@ export function drawLine(context: CanvasRenderingContext2D, { color, width, poin
   context.stroke();
 }
 
-/** On New Year's Eve it's for resolutions, of that `year` */
-export function createWhiteboard(year: number | null) {
+export function createWhiteboard() {
   const panels = Array.from({ length: PANELS }, () => {
     const { canvas, context } = newCanvas(PANEL_WIDTH, PIXELS.height);
     context.lineCap = context.lineJoin = 'round';
@@ -167,12 +166,7 @@ export function createWhiteboard(year: number | null) {
       )
     )
   ]);
-  const neon = buildNeon(
-    year ? `RESOLUTIONS ${year}` : 'DRAW SOMETHING',
-    5.6,
-    '#fb923c',
-    '#fff1e0'
-  );
+  const neon = buildNeon('DRAW SOMETHING', 5.6, '#fb923c', '#fff1e0');
   neon.position.set(0, height / 2 + 0.6, 0);
   const group = place({ ...WHITEBOARD, rotationY: -Math.PI / 2 }, [...pictures, frame, neon]);
   setTarget(group, { type: 'whiteboard' });

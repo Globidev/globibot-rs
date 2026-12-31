@@ -90,12 +90,12 @@ const WAITING_LINES = [
   'There are sparklers. Hold Y, or write /sparkler in the chat. At arm’s length, if you please.',
   'I am wearing the hat. We shall not speak of the hat.',
   'One hears there will be resolutions. I shall forget them all by Tuesday.',
-  'The whiteboard in the studio is taking resolutions for the new year. Do write legibly.',
+  'The board by the terrace door is taking resolutions, one each, signed. I shall be holding you to it.',
   'A toast needs two glasses. Find a friend, stand close, and write /cheers.'
 ];
 /** Once it's the new year somewhere */
 const AFTER_LINES = [
-  'I have read the resolutions in the studio. I give them a week.',
+  'I have read the resolutions by the terrace door. I give them a week.',
   'There are sky lanterns. Write /lantern on the terrace, and make a wish. Quietly.',
   'It is still last year in the west. Do be kind to them.',
   'Somebody resolved to be more like the pigeon. The pigeon has been told.',

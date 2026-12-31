@@ -201,10 +201,10 @@ function drawCork(): HTMLCanvasElement {
 
 const PINS = ['#dc2626', '#2563eb', '#16a34a', '#d97706'];
 
-/** A sticky note, whose bottom comes off the board a bit */
-function drawNote(
+/** A sticky note, whose bottom comes off the board a bit. Also for `resolutions.ts` */
+export function drawNote(
   context: CanvasRenderingContext2D,
-  idea: Idea,
+  idea: Pick<Idea, 'id' | 'member' | 'text'> & Partial<Idea>,
   face: HTMLImageElement | null,
   width: number,
   height: number
@@ -268,11 +268,11 @@ function drawNote(
 
   context.textBaseline = 'middle';
   const [label, background, color] = {
-    new: [idea.votes.length > 0 ? `👍 ${idea.votes.length}` : '', '#ffffff8c', '#2b2118'],
+    new: [idea.votes?.length ? `👍 ${idea.votes.length}` : '', '#ffffff8c', '#2b2118'],
     planned: ['Planned', '#1d4ed8', '#ffffff'],
     declined: ['', '', ''],
     done: [`✓ ${idea.note || 'Done'}`, '#15803d', '#ffffff']
-  }[idea.status];
+  }[idea.status ?? 'new'];
   context.font = '700 17px system-ui, sans-serif';
   const labelWidth = label ? context.measureText(label).width + 18 : 0;
   if (label) {

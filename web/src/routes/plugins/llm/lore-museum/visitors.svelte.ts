@@ -20,6 +20,7 @@ import type { Jukebox, Radio, Station } from './radio';
 import { heardFloor, OPEN_FLOORS, type OpenFloor } from './floors';
 import type { DiscordEvent } from './events';
 import type { Idea, IdeaStatus } from './ideas';
+import type { Resolution } from './resolutions';
 import type { MovieNight, Plan } from './movie-nights';
 import type { SlopNews } from './slop-live.svelte';
 import type { ItemKind } from './kart-items';
@@ -236,6 +237,7 @@ type ServerMessage =
       has_whiteboard?: boolean;
       paintings?: Paintings;
       ideas?: Idea[];
+      resolutions?: Resolution[];
       /** Null until they were read, undefined from older versions */
       events?: DiscordEvent[] | null;
       movie_nights?: MovieNight[];
@@ -261,6 +263,7 @@ type ServerMessage =
   | { type: 'painting_changed'; painting: number }
   | { type: 'idea_changed'; id: number; idea: Idea | null }
   | { type: 'can_answer_ideas' }
+  | { type: 'resolution_changed'; user_id: string; resolution: Resolution | null }
   | { type: 'events_changed'; events: DiscordEvent[] }
   | { type: 'movie_nights_changed'; movie_nights: MovieNight[] }
   | SlopNews
@@ -484,6 +487,7 @@ export function connectVisitors(onlorechange: () => void) {
   }
   // Undefined when the plugin doesn't know about them
   let ideas = $state.raw<Idea[] | undefined>(undefined);
+  let resolutions = $state.raw<Resolution[] | undefined>(undefined);
   // Of Discord. Null when the plugin doesn't know about them
   let events = $state.raw<DiscordEvent[] | null>(null);
   let canAnswerIdeas = $state(false);
@@ -622,6 +626,7 @@ export function connectVisitors(onlorechange: () => void) {
       showPaintings(null);
       canvases.clear();
       ideas = undefined;
+      resolutions = undefined;
       events = null;
       movieNights = undefined;
       canAnswerIdeas = false;
@@ -686,6 +691,7 @@ export function connectVisitors(onlorechange: () => void) {
       canvases.clear();
       showPaintings(message.paintings ?? null);
       ideas = message.ideas;
+      resolutions = message.resolutions;
       events = message.events ?? null;
       movieNights = message.movie_nights;
       askForWhiteboard();
@@ -822,6 +828,14 @@ export function connectVisitors(onlorechange: () => void) {
       const { id, idea } = message;
       const others = (ideas ?? []).filter((other) => other.id !== id);
       ideas = idea ? [...others, idea] : others;
+    } else if (message.type === 'resolution_changed') {
+      const { user_id, resolution } = message;
+      const before = resolutions ?? [];
+      const isTheirs = ({ member }: Resolution) => member.user_id === user_id;
+      if (!resolution) resolutions = before.filter((other) => !isTheirs(other));
+      else if (!before.some(isTheirs)) resolutions = [...before, resolution];
+      // At the same place
+      else resolutions = before.map((other) => (isTheirs(other) ? resolution : other));
     } else if (message.type === 'movie_nights_changed') {
       movieNights = message.movie_nights;
     } else if (message.type === 'events_changed') {
@@ -1430,6 +1444,9 @@ export function connectVisitors(onlorechange: () => void) {
     get events() {
       return events;
     },
+    get resolutions() {
+      return resolutions;
+    },
     get ideas() {
       return ideas;
     },
@@ -1452,6 +1469,8 @@ export function connectVisitors(onlorechange: () => void) {
       send({ type: 'change_movie_night', night, plan }),
     cancelMovieNight: (night: number) => send({ type: 'cancel_movie_night', night }),
     holdTicket: (night: number, is_held: boolean) => send({ type: 'hold_ticket', night, is_held }),
+    writeResolution: (text: string) => send({ type: 'write_resolution', text }),
+    removeResolution: (user_id: string) => send({ type: 'remove_resolution', user_id }),
     suggestIdea: (text: string) => send({ type: 'suggest_idea', text }),
     removeIdea: (idea: number) => send({ type: 'remove_idea', idea }),
     voteIdea: (idea: number, is_wanted: boolean) => send({ type: 'vote_idea', idea, is_wanted }),
