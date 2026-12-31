@@ -22,7 +22,7 @@ struct EventHandler {
 #[async_trait]
 impl serenity::client::EventHandler for EventHandler {
     async fn message(&self, _ctx: Context, mut new_message: Message) {
-        drop_forwards(&mut new_message);
+        drop_unreadable(&mut new_message);
         self.publisher.broadcast(Event::MessageCreate {
             message: Box::new(new_message),
         });
@@ -55,7 +55,7 @@ impl serenity::client::EventHandler for EventHandler {
         if message.member.is_none() {
             message.member = event.member.flatten();
         }
-        drop_forwards(&mut message);
+        drop_unreadable(&mut message);
         self.publisher.broadcast(Event::MessageEdit {
             message: Box::new(message),
         });
@@ -70,7 +70,7 @@ impl serenity::client::EventHandler for EventHandler {
             .resolved
             .messages
             .values_mut()
-            .for_each(drop_forwards);
+            .for_each(drop_unreadable);
         self.publisher.broadcast(Event::InteractionCreate {
             interaction: Box::new(command),
         });
@@ -160,12 +160,17 @@ impl EventHandler {
     }
 }
 
-/// Serenity 0.12.5 writes forwarded messages (`message_snapshots`) in a shape it can't read
-/// back, so plugins would fail to decode the whole message. Nothing reads forwards: drop them.
-pub fn drop_forwards(message: &mut Message) {
+/// Serenity 0.12.5 writes forwarded messages (`message_snapshots`) and the `waveform` of voice
+/// messages in a shape it can't read back, so plugins would fail to decode the whole message.
+/// Nothing reads them: drop them.
+pub fn drop_unreadable(message: &mut Message) {
     message.message_snapshots.clear();
+    // Of voice messages
+    for attachment in &mut message.attachments {
+        attachment.waveform = None;
+    }
     if let Some(replied) = &mut message.referenced_message {
-        drop_forwards(replied);
+        drop_unreadable(replied);
     }
 }
 
@@ -215,12 +220,31 @@ mod tests {
     }
 
     #[test]
-    fn forwards_are_dropped_so_plugins_can_decode_messages() {
+    fn plugins_can_decode_voice_messages() {
         let mut message = reply_to_forward();
-        // Fails once serenity writes snapshots the way it reads them: drop_forwards can then go
+        drop_unreadable(&mut message);
+        let voice = json!({
+            "id": "40", "filename": "voice-message.ogg", "size": 100, "url": "", "proxy_url": "",
+            "duration_secs": 1.5, "waveform": "AAEC",
+        });
+        // Also in what's replied to
+        let replied = message.referenced_message.as_mut().unwrap();
+        replied.attachments = vec![serde_json::from_value(voice.clone()).unwrap()];
+        message.attachments = vec![serde_json::from_value(voice).unwrap()];
         assert!(!round_trips(&message));
 
-        drop_forwards(&mut message);
+        drop_unreadable(&mut message);
+        assert!(round_trips(&message));
+        assert_eq!(message.attachments[0].duration_secs, Some(1.5));
+    }
+
+    #[test]
+    fn forwards_are_dropped_so_plugins_can_decode_messages() {
+        let mut message = reply_to_forward();
+        // Fails once serenity writes snapshots the way it reads them: drop_unreadable can then go
+        assert!(!round_trips(&message));
+
+        drop_unreadable(&mut message);
         assert!(round_trips(&message));
     }
 }

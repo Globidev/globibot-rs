@@ -712,7 +712,7 @@ impl Protocol for Server {
                 .into_iter()
                 .flatten()
                 .map(|mut message| {
-                    crate::discord::drop_forwards(&mut message);
+                    crate::discord::drop_unreadable(&mut message);
                     message
                 })
                 .collect(),
