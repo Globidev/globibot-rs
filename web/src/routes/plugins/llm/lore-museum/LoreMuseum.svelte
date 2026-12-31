@@ -153,6 +153,7 @@
   import { VANISH } from './vanish';
   import { ACTS, actOf, suggestCommands } from './acts';
   import PickWheel from './PickWheel.svelte';
+  import WrongWay from './WrongWay.svelte';
   import { radiusOf, TOUCHES, WHEEL, type TouchName } from './touches';
   import {
     BUTLER,
@@ -3325,6 +3326,9 @@
 
   {#if (isRiding || isOnParkour || fallenFrom !== null) && !isWatching}
     <LapTimer read={() => museum?.lapTime() ?? null} />
+  {/if}
+  {#if isRiding && !isWatching}
+    <WrongWay read={() => museum?.wrongWayFor() ?? null} />
   {/if}
   {#if isRiding && !isPhoneShown}
     <Speedometer read={() => museum?.kartSpeed() ?? null} />

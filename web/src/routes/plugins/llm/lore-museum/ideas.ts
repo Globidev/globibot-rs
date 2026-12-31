@@ -12,6 +12,7 @@ import { DEFAULT_AVATAR } from './preview';
 export const BUILT: Record<number, string> = {
   1: '1.58.0',
   5: '1.59.0',
+  7: '1.112.0',
   8: '1.60.0',
   9: '1.89.0',
   11: '1.64.0',

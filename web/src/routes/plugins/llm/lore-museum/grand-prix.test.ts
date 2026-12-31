@@ -5,6 +5,7 @@ import {
   BOOST_PADS,
   isBarrierAt,
   isOnTrack,
+  isWrongWay,
   nearestOnTrack,
   onTrack,
   PIT_GATE,
@@ -51,6 +52,17 @@ it('has a closed track with nothing on it, and sections that are apart', () => {
   // Straight ahead from the last one to the line
   expect(onTrack(0.99).heading).toBeCloseTo(BOOST_PADS.at(-1)!.heading);
   expect(BOOST_PADS.at(-1)!.z).toBeCloseTo(START.z);
+});
+
+it('says when karts go the wrong way, not across the track', () => {
+  for (let i = 0; i < 100; i++) {
+    const { heading, ...at } = onTrack(i / 100);
+    expect(isWrongWay(at, heading)).toBe(false);
+    expect(isWrongWay(at, heading + Math.PI / 2)).toBe(false);
+    expect(isWrongWay(at, heading + Math.PI)).toBe(true);
+  }
+  // In the paddock
+  expect(isWrongWay({ x: -6, z: -28 }, Math.PI / 2)).toBe(false);
 });
 
 it('keeps karts between the barriers, however fast, and lets them out at the gate', () => {

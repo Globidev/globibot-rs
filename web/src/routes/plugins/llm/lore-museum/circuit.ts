@@ -140,6 +140,14 @@ const isInBarrier = (at: Point, away: number) => away > INSIDE && away < OUTSIDE
 export const isBarrierAt = (at: Point) => isInBarrier(at, nearestOnTrack(at).distance);
 export const isOnTrack = (at: Point) => nearestOnTrack(at).distance <= INSIDE;
 
+/** Not for who is across the track, like out of the paddock. `heading` is where they go */
+export function isWrongWay(at: Point, heading: number): boolean {
+  if (!isOnTrack(at)) return false;
+  const { x, z } = nearestOnTrack(at);
+  const index = TRACK.findIndex((point) => point.x === x && point.z === z);
+  return Math.cos(heading - headingAt(index)) < -0.3;
+}
+
 /** Where a step from `from` to `to` ends: along the barrier when it would go into it or over it */
 export function alongBarrier(from: Point, to: Point): Point {
   const { distance: away, ...middle } = nearestOnTrack(to);

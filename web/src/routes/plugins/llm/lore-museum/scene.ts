@@ -35,7 +35,14 @@ import { createElevator, createRide, createIntercom, cabinOf } from './elevator'
 import type { Counter, Mall } from './shop';
 import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
-import { alongBarrier, BARRIER_HEIGHT, BOOST_SECONDS, isOnBoostPad, isOnTrack } from './circuit';
+import {
+  alongBarrier,
+  BARRIER_HEIGHT,
+  BOOST_SECONDS,
+  isOnBoostPad,
+  isOnTrack,
+  isWrongWay
+} from './circuit';
 import {
   cabinAt,
   canStandOnFloors,
@@ -687,7 +694,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.111.2';
+const MUSEUM_VERSION = '1.112.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -799,6 +806,7 @@ const AUDIENCE_DISTANCE = 1.2;
 const MAX_AUDIENCE_CHARS = 60;
 /** The time of a lap, after the line */
 const LAP_SHOWN_MS = 4000;
+const WRONG_WAY_MS = 1000;
 const GAZE_MS = 3000;
 
 const MOVE_KEYS: Record<string, [right: number, forward: number]> = {
@@ -2810,6 +2818,7 @@ export function createLoreMuseum(
     }
     if (!isIn) hasLeftRace = false;
 
+    updateWrongWay(at, now);
     updateItems(race, at, now);
     const event = ownDrive?.update(at, now) ?? null;
     if (event) {
@@ -2828,6 +2837,15 @@ export function createLoreMuseum(
         ? { path: fastest.path, share: (now - drive.lapStartedAt) / fastest.ms }
         : null
     );
+  }
+
+  let wrongWaySince: number | null = null;
+  function updateWrongWay(at: { x: number; z: number }, now: number) {
+    const isDriving = ride?.index === KART && floorAt(visitor.position) === 'arena';
+    // Backwards out of a barrier takes less than `WRONG_WAY_MS`
+    const heading = isDriving ? ride!.heading + (ride!.speed < -1 ? Math.PI : 0) : 0;
+    if (!isDriving || !isWrongWay(at, heading)) wrongWaySince = null;
+    else wrongWaySince ??= now;
   }
 
   /** The lap we just finished, if any */
@@ -5381,6 +5399,11 @@ export function createLoreMuseum(
     /** Of our kart, in meters per second. Null on foot and on other vehicles */
     kartSpeed: () =>
       ride?.index === KART ? { speed: ride.speed, isBoosted: boostLeft > 0 } : null,
+    /** For how long we drive our kart the wrong way, in milliseconds. Null when we don't */
+    wrongWayFor() {
+      const ms = wrongWaySince === null ? 0 : performance.now() - wrongWaySince - WRONG_WAY_MS;
+      return ms > 0 ? ms : null;
+    },
     /** Along the ground, in meters per second, and how many hops in time. Null when we're not on it */
     backToLedge,
     parkourSpeed: () =>
