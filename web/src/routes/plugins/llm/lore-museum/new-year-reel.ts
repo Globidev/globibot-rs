@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { FoodPost } from './food';
 import { canvasTexture, newCanvas } from './furniture';
 import { clockText, isCelebrating, type NewYear } from './newyear';
-import { pictureUrl, shuffled, type Board, type StarboardPost } from './starboard';
+import { fitIn, pictureUrl, shuffled, type Board, type StarboardPost } from './starboard';
 
 const EVERY_SECONDS = 9;
 const SPIN_SECONDS = 4.8;
@@ -89,8 +89,31 @@ const RARITIES = [
 
 const [WIDTH, HEIGHT] = [1024, 576];
 const BAND = { top: 84, height: 270 };
-const PICTURE_WIDTH = 360;
-const STEP = PICTURE_WIDTH + 12;
+const GAP = 12;
+/** While they fly by, only what's wider or higher than that is cut */
+const [NARROWEST, WIDEST] = [170, 480];
+/** All of the one that wins is shown in there, over the title */
+const WINNER = { top: 14, width: WIDTH - 48, height: 356 };
+const OPEN_SECONDS = 0.35;
+
+const widthOf = (slot: Slot) => {
+  const { width, height } = ('post' in slot && slot.post.image) || { width: 4, height: 3 };
+  return THREE.MathUtils.clamp((BAND.height * width) / height, NARROWEST, WIDEST);
+};
+
+/** Where each starts and the middle of what's at a `position`, in pixels from the first one. They
+ * go around */
+export function stripOf(widths: number[]) {
+  const starts = [0];
+  for (const width of widths) starts.push(starts[starts.length - 1] + width + GAP);
+  const count = widths.length;
+  return (position: number) => {
+    const n = Math.round(position);
+    const lap = Math.floor(n / count);
+    const i = n - lap * count;
+    return lap * starts[count] + starts[i] + (position - n + 0.5) * (widths[i] + GAP);
+  };
+}
 
 export function createNewYearReel() {
   const { canvas, context } = newCanvas(WIDTH, HEIGHT);
@@ -99,36 +122,34 @@ export function createNewYearReel() {
   texture.generateMipmaps = false;
   texture.minFilter = THREE.LinearFilter;
   let slots: Slot[] = [];
-  // As big as they're shown, once they're there
+  // All of each, as big as when it wins, once they're there
   let pictures: (HTMLCanvasElement | null)[] = [];
+  let widths: number[] = [];
+  let middleOf = stripOf([]);
   let rarities: (typeof RARITIES)[number][] = [];
   let posts: { starboard: StarboardPost[]; food: FoodPost[] } = { starboard: [], food: [] };
   let shown = '';
   let asked = '';
 
   async function load(slot: Slot, i: number, into: typeof pictures) {
-    const { canvas, context } = newCanvas(PICTURE_WIDTH, BAND.height);
     if ('emoji' in slot) {
+      const [width, height] = [widthOf(slot), BAND.height];
+      const { canvas, context } = newCanvas(width, height);
       context.fillStyle = '#4c1d95';
-      context.fillRect(0, 0, PICTURE_WIDTH, BAND.height);
+      context.fillRect(0, 0, width, height);
       context.font = '170px system-ui, sans-serif';
       context.textAlign = 'center';
       context.textBaseline = 'middle';
-      context.fillText(slot.emoji, PICTURE_WIDTH / 2, BAND.height / 2 + 8);
-    } else {
-      const image = new Image();
-      image.src = pictureUrl(slot.post, true, slot.board);
-      await image.decode();
-      const scale = Math.max(PICTURE_WIDTH / image.width, BAND.height / image.height);
-      const [width, height] = [image.width * scale, image.height * scale];
-      context.drawImage(
-        image,
-        (PICTURE_WIDTH - width) / 2,
-        (BAND.height - height) / 2,
-        width,
-        height
-      );
+      context.fillText(slot.emoji, width / 2, height / 2 + 8);
+      into[i] = canvas;
+      return;
     }
+    const image = new Image();
+    image.src = pictureUrl(slot.post, true, slot.board);
+    await image.decode();
+    const { width, height } = fitIn(image, WINNER.width, WINNER.height);
+    const { canvas, context } = newCanvas(Math.ceil(width), Math.ceil(height));
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
     into[i] = canvas;
   }
 
@@ -160,32 +181,53 @@ export function createNewYearReel() {
     context.fillRect(0, 0, WIDTH, HEIGHT);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    write(`🏆 THE ${year - 1} AWARDS 🏆`, '800 44px', '#fcd34d', 44);
+    if (stopped === null) write(`🏆 THE ${year - 1} AWARDS 🏆`, '800 44px', '#fcd34d', 44);
 
     context.fillStyle = '#0c0820';
     context.fillRect(0, BAND.top - 8, WIDTH, BAND.height + 16);
-    const drawSlot = (n: number, scale: number) => {
+    const middle = middleOf(position);
+    /** `open` is from 0, in its place, to 1, all of it to be seen */
+    const drawSlot = (n: number, open: number) => {
       const i = indexOf(n);
-      const [width, height] = [PICTURE_WIDTH * scale, BAND.height * scale];
-      const x = WIDTH / 2 + (n - position) * STEP - width / 2;
-      const y = BAND.top + (BAND.height - height) / 2;
       const picture = pictures[i];
+      const whole = fitIn(picture ?? { width: 4, height: 3 }, WINNER.width, WINNER.height);
+      const { lerp } = THREE.MathUtils;
+      const width = lerp(widths[i], whole.width, open);
+      const height = lerp(BAND.height, whole.height, open);
+      const x = WIDTH / 2 + (middleOf(n) - middle) * (1 - open) - width / 2;
+      const y = lerp(BAND.top, WINNER.top + (WINNER.height - whole.height) / 2, open);
       context.fillStyle = '#2e2660';
       context.fillRect(x, y, width, height);
-      if (picture) context.drawImage(picture, x, y, width, height);
+      if (picture) {
+        // The middle of it, of the same proportions as its place
+        const cut = fitIn({ width, height }, picture.width, picture.height);
+        context.drawImage(
+          picture,
+          (picture.width - cut.width) / 2,
+          (picture.height - cut.height) / 2,
+          cut.width,
+          cut.height,
+          x,
+          y,
+          width,
+          height
+        );
+      }
+      // Not over the picture once it's open
       context.fillStyle = rarities[i].color;
-      context.fillRect(x, y + height - 10, width, 10);
+      if (open === 0) context.fillRect(x, y + height - 10, width, 10);
       return { x, y, width, height };
     };
-    for (let n = winner - 2; n <= winner + 2; n++) drawSlot(n, 1);
+    for (let n = winner - 4; n <= winner + 4; n++) drawSlot(n, 0);
     if (stopped === null) {
       context.fillStyle = '#fcd34d';
       context.fillRect(WIDTH / 2 - 3, BAND.top - 8, 6, BAND.height + 16);
       write('And the award goes to…', '600 40px', '#ddd6fe', 410);
     } else {
-      context.fillStyle = 'rgb(12 8 32 / 0.65)';
+      const open = THREE.MathUtils.smoothstep(stopped, 0, OPEN_SECONDS);
+      context.fillStyle = `rgb(12 8 32 / ${0.8 * open})`;
       context.fillRect(0, BAND.top - 8, WIDTH, BAND.height + 16);
-      const { x, y, width, height } = drawSlot(winner, 1 + 0.08 * Math.min(stopped / 0.2, 1));
+      const { x, y, width, height } = drawSlot(winner, open);
       context.strokeStyle = rarity.color;
       context.lineWidth = 8;
       context.strokeRect(x, y, width, height);
@@ -229,6 +271,8 @@ export function createNewYearReel() {
           const rank = 'emoji' in slot ? 0 : stars.indexOf(slot.post.stars) / slots.length;
           return RARITIES.find(({ share }) => rank < share)!;
         });
+        widths = slots.map(widthOf);
+        middleOf = stripOf(widths);
         pictures = slots.map(() => null);
         void loadAll(slots, pictures);
       }
@@ -237,7 +281,7 @@ export function createNewYearReel() {
       const at = reelAt(seconds, isStill);
       // Once it stopped, only the countdown changes
       const text =
-        at.stopped === null || (at.stopped < 0.3 && !isStill)
+        at.stopped === null || (at.stopped < OPEN_SECONDS && !isStill)
           ? ''
           : `${at.spin} ${Math.ceil(next?.seconds ?? 0)} ${pictures.filter(Boolean).length}`;
       if (text === '' || text !== shown) draw(newYear, at);

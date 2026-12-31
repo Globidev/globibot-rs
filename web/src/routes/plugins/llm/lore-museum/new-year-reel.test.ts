@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { FoodPost } from './food';
-import { PER_SPIN, reelAt, reelOf } from './new-year-reel';
+import { PER_SPIN, reelAt, reelOf, stripOf } from './new-year-reel';
 
 const post = (id: string, stars: number) =>
   ({ id, stars, author: 'Alice', image: { width: 4, height: 3 } }) as FoodPost;
@@ -35,5 +35,16 @@ it('goes on from where it stopped, and stops on a picture', () => {
     expect(position - before).toBeLessThan(0.5);
     if (stopped !== null) expect(Math.round(position)).toBe(spin * PER_SPIN);
     before = position;
+  }
+});
+
+it('puts pictures of any width next to each other, also after the last one', () => {
+  const widths = [170, 480, 200];
+  const middleOf = stripOf(widths);
+  for (let n = -7; n < 7; n++) {
+    const [own, next] = [n, n + 1].map((i) => widths[((i % 3) + 3) % 3]);
+    expect(middleOf(n + 1) - middleOf(n)).toBeCloseTo((own + next) / 2 + 12);
+    // No jump from one to the next
+    expect(middleOf(n + 0.501) - middleOf(n + 0.499)).toBeLessThan(1);
   }
 });
