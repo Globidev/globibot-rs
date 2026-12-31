@@ -4,6 +4,18 @@
 // `slop-live.svelte.ts`, `slop-wheel.ts`, `SlopBoard.svelte`, `WheelPanel.svelte` and
 // `slop-off.webp`
 
+import acceptAll from '$lib/assets/shouts/accept-all.mp3';
+import cookModeOn from '$lib/assets/shouts/cook-mode-on.mp3';
+import fixItNoMistakes from '$lib/assets/shouts/fix-it-no-mistakes.mp3';
+import fullSend from '$lib/assets/shouts/full-send.mp3';
+import justOneMorePrompt from '$lib/assets/shouts/just-one-more-prompt.mp3';
+import letItCook from '$lib/assets/shouts/let-it-cook.mp3';
+import megaCook from '$lib/assets/shouts/mega-cook.mp3';
+import noPlanJustShip from '$lib/assets/shouts/no-plan-just-ship.mp3';
+import swarmIt from '$lib/assets/shouts/swarm-it.mp3';
+import tokensGoBrrr from '$lib/assets/shouts/tokens-go-brrr.mp3';
+import ultraCook from '$lib/assets/shouts/ultra-cook.mp3';
+import zergIt from '$lib/assets/shouts/zerg-it.mp3';
 import type { StarboardPost } from './starboard';
 
 /** The day itself, from midnight in Paris */
@@ -144,20 +156,21 @@ export const SLOP_OFF_LINES = [
 export const callsSwarm = (text: string) => /\bswarm/i.test(text);
 export const SWARM_SECONDS = 25;
 
-/** Stickers around the TV. One at random is shouted after the airhorn of each step */
+/** Stickers around the TV. One at random is shouted after the airhorn of each step: `said` is made with
+ * ElevenLabs (the voice "Tyler - Energetic Arena Announcer") */
 export const SHOUTS = [
-  { text: '🐝 SWARM IT', said: 'Swarm it!', color: '#facc15', ink: '#18181b' },
-  { text: 'ZERG IT', said: 'Zerg it!', color: '#7c3aed', ink: '#d9f99d' },
-  { text: '🔥 MEGACOOK', said: 'Mega cook!', color: '#dc2626', ink: '#fef08a' },
-  { text: 'FULL SEND', said: 'Full send!', color: '#0b0b12', ink: '#22d3ee' },
-  { text: '👨‍🍳 COOK MODE: ON', said: 'Cook mode: on!', color: '#ffffff', ink: '#ea580c' },
-  { text: 'JUST ONE MORE PROMPT', said: 'Just one more prompt!', color: '#ec4899', ink: '#ffffff' },
-  { text: 'NO PLAN, JUST SHIP', said: 'No plan. Just ship!', color: '#22d3ee', ink: '#18181b' },
-  { text: 'TOKENS GO BRRR', said: 'Tokens go brrr!', color: '#a3e635', ink: '#18181b' },
-  { text: '🧠 ULTRACOOK', said: 'Ultra cook!', color: '#f97316', ink: '#ffffff' },
-  { text: 'ACCEPT ALL', said: 'Accept all!', color: '#16a34a', ink: '#ffffff' },
-  { text: 'FIX IT. NO MISTAKES.', said: 'Fix it! No mistakes!', color: '#0b0b12', ink: '#f87171' },
-  { text: 'LET IT COOK', said: 'Let it cook!', color: '#facc15', ink: '#b91c1c' }
+  { text: '🐝 SWARM IT', said: swarmIt, color: '#facc15', ink: '#18181b' },
+  { text: 'ZERG IT', said: zergIt, color: '#7c3aed', ink: '#d9f99d' },
+  { text: '🔥 MEGACOOK', said: megaCook, color: '#dc2626', ink: '#fef08a' },
+  { text: 'FULL SEND', said: fullSend, color: '#0b0b12', ink: '#22d3ee' },
+  { text: '👨‍🍳 COOK MODE: ON', said: cookModeOn, color: '#ffffff', ink: '#ea580c' },
+  { text: 'JUST ONE MORE PROMPT', said: justOneMorePrompt, color: '#ec4899', ink: '#ffffff' },
+  { text: 'NO PLAN, JUST SHIP', said: noPlanJustShip, color: '#22d3ee', ink: '#18181b' },
+  { text: 'TOKENS GO BRRR', said: tokensGoBrrr, color: '#a3e635', ink: '#18181b' },
+  { text: '🧠 ULTRACOOK', said: ultraCook, color: '#f97316', ink: '#ffffff' },
+  { text: 'ACCEPT ALL', said: acceptAll, color: '#16a34a', ink: '#ffffff' },
+  { text: 'FIX IT. NO MISTAKES.', said: fixItNoMistakes, color: '#0b0b12', ink: '#f87171' },
+  { text: 'LET IT COOK', said: letItCook, color: '#facc15', ink: '#b91c1c' }
 ];
 export type Shout = (typeof SHOUTS)[number];
 export const randomShout = () => SHOUTS[Math.floor(Math.random() * SHOUTS.length)];

@@ -86,39 +86,29 @@ let alarmUntil = 0;
 /** For the music to be quieter */
 export const isAlarmOn = () => performance.now() < alarmUntil;
 
-/** An airhorn, then a voice */
+/** An airhorn, then a voice: `shout` is the address of its recording */
 export async function playAlarm(shout: string) {
+  const context = audio;
   // All of it would come later, when nothing begins anymore
-  if (audio?.state !== 'running') return;
-  const speech = new SpeechSynthesisUtterance(shout);
-  speech.lang = 'en-US';
-  speech.voice = clearVoice();
-  let seconds = 0;
+  if (context?.state !== 'running') return;
+  const load = async (url: string) => {
+    const response = await fetch(url);
+    return context.decodeAudioData(await response.arrayBuffer());
+  };
   try {
-    const response = await fetch(airhorn);
-    const source = audio.createBufferSource();
-    source.buffer = await audio.decodeAudioData(await response.arrayBuffer());
-    source.connect(audio.destination);
-    source.start();
-    seconds = source.buffer.duration;
+    let at = 0;
+    for (const buffer of await Promise.all([airhorn, shout].map(load))) {
+      at ||= context.currentTime;
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+      source.start(at);
+      at += buffer.duration;
+    }
+    alarmUntil = performance.now() + (at - context.currentTime) * 1000;
   } catch (err) {
     console.warn('No airhorn:', err);
   }
-  alarmUntil = performance.now() + seconds * 1000 + 2500;
-  setTimeout(() => {
-    speechSynthesis.cancel();
-    speechSynthesis.speak(speech);
-  }, seconds * 1000);
-}
-
-/** The first one of a Mac is a joke, and they come in any order */
-function clearVoice(): SpeechSynthesisVoice | null {
-  const voices = speechSynthesis.getVoices().filter(({ lang }) => /^en[-_]/.test(lang));
-  for (const name of ['Samantha', 'Aria', 'Guy', 'Google US', 'Zira', 'David', 'Daniel', 'Karen']) {
-    const found = voices.find((voice) => voice.name.includes(name));
-    if (found) return found;
-  }
-  return null;
 }
 
 /** Someone won */
