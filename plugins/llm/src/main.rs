@@ -102,6 +102,7 @@ use parking_lot::{Mutex, RwLock};
 use parkour::{Climbs, PARKOUR_KEY};
 use personalities::{PersonalityPrompt, personality_names};
 use purse::{PURSES_KEY, Purses};
+use radio::{RADIOS_KEY, Radios};
 use reminders::{REMINDERS_KEY, Reminders};
 use resolutions::{RESOLUTIONS_KEY, Resolutions};
 use secrets::{SECRETS_KEY, Secrets};
@@ -274,6 +275,14 @@ async fn main() -> anyhow::Result<()> {
             .context("Failed to load the movie nights")?
             .unwrap_or_default();
         // Not worth staying down for either
+        let radios = storage
+            .get_opt::<Radios>(RADIOS_KEY)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::error!("Failed to load the radios of the jukeboxes: {err:?}");
+                None
+            })
+            .unwrap_or_default();
         let slop_off = storage
             .get_opt::<slop_off::Saved>(slop_off::SLOP_OFF_KEY)
             .await
@@ -348,6 +357,7 @@ async fn main() -> anyhow::Result<()> {
             ideas,
             resolutions,
             movie_nights,
+            radios,
             slop_off,
             slop_prompt,
             storage.clone(),
@@ -467,6 +477,19 @@ async fn main() -> anyhow::Result<()> {
                 let chores = museum.changed_chores().await;
                 if let Err(err) = storage.set(CHORES_KEY, &chores).await {
                     tracing::error!("Failed to save the chores: {err:?}");
+                }
+            }
+        }
+    };
+
+    let save_radios = {
+        let museum = Arc::clone(&plugin.inner.museum);
+        let mut storage = storage.clone();
+        async move {
+            loop {
+                let radios = museum.changed_radios().await;
+                if let Err(err) = storage.set(RADIOS_KEY, &radios).await {
+                    tracing::error!("Failed to save the radios of the jukeboxes: {err:?}");
                 }
             }
         }
@@ -820,6 +843,9 @@ async fn main() -> anyhow::Result<()> {
         },
         _ = save_chores => {
             tracing::info!("Chores saving task has shut down");
+        },
+        _ = save_radios => {
+            tracing::info!("Radio saving task has shut down");
         },
         _ = chores => {
             tracing::info!("Chores task has shut down");
@@ -2221,6 +2247,7 @@ impl LlmPlugin {
         ideas: Ideas,
         resolutions: Resolutions,
         movie_nights: MovieNights,
+        radios: Radios,
         slop_off: slop_off::Saved,
         slop_prompt: slop_prompt::Saved,
         storage: RedisStorage,
@@ -2334,6 +2361,7 @@ impl LlmPlugin {
                 ideas,
                 resolutions,
                 movie_nights,
+                radios,
                 admin_id,
             )),
             bot_id,

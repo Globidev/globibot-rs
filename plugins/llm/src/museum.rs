@@ -69,7 +69,7 @@ use crate::{
     pets::{self, Pets},
     photos::{self, Photos},
     purse::{self, Done, Purses},
-    radio::{self, Radio, Station, Stations},
+    radio::{self, Radio, Radios, Station, Stations},
     resolutions::{Resolution, Resolutions},
     secrets::{self, Secrets},
     shooting::{self, Shooting},
@@ -142,6 +142,7 @@ pub struct Museum {
     arcade_changed: Notify,
     claw_changed: Notify,
     chores_changed: Notify,
+    radios_changed: Notify,
     foosball_started: Notify,
     boxing_started: Notify,
     laser_started: Notify,
@@ -194,7 +195,7 @@ pub struct Emoji {
     pub uses: Option<u32>,
 }
 
-/// What's on at each jukebox of the house after a restart. One per floor, in the order of
+/// What's on at each jukebox of the house until someone changes it. One per floor, in the order of
 /// `OPEN_FLOORS` on the website: upstairs, the house, the museum, the Arena, the mall
 const FIRST_STATIONS: [&str; 5] = ["FIP Jazz", "FIP Groove", "FIP", "Nightride FM", "Chillhop"];
 /// The only floor for pages from before there was a jukebox on each: they get what's on there in
@@ -1400,13 +1401,14 @@ impl Museum {
         ideas: Ideas,
         resolutions: Resolutions,
         movie_nights: MovieNights,
+        Radios(radios): Radios,
         admin_id: UserId,
     ) -> Self {
         let stations = Stations::default();
-        let jukeboxes = FIRST_STATIONS.map(|station| {
-            let mut jukebox = Jukebox::default();
-            jukebox.radio.tune(&stations, &bot, Some(station));
-            jukebox
+        let mut radios = radios.into_iter();
+        let jukeboxes = FIRST_STATIONS.map(|first| Jukebox {
+            music: Clips::default(),
+            radio: stations.restore(radios.next(), first, &bot),
         });
         let mut screens: Vec<_> = std::iter::repeat_with(Screen::default)
             .take(SCREENS)
@@ -1469,6 +1471,7 @@ impl Museum {
             arcade_changed: Notify::new(),
             claw_changed: Notify::new(),
             chores_changed: Notify::new(),
+            radios_changed: Notify::new(),
             foosball_started: Notify::new(),
             boxing_started: Notify::new(),
             laser_started: Notify::new(),
@@ -2596,6 +2599,13 @@ impl Museum {
         self.people.lock().chores.saved.clone()
     }
 
+    /// Same for what the radios of the jukeboxes play
+    pub async fn changed_radios(&self) -> Radios {
+        self.radios_changed.notified().await;
+        let people = self.people.lock();
+        Radios((people.jukeboxes.iter().map(|jukebox| jukebox.radio.clone())).collect())
+    }
+
     fn sing(&self, id: u64, member: &DiscordProfile, message: &FromVisitor, people: &mut People) {
         let People {
             visitors,
@@ -2799,6 +2809,9 @@ impl Museum {
             }
             FromVisitor::TuneRadio { station } => {
                 let has_changed = radio.tune(stations, member, station.as_deref());
+                if has_changed {
+                    self.radios_changed.notify_one();
+                }
                 if has_changed && floor == HOUSE_FLOOR {
                     self.send(ToVisitor::RadioChanged {
                         radio: stations.view(radio),
@@ -3979,6 +3992,7 @@ mod tests {
             Ideas::default(),
             Resolutions::default(),
             MovieNights::default(),
+            Radios::default(),
             UserId::new(1),
         )
     }
@@ -5582,8 +5596,8 @@ mod tests {
         assert_eq!(museum.people.lock().visitors[&1].floor, 4);
     }
 
-    #[test]
-    fn the_radio_is_for_everyone() {
+    #[tokio::test]
+    async fn the_radio_is_for_everyone() {
         let museum = museum();
         let (everyone, mut messages) = museum.join(1);
         let everyone: Value = serde_json::from_str(&everyone).unwrap();
@@ -5604,5 +5618,10 @@ mod tests {
             .map(|message| message["radio"]["playing"]["station"]["name"].clone())
             .collect_vec();
         assert_eq!(names, [json!("FIP"), json!(null)]);
+        let Radios(saved) = museum.changed_radios().await;
+        let names = saved.iter().map(|radio| radio.name()).collect_vec();
+        let mut kept = FIRST_STATIONS.map(Some);
+        kept[HOUSE_FLOOR] = None;
+        assert_eq!(names, kept);
     }
 }

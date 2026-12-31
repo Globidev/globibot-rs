@@ -10,7 +10,7 @@ use axum::{
     extract::{Query, State},
     http::StatusCode,
 };
-use globibot_core::storage::DiscordProfile;
+use globibot_core::storage::{self, DiscordProfile, StorageValue};
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
@@ -74,7 +74,7 @@ const PRESETS: [(&str, &str, &str); 8] = [
     ),
 ];
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Station {
     id: String,
     name: String,
@@ -83,7 +83,7 @@ pub struct Station {
     url: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Playing {
     station: Station,
     /// Who picked it
@@ -99,10 +99,21 @@ pub struct Stations {
 }
 
 /// Of one jukebox
-// ponytail: not saved, it's back to its first station after a restart
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Radio {
     playing: Option<Playing>,
+}
+
+pub const RADIOS_KEY: &str = "latest";
+
+/// What's saved, for a restart not to change what's on: one per jukebox, by floor
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct Radios(pub Vec<Radio>);
+
+impl StorageValue for Radios {
+    type Format = storage::JsonFormat;
+
+    const REDIS_NS: &'static str = "llm_radios";
 }
 
 #[derive(Debug, Serialize)]
@@ -133,6 +144,22 @@ impl Stations {
             presets: &self.presets,
             playing: radio.playing(),
         }
+    }
+
+    /// The one of that floor as it was saved, also when it was off. The address of a preset may have
+    /// changed since. A floor that's new gets its `first` station, from the bot
+    pub fn restore(&self, saved: Option<Radio>, first: &str, bot: &DiscordProfile) -> Radio {
+        let Some(mut radio) = saved else {
+            let mut radio = Radio::default();
+            radio.tune(self, bot, Some(first));
+            return radio;
+        };
+        if let Some(Playing { station, .. }) = &mut radio.playing
+            && let Some(preset) = self.presets.iter().find(|preset| preset.id == station.id)
+        {
+            *station = preset.clone();
+        }
+        radio
     }
 
     pub fn found(&mut self, stations: &[Station]) {
@@ -328,6 +355,39 @@ mod tests {
         assert_eq!(radio.name(), Some("Radio a"));
         assert!(radio.tune(&known, &member, None));
         assert_eq!(radio.name(), None);
+    }
+
+    #[test]
+    fn a_restart_changes_nothing() {
+        let member = |name: &str| DiscordProfile {
+            user_id: UserId::new(1),
+            username: name.into(),
+            avatar_url: None,
+        };
+        let mut known = Stations::default();
+        known.found(&playable(vec![listed(
+            "a",
+            "https://a.example/a",
+            "MP3",
+            1,
+        )]));
+        let mut radios = Radios(vec![Radio::default(); 3]);
+        radios.0[0].tune(&known, &member("zoe"), Some("a"));
+        radios.0[1].tune(&known, &member("zoe"), Some("FIP"));
+        radios.0[1].playing.as_mut().unwrap().station.url = "https://old.example".into();
+
+        let saved = serde_json::to_string(&radios).unwrap();
+        let Radios(saved) = serde_json::from_str(&saved).unwrap();
+        let mut saved = saved.into_iter();
+        // Nobody has searched for anything yet
+        let known = Stations::default();
+        let mut restore = || known.restore(saved.next(), "Chillhop", &member("bot"));
+        let found = restore().playing.unwrap();
+        assert_eq!(found.station.url, "https://a.example/a");
+        assert_eq!(found.member.username, "zoe");
+        assert_eq!(restore().playing.unwrap().station.url, PRESETS[0].2);
+        assert_eq!(restore().name(), None, "it was off");
+        assert_eq!(restore().name(), Some("Chillhop"), "a new floor");
     }
 
     #[tokio::test]
