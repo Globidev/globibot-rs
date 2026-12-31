@@ -305,9 +305,27 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   // Null with their picture
   let drawnFace: { context: CanvasRenderingContext2D; texture: THREE.Texture } | null = null;
   let expression = CALM;
+  // On their name plate, while their face is one of their own
+  let picture: THREE.Sprite | null = null;
 
+  function showPicture(isOnPlate: boolean) {
+    if (picture) {
+      name.remove(picture);
+      picture.material.alphaMap?.dispose();
+      picture.material.dispose();
+      picture = null;
+    }
+    const { texture, pictureAt } = drawName(username, isOnPlate);
+    name.material.map?.dispose();
+    name.material.map = texture;
+    if (isOnPlate) {
+      picture = buildPicture(avatar, pictureAt);
+      name.add(picture);
+    }
+  }
   function showFace(outfit: Outfit) {
     if (hasOwnFace(outfit) !== (drawnFace !== null)) {
+      showPicture(hasOwnFace(outfit));
       face.material.dispose();
       if (drawnFace) {
         drawnFace.texture.dispose();
@@ -990,26 +1008,54 @@ function limb(
   return joint;
 }
 
-/** Always facing the camera */
-function buildName(username: string): THREE.Sprite {
-  const { canvas, context } = newCanvas(512, 96);
+const PLATE = { width: 512, height: 96, metersPerPixel: 1.12 / 512 };
+const PICTURE_PIXELS = 68;
+
+/** The name plate, with room on its left for their picture. `pictureAt` is its middle, in pixels */
+function drawName(username: string, hasPicture: boolean) {
+  const { canvas, context } = newCanvas(PLATE.width, PLATE.height);
+  const room = hasPicture ? PICTURE_PIXELS + 4 : 0;
+  const most = 460 - room;
   context.font = '600 52px system-ui, sans-serif';
-  const width = Math.min(context.measureText(username).width, 460);
+  const width = Math.min(context.measureText(username).width, most);
+  const left = (PLATE.width - width - room) / 2;
   context.fillStyle = 'rgba(0, 0, 0, 0.6)';
   context.beginPath();
-  context.roundRect(256 - width / 2 - 24, 8, width + 48, 80, 24);
+  context.roundRect(left - 24, 8, width + room + 48, 80, 24);
   context.fill();
   context.fillStyle = '#ffffff';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(username, 256, 50, 460);
-  const name = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: canvasTexture(canvas), depthWrite: false })
-  );
-  name.scale.set(1.12, 0.21, 1);
+  context.fillText(username, left + room + width / 2, 50, most);
+  return { texture: canvasTexture(canvas), pictureAt: left - 18 + PICTURE_PIXELS / 2 };
+}
+
+/** Always facing the camera */
+function buildName(username: string): THREE.Sprite {
+  const { texture } = drawName(username, false);
+  const name = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthWrite: false }));
+  name.scale.set(PLATE.width * PLATE.metersPerPixel, PLATE.height * PLATE.metersPerPixel, 1);
   name.position.y = NAME_HEIGHT;
   setLayer(name, DETAILS_LAYER);
   return name;
+}
+
+/** On the name plate, for who has a face of their own: round, `at` pixels from its left */
+function buildPicture(avatar: THREE.Texture, at: number): THREE.Sprite {
+  const { canvas, context } = newCanvas(128, 128);
+  context.fillStyle = '#ffffff';
+  context.beginPath();
+  context.arc(64, 64, 62, 0, 2 * Math.PI);
+  context.fill();
+  const picture = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: avatar, alphaMap: canvasTexture(canvas), depthWrite: false })
+  );
+  // As a part of the plate, which is what it's compared to
+  picture.scale.set(PICTURE_PIXELS / PLATE.width, PICTURE_PIXELS / PLATE.height, 1);
+  // Sideways as we see it, wherever we look from
+  picture.center.x = 0.5 - (at - PLATE.width / 2) / PICTURE_PIXELS;
+  setLayer(picture, DETAILS_LAYER);
+  return picture;
 }
 
 /** What they said, above their name */
