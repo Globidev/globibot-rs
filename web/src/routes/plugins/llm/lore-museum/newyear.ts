@@ -77,6 +77,7 @@ const WAITING_LINES = [
   'The bossman offered to garnish the champagne. I declined on your behalf.',
   'Do stay close to the railing. The view is excellent, and the railing is new.',
   'A doner of nine metres will descend from the sky at midnight. I was outvoted.',
+  'There are sparklers. Hold Y, or write /sparkler in the chat. At arm’s length, if you please.',
   'I am wearing the hat. We shall not speak of the hat.',
   'One hears there will be resolutions. I shall forget them all by Tuesday.'
 ];

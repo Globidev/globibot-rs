@@ -35,8 +35,11 @@ export const ACTS: ActInfo[] = [
   { command: 'shrug', emoji: '🤷', name: 'Shrug', seconds: 1.8 },
   { command: 'bow', emoji: '🙇', name: 'Bow', seconds: 2.2 },
   { command: 'zombie', emoji: '🧟', name: 'Zombie', seconds: null },
-  { command: 'pushups', emoji: '💪', name: 'Push-ups', seconds: null, eyes: 0.6, middle: 0.7 }
+  { command: 'pushups', emoji: '💪', name: 'Push-ups', seconds: null, eyes: 0.6, middle: 0.7 },
+  { command: 'sparkler', emoji: '🎇', name: 'Sparkler', seconds: null }
 ];
+/** What's in their hand is in `sparkler.ts` */
+export const SPARKLER = ACTS.findIndex(({ command }) => command === 'sparkler');
 
 const DANCES = ACTS.flatMap(({ isDance }, index) => (isDance ? [index] : []));
 /** One of the dances, at random */
@@ -199,6 +202,18 @@ const STANCES: Record<string, (beat: number) => Partial<Stance>> = {
     const lean = Math.asin(height / SHOULDER_HEIGHT);
     const arm: Limb = [Math.PI / 2 - lean, Math.acos(height / ARM_LENGTH)];
     return { leftArm: arm, rightArm: arm, head: [0.35, 0, 0], tilt: lean - Math.PI / 2 };
+  },
+  sparkler(beat) {
+    // An eight in the air, above and in front of them
+    const around = beat * 1.6;
+    const across = Math.sin(around);
+    return {
+      rightArm: [2.05 + 0.32 * Math.sin(2 * around), 0.42 + 0.5 * across],
+      leftArm: [0.15, 0.2],
+      head: [0.15, -0.2 * across, 0],
+      body: [0, -0.08 * across, 0],
+      hip: HIP_HEIGHT - 0.03 * bounce(beat / 2)
+    };
   }
 };
 

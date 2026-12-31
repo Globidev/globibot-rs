@@ -10,7 +10,7 @@ test('commands of the chat', () => {
     expect(actOf(text)).toBeNull();
   expect(suggestCommands('/')).toHaveLength(ACTS.length + 1);
   expect(suggestCommands('/D')).toEqual(['dance', 'disco']);
-  expect(suggestCommands('/s')).toEqual(['sit', 'shrug']);
+  expect(suggestCommands('/s')).toEqual(['sit', 'shrug', 'sparkler']);
   expect(suggestCommands('hey /s')).toEqual([]);
 });
 

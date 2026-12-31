@@ -364,6 +364,7 @@ import {
 import { createDarts, isNearDarts, standingSpot, sway, type DartsGame } from './darts';
 import { createChristmas } from './christmas';
 import { createConfetti, createDonerDrop } from './new-year-party';
+import { createBalloons } from './party-balloons';
 import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
 import { createWheel, isAtWheel, isCovered } from './slop-wheel';
@@ -752,7 +753,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.119.0';
+const MUSEUM_VERSION = '1.120.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -4535,6 +4536,9 @@ export function createLoreMuseum(
   });
   const confetti = createConfetti();
   house.group.add(confetti.mesh);
+  const partyYear = callbacks.newYear()?.year;
+  const balloons = partyYear === undefined ? null : createBalloons(partyYear);
+  if (balloons) house.group.add(balloons.group);
   scene.add(fireworks.points);
 
   // ponytail: only for the room we're in, the others show their usual picture
@@ -4624,6 +4628,7 @@ export function createLoreMuseum(
     } else fireworks.points.position.set(0, 0, 0);
     donerDrop.update(newYear, reducedMotion.matches ? 0 : Date.now() / 1000);
     confetti.update(newYear, reducedMotion.matches);
+    balloons?.update(reducedMotion.matches ? 0 : Date.now() / 1000);
     const { karaoke, race } = { karaoke: callbacks.karaoke(), race: callbacks.race().race };
     const [own, ...others] = positions();
     const ownName = callbacks.ownMember()?.username;

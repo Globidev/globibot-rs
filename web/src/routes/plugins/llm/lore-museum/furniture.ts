@@ -147,7 +147,8 @@ const CHARM_HEIGHT = 0.24;
 /** Frees the GPU memory of a group, except for the textures to keep, and what's shared */
 export function disposeGroup(group: THREE.Group, keep: Set<THREE.Texture>) {
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || object.userData.isShared) return;
+    const isDrawn = object instanceof THREE.Mesh || object instanceof THREE.Points;
+    if (!isDrawn || object.userData.isShared) return;
     object.geometry.dispose();
     const { map } = object.material;
     if (map && !keep.has(map)) map.dispose();

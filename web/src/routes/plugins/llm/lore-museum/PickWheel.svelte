@@ -61,7 +61,8 @@
         {option.emoji}
         <span class="text-[0.65rem] leading-tight font-semibold">
           {option.name}
-          <kbd class="opacity-60 pointer-coarse:hidden">{(i + 1) % 10}</kbd>
+          <!-- Only ten keys -->
+          {#if i < 10}<kbd class="opacity-60 pointer-coarse:hidden">{(i + 1) % 10}</kbd>{/if}
         </span>
       </button>
     {/each}
