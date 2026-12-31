@@ -34,13 +34,18 @@ export const isCasinoTable = (table: string): table is CasinoTable =>
 type Phase = 'waiting' | 'betting' | 'playing' | 'over';
 type Player = { id: number; member: DiscordMember };
 export type Bet = { user_id: string; spot: number; chips: number };
-export type Seat = Player & {
+export type Hand = {
   chips: number;
   cards: number[];
   is_done: boolean;
-  is_ready: boolean;
   won: number | null;
 };
+export type Seat = Player &
+  Hand & {
+    is_ready: boolean;
+    // Played after the first one. Undefined with an older plugin
+    split?: Hand | null;
+  };
 export type CasinoState = {
   machines: (Player | null)[];
   roulette: {
@@ -57,6 +62,8 @@ export type CasinoState = {
     left_ms: number;
     seats: (Seat | null)[];
     turn: number | null;
+    // Whoever's turn it is. Undefined with an older plugin, which doesn't know about it
+    can_split?: boolean;
     // Only their first card before it's over
     dealer: number[];
   };
@@ -78,7 +85,7 @@ export type CasinoAction =
   | { do: 'sit'; table: number }
   | { do: 'spin' | 'stake'; chips: number }
   | { do: 'bet'; spot: number; chips: number }
-  | { do: 'leave' | 'take_back' | 'ready' | 'hit' | 'stand' | 'double' };
+  | { do: 'leave' | 'take_back' | 'ready' | 'hit' | 'stand' | 'double' | 'split' };
 
 export const CHIPS = [5, 10, 25, 100];
 export const ROULETTE = MACHINE_COUNT;
@@ -146,6 +153,19 @@ export function pointsOf(cards: number[]): number {
   const sum = points.reduce((total, more) => total + more, 0);
   return points.includes(1) && sum <= 11 ? sum + 10 : sum;
 }
+
+export const handsOf = (seat: Seat): Hand[] => (seat.split ? [seat, seat.split] : [seat]);
+/** Which one they play now, or -1 */
+export const currentHand = (seat: Seat) => handsOf(seat).findIndex(({ is_done }) => !is_done);
+/** What they put down, and what they got back once it's over */
+export const stakeOf = (seat: Seat) => handsOf(seat).reduce((sum, { chips }) => sum + chips, 0);
+export const wonBy = (seat: Seat): number | null =>
+  handsOf(seat).reduce<number | null>(
+    (sum, { won }) => (sum === null || won === null ? null : sum + won),
+    0
+  );
+/** From the middle of their place on the table. Without a split there's only the first one */
+const handOffset = (seat: Seat, hand: number) => (seat.split ? [-0.2, 0.2][hand] : 0);
 
 /** How many cards of the dealer are face up */
 export const shownByDealer = ({ blackjack, dealtAt }: CasinoNow, now: number) =>
@@ -235,7 +255,10 @@ export function createCasino(callbacks: {
     }
     blackjack.seats.forEach((seat, i) => {
       if (!seat || seat.chips === 0) return;
-      pile(seat.member.user_id, seat.chips, blackjackSeatAt(i).x, BLACKJACK_AT.z + 0.6);
+      handsOf(seat).forEach(({ chips }, hand) => {
+        const x = blackjackSeatAt(i).x + handOffset(seat, hand);
+        pile(seat.member.user_id, chips, x, BLACKJACK_AT.z + 0.6);
+      });
     });
   }
 
@@ -287,18 +310,32 @@ export function createCasino(callbacks: {
       ...dealer.slice(0, shown).map((card, i) => ({ card, x: -0.12 + i * 0.24, z: -0.38 })),
       ...(hidden ? [{ card: null, x: 0.12, z: -0.38 }] : []),
       ...seats.flatMap((seat, i) =>
-        (seat?.cards ?? []).map((card, j) => ({
-          card,
-          x: blackjackSeatAt(i).x - BLACKJACK_AT.x - 0.06 + j * 0.075,
-          z: 0.2 + j * 0.03
-        }))
+        (seat ? handsOf(seat) : []).flatMap(({ cards }, hand) =>
+          cards.map((card, j) => ({
+            card,
+            // Closer to each other when there are two hands
+            x:
+              blackjackSeatAt(i).x -
+              BLACKJACK_AT.x +
+              handOffset(seat!, hand) +
+              (seat!.split ? -0.03 + j * 0.045 : -0.06 + j * 0.075),
+            z: 0.2 + j * 0.03
+          }))
+        )
       )
     ]);
-    const count = seats.reduce((sum, seat) => sum + (seat?.cards.length ?? 0), shown);
+    const count = seats.reduce(
+      (sum, seat) => sum + (seat ? handsOf(seat).flatMap(({ cards }) => cards).length : 0),
+      shown
+    );
     if (count > heardCards) sound([[1800, 700, 0.04]], 0.6);
     heardCards = count;
     turn.visible = whose !== null;
-    if (whose !== null) turn.position.set(blackjackSeatAt(whose).x, TOP + 0.011, -8.68);
+    const player = whose === null ? null : seats[whose];
+    if (whose === null || !player) return;
+    const offset = handOffset(player, Math.max(currentHand(player), 0));
+    turn.position.set(blackjackSeatAt(whose).x + offset, TOP + 0.011, -8.68);
+    turn.scale.setScalar(player.split ? 0.62 : 1);
   }
 
   const ownView = (

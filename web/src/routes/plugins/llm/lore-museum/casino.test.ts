@@ -3,11 +3,15 @@ import {
   casinoNow,
   type CasinoState,
   CELLS,
+  currentHand,
   nameOfSpot,
   pointsOf,
+  type Seat,
   shownByDealer,
   shownNumbers,
-  spotAt
+  spotAt,
+  stakeOf,
+  wonBy
 } from './casino';
 import { POCKETS } from './casino-hall';
 
@@ -50,4 +54,15 @@ it('keeps what comes next a secret', () => {
   const later = casinoNow(state, spin, casino, 1800);
   expect(shownByDealer(later, 1800)).toBe(2);
   expect(later.spins[0]?.at).toBe(1800);
+});
+
+it('adds up both hands of a split', () => {
+  const hand = { chips: 10, cards: [7, 2], is_done: true, won: null };
+  // From an older plugin
+  const one = { ...hand, is_done: false } as Seat;
+  expect([currentHand(one), stakeOf(one), wonBy(one)]).toEqual([0, 10, null]);
+  const two = { ...hand, split: { ...hand, chips: 20, is_done: false } } as Seat;
+  expect([currentHand(two), stakeOf(two), wonBy(two)]).toEqual([1, 30, null]);
+  const over = { ...hand, won: 0, split: { ...hand, won: 20 } } as Seat;
+  expect([currentHand(over), wonBy(over)]).toEqual([-1, 20]);
 });

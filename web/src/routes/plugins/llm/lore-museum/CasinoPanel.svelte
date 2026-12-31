@@ -3,11 +3,15 @@
   import {
     type CasinoTable,
     CHIPS,
+    currentHand,
+    handsOf,
     nameOfSpot,
     pointsOf,
     REELS_MS,
     shownByDealer,
-    shownNumbers
+    shownNumbers,
+    stakeOf,
+    wonBy
   } from './casino';
   import { EMOTES, type VisitorConnection } from './visitors.svelte';
 
@@ -56,12 +60,17 @@
 
   let blackjack = $derived(casino?.blackjack);
   let seat = $derived(blackjack?.seats.find((other) => other?.id === visitors.ownId));
+  // The one we play, when it's our turn
+  let hand = $derived(seat && handsOf(seat)[currentHand(seat)]);
   let isOurTurn = $derived(
     blackjack?.turn != null && blackjack.seats[blackjack.turn]?.id === visitors.ownId
   );
   let canStake = $derived(blackjack?.phase === 'waiting' || blackjack?.phase === 'betting');
   let shownCards = $derived(casino ? shownByDealer(casino, now) : 0);
   let dealer = $derived(blackjack?.dealer.slice(0, shownCards) ?? []);
+  let won = $derived(seat ? wonBy(seat) : null);
+  /** 21 with the first two cards */
+  const isBlackjack = (cards: number[]) => cards.length === 2 && pointsOf(cards) === 21;
   let isRevealed = $derived(blackjack?.phase === 'over' && shownCards === blackjack.dealer.length);
 
   let secondsLeft = $derived.by(() => {
@@ -75,7 +84,7 @@
       ? spin !== null && !isSpinning && spin.won >= spin.chips * 14
       : table === 'roulette'
         ? number !== undefined && ownBets.some(({ spot }) => spot === number)
-        : isRevealed && seat?.won != null && seat.won > seat.chips * 2
+        : isRevealed && seat != null && (won ?? 0) > stakeOf(seat) * 2
   );
   // For everyone to see
   $effect(() => {
@@ -122,13 +131,22 @@
         {#if blackjack.phase === 'betting'}in {secondsLeft} s{/if}
       {:else if blackjack.phase === 'playing'}
         {#if isOurTurn}
-          Your turn: {pointsOf(seat?.cards ?? [])} against {pointsOf(dealer)} ({secondsLeft} s)
+          {seat?.split ? (hand === seat.split ? 'Second hand' : 'First hand') : 'Your turn'}:
+          {pointsOf(hand?.cards ?? [])} against {pointsOf(dealer)} ({secondsLeft} s)
         {:else if blackjack.turn !== null}
           {blackjack.seats[blackjack.turn]?.member.username}'s turn ({secondsLeft} s)
         {/if}
       {:else}
-        The dealer has {pointsOf(dealer)}{isRevealed && pointsOf(dealer) > 21 ? ': too many!' : ''}
-        {#if isRevealed && seat?.won != null}· {result(seat.won, seat.chips)}{/if}
+        The dealer has {isBlackjack(dealer) ? 'a blackjack' : pointsOf(dealer)}{isRevealed &&
+        pointsOf(dealer) > 21
+          ? ': too many!'
+          : ''}
+        {#if isRevealed && seat && won !== null}
+          · {!seat.split && isBlackjack(seat.cards) ? 'Your blackjack: ' : ''}{result(
+            won,
+            stakeOf(seat)
+          )}
+        {/if}
       {/if}
     {/if}
   </p>
@@ -169,13 +187,17 @@
           >
             <span class="max-w-24 truncate">{player.member.username}</span>
             {#if player.cards.length > 0}
-              <span class="font-bold tabular-nums">{pointsOf(player.cards)}</span>
+              <span class="font-bold tabular-nums">
+                {handsOf(player)
+                  .map(({ cards }) => pointsOf(cards))
+                  .join(' and ')}
+              </span>
             {/if}
             <span class="tabular-nums">
               {isRevealed && player.won !== null
-                ? result(player.won, player.chips)
+                ? result(wonBy(player) ?? 0, stakeOf(player))
                 : player.chips > 0
-                  ? `(${player.chips})`
+                  ? `(${stakeOf(player)})`
                   : ''}
             </span>
             {#if player.is_ready && canStake}<span title="Ready">✓</span>{/if}
@@ -215,18 +237,27 @@
       <button onclick={act(() => visitors.gamble({ do: 'ready' }))} class="font-semibold">
         {table === 'roulette' ? 'Roll the ball' : 'Deal'}
       </button>
-    {:else if table === 'blackjack' && isOurTurn && seat}
+    {:else if table === 'blackjack' && isOurTurn && hand}
       <button onclick={act(() => visitors.gamble({ do: 'hit' }))} class="font-semibold">Hit</button>
       <button onclick={act(() => visitors.gamble({ do: 'stand' }))} class="font-semibold">
         Stand
       </button>
-      {#if seat.cards.length === 2}
+      {#if hand.cards.length === 2}
         <button
           onclick={act(() => visitors.gamble({ do: 'double' }))}
-          disabled={chips < seat.chips}
+          disabled={chips < hand.chips}
           class="font-semibold"
         >
           Double
+        </button>
+      {/if}
+      {#if blackjack?.can_split}
+        <button
+          onclick={act(() => visitors.gamble({ do: 'split' }))}
+          title="Two hands, for {hand.chips} more chips"
+          class="font-semibold"
+        >
+          Split
         </button>
       {/if}
     {/if}

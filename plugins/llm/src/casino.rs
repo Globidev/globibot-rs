@@ -77,6 +77,8 @@ pub enum Action {
     Stand,
     /// Twice the stake, for a single card
     Double,
+    /// Two cards that count the same become two hands, for the same stake again
+    Split,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -228,10 +230,14 @@ impl Roulette {
 /// From 0 to 51: 13 of each suit, from the ace to the king
 type Card = u8;
 
+/// 1 for an ace
+fn points(card: Card) -> u8 {
+    (card % 13 + 1).min(10)
+}
+
 /// The best without going over 21, if there's one. And whether an ace counts for 11 in it
 fn count(cards: &[Card]) -> (u8, bool) {
-    let points = |card: &Card| (card % 13 + 1).min(10);
-    let sum = cards.iter().map(points).sum::<u8>();
+    let sum = cards.iter().map(|card| points(*card)).sum::<u8>();
     let has_ace = cards.iter().any(|card| card % 13 == 0);
     if has_ace && sum <= 11 {
         (sum + 10, true)
@@ -243,24 +249,56 @@ fn is_blackjack(cards: &[Card]) -> bool {
     cards.len() == 2 && count(cards).0 == 21
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct Seat {
-    #[serde(flatten)]
-    player: Player,
+#[derive(Debug, Clone, Default, Serialize)]
+struct Hand {
     chips: u32,
     cards: Vec<Card>,
     /// They don't want more, or can't have any
     is_done: bool,
-    is_ready: bool,
     /// What they got back, once it's over
     won: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Seat {
+    #[serde(flatten)]
+    player: Player,
+    #[serde(flatten)]
+    hand: Hand,
+    /// Played after the first one. Only once per round: it can't be split again
+    split: Option<Hand>,
+    is_ready: bool,
     #[serde(skip)]
     has_left: bool,
 }
 
 impl Seat {
     fn is_playing(&self) -> bool {
-        !self.cards.is_empty()
+        !self.hand.cards.is_empty()
+    }
+
+    fn hands(&self) -> impl Iterator<Item = &Hand> {
+        std::iter::once(&self.hand).chain(&self.split)
+    }
+
+    fn hands_mut(&mut self) -> impl Iterator<Item = &mut Hand> {
+        std::iter::once(&mut self.hand).chain(&mut self.split)
+    }
+
+    /// The one they play now
+    fn current(&mut self) -> Option<&mut Hand> {
+        self.hands_mut().find(|hand| !hand.is_done)
+    }
+
+    /// Without looking at what they have in their purse
+    fn can_split(&self) -> bool {
+        self.split.is_none()
+            && matches!(self.hand.cards[..], [one, other] if points(one) == points(other))
+    }
+
+    /// 21 with an ace after a split isn't one
+    fn has_blackjack(&self) -> bool {
+        self.split.is_none() && is_blackjack(&self.hand.cards)
     }
 }
 
@@ -281,9 +319,10 @@ impl Blackjack {
         if self.clock.phase != Phase::Playing {
             return None;
         }
-        self.seats
-            .iter()
-            .position(|seat| seat.as_ref().is_some_and(|s| s.is_playing() && !s.is_done))
+        self.seats.iter().position(|seat| {
+            seat.as_ref()
+                .is_some_and(|s| s.is_playing() && s.hands().any(|hand| !hand.is_done))
+        })
     }
 
     fn draw(&mut self) -> Card {
@@ -297,14 +336,14 @@ impl Blackjack {
         self.dealer = vec![self.draw(), self.draw()];
         for i in 0..SEATS {
             let cards = vec![self.draw(), self.draw()];
-            if let Some(seat) = self.seats[i].as_mut().filter(|seat| seat.chips > 0) {
-                seat.is_done = is_blackjack(&cards);
-                seat.cards = cards;
+            if let Some(seat) = self.seats[i].as_mut().filter(|seat| seat.hand.chips > 0) {
+                seat.hand.is_done = is_blackjack(&cards);
+                seat.hand.cards = cards;
             }
         }
         // Nothing they could do about it
         if is_blackjack(&self.dealer) {
-            self.seated().for_each(|seat| seat.is_done = true);
+            self.seated().for_each(|seat| seat.hand.is_done = true);
         }
         self.clock.set(Phase::Playing, now + TURN_TIME);
         self.go_on(purses, now);
@@ -312,9 +351,12 @@ impl Blackjack {
 
     /// After a card, or once someone is done
     fn go_on(&mut self, purses: &mut Purses, now: Instant) {
-        self.seated()
-            .filter(|seat| seat.has_left || count(&seat.cards).0 >= 21)
-            .for_each(|seat| seat.is_done = true);
+        for seat in self.seated() {
+            let has_left = seat.has_left;
+            for hand in seat.hands_mut() {
+                hand.is_done |= has_left || count(&hand.cards).0 >= 21;
+            }
+        }
         if self.turn().is_some() {
             self.clock.set(Phase::Playing, now + TURN_TIME);
         } else {
@@ -325,7 +367,9 @@ impl Blackjack {
     fn end(&mut self, purses: &mut Purses, now: Instant) {
         // Against nobody, or only blackjacks, the dealer needs no more cards
         let has_opponent = self.seats.iter().flatten().any(|seat| {
-            seat.is_playing() && count(&seat.cards).0 <= 21 && !is_blackjack(&seat.cards)
+            seat.is_playing()
+                && !seat.has_blackjack()
+                && seat.hands().any(|hand| count(&hand.cards).0 <= 21)
         });
         while has_opponent && count(&self.dealer).0 < 17 {
             let card = self.draw();
@@ -333,8 +377,11 @@ impl Blackjack {
         }
         let dealer = self.dealer.clone();
         for seat in self.seated().filter(|seat| seat.is_playing()) {
-            let won = payout(&seat.cards, &dealer, seat.chips);
-            seat.won = Some(won);
+            let has_blackjack = seat.has_blackjack();
+            for hand in seat.hands_mut() {
+                hand.won = Some(payout(&hand.cards, has_blackjack, &dealer, hand.chips));
+            }
+            let won = seat.hands().filter_map(|hand| hand.won).sum();
             purses.give(seat.player.member.user_id, won);
         }
         let shown = u32::try_from(self.dealer.len()).unwrap_or(1) - 1;
@@ -345,15 +392,15 @@ impl Blackjack {
     fn next(&mut self, purses: &mut Purses, now: Instant) {
         match self.clock.phase {
             Phase::Waiting => {}
-            Phase::Betting if self.seats.iter().flatten().all(|s| s.chips == 0) => {
+            Phase::Betting if self.seats.iter().flatten().all(|s| s.hand.chips == 0) => {
                 self.clock = Clock::default();
             }
             Phase::Betting => self.deal(purses, now),
             Phase::Playing => {
                 if let Some(turn) = self.turn()
-                    && let Some(seat) = &mut self.seats[turn]
+                    && let Some(hand) = self.seats[turn].as_mut().and_then(Seat::current)
                 {
-                    seat.is_done = true;
+                    hand.is_done = true;
                 }
                 self.go_on(purses, now);
             }
@@ -374,21 +421,20 @@ impl Blackjack {
 fn new_seat(player: Player) -> Seat {
     Seat {
         player,
-        chips: 0,
-        cards: Vec::new(),
-        is_done: false,
+        hand: Hand::default(),
+        split: None,
         is_ready: false,
-        won: None,
         has_left: false,
     }
 }
 
 /// With their stake
-fn payout(cards: &[Card], dealer: &[Card], chips: u32) -> u32 {
+fn payout(cards: &[Card], has_blackjack: bool, dealer: &[Card], chips: u32) -> u32 {
     let ((own, _), (theirs, _)) = (count(cards), count(dealer));
-    match (is_blackjack(cards), is_blackjack(dealer)) {
+    match (has_blackjack, is_blackjack(dealer)) {
         (true, true) => chips,
-        (true, false) => chips.saturating_mul(5) / 2,
+        // Half a chip is for who plays
+        (true, false) => chips.saturating_mul(5).div_ceil(2),
         (false, true) => 0,
         _ if own > 21 => 0,
         _ if theirs > 21 || own > theirs => chips.saturating_mul(2),
@@ -436,6 +482,8 @@ struct BlackjackView<'a> {
     left_ms: u128,
     seats: &'a [Option<Seat>; SEATS],
     turn: Option<usize>,
+    /// Whoever's turn it is, with enough chips
+    can_split: bool,
     /// Only the first one while people play: the other one is face down
     dealer: &'a [Card],
 }
@@ -470,6 +518,14 @@ impl Casino {
             Phase::Over => dealer.len(),
             _ => dealer.len().min(1),
         };
+        let can_split = self
+            .blackjack
+            .turn()
+            .and_then(|turn| seats[turn].as_ref())
+            .is_some_and(|seat| {
+                let chips = self.purses.chips(seat.player.member.user_id);
+                seat.can_split() && chips.is_some_and(|chips| chips >= seat.hand.chips)
+            });
         View {
             machines: self.machines.each_ref().map(|m| m.player.as_ref()),
             purses: self
@@ -492,6 +548,7 @@ impl Casino {
                 phase: clock.phase,
                 left_ms: clock.left_ms(now),
                 turn: self.blackjack.turn(),
+                can_split,
                 dealer: &dealer[..shown],
                 seats,
             },
@@ -544,7 +601,9 @@ impl Casino {
             Action::Stake { chips } => self.stake(id, chips, now),
             Action::TakeBack => self.take_back(id, user_id),
             Action::Ready => self.get_ready(id, user_id, now),
-            Action::Hit | Action::Stand | Action::Double => self.play(id, action, now),
+            Action::Hit | Action::Stand | Action::Double | Action::Split => {
+                self.play(id, action, now)
+            }
         };
         done.then_some(None)
     }
@@ -592,7 +651,8 @@ impl Casino {
                     gone.player.id = 0;
                     gone.has_left = true;
                 } else {
-                    self.purses.give(gone.player.member.user_id, gone.chips);
+                    self.purses
+                        .give(gone.player.member.user_id, gone.hand.chips);
                     *seat = None;
                 }
             }
@@ -662,7 +722,7 @@ impl Casino {
         if !is_valid || !self.purses.take(seat.player.member.user_id, chips) {
             return false;
         }
-        seat.chips += chips;
+        seat.hand.chips += chips;
         seat.is_ready = false;
         self.blackjack.clock.can_bet(now);
         true
@@ -679,7 +739,8 @@ impl Casino {
         let is_betting = self.blackjack.clock.phase == Phase::Betting;
         let seat = self.blackjack.seated().find(|seat| seat.player.id == id);
         if let Some(seat) = seat.filter(|_| is_betting) {
-            self.purses.give(user_id, std::mem::take(&mut seat.chips));
+            self.purses
+                .give(user_id, std::mem::take(&mut seat.hand.chips));
             return true;
         }
         false
@@ -702,13 +763,13 @@ impl Casino {
         }
         let is_betting = blackjack.clock.phase == Phase::Betting;
         let seat = blackjack.seated().find(|seat| seat.player.id == id);
-        let Some(seat) = seat.filter(|seat| is_betting && seat.chips > 0) else {
+        let Some(seat) = seat.filter(|seat| is_betting && seat.hand.chips > 0) else {
             return false;
         };
         seat.is_ready = true;
         if blackjack
             .seated()
-            .all(|seat| seat.is_ready || seat.chips == 0)
+            .all(|seat| seat.is_ready || seat.hand.chips == 0)
         {
             blackjack.next(purses, now);
         }
@@ -722,25 +783,42 @@ impl Casino {
         let Some(turn) = blackjack.turn() else {
             return false;
         };
-        let card = blackjack.draw();
-        let Some(seat) = blackjack.seats[turn].as_mut().filter(|s| s.player.id == id) else {
+        let Blackjack { seats, shoe, .. } = &mut *blackjack;
+        let Some(seat) = seats[turn].as_mut().filter(|s| s.player.id == id) else {
             // Their turn hasn't come, or is over
-            blackjack.shoe.push(card);
             return false;
         };
-        match action {
-            Action::Hit => seat.cards.push(card),
-            Action::Double => {
-                let can_double = seat.cards.len() == 2;
-                if !can_double || !purses.take(seat.player.member.user_id, seat.chips) {
-                    blackjack.shoe.push(card);
-                    return false;
-                }
-                seat.chips *= 2;
-                seat.cards.push(card);
-                seat.is_done = true;
+        let user_id = seat.player.member.user_id;
+        // There are enough for a round
+        let mut draw = || shoe.pop().unwrap_or_default();
+        if matches!(action, Action::Split) {
+            if !seat.can_split() || !purses.take(user_id, seat.hand.chips) {
+                return false;
             }
-            _ => seat.is_done = true,
+            let has_aces = points(seat.hand.cards[0]) == 1;
+            let mut split = seat.hand.clone();
+            seat.hand.cards[1] = draw();
+            split.cards = vec![split.cards[1], draw()];
+            // Only one card on each ace, like everywhere
+            seat.hand.is_done = has_aces;
+            split.is_done = has_aces;
+            seat.split = Some(split);
+        } else {
+            let Some(hand) = seat.current() else {
+                return false;
+            };
+            match action {
+                Action::Hit => hand.cards.push(draw()),
+                Action::Double => {
+                    if hand.cards.len() != 2 || !purses.take(user_id, hand.chips) {
+                        return false;
+                    }
+                    hand.chips *= 2;
+                    hand.cards.push(draw());
+                    hand.is_done = true;
+                }
+                _ => hand.is_done = true,
+            }
         }
         blackjack.go_on(purses, now);
         true
@@ -876,13 +954,13 @@ mod tests {
         assert_eq!(count(&[0, 13, 8]), (21, true));
         assert!(is_blackjack(&[0, 12]) && !is_blackjack(&[0, 13, 8]));
         let twenty = [9, 10];
-        assert_eq!(payout(&[0, 12], &twenty, 25), 62);
-        assert_eq!(payout(&[0, 12], &[13, 25], 25), 25);
-        assert_eq!(payout(&[0, 13, 8], &[13, 25], 25), 0);
-        assert_eq!(payout(&twenty, &[9, 8], 25), 50);
-        assert_eq!(payout(&twenty, &twenty, 25), 25);
-        assert_eq!(payout(&[9, 10, 5], &[9, 10, 5], 25), 0);
-        assert_eq!(payout(&[9, 5], &[9, 10, 5], 25), 50);
+        assert_eq!(payout(&[0, 12], true, &twenty, 25), 63);
+        assert_eq!(payout(&[0, 12], true, &[13, 25], 25), 25);
+        assert_eq!(payout(&[0, 13, 8], false, &[13, 25], 25), 0);
+        assert_eq!(payout(&twenty, false, &[9, 8], 25), 50);
+        assert_eq!(payout(&twenty, false, &twenty, 25), 25);
+        assert_eq!(payout(&[9, 10, 5], false, &[9, 10, 5], 25), 0);
+        assert_eq!(payout(&[9, 5], false, &[9, 10, 5], 25), 50);
     }
 
     #[test]
@@ -897,7 +975,7 @@ mod tests {
         // Dealt by hand: 10 and 6 against 10 and 7, and 5 and 6
         casino.blackjack.dealer = vec![9, 6];
         for (seat, cards) in [(0, vec![9, 5]), (1, vec![4, 5])] {
-            casino.blackjack.seats[seat].as_mut().unwrap().cards = cards;
+            casino.blackjack.seats[seat].as_mut().unwrap().hand.cards = cards;
         }
         casino.blackjack.shoe = vec![3, 9, 4];
         casino.blackjack.clock.set(Phase::Playing, now + TURN_TIME);
@@ -923,6 +1001,174 @@ mod tests {
         assert_eq!(casino.until(), None);
         let seats = casino.blackjack.seats.each_ref().map(Option::is_some);
         assert_eq!(seats, [true, false, true, false]);
+    }
+
+    /// Someone alone at the table with 100 chips, 10 of them down
+    fn dealt(cards: [Card; 2], dealer: [Card; 2], mut shoe: Vec<Card>, now: Instant) -> Casino {
+        let mut casino = Casino::default();
+        assert!(act(&mut casino, 1, Action::Sit { table: BLACKJACK }, now));
+        assert!(act(&mut casino, 1, Action::Stake { chips: 10 }, now));
+        shoe.reverse();
+        casino.blackjack.dealer = dealer.to_vec();
+        casino.blackjack.shoe = shoe;
+        casino.blackjack.seats[0].as_mut().unwrap().hand.cards = cards.to_vec();
+        casino.blackjack.clock.set(Phase::Playing, now + TURN_TIME);
+        casino
+    }
+
+    #[test]
+    fn pairs_are_split_once() {
+        let now = Instant::now();
+        // Two 8s against 10 and 8. A 3 and a 2 come, then a 10 for the double and a 9
+        let mut casino = dealt([7, 20], [9, 7], vec![2, 1, 9, 8], now);
+        let view = serde_json::to_value(casino.view(now)).unwrap();
+        assert_eq!(view["blackjack"]["can_split"], true);
+        assert!(act(&mut casino, 1, Action::Split, now));
+        assert_eq!(chips_of(&casino, 1), 80);
+        let view = serde_json::to_value(casino.view(now)).unwrap();
+        let seat = &view["blackjack"]["seats"][0];
+        assert_eq!(seat["cards"], serde_json::json!([7, 2]));
+        assert_eq!(seat["split"]["cards"], serde_json::json!([20, 1]));
+        assert_eq!(view["blackjack"]["can_split"], false);
+        assert!(!act(&mut casino, 1, Action::Split, now));
+        // 21 with the first one, 19 with the second
+        assert!(act(&mut casino, 1, Action::Double, now));
+        assert_eq!(casino.blackjack.turn(), Some(0));
+        assert!(act(&mut casino, 1, Action::Hit, now));
+        assert!(act(&mut casino, 1, Action::Stand, now));
+        assert_eq!(casino.blackjack.clock.phase, Phase::Over);
+        assert_eq!(chips_of(&casino, 1), 70 + 40 + 20);
+    }
+
+    #[test]
+    fn split_aces_get_one_card_each_and_are_no_blackjack() {
+        let now = Instant::now();
+        // A king and a 5, against 20
+        let mut casino = dealt([0, 13], [9, 10], vec![12, 4], now);
+        assert!(act(&mut casino, 1, Action::Split, now));
+        assert_eq!(casino.blackjack.clock.phase, Phase::Over);
+        assert_eq!(chips_of(&casino, 1), 80 + 20);
+
+        // Not the same, and not enough chips
+        let mut casino = dealt([7, 8], [9, 10], vec![12, 4], now);
+        assert!(!act(&mut casino, 1, Action::Split, now));
+        let mut casino = dealt([9, 12], [9, 10], vec![12, 4], now);
+        assert!(casino.purses.take(UserId::new(1), 85));
+        assert!(!act(&mut casino, 1, Action::Split, now));
+        assert_eq!(chips_of(&casino, 1), 5);
+    }
+
+    /// What someone does with a hand against the card of the dealer
+    type Strategy = fn(&Seat, &Hand, u8) -> Action;
+
+    /// The best that can be done without counting cards, as in any book
+    fn by_the_book(seat: &Seat, hand: &Hand, dealer: u8) -> Action {
+        // An ace is the best card of the dealer
+        let dealer = if dealer == 1 { 11 } else { dealer };
+        let (sum, is_soft) = count(&hand.cards);
+        let splits = seat.can_split()
+            && match points(hand.cards[0]) {
+                1 | 8 => true,
+                2 | 3 | 7 => dealer <= 7,
+                4 => matches!(dealer, 5 | 6),
+                6 => dealer <= 6,
+                9 => matches!(dealer, 2..=6 | 8 | 9),
+                _ => false,
+            };
+        if splits {
+            return Action::Split;
+        }
+        let doubles = hand.cards.len() == 2
+            && match (sum, is_soft) {
+                (17 | 18, true) => matches!(dealer, 3..=6),
+                (15 | 16, true) => matches!(dealer, 4..=6),
+                (13 | 14, true) => matches!(dealer, 5 | 6),
+                (11, false) => dealer <= 10,
+                (10, false) => dealer <= 9,
+                (9, false) => matches!(dealer, 3..=6),
+                _ => false,
+            };
+        if doubles {
+            return Action::Double;
+        }
+        let stands = match (sum, is_soft) {
+            (18, true) => dealer <= 8,
+            (_, true) => sum >= 19,
+            (12, false) => matches!(dealer, 4..=6),
+            (13..=16, false) => dealer <= 6,
+            _ => sum >= 17,
+        };
+        if stands { Action::Stand } else { Action::Hit }
+    }
+
+    /// What comes back on average for each chip that was put down, before doubling and splitting
+    fn back_for_each_chip(rounds: u32, stake: u32, strategy: Strategy) -> f64 {
+        const START: u32 = 1_000_000_000;
+        let mut casino = Casino::default();
+        let mut now = Instant::now();
+        assert!(act(&mut casino, 1, Action::Sit { table: BLACKJACK }, now));
+        casino.purses.give(UserId::new(1), START - 100);
+        for _ in 0..rounds {
+            assert!(act(&mut casino, 1, Action::Stake { chips: stake }, now));
+            assert!(act(&mut casino, 1, Action::Ready, now));
+            while casino.blackjack.turn().is_some() {
+                let seat = casino.blackjack.seats[0].as_ref().unwrap();
+                let hand = seat.hands().find(|hand| !hand.is_done).unwrap();
+                let action = strategy(seat, hand, points(casino.blackjack.dealer[0]));
+                assert!(act(&mut casino, 1, action, now));
+            }
+            now = casino.until().unwrap();
+            casino.next(now);
+        }
+        let won = f64::from(chips_of(&casino, 1)) - f64::from(START);
+        1.0 + won / (f64::from(rounds) * f64::from(stake))
+    }
+
+    #[test]
+    fn blackjack_gives_almost_everything_back() {
+        // About 0.996, and luck moves it by less than 0.02 with that many
+        let back = back_for_each_chip(40_000, 10, by_the_book);
+        assert!((0.97..1.02).contains(&back), "{back}");
+    }
+
+    /// `cargo test -p globibot-plugin-llm odds_of_blackjack -- --ignored --nocapture`
+    #[test]
+    #[ignore = "only prints"]
+    fn odds_of_blackjack() {
+        let strategies: [(&str, Strategy); 4] = [
+            ("by the book", by_the_book),
+            (
+                "by the book, never splits",
+                |seat, hand, dealer| match by_the_book(seat, hand, dealer) {
+                    Action::Split => {
+                        let mut one = seat.clone();
+                        one.split = Some(Hand::default());
+                        by_the_book(&one, hand, dealer)
+                    }
+                    action => action,
+                },
+            ),
+            ("like the dealer, up to 17", |_, hand, _| {
+                match count(&hand.cards).0 {
+                    17.. => Action::Stand,
+                    _ => Action::Hit,
+                }
+            }),
+            ("never risks too many", |_, hand, _| {
+                match count(&hand.cards) {
+                    (12.., false) | (18.., true) => Action::Stand,
+                    _ => Action::Hit,
+                }
+            }),
+        ];
+        std::thread::scope(|scope| {
+            for (name, strategy) in strategies {
+                scope.spawn(move || {
+                    let back = back_for_each_chip(400_000, 10, strategy);
+                    println!("{name}: {:.2} % back", back * 100.0);
+                });
+            }
+        });
     }
 
     #[test]
