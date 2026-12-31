@@ -52,6 +52,7 @@ mod secrets;
 mod settings;
 mod shooting;
 mod slop_off;
+mod slop_prompt;
 mod starboard;
 mod stream;
 mod tool;
@@ -281,6 +282,14 @@ async fn main() -> anyhow::Result<()> {
                 None
             })
             .unwrap_or_default();
+        let slop_prompt = storage
+            .get_opt::<slop_prompt::Saved>(slop_prompt::SLOP_PROMPT_KEY)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::error!("Failed to load the terminal of the Slop-Off: {err:?}");
+                None
+            })
+            .unwrap_or_default();
         let shooting_records = storage
             .get_opt::<shooting::Records>(SHOOTING_KEY)
             .await
@@ -340,6 +349,7 @@ async fn main() -> anyhow::Result<()> {
             resolutions,
             movie_nights,
             slop_off,
+            slop_prompt,
             storage.clone(),
         )
     })
@@ -363,6 +373,7 @@ async fn main() -> anyhow::Result<()> {
         plugin.rpc.clone(),
         storage.clone(),
     );
+    let slop_prompt = slop_prompt::run(Arc::clone(&plugin.inner), storage.clone());
     let movie_nights = movie_nights::run(
         Arc::clone(&plugin.inner.museum),
         plugin.inner.lounge_channel_id,
@@ -828,6 +839,9 @@ async fn main() -> anyhow::Result<()> {
         _ = slop_off => {
             tracing::error!("The Slop-Off exited unexpectedly");
         }
+        _ = slop_prompt => {
+            tracing::error!("The terminal of the Slop-Off exited unexpectedly");
+        }
         _ = movie_nights => {
             tracing::info!("Movie night task has shut down");
         },
@@ -1035,6 +1049,10 @@ impl WebServer {
             .route("/slop", axum::routing::get(food::web_slop_list))
             .route("/slop/image", axum::routing::get(food::web_slop_image))
             .route("/slop-off", axum::routing::get(slop_off::web_show))
+            .route(
+                "/slop-off/prompt",
+                axum::routing::get(slop_prompt::web_show).post(slop_prompt::web_ask),
+            )
             .route("/slop-off/image", axum::routing::get(slop_off::web_image))
             .route("/slop-off/video", axum::routing::get(slop_off::web_video))
             .route("/slop-off/vote", axum::routing::post(slop_off::web_vote))
@@ -1490,6 +1508,7 @@ struct LlmPlugin {
     /// The ones of the channel about AI, for the day of the Slop-Off
     slop: Starboard,
     slop_off: slop_off::SlopOff,
+    slop_prompt: slop_prompt::SlopPrompt,
     /// For the walls of the museum. Empty without `ART_IMG_PATH`
     arts: Vec<art::Art>,
     /// Where MediaMTX runs, for live streams. There are none without it
@@ -2203,6 +2222,7 @@ impl LlmPlugin {
         resolutions: Resolutions,
         movie_nights: MovieNights,
         slop_off: slop_off::Saved,
+        slop_prompt: slop_prompt::Saved,
         storage: RedisStorage,
     ) -> anyhow::Result<Self> {
         const DEFAULT_CONTEXT_WINDOW_SIZE: usize = 1_000;
@@ -2338,6 +2358,7 @@ impl LlmPlugin {
                 food::read_photos,
             ),
             slop_off: slop_off::SlopOff::from_env(slop_off)?,
+            slop_prompt: slop_prompt::SlopPrompt::new(slop_prompt),
             arts,
             media_host: optional_env("LLM_MEDIA_HOST")?,
             starboard_comment_channel_id,

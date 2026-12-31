@@ -64,11 +64,52 @@ export type SlopWheel = {
   /** What's on the one of each of `RULES`, only for its admins */
   lists?: string[][] | null;
 };
+/** Of the terminal */
+export type SlopLine = {
+  id: number;
+  member: DiscordMember;
+  text: string;
+  /** Null while the model thinks */
+  answer: string | null;
+  /** When its answer came to this page, null when it was already there. Not from the plugin */
+  answered_at?: number;
+};
+export type SlopPrompt = {
+  /** The oldest first */
+  lines: SlopLine[];
+  own_left: number;
+  /** For everyone together */
+  left: number;
+  is_open: boolean;
+};
+export const MAX_PROMPT_CHARS = 160;
 export type SlopNews =
   | { type: 'slop_off_changed' }
+  /** Once it's asked, then again with its answer */
+  | { type: 'slop_prompted'; line: SlopLine }
   /** Both by user */
   | { type: 'slop_thrown'; by: string; entry: string; kind: number; count: number };
 export type SlopThrow = Extract<SlopNews, { type: 'slop_thrown' }>;
+
+const CHARS_PER_SECOND = 70;
+/** What's on the terminal of an answer, which comes letter by letter. `now` is of `performance` */
+export function typedPart({ answer, answered_at }: SlopLine, now: number): string {
+  if (answer === null) return '.'.repeat(1 + (Math.floor(now / 400) % 3));
+  if (answered_at === undefined) return answer;
+  const count = Math.max(Math.floor(((now - answered_at) / 1000) * CHARS_PER_SECOND), 0);
+  return [...answer].slice(0, count).join('');
+}
+
+/** With a line that's new, or that has its answer now */
+export function withLine(prompt: SlopPrompt, line: SlopLine, now: number): SlopPrompt {
+  const { lines, left } = prompt;
+  const i = lines.findIndex(({ id }) => id === line.id);
+  if (i === -1) return { ...prompt, lines: [...lines, line].slice(-MAX_LINES), left: left - 1 };
+  // Asked for again meanwhile
+  if (lines[i].answer !== null) return prompt;
+  return { ...prompt, lines: lines.with(i, { ...line, answered_at: now }) };
+}
+const MAX_LINES = 40;
 
 /** In chips, for all our bets */
 export const MAX_BETS = 500;
@@ -136,6 +177,8 @@ export function ceremonySeconds(slop: SlopOff | null, now: number): number | nul
 export function followSlopOff() {
   /** Null without it, like with an older plugin */
   let slop = $state.raw<SlopOff | null>(null);
+  /** Null with an older plugin */
+  let prompt = $state.raw<SlopPrompt | null>(null);
   let throws: SlopThrow[] = [];
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -147,6 +190,39 @@ export function followSlopOff() {
       // Asked for again at the next change
       console.warn('No Slop-Off:', err);
     }
+  }
+  async function loadPrompt() {
+    try {
+      const response = await fetch(`${API}/prompt`);
+      if (!response.ok) return;
+      const next: SlopPrompt = await response.json();
+      // What's being typed goes on, also when its answer came here first
+      const lines = next.lines.map((line) => {
+        const known = prompt?.lines.find(({ id }) => id === line.id);
+        return known && known.answer !== null ? known : line;
+      });
+      prompt = { ...next, lines };
+    } catch (err) {
+      console.warn('No terminal:', err);
+    }
+  }
+  /** What went wrong, null when it's asked */
+  async function ask(text: string): Promise<string | null> {
+    try {
+      const response = await fetch(`${API}/prompt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      void loadPrompt();
+      if (response.ok) return null;
+      if (response.status === 409) return 'One at a time: it still thinks about your last one.';
+      if (response.status === 429) return 'No prompts left.';
+      if (response.status === 403) return "It isn't open yet.";
+    } catch {
+      // Said below
+    }
+    return "It didn't go through. Try again.";
   }
   /** Not everyone at once, and once for a few changes in a row */
   function loadSoon() {
@@ -178,12 +254,21 @@ export function followSlopOff() {
   }
 
   void load();
+  void loadPrompt();
   return {
+    get prompt() {
+      return prompt;
+    },
+    ask,
     get slop() {
       return slop;
     },
     hear(news: SlopNews) {
       if (news.type === 'slop_off_changed') return loadSoon();
+      if (news.type === 'slop_prompted') {
+        if (prompt) prompt = withLine(prompt, news.line, performance.now());
+        return;
+      }
       throws.push(news);
       if (!slop) return;
       const entries = slop.entries.map((entry) => {
@@ -211,6 +296,7 @@ export function followSlopOff() {
     drapeWheel: (isOn: boolean) => post('wheel', { drape: isOn }),
     spinWheel: (kind: number) => post('spin', { kind }),
     hide: (entry: string, isHidden: boolean) => post('hide', { entry, is_hidden: isHidden }),
+    loadPrompt,
     stop: () => clearTimeout(timeout)
   };
 }

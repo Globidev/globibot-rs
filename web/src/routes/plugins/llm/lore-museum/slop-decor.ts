@@ -11,6 +11,7 @@ import { DIVIDER, HOUSE, HOUSE_HEIGHT, SNOWMAN, TREE, TROUGH_SPOT } from './hous
 import { buildStarred } from './gallery';
 import { fitIn, GALLERY, GALLERY_SPOTS, type StarboardPost } from './starboard';
 import { buildNeon, cylinder, glow, place, PLANT_SPOTS, type Moving } from './living-room';
+import { CABIN, CABINS } from './floors';
 import { SHOUTS } from './slop-off';
 import { buildTrough, TROUGH } from './slop-props';
 
@@ -668,13 +669,14 @@ const STICKER_PLACES = [
   { x: 0.55, y: 0.5, width: 2.2, angle: -3 },
   { x: 2.85, y: 0.55, width: 2, angle: 6 },
   { x: 2.92, y: 2.55, width: 2.1, angle: 90 },
-  { x: 5.35, y: 3.35, width: 1.75, angle: -13 },
-  { x: 5.4, y: 2.62, width: 1.45, angle: 10 },
-  { x: 5.3, y: 1.92, width: 2.05, angle: -7 },
-  { x: 5.05, y: 1.22, width: 1.5, angle: 12 }
+  // The terminal is there, so they're on the side of the elevator, by `z`
+  { z: -13.5, y: 2.3, width: 1.75, angle: -13 },
+  { z: -13.2, y: 1.72, width: 1.45, angle: 10 },
+  { z: -13.35, y: 1.12, width: 2.05, angle: -7 },
+  { z: -13.1, y: 0.5, width: 1.5, angle: 12 }
 ];
 
-function buildSticker({ x, y, width, angle }: (typeof STICKER_PLACES)[number], index: number) {
+function buildSticker({ x, z, y, width, angle }: (typeof STICKER_PLACES)[number], index: number) {
   const { text, color, ink } = SHOUTS[index];
   const HEIGHT = 150;
   const FONT = 'italic 900 88px Impact, "Arial Black", system-ui, sans-serif';
@@ -701,8 +703,10 @@ function buildSticker({ x, y, width, angle }: (typeof STICKER_PLACES)[number], i
     alphaTest: 0.5,
     color: 0xe4e4e4
   });
-  sticker.position.set(x, y, HOUSE.north + 0.1);
-  sticker.rotation.z = (angle * Math.PI) / 180;
+  if (z === undefined) sticker.position.set(x, y, HOUSE.north + 0.1);
+  else sticker.position.set(CABINS.house.x - CABIN.width / 2 - 0.13, y, z);
+  // Turned in its own plane first
+  sticker.rotation.set(0, z === undefined ? 0 : -Math.PI / 2, (angle * Math.PI) / 180);
   return sticker;
 }
 

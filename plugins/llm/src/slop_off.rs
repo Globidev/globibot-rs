@@ -42,8 +42,10 @@ pub const SLOP_OFF_KEY: &str = "latest";
 const VOTES_FROM: u64 = 1_798_928_100;
 const VOTES_UNTIL: u64 = 1_798_931_700;
 
+/// Midnight in Paris. Same on the website
+pub const STARTS_AT: u64 = 1_798_844_400;
 /// By then everything is over. Bets are given back when nobody was named
-const ENDS_AT: u64 = 1_798_952_400;
+pub const ENDS_AT: u64 = 1_798_952_400;
 
 /// In chips, for all the bets of someone. Same on the website
 const MAX_BETS: u32 = 500;
@@ -761,7 +763,7 @@ impl LlmPlugin {
         }
     }
 
-    fn is_slop_admin(&self, user_id: UserId) -> bool {
+    pub fn is_slop_admin(&self, user_id: UserId) -> bool {
         user_id == self.admin_id || Some(user_id) == self.slop_off.admin_id
     }
 

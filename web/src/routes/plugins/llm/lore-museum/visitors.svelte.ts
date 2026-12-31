@@ -974,7 +974,11 @@ export function connectVisitors(onlorechange: () => void) {
       photos = photosNow(message.photos);
     } else if (message.type === 'outfit_changed') {
       outfits = { ...outfits, [message.user_id]: message.outfit };
-    } else if (message.type === 'slop_off_changed' || message.type === 'slop_thrown') {
+    } else if (
+      message.type === 'slop_off_changed' ||
+      message.type === 'slop_thrown' ||
+      message.type === 'slop_prompted'
+    ) {
       onslop?.(message);
     } else if (message.type === 'lore_changed') {
       onlorechange();

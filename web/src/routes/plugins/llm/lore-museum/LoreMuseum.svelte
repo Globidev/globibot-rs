@@ -18,6 +18,7 @@
   import Resolutions from './Resolutions.svelte';
   import MovieNights from './MovieNights.svelte';
   import SlopBoard from './SlopBoard.svelte';
+  import SlopPrompt from './SlopPrompt.svelte';
   import SlopSticker from './SlopSticker.svelte';
   import WheelPanel from './WheelPanel.svelte';
   import { SPIN_MS, wheelKind } from './slop-wheel';
@@ -754,6 +755,7 @@
     marquee: false,
     slop: null,
     wheel: false,
+    slopPrompt: false,
     guestbook: false,
     doorbell: null,
     remote: false,
@@ -1281,6 +1283,8 @@
   // Whose game its panel starts with, by user. Undefined while it's closed
   let shownSlop = $state<string | null>();
   let isReadingWheel = $state(false);
+  // The terminal
+  let isPrompting = $state(false);
   let canVoteSlop = $state(false);
   $effect(() => {
     if (!slopLive) return;
@@ -1563,6 +1567,7 @@
             isPlanning = target.type === 'marquee';
             shownSlop = target.type === 'slop' ? (reach.slop?.game ?? null) : undefined;
             isReadingWheel = target.type === 'wheel' && slopLive?.slop?.wheel !== undefined;
+            isPrompting = target.type === 'slopPrompt' && !!slopLive?.prompt;
           },
           onenter: (userId) => {
             insideId = userId;
@@ -1645,6 +1650,7 @@
           resolutions: () => visitors.resolutions,
           events: () => visitors.events,
           slop: () => slopLive?.slop ?? null,
+          slopPrompt: () => slopLive?.prompt ?? null,
           takeSlopThrows: () => slopLive?.takeThrows() ?? [],
           movieNights: () => visitors.movieNights,
           takeIdeaNews,
@@ -2148,6 +2154,7 @@
     else if (chore) leaveChore();
     else if (shownSlop !== undefined) shownSlop = undefined;
     else if (isReadingWheel) isReadingWheel = false;
+    else if (isPrompting) isPrompting = false;
     else if (isPlanning) isPlanning = false;
     else if (secretPanel) secretPanel = null;
     else if (isReadingGuestbook) isReadingGuestbook = false;
@@ -2190,6 +2197,7 @@
       isAtChore ||
       shownSlop !== undefined ||
       isReadingWheel ||
+      isPrompting ||
       isPlanning ||
       isReadingGuestbook
     )
@@ -2214,6 +2222,7 @@
     !isAtChore &&
     shownSlop === undefined &&
     !isReadingWheel &&
+    !isPrompting &&
     !isPlanning &&
     !isReadingGuestbook &&
     !isChatting &&
@@ -2630,6 +2639,14 @@
         icon: 'icon-[mdi--tire]',
         name: slopLive?.slop?.is_admin ? 'Change or spin the wheel' : 'See the wheel',
         run: () => (isReadingWheel = true)
+      });
+    }
+    if (reach.slopPrompt) {
+      add({
+        use: 'slopPrompt',
+        icon: 'icon-[mdi--console-line]',
+        name: 'Prompt SLOP-1',
+        run: () => (isPrompting = true)
       });
     }
     if (canVoteSlop && slopLive?.slop?.own_vote === null && !reach.slop) {
@@ -4431,6 +4448,14 @@
       oncancel={visitors.cancelMovieNight}
       onhold={visitors.holdTicket}
       onclose={() => (isPlanning = false)}
+    />
+  {/if}
+
+  {#if slopLive && isPrompting}
+    <SlopPrompt
+      live={slopLive}
+      ownUserId={authStore.user?.user_id}
+      onclose={() => (isPrompting = false)}
     />
   {/if}
 

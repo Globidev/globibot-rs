@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { rowsOf } from './slop-prompt';
 import { cardsFor, SLOP_BOARD, slopSign, spotOnBoard } from './slop-board';
 import {
   awaitedRule,
@@ -6,7 +7,11 @@ import {
   gameOf,
   nextStep,
   oddsOf,
-  type SlopOff
+  type SlopLine,
+  type SlopOff,
+  type SlopPrompt,
+  typedPart,
+  withLine
 } from './slop-live.svelte';
 import {
   callsSwarm,
@@ -157,4 +162,31 @@ it('knows where on the board someone looks', () => {
   expect(spotOnBoard(eyes, towards({ y, z: z - width }))).toBeNull();
   expect(spotOnBoard(eyes, { x: 1, y: 0, z: 0 })).toBeNull();
   expect(spotOnBoard({ ...eyes, x: x + 12 }, { x: -1, y: 0.1, z: 0 })).toBeNull();
+});
+
+it('types the answers of the terminal, and counts what is left', () => {
+  const line = (id: number, answer: string | null): SlopLine => ({
+    id,
+    member: { user_id: '1', username: 'Alice', avatar_url: null },
+    text: 'hello',
+    answer
+  });
+  const start: SlopPrompt = { lines: [line(1, 'Hi.')], own_left: 50, left: 1000, is_open: true };
+  expect(typedPart(start.lines[0], 0)).toBe('Hi.');
+  const asked = withLine(start, line(2, null), 0);
+  expect([asked.lines.length, asked.left]).toEqual([2, 999]);
+  expect(typedPart(asked.lines[1], 0)).toBe('.');
+  const answered = withLine(asked, line(2, 'A visionary idea.'), 1000);
+  expect([answered.lines.length, answered.left]).toEqual([2, 999]);
+  expect(typedPart(answered.lines[1], 1000)).toBe('');
+  expect(typedPart(answered.lines[1], 1100)).toBe('A visio');
+  expect(typedPart(answered.lines[1], 2000)).toBe('A visionary idea.');
+  // The last rows are the ones that stay
+  const rows = rowsOf(
+    answered.lines,
+    ({ answer }) => answer!,
+    (text) => text.length * 24,
+    3
+  );
+  expect(rows.map(({ text }) => text)).toEqual(['Alice> hello', 'A visionary idea.', '']);
 });

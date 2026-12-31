@@ -121,7 +121,8 @@ export type Target =
   // To see it up close, and vote
   | { type: 'slop' }
   // The wheel of the curveball
-  | { type: 'wheel' };
+  | { type: 'wheel' }
+  | { type: 'slopPrompt' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

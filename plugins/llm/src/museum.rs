@@ -73,7 +73,7 @@ use crate::{
     resolutions::{Resolution, Resolutions},
     secrets::{self, Secrets},
     shooting::{self, Shooting},
-    unix_now,
+    slop_prompt, unix_now,
     whiteboard::{self, Whiteboard},
 };
 
@@ -1345,6 +1345,10 @@ enum ToVisitor<'a> {
     LoreChanged,
     /// Pages ask for it again, see [`slop_off`](crate::slop_off)
     SlopOffChanged,
+    /// Asked at its terminal, then again with the answer
+    SlopPrompted {
+        line: &'a slop_prompt::Line,
+    },
     /// At a game, both by user. `count` is how many it got
     SlopThrown {
         by: UserId,
@@ -3036,6 +3040,10 @@ impl Museum {
 
     pub fn slop_off_changed(&self) {
         self.send(ToVisitor::SlopOffChanged);
+    }
+
+    pub fn slop_prompted(&self, line: &slop_prompt::Line) {
+        self.send(ToVisitor::SlopPrompted { line });
     }
 
     pub fn slop_thrown(&self, by: UserId, entry: UserId, kind: usize, count: u32) {

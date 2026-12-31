@@ -370,8 +370,9 @@ import { createNewYearReel } from './new-year-reel';
 import { createBalloons } from './party-balloons';
 import { buildHeldPictures, createSlopDecor } from './slop-decor';
 import { createSlopBoard, slopSign } from './slop-board';
+import { createSlopPrompt, isAtPrompt } from './slop-prompt';
 import { createWheel, isAtWheel, isCovered } from './slop-wheel';
-import { ceremonySeconds, type SlopOff, type SlopThrow } from './slop-live.svelte';
+import { ceremonySeconds, type SlopOff, type SlopPrompt, type SlopThrow } from './slop-live.svelte';
 import { isSlopOff, isSlopOffSoon, SLOP_NEWS, slopNow, SWARM_SECONDS } from './slop-off';
 import { createFireworks } from './fireworks';
 import { createMoodLights, isNearLavaLamp, loungeShare } from './mood';
@@ -473,6 +474,8 @@ type Callbacks = {
   events: () => DiscordEvent[] | null;
   /** Null without it */
   slop: () => SlopOff | null;
+  /** Its terminal. Null with an older plugin */
+  slopPrompt: () => SlopPrompt | null;
   /** Once each */
   takeSlopThrows: () => SlopThrow[];
   /** Undefined with an older plugin */
@@ -668,6 +671,7 @@ export type Reach = {
   slop: { game: string | null } | null;
   /** The one of the Slop-Off */
   wheel: boolean;
+  slopPrompt: boolean;
   guestbook: boolean;
   /** The bedroom whose doorbell is in front of us */
   doorbell: number | null;
@@ -728,6 +732,7 @@ export type Use =
   | 'marquee'
   | 'slop'
   | 'wheel'
+  | 'slopPrompt'
   | 'binoculars'
   | 'guestbook'
   | 'doorbell'
@@ -761,7 +766,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.124.1';
+const MUSEUM_VERSION = '1.125.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1207,6 +1212,10 @@ export function createLoreMuseum(
   if (slopBoard) house.group.add(slopBoard.group);
   const wheel = slopBoard && createWheel();
   if (wheel) house.group.add(wheel.group);
+  const slopPrompt = slopBoard && createSlopPrompt();
+  if (slopPrompt) house.group.add(slopPrompt.group);
+  const isNearPrompt = () =>
+    insideId === null && isAtPrompt(visitor.position) && callbacks.slopPrompt() !== null;
   // Nothing to see or to spin with an older plugin
   const isNearWheel = () =>
     insideId === null && isAtWheel(visitor.position) && callbacks.slop()?.wheel !== undefined;
@@ -1226,6 +1235,12 @@ export function createLoreMuseum(
     };
     for (const thrown of callbacks.takeSlopThrows()) slopBoard.throwAt(thrown, by(thrown.by));
     slopBoard.update(callbacks.slop(), slopNow(), Date.now(), seconds, reducedMotion.matches);
+    slopPrompt?.update(
+      callbacks.slopPrompt(),
+      performance.now(),
+      floorAt(visitor.position) === 'house',
+      reducedMotion.matches
+    );
     const isTicking = wheel?.update(
       callbacks.slop()?.wheel,
       isCovered(callbacks.slop()?.wheel, slopNow() / 1000),
@@ -2739,6 +2754,7 @@ export function createLoreMuseum(
       marquee: isFree && insideId === null && isAtMarquee(visitor.position),
       slop: isFree ? lookedAtSlop() : null,
       wheel: isFree && isNearWheel(),
+      slopPrompt: isFree && isNearPrompt(),
       guestbook: isFree && isAtOwnedGuestbook(),
       doorbell: isFree ? doorToRing() : null,
       remote: isFree && insideId === null && isNearRemote(visitor.position.x, visitor.position.z),
@@ -2865,6 +2881,7 @@ export function createLoreMuseum(
     // It's seen from the couches
     if (lookedAtSlop()) return 'slop';
     if (isNearWheel()) return 'wheel';
+    if (isNearPrompt()) return 'slopPrompt';
     if (closeTv() !== -1) return 'couch';
     if (isAtOwnedGuestbook()) return 'guestbook';
     if (doorToRing() !== null) return 'doorbell';
@@ -2942,6 +2959,7 @@ export function createLoreMuseum(
     else if (use === 'marquee') callbacks.onselect({ type: 'marquee' });
     else if (use === 'slop') callbacks.onselect({ type: 'slop' });
     else if (use === 'wheel') callbacks.onselect({ type: 'wheel' });
+    else if (use === 'slopPrompt') callbacks.onselect({ type: 'slopPrompt' });
     else if (use === 'jukebox') callbacks.onselect({ type: 'jukebox' });
     else if (use === 'darts') callbacks.onselect({ type: 'darts' });
     else if (use === 'stage') callbacks.onselect({ type: 'stage' });

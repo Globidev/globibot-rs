@@ -1,7 +1,8 @@
 // The vibe coding game jam of January 2, 2027: advertised in the house until it's over, which it
 // takes over on the day itself (`slop-decor.ts`)
 // ponytail: only for this one, delete it afterwards with `slop-decor.ts`, `slop-board.ts`,
-// `slop-live.svelte.ts`, `slop-wheel.ts`, `SlopBoard.svelte`, `WheelPanel.svelte` and
+// `slop-live.svelte.ts`, `slop-wheel.ts`, `SlopBoard.svelte`, `WheelPanel.svelte`,
+// `slop-prompt.ts`, `SlopPrompt.svelte` and
 // `slop-off.webp`
 
 import acceptAll from '$lib/assets/shouts/accept-all.mp3';
@@ -186,6 +187,7 @@ export const SLOP_NEWS = [
 
 /** And on the day itself */
 export const SLOP_DAY_LINES = [
+  'The terminal by the television answers anything one types. Some of it is even correct.',
   'It is raining em dashes on the terrace. I had asked for commas.',
   'The dog has six legs today. He is considerably faster. We do not speak of it.',
   'My new glove has a finger for every occasion. There are nine occasions.',
