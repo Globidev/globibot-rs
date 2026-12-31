@@ -1,4 +1,15 @@
-import { ACTS, ARM_LENGTH, beatAt, HIP_HEIGHT, SHOULDER_HEIGHT, SPARKLER, stanceOf } from './acts';
+import {
+  ACTS,
+  ARM_LENGTH,
+  beatAt,
+  HIP_HEIGHT,
+  SHOULDER_HEIGHT,
+  SPARKLER,
+  LANTERN,
+  CHEERS,
+  stanceOf
+} from './acts';
+import { buildLantern, RELEASED_AT } from './lanterns';
 import { createSparkler } from './sparkler';
 import * as THREE from 'three';
 import {
@@ -12,7 +23,9 @@ import {
   ON_TOP,
   PHONE,
   putOn,
-  UMBRELLA_TILT
+  UMBRELLA_TILT,
+  buildSnack,
+  CHAMPAGNE
 } from './accessories';
 import { isOnlyEmojis, loadEmoji, splitEmojis } from './chat-emojis';
 import {
@@ -289,7 +302,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
   let touch: { name: TouchName; isOurs: boolean; age: number } | null = null;
   // By index in `ACTS`, also a moment after. `share` is how much of it shows, from 0 to 1
   let act: { index: number; age: number; share: number } | null = null;
-  let sparkler: ReturnType<typeof createSparkler> | null = null;
+  let prop: { index: number; group: THREE.Group; update: (seconds: number) => void } | null = null;
   const [hips, folded] = [new THREE.Vector3(), new THREE.Vector3()];
   let audience: Watching | null = null;
   // What they do on the couch while nobody talks
@@ -494,18 +507,35 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
     above.position.set(0, HEAD_HEIGHT * (1 - Math.cos(tilt)), HEAD_HEIGHT * Math.sin(tilt));
   }
 
-  /** Once the arm is where it will be */
-  function showSparkler(seconds: number) {
-    const isLit = act?.index === SPARKLER && act.share > 0.3;
-    if (isLit && !sparkler) {
-      sparkler = createSparkler();
-      rightArm.add(sparkler.group);
-    } else if (!isLit && sparkler) {
-      rightArm.remove(sparkler.group);
-      disposeGroup(sparkler.group, new Set());
-      sparkler = null;
+  /** What an act has in the hands, once the arms are where they will be */
+  function showProp(seconds: number) {
+    const isLetGo = act?.index === LANTERN && act.age > RELEASED_AT;
+    const index = act && act.share > 0.3 && !isLetGo ? act.index : null;
+    if (prop && prop.index !== index) {
+      prop.group.removeFromParent();
+      disposeGroup(prop.group, new Set());
+      prop = null;
     }
-    sparkler?.update(seconds);
+    if (index === SPARKLER && !prop) {
+      const { group, update } = createSparkler();
+      rightArm.add(group);
+      prop = { index, group, update };
+    } else if ((index === LANTERN || index === CHEERS) && !prop) {
+      const group = index === LANTERN ? buildLantern() : buildSnack(CHAMPAGNE).group;
+      // For the others to see the glass
+      if (index === CHEERS) group.scale.setScalar(1.5);
+      upper.add(group);
+      // Upright, however the arms are
+      const update = () => {
+        rightArm.updateMatrix();
+        group.position.set(0, -ARM_LENGTH, 0).applyMatrix4(rightArm.matrix);
+        // Between both hands
+        if (index === LANTERN) group.position.setX(0).add(new THREE.Vector3(0, 0.2, 0));
+        else group.position.y += 0.1;
+      };
+      prop = { index, group, update };
+    }
+    prop?.update(seconds);
   }
 
   function removeSprite(sprite: THREE.Sprite | undefined) {
@@ -891,7 +921,7 @@ export function createCharacter(userId: string, username: string, avatar: THREE.
       if (towards) armDirection.setFromUnitVectors(new THREE.Vector3(0, -1, 0), towards);
       raised += (Number(at !== null) - raised) * (1 - Math.exp(-seconds * 14));
       if (raised > 0.01) rightArm.quaternion.slerp(armDirection, raised);
-      showSparkler(seconds);
+      showProp(seconds);
       const eye = state.point && group.worldToLocal(state.point.eye.clone());
       const hand = towards ? shoulder.addScaledVector(towards, ARM_LENGTH) : null;
       pointer.show(at, hand, eye ?? new THREE.Vector3());

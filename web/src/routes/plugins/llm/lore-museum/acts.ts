@@ -36,10 +36,13 @@ export const ACTS: ActInfo[] = [
   { command: 'bow', emoji: '🙇', name: 'Bow', seconds: 2.2 },
   { command: 'zombie', emoji: '🧟', name: 'Zombie', seconds: null },
   { command: 'pushups', emoji: '💪', name: 'Push-ups', seconds: null, eyes: 0.6, middle: 0.7 },
-  { command: 'sparkler', emoji: '🎇', name: 'Sparkler', seconds: null }
+  { command: 'sparkler', emoji: '🎇', name: 'Sparkler', seconds: null },
+  { command: 'lantern', emoji: '🏮', name: 'Sky lantern', seconds: 3.4 },
+  { command: 'cheers', emoji: '🥂', name: 'Cheers', seconds: 6 }
 ];
-/** What's in their hand is in `sparkler.ts` */
-export const SPARKLER = ACTS.findIndex(({ command }) => command === 'sparkler');
+const indexOf = (command: string) => ACTS.findIndex((act) => act.command === command);
+// They have something in their hands, see `showProp` in `character.ts`
+export const [SPARKLER, LANTERN, CHEERS] = ['sparkler', 'lantern', 'cheers'].map(indexOf);
 
 const DANCES = ACTS.flatMap(({ isDance }, index) => (isDance ? [index] : []));
 /** One of the dances, at random */
@@ -214,6 +217,15 @@ const STANCES: Record<string, (beat: number) => Partial<Stance>> = {
       body: [0, -0.08 * across, 0],
       hip: HIP_HEIGHT - 0.03 * bounce(beat / 2)
     };
+  },
+  lantern(beat) {
+    const arm: Limb = [2.2 + 0.04 * Math.sin(beat), -0.12];
+    return { leftArm: arm, rightArm: arm, head: [0.35, 0, 0] };
+  },
+  cheers(beat) {
+    // Towards the others, with a small nod
+    const nod = Math.sin(beat * 1.5);
+    return { rightArm: [1.85 + 0.07 * nod, -0.1], head: [0.08 * nod, 0, 0] };
   }
 };
 

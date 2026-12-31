@@ -90,17 +90,55 @@ const WAITING_LINES = [
   'A doner of nine metres will descend from the sky at midnight. I was outvoted.',
   'There are sparklers. Hold Y, or write /sparkler in the chat. At arm’s length, if you please.',
   'I am wearing the hat. We shall not speak of the hat.',
-  'One hears there will be resolutions. I shall forget them all by Tuesday.'
+  'One hears there will be resolutions. I shall forget them all by Tuesday.',
+  'The whiteboard in the studio is taking resolutions for the new year. Do write legibly.',
+  'A toast needs two glasses. Find a friend, stand close, and write /cheers.'
 ];
+/** Once it's the new year somewhere */
+const AFTER_LINES = [
+  'I have read the resolutions in the studio. I give them a week.',
+  'There are sky lanterns. Write /lantern on the terrace, and make a wish. Quietly.',
+  'It is still last year in the west. Do be kind to them.',
+  'Somebody resolved to be more like the pigeon. The pigeon has been told.',
+  'I shall be finding confetti until Easter. I found some from last Easter.',
+  'My own resolution? Fewer doners from the sky.',
+  'A toast needs two glasses. Find a friend, stand close, and write /cheers.'
+];
+
+/** On the blimp over the city */
+export function cityNewsOf(newYear: NewYear | null): string[] {
+  if (!newYear) return [];
+  const { year, latest } = newYear;
+  return latest
+    ? [
+        `Happy ${year}, ${latest.city}!`,
+        'Giant doner lands safely, crowd weeps',
+        'Pigeon breaks resolution within minutes',
+        `${year} so far: no complaints`,
+        'Confetti found in bowling shoes, lap times, soup'
+      ]
+    : [
+        'Pigeon resolves to change nothing',
+        `${year - 1} to end at midnight, sources say`,
+        'Giant doner cleared for descent',
+        'Butler seen in party hat, denies everything',
+        'Bossman promises less sauce, nobody believes it'
+      ];
+}
 const LINE_SECONDS = 24;
 
 /** What the butler says now. Changes when it's time to say something else */
 export function butlerLine({ year, next, latest }: NewYear): string {
   if (latest && latest.seconds < 30) return `Happy New Year, ${latest.city}! To ${year}!`;
-  if (latest && latest.seconds < 90) return 'To absent friends, and to the ones who came.';
+  if (latest && latest.seconds < 90)
+    return 'To absent friends, and to the ones who came. Glasses up: /cheers!';
+  // Right after the finale
+  if (latest && latest.seconds > FIREWORKS_SECONDS && latest.seconds < FIREWORKS_SECONDS + 90)
+    return 'And now, the lanterns. Write /lantern on the terrace, and make a wish.';
   if (next && next.seconds <= 10) return 'All together now!';
   if (next && next.seconds <= 60) return `One minute, ${next.city}. Glasses, everyone.`;
   if (next && next.seconds <= 600) return `It is nearly midnight in ${next.city}. To the terrace!`;
   const since = Math.floor((next?.seconds ?? latest?.seconds ?? 0) / LINE_SECONDS);
-  return WAITING_LINES[since % WAITING_LINES.length];
+  const lines = latest ? AFTER_LINES : WAITING_LINES;
+  return lines[since % lines.length];
 }

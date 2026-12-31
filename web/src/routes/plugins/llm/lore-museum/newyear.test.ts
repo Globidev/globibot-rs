@@ -2,6 +2,8 @@ import { expect, it } from 'vitest';
 import { launchOf, newestAt, PICTURE_SECONDS, PICTURES } from './fireworks';
 import { dropAt } from './new-year-party';
 import {
+  butlerLine,
+  cityNewsOf,
   clockText,
   FIREWORKS_SECONDS,
   isCelebrating,
@@ -75,4 +77,15 @@ it('has a voice for each midnight, another one than the city before', () => {
   const shouts = ['Paris', 'London', 'New York', 'Chicago', 'Los Angeles'].map(shoutOf);
   expect(shouts.every(Boolean)).toBe(true);
   expect(shouts.slice(1).every((shout, i) => shout !== shouts[i])).toBe(true);
+});
+
+it('always has something for the butler to say, and news of the city', () => {
+  for (let now = at('2026-12-31T11:00:00Z'); now < at('2027-01-01T09:00:00Z'); now += 7000) {
+    const newYear = newYearAt(now)!;
+    expect(butlerLine(newYear)).toBeTruthy();
+    expect(cityNewsOf(newYear)).toHaveLength(5);
+  }
+  expect(cityNewsOf(null)).toEqual([]);
+  // Right after the finale
+  expect(butlerLine(newYearAt(at('2026-12-31T23:03:00Z'))!)).toContain('/lantern');
 });

@@ -134,6 +134,16 @@ export async function playMidnight(shout: string) {
   }
 }
 
+/** Two glasses */
+export function playClink(volume: number) {
+  if (audio?.state !== 'running') return;
+  playBells(
+    0.25 * volume,
+    [2790, 4470, 6630].map((pitch) => [pitch, 0]),
+    0.7
+  );
+}
+
 /** Of fireworks, far away over the city: a low rumble that comes after the light. `isMuffled`
  * through the walls */
 export function playFirework(volume: number, isMuffled: boolean) {

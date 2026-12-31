@@ -1,7 +1,7 @@
 import { TOUCHES } from './touches';
 import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
-import { ACTS } from './acts';
+import { ACTS, CHEERS, LANTERN } from './acts';
 import { buildBlanket, buildPointer, colorsOf, createCharacter } from './character';
 import {
   citySigns,
@@ -218,6 +218,7 @@ import {
   playRails,
   playShutter,
   playSlap,
+  playClink,
   playFirework,
   playSplash,
   playTick,
@@ -375,7 +376,8 @@ import { createFireworks } from './fireworks';
 import { createMoodLights, isNearLavaLamp, loungeShare } from './mood';
 import { createRemote, isNearRemote } from './remote';
 import { createStream } from './stream';
-import { butlerLine, isCelebrating, type NewYear } from './newyear';
+import { butlerLine, cityNewsOf, isCelebrating, type NewYear } from './newyear';
+import { createLanterns, RELEASED_AT } from './lanterns';
 import { buildArts, type Art } from './art';
 import { buildGallery } from './gallery';
 import { pictureUrl, type StarboardPost } from './starboard';
@@ -754,7 +756,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.122.0';
+const MUSEUM_VERSION = '1.123.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -860,6 +862,8 @@ const TOO_CLOSE = 0.6;
 // How far away we see ourselves dance, and how long it takes to get there
 const ACT_DISTANCE = 3;
 const ACT_VIEW_SECONDS = 0.5;
+// Glasses: once both are up, from how far
+const [CLINK_AFTER, CLINK_DISTANCE] = [0.6, 2.8];
 // Of the camera, from behind us: almost in front, otherwise from the side
 const ACT_SIDES = [2.5, -2.5, 1.6, -1.6, 0];
 // Of who brings something to the couch: from how close to the TV on, and how long it takes them to
@@ -1350,7 +1354,7 @@ export function createLoreMuseum(
   house.group.add(ideaBoard.group, eventBoard.group);
   const marquee = createMarquee();
   house.group.add(marquee.group);
-  const whiteboard = createWhiteboard();
+  const whiteboard = createWhiteboard(callbacks.newYear()?.year ?? null);
   house.group.add(whiteboard.group);
   let isAtBoard = false;
   // From further away, or through the walls, nobody can tell what's on it
@@ -4515,6 +4519,7 @@ export function createLoreMuseum(
     );
     return [
       ...(isSlopOff(Date.now()) ? SLOP_NEWS : []),
+      ...cityNewsOf(callbacks.newYear()),
       ...(singer ? [`${singer} is singing at the Movie House`] : []),
       ...(channel ? [`On the big screen: ${channel}`] : []),
       ...(film ? [`Next movie night: ${film}`] : []),
@@ -4543,6 +4548,54 @@ export function createLoreMuseum(
   const balloons = partyYear === undefined ? null : createBalloons(partyYear);
   if (balloons) house.group.add(balloons.group);
   const reel = partyYear === undefined ? null : createNewYearReel();
+
+  const lanterns = createLanterns();
+  scene.add(lanterns.group);
+  // Who does what with something that others see happen, and for how long
+  const doing = new Map<number | null, { index: number; age: number; isDone: boolean }>();
+  /** Lanterns leave, and glasses clink */
+  function updateDoing(seconds: number) {
+    const own = visitor.position.clone().setY(jump.height);
+    const people = [
+      { id: null, index: ownAct?.index, position: own, yaw: ownAct?.yaw ?? 0 },
+      ...callbacks.others().flatMap(({ id, pose }) => {
+        const at = toScene(pose);
+        return at ? [{ id, index: pose.act, position: at.position, yaw: at.yaw }] : [];
+      })
+    ];
+    const cheering: typeof people = [];
+    const present = new Set(people.map(({ id }) => id));
+    for (const id of doing.keys()) if (!present.has(id)) doing.delete(id);
+    for (const person of people) {
+      const { id, index, position, yaw } = person;
+      if (index !== LANTERN && index !== CHEERS) {
+        doing.delete(id);
+        continue;
+      }
+      const before = doing.get(id);
+      const now = before?.index === index ? before : { index, age: 0, isDone: false };
+      doing.set(id, now);
+      now.age += seconds;
+      if (index === CHEERS && now.age > CLINK_AFTER) cheering.push(person);
+      if (index !== LANTERN || now.isDone || now.age < RELEASED_AT) continue;
+      now.isDone = true;
+      // From their hands
+      const hands = new THREE.Vector3(-Math.sin(yaw) * 0.47, 1.82, -Math.cos(yaw) * 0.47);
+      const ceiling = insideId === null ? ceilingAt(position) : ROOM_HEIGHT;
+      lanterns.release(hands.add(position), ceiling);
+    }
+    for (const { id, position } of cheering) {
+      const now = doing.get(id)!;
+      const isWith = (other: (typeof people)[number]) =>
+        other.id !== id && other.position.distanceTo(position) < CLINK_DISTANCE;
+      const other = now.isDone ? undefined : cheering.find(isWith);
+      if (!other) continue;
+      now.isDone = doing.get(other.id)!.isDone = true;
+      const volume = 1 - position.distanceTo(own) / 14;
+      if (volume > 0 && settings.hasArcadeSounds) playClink(volume);
+    }
+    lanterns.update(seconds);
+  }
   scene.add(fireworks.points);
 
   // ponytail: only for the room we're in, the others show their usual picture
@@ -5533,6 +5586,7 @@ export function createLoreMuseum(
     updateTrain();
     updateHeight(seconds);
     updateAct(seconds);
+    updateDoing(seconds);
     updateTrivia(seconds);
     updateInside();
     updatePlace();
