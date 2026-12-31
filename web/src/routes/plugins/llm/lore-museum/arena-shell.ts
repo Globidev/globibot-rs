@@ -48,7 +48,7 @@ import type { Spot } from './geometry';
 import {
   buildCouch,
   buildNeon,
-  buildPopcornMachine,
+  createPopcornMachine,
   createStringLights,
   cylinder,
   DARK_WOOD,
@@ -150,10 +150,10 @@ export function createArenaShell() {
       ),
       ...ALLEY_COUCHES.map((at, i) => place(local(at), buildCouch(i))),
       ...BALL_RETURNS.map((at) => place(local(at), buildBallReturn())),
-      ...POPCORN_STANDS.map((at) => place(local(at), buildPopcornMachine())),
       place(local(BINOCULARS), buildBinoculars()),
       place(local(SHOE_COUNTER), buildShoeCounter())
     ]),
+    ...POPCORN_STANDS.map((at) => createPopcornMachine(local(at))),
     ...buildFloors(),
     ...buildLights(),
     buildWindows(),

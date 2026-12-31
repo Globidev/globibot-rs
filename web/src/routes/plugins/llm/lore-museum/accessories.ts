@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { box, canvasTexture, newCanvas } from './furniture';
+import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
 import { buildPhone } from './phone-cases';
 
 const GOLD = 0xe0b03c;
@@ -53,12 +53,16 @@ export const PIZZA = DRINKS.length;
 export const SNACKS = [
   ...DRINKS,
   { name: 'Pizza slice', isStrong: false },
-  { name: 'Champagne', isStrong: true }
+  { name: 'Champagne', isStrong: true },
+  { name: 'Popcorn', isStrong: false }
 ];
 /** Only the butler has it */
 export const CHAMPAGNE = PIZZA + 1;
+/** From the machines */
+export const POPCORN = CHAMPAGNE + 1;
 
-/** Sent as bits, by index: add new ones at the end. There's no bit left for another one */
+/** Sent as bits, by index: add new ones at the end. There's no bit left for another one:
+ * the popcorn is two drinks at once, see `POPCORN_BITS` */
 export const ACCESSORIES: Accessory[] = [
   {
     name: 'Glasses',
@@ -314,8 +318,8 @@ function heldAs(snack: number): Accessory {
 export const DONER = ACCESSORIES.findIndex(({ name }) => name === 'Doner');
 /** For who ordered two */
 export const SECOND_DONER = ACCESSORIES.findIndex(({ name }) => name === 'Second doner');
-/** By index in `SNACKS`. Only from who serves them, not in the menu */
-export const SNACK_ACCESSORIES = SNACKS.map((snack) =>
+/** By index in `SNACKS`, but the popcorn. Only from who serves them, not in the menu */
+export const SNACK_ACCESSORIES = SNACKS.slice(0, POPCORN).map((snack) =>
   ACCESSORIES.findIndex(({ name }) => name === snack.name)
 );
 /** The phone isn't in the menu either: it has its key */
@@ -339,8 +343,18 @@ export const ON_TOP = bitsOf(
 /** They stay in our hands for our own eyes too, unlike food and drinks */
 export const UMBRELLA = bitsOf(({ name }) => name === 'Paper umbrella');
 export const HELD_THINGS = UMBRELLA | bitsOf(({ name }) => name === 'Folding fan');
+/** Nobody can hold two drinks in a hand, so that's what says it's popcorn */
+const POPCORN_BITS = (1 << SNACK_ACCESSORIES[0]) | (1 << SNACK_ACCESSORIES[1]);
+const holdsPopcorn = (worn: number) => (worn & POPCORN_BITS) === POPCORN_BITS;
+/** Puts one in the right hand instead of what's there, by index in `SNACKS`. Or nothing */
+export function holdSnack(worn: number, snack: number | null): number {
+  const bits =
+    snack === null ? 0 : snack === POPCORN ? POPCORN_BITS : 1 << SNACK_ACCESSORIES[snack];
+  return (worn & ~IN_RIGHT_HAND) | bits;
+}
 /** By index in `SNACKS` */
 export function heldSnack(worn: number): number | null {
+  if (holdsPopcorn(worn)) return POPCORN;
   const snack = SNACK_ACCESSORIES.findIndex((accessory) => isWorn(worn, accessory));
   return snack < 0 ? null : snack;
 }
@@ -574,8 +588,57 @@ export function buildDoner(): THREE.Group {
 }
 
 /** By index in `SNACKS`, held from around its middle. `fill` goes from 0 to 1 */
-export const buildSnack = (snack: number) =>
-  snack === PIZZA ? buildSlice() : snack === CHAMPAGNE ? buildFlute() : buildDrink(snack);
+export function buildSnack(snack: number) {
+  if (snack === PIZZA) return buildSlice();
+  if (snack === CHAMPAGNE) return buildFlute();
+  return snack === POPCORN ? buildBucket() : buildDrink(snack);
+}
+
+function buildBucket() {
+  const group = new THREE.Group();
+  const [HEIGHT, TOP, BOTTOM, STRIPES] = [0.21, 0.095, 0.068, 12];
+  const stripe = (2 * Math.PI) / STRIPES;
+  const inside = mesh(
+    new THREE.CylinderGeometry(TOP, BOTTOM, HEIGHT, 24, 1, true),
+    0xe9dfc8,
+    [0, 0, 0]
+  );
+  inside.material.side = THREE.BackSide;
+  const popcorn = mergeBoxes([
+    mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.02, 16), 0xf3d98a, [0, -0.02, 0]),
+    // Like sunflower seeds, higher in the middle
+    ...Array.from({ length: 34 }, (_, i) => {
+      const away = 0.072 * Math.sqrt(i / 34);
+      return mesh(new THREE.SphereGeometry(0.018, 6, 4), i % 3 ? 0xfbe6a2 : 0xfff6d8, [
+        away * Math.cos(i * 2.4),
+        0.035 - away * 0.45 + 0.008 * (i % 2),
+        away * Math.sin(i * 2.4)
+      ]);
+    })
+  ]);
+  group.add(
+    mergeBoxes([
+      ...Array.from({ length: STRIPES }, (_, i) =>
+        mesh(
+          new THREE.CylinderGeometry(TOP, BOTTOM, HEIGHT, 2, 1, true, i * stripe, stripe),
+          i % 2 ? 0xc81e1e : 0xfaf5ea,
+          [0, 0, 0]
+        )
+      ),
+      mesh(new THREE.CylinderGeometry(BOTTOM, BOTTOM, 0.01, 20), 0xfaf5ea, [0, -HEIGHT / 2, 0])
+    ]),
+    inside,
+    popcorn
+  );
+  const fill = (level: number) => {
+    popcorn.visible = level > 0;
+    // Down to the bottom, which is narrower
+    popcorn.position.y = HEIGHT * (0.47 - 0.5 * (1 - level));
+    popcorn.scale.setScalar(1 - 0.14 * (1 - level));
+  };
+  fill(1);
+  return { group, fill };
+}
 
 function buildFlute() {
   const GLASS = 0xdfe7ee;
@@ -722,8 +785,10 @@ export const hatHeightOf = (worn: number): number =>
 
 /** Attaches them, and returns them by what they hang on */
 export function putOn(worn: number, parts: Parts, phoneCase = 0): THREE.Group[] {
-  return ACCESSORIES.flatMap(({ on, build }, i) => {
-    if (!isWorn(worn, i)) return [];
+  const isPopcorn = holdsPopcorn(worn);
+  const worns = isPopcorn ? [...ACCESSORIES, heldAs(POPCORN)] : ACCESSORIES;
+  return worns.flatMap(({ on, build }, i) => {
+    if (i < ACCESSORIES.length && !isWorn(isPopcorn ? worn & ~POPCORN_BITS : worn, i)) return [];
     return [on].flat().map((part) => {
       const accessory = new THREE.Group();
       accessory.add(...build(part, phoneCase));

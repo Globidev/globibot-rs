@@ -9,7 +9,7 @@
     isWorn,
     PHONE,
     SECOND_DONER,
-    SNACK_ACCESSORIES,
+    holdSnack,
     toggleAccessory
   } from './accessories';
   import { saveVisit, wasLongAway } from './last-visit';
@@ -721,6 +721,7 @@
     attraction: null,
     thing: null,
     pizza: false,
+    popcorn: false,
     jukebox: false,
     cookbook: false,
     chore: null,
@@ -1604,14 +1605,8 @@
           onerrand: moveErrand,
           onleavebed: visitors.leaveBed,
           onhold: (snack) => {
-            const held = heldSnack(settings.accessories);
-            // Putting something in a hand takes out what was there
-            const changed = snack ?? held;
-            if (changed === null || (changed === held && snack !== null)) return;
-            settings.accessories = toggleAccessory(
-              settings.accessories,
-              SNACK_ACCESSORIES[changed]
-            );
+            if (snack === null && heldSnack(settings.accessories) === null) return;
+            settings.accessories = holdSnack(settings.accessories, snack);
           },
           onfinishdoner: () => {
             holdDoners(heldDoners - 1);
@@ -1647,10 +1642,7 @@
             isOrdering = false;
             const { count, snack } = dishOf(order);
             if (snack === null) holdDoners(count);
-            else if (heldSnack(settings.accessories) !== snack) {
-              const accessory = SNACK_ACCESSORIES[snack];
-              settings.accessories = toggleAccessory(settings.accessories, accessory);
-            }
+            else settings.accessories = holdSnack(settings.accessories, snack);
           },
           onbinorder: visitors.binOrder,
           takeTouches: visitors.takeTouches,
@@ -2372,16 +2364,28 @@
         own: reach.snack ? undefined : 'R'
       });
     }
+    if (reach.popcorn) {
+      add({
+        name: reach.snack ? '🍿 Fill it up again' : '🍿 Take some popcorn',
+        run: houseButton(() => museum?.takePopcorn()),
+        own: reach.snack ? undefined : 'R'
+      });
+    }
     if (reach.snack) {
       const names: Record<string, string> = {
         Doner: '🥙 Take a bite',
         'Pizza slice': '🍕 Take a bite',
         Tea: '🍵 Take a sip',
-        Champagne: '🥂 Take a sip'
+        Champagne: '🥂 Take a sip',
+        Popcorn: '🍿 Have some popcorn'
       };
       add({
         name: names[reach.snack] ?? '🍺 Take a sip',
-        run: houseButton(() => museum?.sip()),
+        run: houseButton(() => {
+          // On the couch we don't see our hands
+          if (museum?.sip() && reach.snack === 'Popcorn')
+            ownEmotes.push({ id: nextEmoteId++, emoji: '🍿' });
+        }),
         own: 'R'
       });
     }

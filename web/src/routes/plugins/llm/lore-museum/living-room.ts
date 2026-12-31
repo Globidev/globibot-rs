@@ -89,7 +89,6 @@ export function createLivingRoom() {
     place(TABLE_SPOT, buildDiningTable()),
     ...BEANBAG_SPOTS.map((spot, i) => place(spot, buildBeanbag(BEANBAGS[i % BEANBAGS.length]))),
     ...DECKCHAIR_SPOTS.map((spot) => place(spot, buildDeckchair())),
-    ...(isSlopOff(Date.now()) ? [] : [place(POPCORN_SPOT, buildPopcornMachine())]),
     place({ ...PAINT_TABLE, y: 0, rotationY: 0 }, buildPaintTable()),
     ...PENDANTS.flatMap(([x, z]) => buildPendant(x, z)),
     // What the lights of the terrace hang from
@@ -110,6 +109,7 @@ export function createLivingRoom() {
   const mirrorSpot = { ...HOUSE_MIRROR, y: 0 };
   const pizzas = mergeBoxes([place(TABLE_SPOT, buildPizzas())]);
   setTarget(pizzas, { type: 'pizza' });
+  if (!isSlopOff(Date.now())) group.add(createPopcornMachine(POPCORN_SPOT));
   const poster = isSlopOffSoon(Date.now()) ? new THREE.TextureLoader().load(slopOffPoster) : null;
   if (poster) poster.colorSpace = THREE.SRGBColorSpace;
   // Its board hangs there on the day itself
@@ -523,6 +523,13 @@ function buildDeckchair(): THREE.Object3D[] {
       [-0.2, 0.8].map((z) => box([0.05, 0.3, 0.05], [x, 0.15, z], WOOD))
     )
   ];
+}
+
+/** To take some from, see `takePopcorn` in `scene.ts` */
+export function createPopcornMachine(spot: Spot) {
+  const machine = mergeBoxes([place(spot, buildPopcornMachine())]);
+  setTarget(machine, { type: 'popcorn' });
+  return machine;
 }
 
 export function buildPopcornMachine(): THREE.Object3D[] {

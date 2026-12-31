@@ -29,11 +29,22 @@ import {
   isNearBed,
   type BedPlace,
   LANDING,
-  type Bedrooms
+  type Bedrooms,
+  spotsOf
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
 import type { Counter, Mall } from './shop';
-import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, isAtBinoculars, LANES, RANGE, RING } from './arena';
+import {
+  ARENA_Z,
+  CIRCUIT,
+  GROUNDS,
+  CASINO,
+  isAtBinoculars,
+  LANES,
+  RANGE,
+  RING,
+  POPCORN_STANDS
+} from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import {
   alongBarrier,
@@ -84,7 +95,8 @@ import {
   TRIPODS,
   isChristmas,
   WHEEL_SPOT,
-  EASEL
+  EASEL,
+  POPCORN_SPOT
 } from './house';
 import {
   buildDoner,
@@ -92,6 +104,7 @@ import {
   DONER,
   DRINKS,
   heldSnack,
+  POPCORN,
   HOLDING_ANGLE,
   PIZZA,
   SNACKS,
@@ -630,6 +643,7 @@ export type Reach = {
   /** What can be done with something small here, see `secrets.ts` */
   thing: string | null;
   pizza: boolean;
+  popcorn: boolean;
   jukebox: boolean;
   cookbook: boolean;
   /** The one to do here */
@@ -736,12 +750,13 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.116.1';
+const MUSEUM_VERSION = '1.117.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
 const DONER_ENERGY_SECONDS = 30;
 const PIZZA_ENERGY_SECONDS = 15;
+const POPCORN_HANDFULS = 10;
 const MAX_ENERGY_SECONDS = 60;
 const ENERGY_SPEED = 1.5;
 const EYE_HEIGHT = 1.65;
@@ -1042,6 +1057,27 @@ export function createLoreMuseum(
     isAtPizzeria(visitor.position) ||
     Math.hypot(visitor.position.x - TABLE_SPOT.x, visitor.position.z - TABLE_SPOT.z) < 3;
 
+  // The one downstairs isn't there on the day of the Slop-Off
+  const popcornMachines = [...(isSlopOff(Date.now()) ? [] : [POPCORN_SPOT]), ...POPCORN_STANDS];
+  /** Also for who wants more */
+  const canTakePopcorn = () => {
+    const held = heldSnack(settings.accessories);
+    if (insideId !== null || (held !== null && (held !== POPCORN || snacking.level === 1)))
+      return false;
+    const bedroom = bedroomNumber === null ? undefined : bedrooms[bedroomNumber];
+    const machines = bedroom
+      ? spotsOf(bedroom, 'Popcorn machine').map((at) => inBedroom(bedroomNumber!, at))
+      : popcornMachines;
+    const { x, z } = visitor.position;
+    return machines.some((at) => Math.hypot(at.x - x, at.z - z) < 1.9);
+  };
+
+  function takePopcorn() {
+    if (!canTakePopcorn()) return;
+    snacking.fill(POPCORN_HANDFULS);
+    callbacks.onhold(POPCORN);
+  }
+
   function takeSlice() {
     if (!isNearPizza() || heldSnack(settings.accessories) !== null) return;
     snacking.fill();
@@ -1049,14 +1085,14 @@ export function createLoreMuseum(
     if (isAtPizzeria(visitor.position)) pizzeria.serve();
   }
 
-  /** Or takes a bite */
-  function sip() {
+  /** Or takes a bite. False when we're not done with the one before */
+  function sip(): boolean {
     const snack = heldSnack(settings.accessories);
-    if (snackName() === null || sippedAgo < SIP_SECONDS) return;
+    if (snackName() === null || sippedAgo < SIP_SECONDS) return false;
     sippedAgo = 0;
     isDonerRaised = snack === null;
     if (snack === null) {
-      if (!eating.sip()) return;
+      if (!eating.sip()) return true;
       eating.fill();
       callbacks.onfinishdoner();
       energize(DONER_ENERGY_SECONDS);
@@ -1064,6 +1100,7 @@ export function createLoreMuseum(
       callbacks.onhold(null);
       if (snack === PIZZA) energize(PIZZA_ENERGY_SECONDS);
     }
+    return true;
   }
 
   function stopWalking() {
@@ -2665,7 +2702,8 @@ export function createLoreMuseum(
         isFree && isAtBar(visitor.position) && heldSnack(settings.accessories) === null
           ? DRINKS[pumpAt(visitor.position)].name
           : null,
-      snack: isFree ? snackName() : null,
+      // Also on the couch: that's what popcorn is for
+      snack: isFree || isWatching ? snackName() : null,
       chair: isFree && !ownChair && freeChair() !== undefined,
       isSitting: ownChair !== null,
       attraction: isFree ? closeAttraction() : null,
@@ -2695,6 +2733,7 @@ export function createLoreMuseum(
       zoom: scope === null ? null : ZOOMS[scope].name,
       instrument: isFree ? freeInstrument() : null,
       tripod: isFree ? nearTripod() : null,
+      popcorn: isFree && canTakePopcorn(),
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
       counter: isFree ? closeCounter() : null,
       energy: Math.ceil(energy),
@@ -3508,6 +3547,7 @@ export function createLoreMuseum(
     else if (hit?.target?.type === 'butler') askButler();
     else if (hit?.target?.type === 'pump') orderDrink(hit.target.drink);
     else if (hit?.target?.type === 'pizza') takeSlice();
+    else if (hit?.target?.type === 'popcorn') takePopcorn();
     else if (hit?.target?.type === 'instrument') {
       if (hit.target.instrument === freeInstrument()) playInstrument();
     } else if (hit?.target?.type === 'pet') {
@@ -5742,6 +5782,7 @@ export function createLoreMuseum(
     streamProblem: stream.problem,
     sip,
     takeSlice,
+    takePopcorn,
     climb,
     takeChair: () => takeChair(),
     leaveChair,

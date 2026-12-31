@@ -8,7 +8,7 @@ import {
   buildBeanbag,
   buildCabinet,
   buildPlant,
-  buildPopcornMachine,
+  createPopcornMachine,
   buildRig,
   cylinder,
   DARK_WOOD,
@@ -72,7 +72,7 @@ const THINGS: ((color: number) => Built)[] = [
       return part;
     })
   }),
-  () => ({ solid: buildPopcornMachine().map(inward(0.35)) }),
+  () => ({ apart: [createPopcornMachine({ x: 0, y: 0, z: 0.35, rotationY: 0 })] }),
   (color) => ({
     solid: [
       box([0.62, 0.95, 0.58], [0, 0.5, 0.32], WHITE),

@@ -54,16 +54,17 @@ export function pour(asked: number, luck: number): number {
 export function createSnacking() {
   // Someone can still hold one from an earlier visit
   let sips = SIPS;
+  let most = SIPS;
   let tipsiness = 0;
   return {
     /** From 0 to 1 */
     get level() {
-      return sips / SIPS;
+      return sips / most;
     },
     get tipsiness() {
       return tipsiness;
     },
-    fill: () => void (sips = SIPS),
+    fill: (count = SIPS) => void (sips = most = count),
     /** Whether it's over after it */
     sip(isStrong = false): boolean {
       sips = Math.max(sips - 1, 0);
