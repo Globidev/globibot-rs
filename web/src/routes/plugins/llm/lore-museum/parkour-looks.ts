@@ -128,7 +128,7 @@ const lift: Look = (wide, deep) => [
   slab(wide, deep, 0x334155),
   ...edge(wide, deep, 0.16, 0x22d3ee),
   slab(wide * 0.6, deep * 0.6, 0x1e293b, 0.35, THICK),
-  ...onSides(wide, deep, (side, out) => [
+  ...onSides(wide, deep, (side) => [
     cylinder(0.22, 0.12, 0.3, [side * 0.32, -THICK - 0.2, side * 0.32], 0x67e8f9)
   ])
 ];
