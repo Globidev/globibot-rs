@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 import { box, canvasTexture, mergeBoxes, newCanvas, setTarget } from './furniture';
 import { EASEL } from './house';
+import { createFaces } from './ideas';
 import { place } from './living-room';
 import { COLORS, drawLine, ERASER, type Line } from './whiteboard';
 
@@ -61,6 +62,7 @@ export const isNearEasel = (x: number, z: number) =>
   Math.abs(x - EASEL.x) < 2.6 && z > EASEL.z && z < EASEL.z + 3.2;
 
 const LABEL = { width: 1024, height: 104 };
+const FACE_RADIUS = 42;
 
 export function createEasel() {
   const { width, height } = EASEL;
@@ -96,10 +98,13 @@ export function createEasel() {
     texture.needsUpdate = true;
   }
   let written: string | null = null;
-  /** What's above it */
-  function write(text: string) {
-    if (text === written) return;
-    written = text;
+  const faceOf = createFaces(() => (written = null));
+  /** What's above it, with the picture of the artist. With every frame */
+  function write(text: string, artist: DiscordMember | null = null) {
+    const key = `${artist?.user_id} ${text}`;
+    if (key === written) return;
+    written = key;
+    const face = artist && faceOf(artist);
     const { context } = sign;
     context.fillStyle = '#2b2018';
     context.fillRect(0, 0, LABEL.width, LABEL.height);
@@ -107,7 +112,26 @@ export function createEasel() {
     context.font = '700 54px system-ui, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(text, LABEL.width / 2, LABEL.height / 2, LABEL.width - 40);
+    const middle = LABEL.height / 2;
+    // Both in the middle, next to each other
+    const taken = face ? 2 * FACE_RADIUS + 22 : 0;
+    const textWidth = Math.min(context.measureText(text).width, LABEL.width - 40 - taken);
+    context.fillText(text, (LABEL.width + taken) / 2, middle, textWidth);
+    if (face) {
+      const x = (LABEL.width - textWidth - taken) / 2 + FACE_RADIUS;
+      context.save();
+      context.beginPath();
+      context.arc(x, middle, FACE_RADIUS, 0, 2 * Math.PI);
+      context.clip();
+      context.drawImage(
+        face,
+        x - FACE_RADIUS,
+        middle - FACE_RADIUS,
+        2 * FACE_RADIUS,
+        2 * FACE_RADIUS
+      );
+      context.restore();
+    }
     signTexture.needsUpdate = true;
   }
   redraw([]);

@@ -92,6 +92,24 @@ export const PAPERS = ['#fde68a', '#fbcfe8', '#bfdbfe', '#bbf7d0', '#fed7aa'];
 const HANDWRITING = "'Chalkboard SE', 'Segoe Print', 'Comic Neue', 'Comic Sans MS', Georgia, serif";
 const WOOD = 0x6b4226;
 
+/** The Discord pictures of people, to draw on a canvas. Null until one is there: `onload` tells */
+export function createFaces(onload: () => void) {
+  const faces = new Map<string, HTMLImageElement>();
+  return ({ avatar_url }: DiscordMember) => {
+    const url = avatar_url ?? DEFAULT_AVATAR;
+    let face = faces.get(url);
+    if (!face) {
+      face = new Image();
+      // Browsers don't let us show a picture made with someone else's otherwise
+      face.crossOrigin = 'anonymous';
+      face.onload = onload;
+      face.src = url;
+      faces.set(url, face);
+    }
+    return face.complete && face.naturalWidth > 0 ? face : null;
+  };
+}
+
 export function createIdeaBoard() {
   const group = new THREE.Group();
   group.position.set(IDEA_BOARD.x, 0, IDEA_BOARD.z);
@@ -130,21 +148,7 @@ export function createIdeaBoard() {
   setTarget(group, { type: 'ideas' });
 
   let shown: Idea[] | null = null;
-  /** By address. The board is drawn again once one is there */
-  const faces = new Map<string, HTMLImageElement>();
-  function faceOf({ avatar_url }: DiscordMember) {
-    const url = avatar_url ?? DEFAULT_AVATAR;
-    let face = faces.get(url);
-    if (!face) {
-      face = new Image();
-      // Browsers don't let us show a picture made with someone else's otherwise
-      face.crossOrigin = 'anonymous';
-      face.onload = () => shown && draw(pickForBoard(shown));
-      face.src = url;
-      faces.set(url, face);
-    }
-    return face.complete && face.naturalWidth > 0 ? face : null;
-  }
+  const faceOf = createFaces(() => shown && draw(pickForBoard(shown)));
   function draw(ideas: Idea[]) {
     const { width, height } = PIXELS;
     context.drawImage(cork, 0, 0, width, height);

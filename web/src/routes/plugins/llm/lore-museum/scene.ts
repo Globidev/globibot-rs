@@ -736,7 +736,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.116.0';
+const MUSEUM_VERSION = '1.116.1';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1337,8 +1337,9 @@ export function createLoreMuseum(
     const id = own ?? shown?.painting.id ?? null;
     if (own !== null) easel.write('Yours: nobody else can touch it');
     else if (!shown) easel.write('A drawing of your own? Yours could be here');
-    else if (shown.isBusy) easel.write(`✏️ ${shown.painting.artist.username} is drawing…`);
-    else easel.write(`by ${shown.painting.artist.username}`);
+    else if (shown.isBusy) {
+      easel.write(`✏️ ${shown.painting.artist.username} is drawing…`, shown.painting.artist);
+    } else easel.write(`by ${shown.painting.artist.username}`, shown.painting.artist);
     if (id === null) {
       if (onEasel !== null) easel.redraw([]);
       onEasel = null;
