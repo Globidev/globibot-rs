@@ -661,8 +661,9 @@ enum FromVisitor {
     FinishClimb {
         course: u8,
         ms: u32,
-        /// Without going back to a ledge
+        /// Without going back to a ledge: all that the first pages said about it
         is_clean: bool,
+        resets: Option<u32>,
     },
     /// At the end of a game, by index in the website's list
     ArcadeScore {
@@ -3149,8 +3150,10 @@ impl Museum {
                 course,
                 ms,
                 is_clean,
+                resets,
             } => {
-                if visitors.contains_key(&id) && climbs.add(member, course, ms, is_clean) {
+                let resets = resets.unwrap_or(if is_clean { 0 } else { 1 });
+                if visitors.contains_key(&id) && climbs.add(member, course, ms, resets) {
                     self.climbs_changed.notify_one();
                     self.send(ToVisitor::ClimbsChanged {
                         climbs: climbs.view(),
@@ -4038,6 +4041,7 @@ mod tests {
         assert_eq!(changed["type"], "climbs_changed");
         assert_eq!(changed["climbs"][0], json!([]));
         assert_eq!(changed["climbs"][1][0]["ms"], 90_000);
+        assert_eq!(changed["climbs"][2][0]["resets"], 0);
         assert_eq!(changed["climbs"][1][0]["member"]["username"], "Alice");
         assert!(messages.try_recv().is_err());
         assert_eq!(museum.changed_climbs().await.view()[1].len(), 1);

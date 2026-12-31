@@ -244,15 +244,15 @@ export const CHIMNEYS = [NORTH, SOUTH];
 
 /** The best times, and who's on it: next to its stairs, towards the paddock, and at the top */
 export const SIGNS = [
-  { left: 18.4, right: 25.6, z: -26, ground: 0, bottom: 2.8, top: 6.8 },
-  { left: 20.4, right: 27.6, z: TOP.south - 0.4, ground: top, bottom: top + 0.7, top: top + 4.7 }
+  { left: 16.2, right: 25.8, z: -26, ground: 0, bottom: 2.8, top: 6.8 },
+  { left: 19.2, right: 28.8, z: TOP.south - 0.4, ground: top, bottom: top + 0.7, top: top + 4.7 }
 ];
 const FRAME = 0x18181b;
 
 const OTHERS: Piece[] = [
   ...SIGNS.flatMap(({ left, right, z, ground, bottom, top }) => [
     piece([left, right], [z, z + 0.2], [bottom, top], FRAME),
-    ...[left + 0.6, right - 0.8].map((x) =>
+    ...[left + 1, right - 1.2].map((x) =>
       piece([x, x + 0.2], [z, z + 0.2], [ground, bottom], FRAME)
     )
   ]),

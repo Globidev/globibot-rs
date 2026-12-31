@@ -10,9 +10,12 @@ use globibot_core::{
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
-/// Nobody is faster, by course: the practice one, and the tower. In the website's order, where a new
-/// route takes a new place at the end, for its times not to be compared with the old ones
-const LEAST_MS: [u32; 2] = [4_000, 15_000];
+/// Nobody is faster, by course: the practice one, the tower, and the tower without going back to a
+/// ledge. In the website's order, where a new route takes a new place at the end, for its times not to
+/// be compared with the old ones
+const LEAST_MS: [u32; 3] = [4_000, 15_000, 15_000];
+const TOWER: u8 = 1;
+const NO_RESETS: u8 = 2;
 const MOST_MS: u32 = 6 * 60 * 60 * 1000;
 const SHOWN: usize = 20;
 
@@ -26,8 +29,9 @@ pub struct Climbs(BTreeMap<u8, BTreeMap<UserId, Climb>>);
 pub struct Climb {
     member: DiscordProfile,
     ms: u32,
-    /// They got up there once without going back to a ledge, maybe slower than that
-    is_clean: bool,
+    /// How many times they went back to a ledge that time. Not known for the first ones
+    #[serde(default)]
+    resets: Option<u32>,
 }
 
 impl StorageValue for Climbs {
@@ -51,24 +55,32 @@ impl Climbs {
             .collect()
     }
 
-    /// Returns whether it's better than what they had
-    pub fn add(&mut self, member: &DiscordProfile, course: u8, ms: u32, is_clean: bool) -> bool {
-        let Some(&least) = LEAST_MS.get(course as usize) else {
+    /// Returns whether it's better than what they had. The tower without going back counts twice
+    pub fn add(&mut self, member: &DiscordProfile, course: u8, ms: u32, resets: u32) -> bool {
+        // Not by itself
+        if course >= NO_RESETS {
             return false;
-        };
-        if !(least..=MOST_MS).contains(&ms) {
+        }
+        let is_better = self.keep(member, course, ms, resets);
+        let is_best_clean =
+            course == TOWER && resets == 0 && self.keep(member, NO_RESETS, ms, resets);
+        is_better || is_best_clean
+    }
+
+    fn keep(&mut self, member: &DiscordProfile, course: u8, ms: u32, resets: u32) -> bool {
+        if !(LEAST_MS[course as usize]..=MOST_MS).contains(&ms) {
             return false;
         }
         let climbs = self.0.entry(course).or_default();
-        let before = climbs.get(&member.user_id);
-        let climb = Climb {
-            member: member.clone(),
-            ms: before.map_or(ms, |before| before.ms.min(ms)),
-            is_clean: is_clean || before.is_some_and(|before| before.is_clean),
-        };
-        let is_better =
-            before.is_none_or(|before| climb.ms < before.ms || climb.is_clean != before.is_clean);
+        let is_better = climbs
+            .get(&member.user_id)
+            .is_none_or(|before| ms < before.ms);
         if is_better {
+            let climb = Climb {
+                member: member.clone(),
+                ms,
+                resets: Some(resets),
+            };
             climbs.insert(member.user_id, climb);
         }
         is_better
@@ -87,24 +99,41 @@ mod tests {
             avatar_url: None,
         };
         let mut climbs = Climbs::default();
-        assert!(climbs.add(&member(1), 1, 90_000, false));
-        assert!(!climbs.add(&member(1), 1, 95_000, false));
-        assert!(climbs.add(&member(2), 1, 80_000, false));
-        // Slower, but without going back: both are kept
-        assert!(climbs.add(&member(1), 1, 99_000, true));
-        assert!(climbs.add(&member(1), 1, 70_000, false));
-        assert!(!climbs.add(&member(1), 1, 71_000, true));
+        assert!(climbs.add(&member(1), 1, 90_000, 4));
+        assert!(!climbs.add(&member(1), 1, 95_000, 2));
+        assert!(climbs.add(&member(2), 1, 80_000, 1));
+        // Slower, but without going back: that's another list
+        assert!(climbs.add(&member(1), 1, 99_000, 0));
+        assert!(!climbs.add(&member(1), 1, 99_500, 0));
+        assert!(climbs.add(&member(1), 1, 70_000, 3));
+        // The practice course has no ledge to go back to
+        assert!(climbs.add(&member(1), 0, 20_000, 0));
         // Not possible, or not there
-        assert!(!climbs.add(&member(1), 1, 1_000, true));
-        assert!(!climbs.add(&member(1), 1, u32::MAX, true));
-        assert!(!climbs.add(&member(1), 2, 90_000, true));
+        assert!(!climbs.add(&member(1), 1, 1_000, 0));
+        assert!(!climbs.add(&member(1), 1, u32::MAX, 0));
+        assert!(!climbs.add(&member(1), 2, 60_000, 0));
+        assert!(!climbs.add(&member(1), 3, 60_000, 0));
 
         // As it's saved
         let json = serde_json::to_string(&climbs).unwrap();
         let climbs: Climbs = serde_json::from_str(&json).unwrap();
-        let view = climbs.view();
-        let tower = view[1].iter().map(|climb| (climb.ms, climb.is_clean));
-        assert_eq!(tower.collect_vec(), [(70_000, true), (80_000, false)]);
-        assert!(view[0].is_empty());
+        let times = climbs
+            .view()
+            .into_iter()
+            .map(|course| (course.iter().map(|climb| (climb.ms, climb.resets))).collect_vec());
+        let expected = [
+            vec![(20_000, Some(0))],
+            vec![(70_000, Some(3)), (80_000, Some(1))],
+            vec![(99_000, Some(0))],
+        ];
+        assert_eq!(times.collect_vec(), expected);
+    }
+
+    #[test]
+    fn reads_the_first_ones() {
+        let json = r#"{"1":{"1":{"member":{"user_id":"1","username":"Alice","avatar_url":null},"ms":90000,"is_clean":true}}}"#;
+        let climbs: Climbs = serde_json::from_str(json).unwrap();
+        assert_eq!(climbs.view()[1][0].resets, None);
+        assert!(climbs.view()[2].is_empty());
     }
 }

@@ -14,12 +14,12 @@ it('times the practice course, then the tower, from the last moment at the start
   expect(climb.read(5000)).toBeNull();
   expect(climb.update(6000, HOPS[0], true, false)).toBeNull();
   expect(climb.read(6000)?.ms).toBe(1000);
-  const practice = { course: 0, ms: 10_000, is_clean: true };
+  const practice = { course: 0, ms: 10_000, is_clean: true, resets: 0 };
   expect(climb.update(15_000, end, true, false)).toEqual(practice);
   expect(climb.update(15_010, end, true, false)).toBeNull();
   // Being at the top isn't enough
   expect(climb.update(94_000, TOP, true, false)).toBeNull();
-  const tower = { course: 1, ms: 90_000, is_clean: true };
+  const tower = { course: 1, ms: 90_000, is_clean: true, resets: 0 };
   expect(climb.update(95_000, undefined, true, true)).toEqual(tower);
   expect(climb.update(95_010, TOP, true, true)).toBeNull();
   expect(climb.read(95_010)).toBeNull();
@@ -29,8 +29,13 @@ it('goes on after going back to a ledge, but not after leaving', () => {
   const climb = createClimb();
   climb.update(0, start, true, false);
   climb.update(25_000, undefined, true, false);
+  expect(climb.isClean()).toBe(true);
+  expect(climb.read(25_000)?.note).toContain('No resets');
   climb.goBack();
-  const tower = { course: 1, ms: 90_000, is_clean: false };
+  climb.goBack();
+  expect(climb.isClean()).toBe(false);
+  expect(climb.read(25_000)?.note).toBe('↩ 2 resets');
+  const tower = { course: 1, ms: 90_000, is_clean: false, resets: 2 };
   expect(climb.update(90_000, TOP, true, true)).toEqual(tower);
 
   climb.update(200_000, start, true, false);
@@ -48,11 +53,11 @@ it('compares with the best ones', () => {
   const climbOf = (id: string, ms: number) => ({
     member: { user_id: id, username: `Member ${id}`, avatar_url: null },
     ms,
-    is_clean: true
+    resets: 3
   });
   const climbs = [[], [climbOf('1', 80_000), climbOf('2', 95_000)]];
   const climb = createClimb();
-  const finish = { course: 1, ms: 90_000, is_clean: true };
+  const finish = { course: 1, ms: 90_000, is_clean: true, resets: 0 };
   climb.showFinish(finish, climbs, '2', 0);
   expect(climb.read(10)).toMatchObject({
     toOwn: -5000,
@@ -63,6 +68,8 @@ it('compares with the best ones', () => {
   climb.showFinish(finish, null, '1', 0);
   expect(climb.read(10)).toMatchObject({ ms: 90_000, toOwn: null, toFastest: null });
   expect(climb.read(6000)).toBeNull();
-  expect(climbLine(climbs[1][0], 1)).toEqual(['Member 1 ⭐', '1:20.0']);
-  expect(climbLine(climbs[1][0], 0)).toEqual(['Member 1', '1:20.0']);
+  const line = { name: 'Member 1', time: '1:20.0' };
+  expect(climbLine(climbs[1][0], 1)).toEqual({ ...line, resets: '↩3' });
+  expect(climbLine(climbs[1][0], 0)).toEqual({ ...line, resets: '' });
+  expect(climbLine({ ...climbs[1][0], resets: undefined }, 1)).toEqual({ ...line, resets: '' });
 });

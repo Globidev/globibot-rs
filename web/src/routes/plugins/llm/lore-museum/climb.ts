@@ -6,16 +6,18 @@ import type { DiscordMember } from '../../../../lib/stores/auth.svelte';
 type Climb = {
   member: DiscordMember;
   ms: number;
-  /** Got up there once without going back to a ledge */
-  is_clean: boolean;
+  /** How many times they went back to a ledge. Not known for the first ones */
+  resets?: number | null;
 };
 /** The fastest first, by index in `CLIMB_NAMES` */
 export type Climbs = Climb[][];
-export type Finish = { course: number; ms: number; is_clean: boolean };
+/** `is_clean` is for the first plugin with it, which doesn't count the resets */
+export type Finish = { course: number; ms: number; is_clean: boolean; resets: number };
 
 /** They start at the same place. The first ends on its last piece, the other with what's at the top
  * (`GOAL`). Also the order of the plugin, where a new route takes a new place at the end */
-export const CLIMB_NAMES = ['Practice', 'The tower'];
+export const CLIMB_NAMES = ['Practice', 'The tower', 'No resets'];
+const TOWER = 1;
 
 const SHOWN_MS = 5000;
 
@@ -23,7 +25,7 @@ const SHOWN_MS = 5000;
 export function createClimb() {
   // Null before the start, and when they left
   let startedAt: number | null = null;
-  let isClean = true;
+  let resets = 0;
   let done = 0;
   let shown: { time: LapTime; until: number } | null = null;
 
@@ -38,23 +40,31 @@ export function createClimb() {
     ): Finish | null {
       if (!isThere) startedAt = null;
       if (piece === COURSE[0]) {
-        [startedAt, isClean, done] = [now, true, 0];
+        [startedAt, resets, done] = [now, 0, 0];
         shown = null;
       }
       if (startedAt === null) return null;
-      const course = hasGoal ? 1 : piece === COURSE[COURSE.length - 1] ? 0 : -1;
+      const course = hasGoal ? TOWER : piece === COURSE[COURSE.length - 1] ? 0 : -1;
       if (course < done) return null;
       done = course + 1;
-      const finish = { course, ms: Math.round(now - startedAt), is_clean: isClean };
+      const ms = Math.round(now - startedAt);
+      const finish = { course, ms, is_clean: resets === 0, resets };
       if (hasGoal) startedAt = null;
       return finish;
     },
     /** To their last ledge. The time goes on */
     goBack() {
-      isClean = false;
+      resets++;
     },
+    /** Whether going back ends a climb without resets */
+    isClean: () => startedAt !== null && resets === 0,
     /** The time of what they finished stays for a while, next to the best ones before it */
-    showFinish({ course, ms }: Finish, climbs: Climbs | null, ownId: string | null, now: number) {
+    showFinish(
+      { course, ms, resets }: Finish,
+      climbs: Climbs | null,
+      ownId: string | null,
+      now: number
+    ) {
       const best = climbs?.[course] ?? [];
       const own = best.find(({ member }) => member.user_id === ownId);
       const [fastest] = best;
@@ -65,6 +75,7 @@ export function createClimb() {
           ms,
           isDone: true,
           isPractice: false,
+          note: course === TOWER ? noteOf(resets) : undefined,
           toOwn: own && !isOurs ? ms - own.ms : null,
           toFastest: fastest
             ? { diff: ms - fastest.ms, username: fastest.member.username, isOurs }
@@ -80,6 +91,7 @@ export function createClimb() {
         ms: now - startedAt,
         isDone: false,
         isPractice: false,
+        note: noteOf(resets),
         toOwn: null,
         toFastest: null
       };
@@ -87,9 +99,12 @@ export function createClimb() {
   };
 }
 
-/** What's next to each name on the sign. The star is for who never went back to a ledge: there's none
- * on the practice course */
-export const climbLine = ({ member, ms, is_clean }: Climb, course: number) => [
-  `${member.username}${is_clean && course > 0 ? ' ⭐' : ''}`,
-  formatTime(ms)
-];
+const noteOf = (resets: number) =>
+  resets === 0 ? '💀 No resets' : `↩ ${resets} reset${resets === 1 ? '' : 's'}`;
+
+/** On the sign. There's nothing to go back to on the practice course */
+export const climbLine = ({ member, ms, resets }: Climb, course: number) => ({
+  name: member.username,
+  time: formatTime(ms),
+  resets: course === TOWER && resets != null ? `↩${resets}` : ''
+});

@@ -510,7 +510,7 @@ type Callbacks = {
   /** On the parkour of the arena, or not anymore */
   onparkour: (isOnIt: boolean) => void;
   /** How high the ledge is they can go back to, null when they didn't fall from one */
-  onfallen: (height: number | null) => void;
+  onfallen: (from: { height: number; isClean: boolean } | null) => void;
   /** Null with an older plugin */
   climbs: () => Climbs | null;
   onclimbed: (finish: Finish) => void;
@@ -687,7 +687,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.110.1';
+const MUSEUM_VERSION = '1.111.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -3724,7 +3724,9 @@ export function createLoreMuseum(
       playRaceSound([880, 1760, 0.5]);
     }
     const fallen = ledge && jump.height < ledge.height - 1.5 ? ledge.height : null;
-    if (fallen !== fallenFrom) callbacks.onfallen(fallen);
+    if (fallen !== fallenFrom) {
+      callbacks.onfallen(fallen === null ? null : { height: fallen, isClean: ownClimb.isClean() });
+    }
     fallenFrom = fallen;
   }
 

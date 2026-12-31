@@ -41,7 +41,7 @@ function buildGlow(pieces: Piece[]): THREE.InstancedMesh {
   return glows;
 }
 
-const PIXELS = { width: 1440, height: 800 };
+const PIXELS = { width: 1920, height: 800 };
 const TOP_TIMES = 6;
 
 function createSign() {
@@ -74,19 +74,23 @@ function createSign() {
     context.fillRect(0, 0, width, height);
     context.textBaseline = 'middle';
     CLIMB_NAMES.forEach((name, course) => {
-      const [x, room] = [50 + course * 700, 640];
+      const [x, room] = [45 + course * 630, 570];
       context.fillStyle = COLOR;
-      context.font = '900 60px system-ui, sans-serif';
-      write(`🏆 ${name}`, x, 62, room, 'left');
+      context.font = '900 58px system-ui, sans-serif';
+      write(`${course === 2 ? '💀' : '🏆'} ${name}`, x, 62, room, 'left');
       const best = climbs?.[course] ?? [];
       const lines = best.slice(0, TOP_TIMES).map((climb) => climbLine(climb, course));
-      context.font = '700 52px system-ui, sans-serif';
-      (lines.length > 0 ? lines : [['Nobody yet', '']]).forEach(([who, time], i) => {
+      const nobody = [{ name: 'Nobody yet', time: '', resets: '' }];
+      context.font = '700 50px system-ui, sans-serif';
+      (lines.length > 0 ? lines : nobody).forEach(({ name, time, resets }, i) => {
         const y = 155 + i * 78;
+        const right = x + room - (course === 1 ? 100 : 0);
         context.fillStyle = '#ffffff';
-        write(who, x, y, room - 190, 'left');
+        write(name, x, y, right - x - 185, 'left');
         context.fillStyle = '#fde047';
-        write(time, x + room, y, 170, 'right');
+        write(time, right, y, 170, 'right');
+        context.fillStyle = '#9ca3af';
+        write(resets, x + room, y, 88, 'right');
       });
     });
     context.fillStyle = '#7c2d12';

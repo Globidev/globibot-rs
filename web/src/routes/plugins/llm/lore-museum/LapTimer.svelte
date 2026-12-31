@@ -32,6 +32,9 @@
     <p class="text-center text-3xl font-black md:text-4xl {time.isDone ? 'text-amber-300' : ''}">
       {formatTime(time.ms)}
     </p>
+    {#if time.note}
+      <p class="text-center text-gray-300">{time.note}</p>
+    {/if}
     {#if time.toOwn !== null}
       {@render difference('Your best', time.toOwn)}
     {/if}

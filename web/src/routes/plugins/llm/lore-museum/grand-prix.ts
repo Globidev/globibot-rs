@@ -112,6 +112,8 @@ export type LapTime = {
   isDone: boolean;
   /** Not in a race: it doesn't count */
   isPractice: boolean;
+  /** Under it */
+  note?: string;
   /** To our best lap. Null without one, or when it's the fastest */
   toOwn: number | null;
   toFastest: { diff: number; username: string; isOurs: boolean } | null;
