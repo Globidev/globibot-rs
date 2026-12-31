@@ -14,6 +14,7 @@ import {
   COURSE,
   HOPS,
   isInInfield,
+  leaderOf,
   PARKOUR_PIECES,
   parkourSolidsAt,
   pieceUnder,
@@ -255,6 +256,14 @@ it('has its stairs in the paddock, and nothing in the way of karts', () => {
   expect(isInInfield({ x: 28, z: 8 })).toBe(true);
   // Next to the track, in the west and in the paddock
   expect(isInInfield({ x: 5, z: 8 }) || isInInfield({ x: 28, z: -25 })).toBe(false);
+});
+
+it('follows the highest one, not who is ahead for a moment', () => {
+  const climbers = [10, 11, 5].map((height, id) => ({ id, height }));
+  expect(leaderOf(climbers, null)?.id).toBe(1);
+  expect(leaderOf(climbers, 0)?.id).toBe(0);
+  expect(leaderOf(climbers, 2)?.id).toBe(1);
+  expect(leaderOf([], 2)).toBeNull();
 });
 
 it('looks as wide and as high as what people stand on', () => {

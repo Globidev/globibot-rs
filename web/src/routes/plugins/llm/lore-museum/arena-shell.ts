@@ -21,6 +21,7 @@ import {
   LANE_EVERY,
   LANE_SPOTS,
   LANES as LANES_AREA,
+  BINOCULARS,
   PADDOCK_BENCHES,
   PARKED_KARTS,
   POPCORN_STANDS,
@@ -118,6 +119,22 @@ export const arenaLamps = (z: number) =>
   z < 6 ? [...ARENA_LAMPS.slice(0, -RING_LAMPS.length), ...RING_LAMPS] : ARENA_LAMPS;
 export const ARENA_LAMP_REACH = 60;
 
+/** Towards -z, and up */
+function buildBinoculars(): THREE.Object3D[] {
+  const { color } = activityOf('Parkour');
+  const tubes = [-0.09, 0.09].flatMap((x) => [
+    cylinder(0.075, 0.075, 0.42, [x, 1.32, 0], 0x3f4a5c),
+    cylinder(0.095, 0.095, 0.08, [x, 1.4, -0.2], new THREE.Color(color).getHex()),
+    cylinder(0.045, 0.045, 0.1, [x, 1.225, 0.235], 0x18181b)
+  ]);
+  for (const tube of tubes) tube.rotation.x = -Math.PI / 2 + 0.38;
+  return [
+    cylinder(0.28, 0.32, 0.06, [0, 0.03, 0], 0x3f4a5c),
+    cylinder(0.05, 0.07, 1.2, [0, 0.62, 0], 0x64748b),
+    ...tubes
+  ];
+}
+
 export function createArenaShell() {
   const group = new THREE.Group();
   group.position.z = ARENA_Z;
@@ -134,6 +151,7 @@ export function createArenaShell() {
       ...ALLEY_COUCHES.map((at, i) => place(local(at), buildCouch(i))),
       ...BALL_RETURNS.map((at) => place(local(at), buildBallReturn())),
       ...POPCORN_STANDS.map((at) => place(local(at), buildPopcornMachine())),
+      place(local(BINOCULARS), buildBinoculars()),
       place(local(SHOE_COUNTER), buildShoeCounter())
     ]),
     ...buildFloors(),

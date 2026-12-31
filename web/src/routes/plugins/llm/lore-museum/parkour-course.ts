@@ -8,7 +8,7 @@ import { box, canvasTexture, mergeBoxes, newCanvas } from './furniture';
 import { buildStageSigns, createLandmarks, LOOKS } from './parkour-looks';
 import { buildNeon, cylinder, glow } from './living-room';
 import { CLIMB_NAMES, climbLine, type Climbs } from './climb';
-import { BRIDGE, GOAL, PARKOUR_PIECES, shiftOf, SIGNS, type Piece } from './parkour';
+import { BRIDGE, GOAL, LEADER_SCREEN, PARKOUR_PIECES, shiftOf, SIGNS, type Piece } from './parkour';
 
 const EDGE = 0.06;
 
@@ -108,6 +108,65 @@ function createSign() {
 }
 
 const COLOR = activityOf('Parkour').color;
+
+/** The screen above the lower sign, see `updateLeaderCam` in `scene.ts` */
+function createLeaderScreen() {
+  const { left, right, z, bottom, top } = LEADER_SCREEN;
+  const [width, height] = [right - left, top - bottom];
+  const face = (tall: number, y: number, material: THREE.MeshBasicMaterialParameters, out = 0) => {
+    const mesh = glow(new THREE.PlaneGeometry(width, tall), material);
+    mesh.position.set((left + right) / 2, y, z - 0.02 - out);
+    mesh.rotation.y = Math.PI;
+    return mesh;
+  };
+  const picture = face(height, (bottom + top) / 2, { color: 0xffffff });
+  const { canvas, context } = newCanvas(1024, 72);
+  const texture = canvasTexture(canvas);
+  const caption = face((width * 72) / 1024, bottom + (width * 36) / 1024, { map: texture }, 0.02);
+
+  const { canvas: idleCanvas, context: idle } = newCanvas(1024, 576);
+  idle.fillStyle = '#111827';
+  idle.fillRect(0, 0, 1024, 576);
+  idle.textAlign = 'center';
+  idle.fillStyle = COLOR;
+  idle.font = '900 84px system-ui, sans-serif';
+  idle.fillText('LEADER CAM', 512, 250);
+  idle.fillStyle = '#d1d5db';
+  idle.font = '600 46px system-ui, sans-serif';
+  idle.fillText('What the highest climber sees', 512, 335);
+  const idleTexture = canvasTexture(idleCanvas);
+
+  let shown = '';
+  /** Null when nobody climbs */
+  function show(leader: { name: string; height: number; seen: THREE.Texture } | null) {
+    const material = picture.material as THREE.MeshBasicMaterial;
+    const map = leader?.seen ?? idleTexture;
+    if (material.map !== map) {
+      material.needsUpdate = material.map === null;
+      material.map = map;
+    }
+    caption.visible = leader !== null;
+    const line = leader ? `${Math.round(leader.height)} m` : '';
+    if (!leader || `${leader.name} ${line}` === shown) return;
+    shown = `${leader.name} ${line}`;
+    context.fillStyle = '#0b0b14';
+    context.fillRect(0, 0, 1024, 72);
+    context.textBaseline = 'middle';
+    context.font = '800 44px system-ui, sans-serif';
+    context.textAlign = 'left';
+    context.fillStyle = '#ef4444';
+    context.fillText('● LIVE', 24, 38);
+    context.fillStyle = '#ffffff';
+    context.fillText(leader.name, 200, 38, 620);
+    context.textAlign = 'right';
+    context.fillStyle = COLOR;
+    context.fillText(line, 1000, 38);
+    texture.needsUpdate = true;
+  }
+  show(null);
+  return { parts: [picture, caption], show };
+}
+
 const GRAB_SECONDS = 8;
 
 /** The UFO that the butler denies, and the doner it's after. Whoever climbs up there gets it */
@@ -192,13 +251,15 @@ export function createParkourCourse() {
   sign.rotation.y = Math.PI;
   group.add(sign);
   const times = createSign();
-  group.add(...times.boards);
+  const leaderScreen = createLeaderScreen();
+  group.add(...times.boards, ...leaderScreen.parts);
   const goal = createGoal();
   group.add(goal.group);
   return {
     group,
     grab: goal.grab,
     showTimes: times.show,
+    leaderScreen,
     /** `now` is the time in seconds, the same for what people stand on */
     update(now: number) {
       goal.update(now);

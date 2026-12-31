@@ -33,7 +33,7 @@ import {
 } from './bedrooms';
 import { createElevator, createRide, createIntercom, cabinOf } from './elevator';
 import type { Counter, Mall } from './shop';
-import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, LANES, RANGE, RING } from './arena';
+import { ARENA_Z, CIRCUIT, GROUNDS, CASINO, isAtBinoculars, LANES, RANGE, RING } from './arena';
 import { ARENA_LAMP_REACH, arenaLamps, createArenaShell } from './arena-shell';
 import {
   alongBarrier,
@@ -242,6 +242,9 @@ import {
   isAtGoal,
   isClimbing,
   isInInfield,
+  LEADER_SCREEN,
+  leaderOf,
+  MIDDLE,
   parkourSolidsAt,
   pieceUnder
 } from './parkour';
@@ -627,6 +630,9 @@ export type Reach = {
   /** In front of the door of the laser tag */
   laserDoor: boolean;
   mirror: boolean;
+  binoculars: boolean;
+  /** How much closer things look through them. Null while we don't */
+  zoom: string | null;
   /** A free one of the music room, to play. By index in `INSTRUMENTS` */
   instrument: number | null;
   /** The camera we're at */
@@ -662,6 +668,7 @@ export type Use =
   | 'marquee'
   | 'slop'
   | 'wheel'
+  | 'binoculars'
   | 'guestbook'
   | 'doorbell'
   | 'darts'
@@ -694,7 +701,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.112.0';
+const MUSEUM_VERSION = '1.113.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -725,6 +732,12 @@ const CROUCH_DEPTH = 0.75;
 const SWIMMING = 0.7;
 const CROUCH_SECONDS = 0.15;
 const LOOK_SPEED = 0.004;
+/** Of the binoculars: how high the view is, in degrees */
+const ZOOMS = [
+  { name: '×4', fov: 20 },
+  { name: '×8', fov: 10 },
+  { name: '×16', fov: 5 }
+];
 // Phones held upright see too little of the walls otherwise
 const PORTRAIT_EXTRA_FOV = 20;
 const TURN_SPEED = 5;
@@ -1370,6 +1383,11 @@ export function createLoreMuseum(
   arrive();
   // In meters per second
   let speed = 0;
+  /** Through the binoculars, by index in `ZOOMS`. Null when we don't use them */
+  let scope: number | null = null;
+  const canUseBinoculars = () => insideId === null && !ride && isAtBinoculars(visitor.position);
+  /** The closer things look, the slower we look around */
+  const steadiness = () => (scope === null ? 1 : ZOOMS[scope].fov / DEFAULT_SETTINGS.fov);
   // Added to `position`: how high a jump is, and how fast it goes up. Crouched is 1
   let jump = { height: 0, speed: 0 };
   let crouch = 0;
@@ -2598,6 +2616,8 @@ export function createLoreMuseum(
       ring: isFree && isNearRing(visitor.position),
       laserDoor: isFree && isAtLaserDoor(visitor.position),
       mirror: isFree && isAtMirror(),
+      binoculars: isFree && canUseBinoculars(),
+      zoom: scope === null ? null : ZOOMS[scope].name,
       instrument: isFree ? freeInstrument() : null,
       tripod: isFree ? nearTripod() : null,
       pizza: isFree && isNearPizza() && heldSnack(settings.accessories) === null,
@@ -2642,6 +2662,7 @@ export function createLoreMuseum(
     if (inReach.bed) return 'bed';
     // Before the couches: some are right behind them
     if (secrets.reach(visitor.position) !== null) return 'thing';
+    if (canUseBinoculars()) return 'binoculars';
     // It's seen from the couches
     if (lookedAtSlop()) return 'slop';
     if (isNearWheel()) return 'wheel';
@@ -2689,6 +2710,7 @@ export function createLoreMuseum(
     else if (use === 'leaveChair') leaveChair();
     else if (use === 'tuck') touch('tuck_in');
     else if (use === 'thing') secrets.act();
+    else if (use === 'binoculars') useBinoculars();
     else if (use === 'bed') lieDown();
     else if (use === 'bedroom') callbacks.onselect({ type: 'bedroom' });
     else if (use === 'couch') sitDown(closeTv());
@@ -2743,21 +2765,86 @@ export function createLoreMuseum(
   arena.add(raceTrack.group);
   const parkour = createParkourCourse();
   raceTrack.group.add(parkour.group);
+  let leader: { id: number; name: string; height: number } | null = null;
   function showClimbers() {
-    const others = callbacks.others().flatMap(({ member, pose }) => {
+    const others = callbacks.others().flatMap(({ id, member, pose }) => {
       if (pose.place !== null) return [];
-      return [{ name: member.username, x: pose.x, z: pose.z, height: pose.y }];
+      return [{ id, name: member.username, x: pose.x, z: pose.z, height: pose.y }];
     });
     const name = callbacks.ownMember()?.username ?? 'You';
-    const us = { name, ...visitor.position, height: jump.height };
+    const us = { id: -1, name, ...visitor.position, height: jump.height };
     const everyone = isOnParkour ? [us, ...others] : others;
-    parkour.showTimes(
-      callbacks.climbs(),
-      everyone.filter(
-        (at) => floorAt(at) === 'arena' && isClimbing({ ...toCircuit(at), height: at.height })
-      )
+    const climbers = everyone.filter(
+      (at) => floorAt(at) === 'arena' && isClimbing({ ...toCircuit(at), height: at.height })
+    );
+    parkour.showTimes(callbacks.climbs(), climbers);
+    // Not us: we can't see it from there
+    leader = leaderOf(
+      climbers.filter((climber) => climber !== us),
+      leader?.id ?? null
     );
   }
+  function useBinoculars() {
+    if (scope !== null) {
+      scope = (scope + 1) % ZOOMS.length;
+      return;
+    }
+    if (!canUseBinoculars()) return;
+    scope = 0;
+    // At whoever leads, or at the middle of the tower
+    const at = characters.get(leader?.id ?? -1)?.group.position ?? {
+      x: CIRCUIT.x + MIDDLE.x,
+      y: 40,
+      z: CIRCUIT.z + MIDDLE.z
+    };
+    const [dx, dz] = [at.x - visitor.position.x, at.z - visitor.position.z];
+    visitor.yaw = Math.atan2(-dx, -dz);
+    visitor.pitch = Math.atan2(at.y + 1 - EYE_HEIGHT, Math.hypot(dx, dz));
+  }
+  /** Whoever moves puts them down */
+  function updateScope() {
+    if (scope === null) return;
+    const [right, forward] = moveKeys();
+    const isStill = right === 0 && forward === 0 && jump.height === 0;
+    if (!isStill || isWatching || isPlaying() || !canUseBinoculars()) scope = null;
+  }
+
+  const leaderLens = new THREE.PerspectiveCamera(65, 16 / 9, HIGH_NEAR, 300);
+  leaderLens.rotation.order = 'YXZ';
+  let leaderPicture: THREE.WebGLRenderTarget | null = null;
+  let leaderDrawnAt = 0;
+  const LEADER_BOX = new THREE.Box3(
+    new THREE.Vector3(
+      CIRCUIT.x + LEADER_SCREEN.left,
+      LEADER_SCREEN.bottom,
+      CIRCUIT.z + LEADER_SCREEN.z - 0.1
+    ),
+    new THREE.Vector3(
+      CIRCUIT.x + LEADER_SCREEN.right,
+      LEADER_SCREEN.top,
+      CIRCUIT.z + LEADER_SCREEN.z
+    )
+  );
+  /** What the highest climber sees, for who can see the screen */
+  function updateLeaderCam(now: number) {
+    const character = characters.get(leader?.id ?? -1);
+    if (!leader || !character) return parkour.leaderScreen.show(null);
+    const isBefore = camera.position.z < LEADER_BOX.min.z;
+    const isClose = LEADER_BOX.distanceToPoint(camera.position) < (scope === null ? 45 : 90);
+    if (floorAt(visitor.position) !== 'arena' || !isBefore || !isClose || !sees(LEADER_BOX)) return;
+    if (now - leaderDrawnAt < SCREEN_MS) return;
+    leaderDrawnAt = now;
+    if (!leaderPicture) {
+      leaderPicture = new THREE.WebGLRenderTarget(SCREEN_PIXELS.width, SCREEN_PIXELS.height);
+      usePageColors(leaderPicture);
+    }
+    // Their head turns a few times a second only
+    const pitch = THREE.MathUtils.lerp(leaderLens.rotation.x, character.pose.pitch, 0.4);
+    drawSeenBy(character, leaderLens, leaderPicture, parkour.leaderScreen.parts);
+    leaderLens.rotation.x = pitch;
+    parkour.leaderScreen.show({ ...leader, seen: leaderPicture.texture });
+  }
+
   let wasNearStart = false;
   // Ours, from the green light to the end
   let ownDrive: ReturnType<typeof createDrive> | null = null;
@@ -3185,7 +3272,7 @@ export function createLoreMuseum(
       lookedAt = performance.now();
       Object.assign(
         visitor,
-        turnView(visitor, event.movementX, event.movementY, settings.lookSpeed)
+        turnView(visitor, event.movementX, event.movementY, settings.lookSpeed * steadiness())
       );
       return;
     }
@@ -3225,7 +3312,8 @@ export function createLoreMuseum(
     press = { x: event.clientX, y: event.clientY, dragged: true };
     canvas.style.cursor = 'grabbing';
     turnsAlongPath = false;
-    const turn = LOOK_SPEED * settings.lookSpeed * (settings.isLookInverted ? 1 : -1);
+    const turn =
+      LOOK_SPEED * settings.lookSpeed * steadiness() * (settings.isLookInverted ? 1 : -1);
     visitor.yaw += dx * turn;
     visitor.pitch = THREE.MathUtils.clamp(visitor.pitch + dy * turn, -MAX_PITCH, MAX_PITCH);
   }
@@ -3256,6 +3344,8 @@ export function createLoreMuseum(
     isLookPress = false;
     canvas.style.cursor = 'grab';
     if (!isClick || isWatching || ownBed || isInLaser()) return;
+    // What's in there is too far away to walk to
+    if (scope !== null) return useBinoculars();
     const hit = pick(at);
     if (isWriting) {
       if (hit?.target?.type !== 'desk') callbacks.onstopwriting();
@@ -4347,13 +4437,16 @@ export function createLoreMuseum(
   }
 
   const view = new THREE.Frustum();
-  function seesScreens() {
-    const { x, z } = camera.position;
-    if (insideId !== null || Math.hypot(x - LAN.x, z - LAN.z) > LAN.reach) return false;
+  function sees(box: THREE.Box3) {
     view.setFromProjectionMatrix(
       new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     );
-    return view.intersectsBox(SCREENS);
+    return view.intersectsBox(box);
+  }
+  function seesScreens() {
+    const { x, z } = camera.position;
+    if (insideId !== null || Math.hypot(x - LAN.x, z - LAN.z) > LAN.reach) return false;
+    return sees(SCREENS);
   }
 
   const screenCamera = new THREE.PerspectiveCamera(60, SCREEN.width / SCREEN.height, 0.05, 300);
@@ -4409,7 +4502,8 @@ export function createLoreMuseum(
     // On the couch it's with the audience
     if (!own || isWatching || tvView > 0) return;
     const character = poseOwnCharacter(own, seconds, camera.position);
-    const isElsewhere = deskView > 0 || dartsView > 0 || arcadeView > 0 || tableView > 0;
+    const isElsewhere =
+      deskView > 0 || dartsView > 0 || arcadeView > 0 || tableView > 0 || scope !== null;
     // Not while we lie down or get up
     const isInBetween = bedView > 0 && (!ownBed || bedView < 1);
     if (isElsewhere || isInBetween || isInRing() || ownVanishing > 0) return;
@@ -4592,13 +4686,6 @@ export function createLoreMuseum(
       return;
     }
 
-    const ownCharacter = poseOwnCharacter(own, 0, group.position);
-
-    const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
-    const eyeHeight = vehicle?.eyeHeight ?? EYE_HEIGHT;
-    screenCamera.position.copy(group.position);
-    screenCamera.position.y += eyeHeight - (pose.is_crouching ? CROUCH_DEPTH : 0);
-    screenCamera.rotation.set(pose.pitch, group.rotation.y, 0);
     // Details are most of what there is to see in a room, too small in the hall
     const floor = floorAt(group.position) ?? 'museum';
     if (pose.place === null && floor !== 'bedrooms') screenCamera.layers.disable(DETAILS_LAYER);
@@ -4611,23 +4698,50 @@ export function createLoreMuseum(
       usePageColors(pictures[nextScreen]);
     }
     const picture = pictures[nextScreen];
-    // They don't see themselves, and screens can't show themselves
+    drawSeenBy(
+      watched[nextScreen],
+      screenCamera,
+      picture,
+      house.screens.map((other) => other.screen),
+      floor
+    );
+    screen.show(picture.texture, username);
+  }
+
+  /** `screens` can't show themselves. `floor` is where they are, null when it's the one we're on */
+  function drawSeenBy(
+    { group, pose }: { group: THREE.Group; pose: Pose },
+    lens: THREE.PerspectiveCamera,
+    picture: THREE.WebGLRenderTarget,
+    screens: THREE.Object3D[],
+    floor: Floor | null = null
+  ) {
+    const own = callbacks.ownMember();
+    if (!own) return;
+    const ownCharacter = poseOwnCharacter(own, 0, group.position);
+    const vehicle = pose.vehicle == null ? undefined : VEHICLES[pose.vehicle];
+    const eyeHeight = vehicle?.eyeHeight ?? EYE_HEIGHT;
+    lens.position.copy(group.position);
+    lens.position.y += eyeHeight - (pose.is_crouching ? CROUCH_DEPTH : 0);
+    lens.rotation.set(pose.pitch, group.rotation.y, 0);
+    // They don't see themselves
     const hidden = [group, ride?.vehicle.group, ownPointer?.group, floorMirror.mirror].filter(
       (object) => object?.visible === true
     ) as THREE.Object3D[];
-    hidden.push(...house.screens.map((other) => other.screen));
+    hidden.push(...screens.filter(({ visible }) => visible));
     for (const object of hidden) object.visible = false;
     ownCharacter.group.visible = ownVanishing <= 0;
     renderer.setRenderTarget(picture);
-    const giveLightsBack = borrowLights();
-    light(floor, group.position);
-    upstairs.group.updateMatrixWorld();
-    renderer.render(scene, screenCamera);
-    giveLightsBack();
+    const giveLightsBack = floor && borrowLights();
+    if (floor) {
+      light(floor, group.position);
+      upstairs.group.updateMatrixWorld();
+    }
+    renderer.render(scene, lens);
+    giveLightsBack?.();
     renderer.setRenderTarget(null);
     for (const object of hidden) object.visible = true;
     ownCharacter.group.visible = false;
-    screen.show(picture.texture, username);
   }
 
   function removeCharacter(group: THREE.Group) {
@@ -4834,6 +4948,7 @@ export function createLoreMuseum(
     const extraFov = camera.aspect < 1 ? PORTRAIT_EXTRA_FOV : 0;
     const deskFov = DEFAULT_SETTINGS.fov + extraFov;
     camera.fov = THREE.MathUtils.lerp(settings.fov + extraFov, deskFov, share);
+    if (scope !== null) camera.fov = ZOOMS[scope].fov;
     camera.near = jump.height > 6 ? HIGH_NEAR : NEAR;
     camera.updateProjectionMatrix();
     updateActView(seconds);
@@ -5166,6 +5281,7 @@ export function createLoreMuseum(
     decor?.update(reducedMotion.matches ? 0 : now / 1000, positions());
     museumHub.update(reducedMotion.matches ? 0 : now / 1000, []);
     arenaShell.update(reducedMotion.matches ? 0 : now / 1000);
+    updateScope();
     // Also with less motion: people stand on it
     parkour.update(Date.now() / 1000);
     showClimbers();
@@ -5241,6 +5357,7 @@ export function createLoreMuseum(
     // Once, instead of each time something is drawn
     scene.updateMatrixWorld();
     updateScreens(now);
+    updateLeaderCam(now);
     updateWallMirror();
     floorMirror.draw(renderer, scene, camera);
     showOwnBody(seconds);
@@ -5393,6 +5510,8 @@ export function createLoreMuseum(
         .map(({ host }) => host);
     },
     pet: petIt,
+    useBinoculars,
+    putBinocularsDown: () => (scope = null),
     throwItem,
     /** Also of the parkour. Null when we do neither */
     lapTime: () => (ride ? lapTime : ownClimb.read(performance.now())),

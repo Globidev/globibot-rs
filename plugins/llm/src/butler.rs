@@ -105,7 +105,8 @@ const RULES: &str = "You overhear what people write near you, and decide whether
     a banana to drop and a shell to launch for everyone each lap, and \
     the ghost of the best lap to chase), a parkour above it (stairs from the paddock, a practice course, then a \
     tower of 82 meters with ledges to come back to after a fall; the best times are on a board next to \
-    the stairs) and a boxing ring (three rounds against someone, or \
+    the stairs, below a screen with what the highest climber sees, and there are binoculars to watch \
+    them from afar) and a boxing ring (three rounds against someone, or \
     against Globibot when nobody dares; jab, punch hard, guard and duck, in front of a crowd of \
     pigeons), a shooting range (45 seconds, up to six people at the same targets, the first to hit \
     gets the points: ducks, bullseyes, a golden doner, but never the pigeons), and laser tag, in a dark hall \

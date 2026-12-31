@@ -27,6 +27,7 @@
   import { COOKS, dishOf, emojiOfDish, orderedBy, presentFor } from './orders';
   import { authStore, type DiscordMember } from '../../../../lib/stores/auth.svelte';
   import BankPanel from './BankPanel.svelte';
+  import Binoculars from './Binoculars.svelte';
   import BedroomPanel from './BedroomPanel.svelte';
   import CapsulePanel from './CapsulePanel.svelte';
   import { CAPSULES } from './capsules';
@@ -723,6 +724,8 @@
     ring: false,
     laserDoor: false,
     mirror: false,
+    binoculars: false,
+    zoom: null,
     instrument: null,
     tripod: null,
     tv: false,
@@ -1981,6 +1984,7 @@
     else if (isDrawing) wantsToDraw = false;
     else if (isPhoneShown) putPhoneAway();
     else if (ownInstrument !== null) putDownInstrument();
+    else if (reach.zoom) museum?.putBinocularsDown();
     else if (isPlayingDarts) visitors.leaveDarts();
     else if (playedCabinet !== null) museum?.leaveArcade();
     else if (playedTable) leaveTable(playedTable);
@@ -2281,6 +2285,20 @@
         icon: 'icon-[mdi--brush]',
         name: 'Draw on the whiteboard',
         run: houseButton(() => (wantsToDraw = true))
+      });
+    }
+    if (reach.binoculars) {
+      add({
+        use: 'binoculars',
+        icon: 'icon-[mdi--binoculars]',
+        name: reach.zoom ? `Zoom: ${reach.zoom}` : 'Watch the climbers',
+        run: houseButton(() => museum?.useBinoculars())
+      });
+    }
+    if (reach.zoom) {
+      add({
+        name: 'Put them down',
+        run: houseButton(() => museum?.putBinocularsDown())
       });
     }
     if (reach.tripod !== null && visitors.photos && photoSeconds === null) {
@@ -3119,6 +3137,9 @@
     </p>
   {/if}
 
+  {#if reach.zoom}
+    <Binoculars />
+  {/if}
   <div
     class="pointer-events-none absolute inset-x-0 top-0 flex flex-col-reverse items-end justify-between gap-3 p-3 sm:flex-row sm:items-start"
   >

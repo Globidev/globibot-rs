@@ -247,9 +247,17 @@ export const SIGNS = [
   { left: 16.2, right: 25.8, z: -26, ground: 0, bottom: 2.8, top: 6.8 },
   { left: 19.2, right: 28.8, z: TOP.south - 0.4, ground: top, bottom: top + 0.7, top: top + 4.7 }
 ];
+/** Above the lower one: what the highest of them sees, 16:9 */
+export const LEADER_SCREEN = { left: 17.4, right: 24.6, z: SIGNS[0].z, bottom: 6.95, top: 11 };
 const FRAME = 0x18181b;
 
 const OTHERS: Piece[] = [
+  piece(
+    [LEADER_SCREEN.left - 0.1, LEADER_SCREEN.right + 0.1],
+    [LEADER_SCREEN.z, LEADER_SCREEN.z + 0.2],
+    [SIGNS[0].top, LEADER_SCREEN.top + 0.1],
+    FRAME
+  ),
   ...SIGNS.flatMap(({ left, right, z, ground, bottom, top }) => [
     piece([left, right], [z, z + 0.2], [bottom, top], FRAME),
     ...[left + 1, right - 1.2].map((x) =>
@@ -318,6 +326,15 @@ export const isClimbing = (at: Point & { height: number }) =>
   at.height > BRIDGE.height + 0.3 && isAroundTower(at);
 /** Where people land when they fall */
 export const isAroundTower = ({ x, z }: Point) => Math.hypot(x - MIDDLE.x, z - MIDDLE.z) < 28;
+
+/** The highest one. Still `before` until someone is clearly higher, for the picture not to jump */
+export function leaderOf<T extends { id: number; height: number }>(
+  climbers: T[],
+  before: number | null
+): T | null {
+  const lead = ({ id, height }: T) => height + (id === before ? 2 : 0);
+  return climbers.toSorted((a, b) => lead(b) - lead(a))[0] ?? null;
+}
 
 /** What the track goes around there, in the east */
 export const isInInfield = (at: Point) =>

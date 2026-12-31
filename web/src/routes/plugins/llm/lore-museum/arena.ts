@@ -127,6 +127,10 @@ export const FLOODLIGHTS: Spot[] = [
 /** In front of the circuit, to watch the race */
 export const PADDOCK_BENCHES: Spot[] = [-30, -24, 10, 15, 20, 25].map((x) => spot(x, 27.4));
 export const POPCORN_STANDS: Spot[] = [spot(8, 17, -Math.PI / 2), spot(-7.6, 4.5, Math.PI / 2)];
+/** Far from the parkour, or its pieces would hide who is on them. See `updateScope` in `scene.ts` */
+export const BINOCULARS: Spot = spot(-7, -19, Math.PI + 0.4);
+export const isAtBinoculars = ({ x, z }: { x: number; z: number }) =>
+  Math.hypot(x - BINOCULARS.x, z - BINOCULARS.z) < 1.5;
 export const PARKED_KARTS: Spot[] = [14, 16.4, 18.8, 21.2, 23.6].map((x) => spot(x, 22.4, Math.PI));
 
 /** The size of the shooting range, with its front towards the elevator */
@@ -264,6 +268,7 @@ export const ARENA_FURNITURE: Rect[] = [
   ...[...AVENUE_BENCHES, ...RING_BENCHES].map((at) => ({ ...footprint(at, 1.7, 0.6), top: 0.48 })),
   ...PADDOCK_BENCHES.map((at) => ({ ...around(at, 1.7, 0.6), top: 0.48 })),
   ...POPCORN_STANDS.map((at) => footprint(at, 0.75, 0.6)),
+  around(BINOCULARS, 0.4, 0.4),
   ...PARKED_KARTS.map((at) => around(at, 1.4, 2)),
   around(RING, RING.size, RING.size),
   ...RING_MASTS.map((at) => around(at, 0.5, 0.5)),
