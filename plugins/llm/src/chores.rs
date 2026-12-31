@@ -75,8 +75,9 @@ impl Chore {
         match self {
             Chore::Plate | Chore::Dropping { .. } => 1,
             Chore::Rubbish { .. } => 2,
-            Chore::Bed { .. } | Chore::Walk | Chore::Pins | Chore::Lost => 5,
+            Chore::Walk | Chore::Pins | Chore::Lost => 5,
             Chore::Doner { .. } => 7,
+            Chore::Bed { .. } => 10,
         }
     }
 
@@ -84,7 +85,7 @@ impl Chore {
     fn given_up_after(self) -> Duration {
         Duration::from_secs(match self {
             Chore::Walk => 190,
-            Chore::Lost => 250,
+            Chore::Lost | Chore::Bed { .. } => 250,
             _ => 60,
         })
     }
@@ -94,7 +95,8 @@ impl Chore {
         self == other || matches!((self, other), (Chore::Doner { .. }, Chore::Doner { .. }))
     }
 
-    /// Nobody is that fast. A bit less than on the website
+    /// Nobody is that fast. A bit less than on the website. Much less for beds: older pages don't know
+    /// that their sheets go through the laundry room
     // ponytail: pages aren't asked where they are, the most to win by lying is a day's 50 chips
     fn takes(self) -> Duration {
         Duration::from_millis(match self {
@@ -442,7 +444,7 @@ mod tests {
         assert!(chores.saved.beds.contains(&2));
         assert!(chores.start(1, bed, now));
         now += bed.takes();
-        assert_eq!(chores.finish(1, &alice, nobody, now), Some((bed, 5)));
+        assert_eq!(chores.finish(1, &alice, nobody, now), Some((bed, 10)));
         assert_eq!(chores.finish(1, &alice, nobody, now), None, "only once");
         assert!(!chores.start(1, bed, now), "it's made");
         // One's own

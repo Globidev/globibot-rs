@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { PIN_CRATE } from './arena';
 import { choreAt, DONER_PASS, RUBBISH_SPOTS, rubbishAt, type Chores } from './chores';
-import { bedroomAreas } from './bedrooms';
+import { BED_SPOT, bedroomAreas, doorOf, inBedroom, inFrontOf, isNearBed } from './bedrooms';
 import { layoutCity } from './city';
-import { createErrand, homeOf, LOST_ITEMS, LOST_PLACES, pickCustomer } from './errands';
+import { createErrand, homeOf, LOST_ITEMS, LOST_PLACES, pickCustomer, WASHERS } from './errands';
 import { canStandOnFloors, isFurnitureAt } from './floors';
 import { FLOATS, HOUSE_ZONES, HYDRANTS } from './house';
 import { isInPool } from './pool';
@@ -109,4 +109,32 @@ it('brings each lost thing back to a place that people can get to', () => {
     expect(errand.update(500, world).result).toBeNull();
     expect(errand.update(9000, world).result).toBe('done');
   });
+});
+
+it('takes the sheets to the laundry room, and back to the bed they are from', () => {
+  expect(canStandOnFloors([...areas, ...bedroomAreas(4)], WASHERS.x, WASHERS.z)).toBe(true);
+  expect(isFurnitureAt(WASHERS.x, WASHERS.z)).toBe(false);
+  const world = (own: Point) => ({ own, dog: own, people: [], lostItem: null });
+  const headboard = inBedroom(2, BED_SPOT);
+  const bed = inFrontOf(headboard, 0, 2.6);
+  expect(canStandOnFloors([...areas, ...bedroomAreas(4)], bed.x, bed.z)).toBe(true);
+  for (const arePink of [false, true]) {
+    const errand = createErrand({ kind: 'bed', number: 2 }, 0);
+    const before = errand.update(5000, world(bed));
+    expect([before.result, before.isAtWasher, before.sheets]).toEqual([null, false, 'dirty']);
+    expect(errand.update(20_000, world(WASHERS)).isAtWasher).toBe(true);
+    errand.wash(arePink);
+    const after = errand.update(40_000, world(WASHERS));
+    expect([after.result, after.isAtWasher]).toEqual([null, false]);
+    expect(after.sheets).toBe(arePink ? 'pink' : 'clean');
+    expect(errand.update(50_000, world(doorOf(2))).result).toBeNull();
+    expect(errand.update(60_000, world(bed)).result).toBe('done');
+  }
+  // Not from behind the wall
+  const errand = createErrand({ kind: 'bed', number: 2 }, 0);
+  errand.wash(false);
+  const { x, z, rotationY } = headboard;
+  const behind = { x: x - 0.5 * Math.sin(rotationY), z: z - 0.5 * Math.cos(rotationY) };
+  expect(isNearBed(2, behind)).toBe(true);
+  expect(errand.update(60_000, world(behind)).result).toBeNull();
 });

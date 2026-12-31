@@ -51,7 +51,7 @@ export const PAY: Record<Chore['kind'], number> = {
   rubbish: 2,
   doner: 7,
   pins: 5,
-  bed: 5,
+  bed: 10,
   walk: 5,
   lost: 5
 };
@@ -95,8 +95,8 @@ export const DONER_PASS: Spot = {
 /** Played in `ChorePanel.svelte` */
 export const isPlayed = (
   chore: Chore | null
-): chore is Extract<Chore, { kind: 'plate' | 'bed' | 'pins' }> =>
-  chore?.kind === 'plate' || chore?.kind === 'bed' || chore?.kind === 'pins';
+): chore is Extract<Chore, { kind: 'plate' | 'pins' }> =>
+  chore?.kind === 'plate' || chore?.kind === 'pins';
 /** Only takes to stay there for a moment */
 export const isQuick = (chore: Chore | null) =>
   chore?.kind === 'dropping' || chore?.kind === 'rubbish';
@@ -172,11 +172,12 @@ export function choreAt(
 export const isSameChore = (a: Chore | null, b: Chore | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-export function choreLine(chore: Chore, chips: number, earned: number): string {
+/** `arePink` is about the sheets */
+export function choreLine(chore: Chore, chips: number, earned: number, arePink = false): string {
   const what = {
     plate: '🍽️ Spotless',
     dropping: '🐦 All clean',
-    bed: '🛏️ Like in a hotel',
+    bed: arePink ? '🩷 Clean, and pink' : '🛏️ Like in a hotel',
     rubbish: '🦆 Got it',
     walk: '🐕 The best walk of his life',
     doner: '🥙 Still warm',
@@ -221,11 +222,8 @@ export function scrub(
 }
 export const isClean = (stains: Stain[]) => stains.every(({ left }) => left === 0);
 
-/** What to do at each step, in these games. A miss in the bowling alley knocks a row over */
-export const STEPS = {
-  bed: ['Pull the sheet', 'Tuck the corners', 'Fluff the pillows'],
-  pins: ['The back row, four pins', 'Three pins', 'Two pins', 'The one in front']
-};
+/** What to do at each step of the pins. A miss knocks a row over */
+export const PIN_STEPS = ['The back row, four pins', 'Three pins', 'Two pins', 'The one in front'];
 const SWING_MS = 1000;
 /** From 0 to 1 and back */
 export const markerAt = (ms: number) => 1 - Math.abs(1 - ((ms / SWING_MS) % 2));
@@ -279,16 +277,19 @@ export function createChores() {
 
       const messy = chores.beds.flatMap((number) => {
         const bedroom = bedrooms[number];
-        return bedroom ? [{ number, bedroom, height: mattressOf(bedroom) }] : [];
+        const isBare = chores.doing.some((it) => it.kind === 'bed' && it.number === number);
+        return bedroom ? [{ number, bedroom, height: mattressOf(bedroom), isBare }] : [];
       });
-      const bedsKey = JSON.stringify(messy.map(({ number, height }) => [number, height]));
+      const bedsKey = JSON.stringify(
+        messy.map(({ number, height, isBare }) => [number, height, isBare])
+      );
       if (bedsKey !== shownBeds) {
         shownBeds = bedsKey;
         disposeGroup(beds, new Set());
         beds.clear();
-        for (const { number, height } of messy) {
+        for (const { number, height, isBare } of messy) {
           const { x, z, rotationY } = inBedroom(number, BED_SPOT);
-          const mess = buildMess(number, height);
+          const mess = isBare ? buildBare(height) : buildMess(number, height);
           mess.position.set(x, 0, z);
           mess.rotation.y = rotationY;
           beds.add(mess);
@@ -434,10 +435,23 @@ function buildDropping(i: number): THREE.Group {
   return group;
 }
 
+/** Of the blanket in a heap, and of the sheets in someone's hands */
+export const sheetColor = (number: number) =>
+  new THREE.Color().setHSL((number * 0.37) % 1, 0.32, 0.55);
+
+/** While its sheets are in the laundry room: the mattress, over the made bed */
+const buildBare = (height: number) =>
+  mergeBoxes([
+    box([1.72, 0.2, 1.72], [0, height + 0.02, 1.36], 0xe8e2d2),
+    ...[-0.6, -0.3, 0, 0.3, 0.6].map((x) =>
+      box([0.04, 0.012, 1.72], [x, height + 0.125, 1.36], 0x9db4cc)
+    )
+  ]);
+
 /** On top of a bed whose headboard is at z = 0: a blanket in a heap, and a pillow on the floor */
 function buildMess(number: number, height: number): THREE.Group {
   const fabric = new THREE.MeshStandardMaterial({
-    color: new THREE.Color().setHSL((number * 0.37) % 1, 0.32, 0.55),
+    color: sheetColor(number),
     roughness: 1,
     side: THREE.DoubleSide
   });

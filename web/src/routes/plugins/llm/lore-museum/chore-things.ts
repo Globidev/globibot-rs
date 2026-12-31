@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import { PIN_CRATE } from './arena';
 import { inFrontOf } from './bedrooms';
 import { buildPin } from './bowling';
-import { DONER_PASS, RUBBISH_SPOTS, rubbishAt, type Chores } from './chores';
-import { LOST_PLACES, type Place } from './errands';
+import { DONER_PASS, RUBBISH_SPOTS, rubbishAt, sheetColor, type Chores } from './chores';
+import { LOST_PLACES, type Place, type Sheets } from './errands';
 import { box, mergeBoxes } from './furniture';
 import { HYDRANTS } from './house';
 import { cylinder, place } from './living-room';
@@ -16,6 +16,8 @@ const STEEL = 0xaeb4bd;
 const DUCK = 0xfacc15;
 /** Same in the llm plugin */
 const MAX_DONERS = 3;
+/** As many as beds a day. Of who gets up from one too, but then nobody sees them all */
+const MAX_SHEETS = 4;
 
 export function createChoreThings() {
   const group = new THREE.Group();
@@ -27,13 +29,24 @@ export function createChoreThings() {
   pins.position.copy(crate.position);
   const lost = LOST_THINGS.map((build) => mergeBoxes(build()));
   const net = buildNet();
+  const sheets = Array.from({ length: MAX_SHEETS }, buildSheets);
   const goals = HYDRANTS.map(buildGoal);
   const hydrants = mergeBoxes(
     HYDRANTS.map(({ x, z }) =>
       place({ x, y: 0, z, rotationY: Math.atan2(-x, 30 - z) }, buildHydrant())
     )
   );
-  group.add(hydrants, ...rubbish, ...doners, crate, pins, ...lost, net, ...goals);
+  group.add(
+    hydrants,
+    ...rubbish,
+    ...doners,
+    crate,
+    pins,
+    ...lost,
+    net,
+    ...goals,
+    ...sheets.map((it) => it.group)
+  );
   group.visible = false;
 
   return {
@@ -43,7 +56,9 @@ export function createChoreThings() {
       chores: Chores | null,
       goalsNow: Place[],
       handsOf: (id: number) => THREE.Vector3 | null,
-      seconds: number
+      seconds: number,
+      /** Ours: nobody else knows whether theirs are clean */
+      own: { id: number | null; sheets: Sheets | null }
     ) {
       // An older plugin has none of these
       const isThere = chores?.rubbish !== undefined;
@@ -70,6 +85,18 @@ export function createChoreThings() {
         if (hands) doner.position.copy(hands).y -= 0.12;
         else doner.position.set(x, DONER_PASS.y, z);
         doner.rotation.y = DONER_PASS.rotationY + 0.3 * (i - 1);
+      });
+      const beds = chores.doing.filter((chore) => chore.kind === 'bed');
+      sheets.forEach(({ group, heap, pile, fabric }, i) => {
+        const hands = beds[i] ? handsOf(beds[i].id) : null;
+        group.visible = hands !== null;
+        if (!hands) return;
+        group.position.copy(hands);
+        const ours = beds[i].id === own.id ? own.sheets : null;
+        heap.visible = ours === null || ours === 'dirty';
+        pile.visible = !heap.visible;
+        if (ours === 'pink') fabric.color.set(0xf9a8d4);
+        else fabric.color.copy(sheetColor(beds[i].number));
       });
       pins.visible = chores.has_pins ?? false;
       const finder = chores.doing.find(({ kind }) => kind === 'lost');
@@ -122,6 +149,33 @@ function buildNet(): THREE.Group {
   const net = new THREE.Group();
   net.add(pole, ring, mesh);
   return net;
+}
+
+/** In a heap, or folded */
+function buildSheets() {
+  const fabric = new THREE.MeshStandardMaterial({ roughness: 1 });
+  const heap = new THREE.Group();
+  for (const [x, y, z, size] of [
+    [0, 0, 0, 0.2],
+    [0.15, -0.03, 0.04, 0.15],
+    [-0.15, -0.02, -0.03, 0.16],
+    [0.04, 0.11, 0.02, 0.13]
+  ]) {
+    const lump = new THREE.Mesh(new THREE.IcosahedronGeometry(size, 1), fabric);
+    lump.position.set(x, y, z);
+    lump.scale.y = 0.75;
+    heap.add(lump);
+  }
+  const pile = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    const folded = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 0.32), fabric);
+    folded.position.y = i * 0.058 - 0.05;
+    pile.add(folded);
+  }
+  const group = new THREE.Group().add(heap, pile);
+  // Or whoever carries them sees nothing else
+  group.scale.setScalar(0.75);
+  return { group, heap, pile, fabric };
 }
 
 /** An arrow that points down */

@@ -1,16 +1,28 @@
 // The chores of the house that are done on foot: the dog to walk, a doner to bring, something lost
-// to put back. What's left to do, where, and for how long. The page of who does one says when it's
+// to put back, sheets to wash (`laundry.ts`) for a bed. What's left to do, where, and for how long. The page of who does one says when it's
 // done, the llm plugin only knows that it's theirs
+import { BED_SPOT, bedroomRect, doorOf, inBedroom, inFrontOf, isNearBed } from './bedrooms';
 import type { Chore } from './chores';
 import { HOUSE_ZONES, HYDRANTS } from './house';
+import { SHARED_ROOMS, sharedDoorOf, spotOfPiece } from './shared-rooms';
 
 type Point = { x: number; z: number };
 export type Place = Point & { y?: number };
-export type ErrandKind = 'walk' | 'doner' | 'lost';
+export type ErrandKind = 'walk' | 'doner' | 'lost' | 'bed';
 /** The llm plugin waits a bit longer */
-const SECONDS: Record<ErrandKind, number> = { walk: 180, doner: 45, lost: 240 };
+const SECONDS: Record<ErrandKind, number> = {
+  walk: 180,
+  doner: 45,
+  lost: 240,
+  bed: 240
+};
 /** The plugin doesn't believe who is faster than about that */
-const LEAST_MS: Record<ErrandKind, number> = { walk: 6500, doner: 3000, lost: 3000 };
+const LEAST_MS: Record<ErrandKind, number> = {
+  walk: 6500,
+  doner: 3000,
+  lost: 3000,
+  bed: 3000
+};
 export const isErrand = (chore: Chore | null): chore is Extract<Chore, { kind: ErrandKind }> =>
   chore !== null && chore.kind in SECONDS;
 
@@ -41,6 +53,18 @@ export const LOST_PLACES: (Point & { area: string })[] = [
   { x: 38.4, z: 13.6, area: 'in the studio' }
 ];
 
+/** In front of the washing machines, and the door of their room */
+export const WASHERS: Point = inFrontOf(spotOfPiece('washers'), 0, 1.25);
+const LAUNDRY_DOOR: Point = sharedDoorOf(SHARED_ROOMS.find(({ name }) => name === 'Laundry room')!);
+const isAtWashers = (own: Point) => distance(own, WASHERS) < 1.7;
+/** Next to that bed, not behind its wall */
+function isAtBed(number: number, own: Point) {
+  const { left, right, north, south } = bedroomRect(number);
+  const isInside = own.x > left && own.x < right && own.z > north && own.z < south;
+  return isInside && isNearBed(number, own);
+}
+
+export type Sheets = 'dirty' | 'clean' | 'pink';
 export type Customer = Point & { id: number | null; name: string };
 type World = {
   own: Point;
@@ -69,6 +93,10 @@ export type ErrandNow = {
   result: 'done' | 'late' | 'gone' | null;
   /** How many hydrants the dog has been to, to notice each */
   visited: number;
+  /** What we carry, for a bed */
+  sheets: Sheets | null;
+  /** They can go in the machine here */
+  isAtWasher: boolean;
 };
 
 export function createErrand(chore: Extract<Chore, { kind: ErrandKind }>, startedAt: number) {
@@ -76,6 +104,7 @@ export function createErrand(chore: Extract<Chore, { kind: ErrandKind }>, starte
   const visited = new Set<number>();
   // Who lives there and wants the doner
   let resident: string | null = null;
+  let sheets: Sheets | null = chore.kind === 'bed' ? 'dirty' : null;
 
   function look({ own, dog, people, lostItem }: World, random: () => number) {
     if (chore.kind === 'walk') {
@@ -85,6 +114,20 @@ export function createErrand(chore: Extract<Chore, { kind: ErrandKind }>, starte
       const goals = HYDRANTS.filter((_, i) => !visited.has(i)).map((at) => ({ ...at, y: 1.5 }));
       const text = `🐕 Take him past the hydrants of the terrace (${visited.size} of ${HYDRANTS.length})`;
       return { text, goals, isDone: goals.length === 0 };
+    }
+    if (chore.kind === 'bed') {
+      if (sheets === 'dirty') {
+        const text = '🧺 Wash the sheets in the laundry room, upstairs';
+        const goals = [WASHERS, LAUNDRY_DOOR].map((at) => ({ x: at.x, z: at.z, y: 2.1 }));
+        return { text, goals, isDone: false };
+      }
+      const text =
+        sheets === 'pink'
+          ? '🩷 They are pink now. Bring them back anyway'
+          : '🛏️ Bring the clean sheets back to the bed';
+      const bed = inFrontOf(inBedroom(chore.number, BED_SPOT), 0, 1.2);
+      const goals = [bed, doorOf(chore.number)].map((at) => ({ x: at.x, z: at.z, y: 2.1 }));
+      return { text, goals, isDone: isAtBed(chore.number, own) };
     }
     if (chore.kind === 'lost') {
       if (lostItem === null) return null;
@@ -115,13 +158,18 @@ export function createErrand(chore: Extract<Chore, { kind: ErrandKind }>, starte
 
   return {
     chore,
+    /** The machine is done with them */
+    wash(arePink: boolean) {
+      sheets = arePink ? 'pink' : 'clean';
+    },
     update(now: number, world: World, random = Math.random): ErrandNow {
       const seen = look(world, random);
       const secondsLeft = Math.max(Math.ceil((until - now) / 1000), 0);
       const isDone = seen?.isDone && now - startedAt >= LEAST_MS[chore.kind];
       const result = !seen ? 'gone' : isDone ? 'done' : secondsLeft === 0 ? 'late' : null;
       const { text = '', goals = [] } = seen ?? {};
-      return { text, goals, secondsLeft, result, visited: visited.size };
+      const isAtWasher = sheets === 'dirty' && result === null && isAtWashers(world.own);
+      return { text, goals, secondsLeft, result, visited: visited.size, sheets, isAtWasher };
     }
   };
 }
@@ -133,6 +181,7 @@ export const failLine = (kind: ErrandKind, result: 'late' | 'gone') =>
       result === 'late'
         ? "🥙 It's cold. The pigeon got it"
         : '🥙 They left. The pigeon got their doner',
+    bed: '🧺 Too late: the butler took the sheets back, and sighed',
     lost: '🔎 It slipped out of your pocket, and is back where you found it'
   })[kind];
 export type Errand = ReturnType<typeof createErrand>;

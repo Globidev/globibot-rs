@@ -122,7 +122,8 @@ export type Target =
   | { type: 'slop' }
   // The wheel of the curveball
   | { type: 'wheel' }
-  | { type: 'slopPrompt' };
+  | { type: 'slopPrompt' }
+  | { type: 'washer' };
 
 const GOLD = 0xb8862f;
 const WALL = 0x4a2433;

@@ -104,6 +104,7 @@
   import { GAMES } from './arcade-games';
   import ChoreList from './ChoreList.svelte';
   import ChorePanel from './ChorePanel.svelte';
+  import LaundryPanel from './LaundryPanel.svelte';
   import {
     choreLine,
     inChips,
@@ -748,6 +749,7 @@
     cookbook: false,
     chore: null,
     choreBoard: false,
+    washer: false,
     easel: false,
     ideas: false,
     resolutions: false,
@@ -990,8 +992,10 @@
   // The chores: the one we do, until the plugin says that it's done, or that it isn't ours
   let chore = $state.raw<Chore | null>(null);
   let choreCount = $state(0);
-  let isAtChore = $derived(isPlayed(chore));
   let errand = $derived(isErrand(chore) ? createErrand(chore, performance.now()) : null);
+  // The machine is on, with the sheets we carry
+  let isWashing = $state(false);
+  let isAtChore = $derived(isPlayed(chore) || (isWashing && errand !== null));
   let errandNow = $state.raw<ErrandNow | null>(null);
   let isReadingChores = $state(false);
   let choreNotice = $state<string | null>(null);
@@ -1008,6 +1012,7 @@
     if (isErrand(chore) || isSameChore(chore, next)) return;
     chore = next;
     errandNow = null;
+    isWashing = false;
     choreCount++;
     wasAtChore = false;
     if (isPlayed(next)) museum?.stopWalking();
@@ -1046,7 +1051,8 @@
       if (done.id !== visitors.ownId) return;
       const ownUserId = authStore.user?.user_id;
       const own = visitors.chores?.helpers.find(({ member }) => member.user_id === ownUserId);
-      noticeChore(choreLine(done.chore, done.chips, own?.chips ?? 0));
+      const arePink = errandNow?.sheets === 'pink';
+      noticeChore(choreLine(done.chore, done.chips, own?.chips ?? 0, arePink));
       if (done.chips > 0 && settings.hasArcadeSounds) beep([900, 1500, 0.12]);
       const wasWashing = chore?.kind === 'plate';
       chore = null;
@@ -1561,6 +1567,7 @@
             isReadingCookbook = target.type === 'cookbook';
             isReadingEvents = target.type === 'events' && visitors.events !== null;
             isReadingChores = target.type === 'chores';
+            isWashing = target.type === 'washer';
             isReadingIdeas = target.type === 'ideas' && visitors.ideas !== undefined;
             isReadingResolutions =
               target.type === 'resolutions' && visitors.resolutions !== undefined;
@@ -2151,6 +2158,8 @@
     else if (isReadingResolutions) isReadingResolutions = false;
     else if (isReadingEvents) isReadingEvents = false;
     else if (isReadingChores) isReadingChores = false;
+    // The sheets are still ours
+    else if (isWashing && errand) isWashing = false;
     else if (chore) leaveChore();
     else if (shownSlop !== undefined) shownSlop = undefined;
     else if (isReadingWheel) isReadingWheel = false;
@@ -2675,7 +2684,7 @@
       const names = {
         plate: `🍽️ Wash the dishes (${visitors.chores?.plates ?? 0})`,
         dropping: chore ? '🧽 Cleaning…' : '🧽 Clean this up',
-        bed: `🛏️ Make ${isOwn ? 'your' : `${owner?.username ?? 'this'}'s`} bed`,
+        bed: `🧺 Wash ${isOwn ? 'your' : `${owner?.username ?? 'these'}'s`} sheets`,
         rubbish: chore ? '🥅 Fishing…' : '🥅 Fish it out',
         walk: '🐕 Walk the dog',
         doner: '🥙 Bring a doner to someone',
@@ -2687,6 +2696,9 @@
         name: `${names[next.kind]}${isOwn || chore ? '' : `, ${inChips(PAY[next.kind])}`}`,
         run: houseButton(() => startChore(next))
       });
+    }
+    if (reach.washer) {
+      add({ use: 'washer', name: '🧺 Put the sheets in', run: () => (isWashing = true) });
     }
     if (errand) {
       add({ icon: 'icon-[mdi--close]', name: 'Give up the chore', run: leaveChore });
@@ -4510,15 +4522,24 @@
     {#key choreCount}
       <ChorePanel
         {chore}
-        owner={chore.kind === 'bed'
-          ? (visitors.bedrooms[chore.number]?.member.username ?? 'Someone')
-          : ''}
         plates={visitors.chores?.plates ?? 1}
         hasSounds={settings.hasArcadeSounds}
         onfinish={finishChore}
         onclose={leaveChore}
       />
     {/key}
+  {/if}
+
+  {#if isWashing && errand && chore?.kind === 'bed'}
+    <LaundryPanel
+      owner={visitors.bedrooms[chore.number]?.member.username ?? 'Someone'}
+      hasSounds={settings.hasArcadeSounds}
+      onfinish={(arePink) => {
+        errand?.wash(arePink);
+        isWashing = false;
+      }}
+      onclose={() => (isWashing = false)}
+    />
   {/if}
 
   {#if isReadingResolutions}

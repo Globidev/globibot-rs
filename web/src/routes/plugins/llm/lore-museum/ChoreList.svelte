@@ -76,7 +76,9 @@
       {@render row(
         '🛏️',
         isOwn ? 'Your own bed' : `${member.username}'s bed`,
-        isOwn ? 'Nobody pays you for that one' : `Upstairs, ${inChips(PAY.bed)}`,
+        isOwn
+          ? 'Nobody pays you for that one'
+          : `Its sheets go to the laundry room and back, ${inChips(PAY.bed)}`,
         { bedroom: number }
       )}
     {:else}

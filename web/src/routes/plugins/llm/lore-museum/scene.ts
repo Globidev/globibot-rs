@@ -335,7 +335,14 @@ import {
   shownPainting,
   type Paintings
 } from './easel';
-import { pickCustomer, type Errand, type ErrandNow, type Customer, type Place } from './errands';
+import {
+  pickCustomer,
+  type Errand,
+  type ErrandNow,
+  type Customer,
+  type Place,
+  type Sheets
+} from './errands';
 import { createClaw, type ClawDrop, type ClawPlayers, type Plushie } from './claw';
 import { createFoosball, type FoosballGame, type FoosballMoment } from './foosball';
 import { createCasino, type CasinoAction, type CasinoNow } from './casino';
@@ -661,6 +668,8 @@ export type Reach = {
   /** The one to do here */
   chore: Chore | null;
   choreBoard: boolean;
+  /** With sheets to put in it */
+  washer: boolean;
   /** To draw something of our own */
   easel: boolean;
   ideas: boolean;
@@ -726,6 +735,7 @@ export type Use =
   | 'cookbook'
   | 'chore'
   | 'choreBoard'
+  | 'washer'
   | 'ideas'
   | 'resolutions'
   | 'events'
@@ -766,7 +776,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.125.0';
+const MUSEUM_VERSION = '1.126.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -2747,6 +2757,7 @@ export function createLoreMuseum(
       cookbook: isFree && isAtCookbook(),
       chore: isFree ? closeChore() : null,
       choreBoard: isFree && isNearChoreBoard(),
+      washer: isFree && isAtWasher,
       easel: isFree && isAtEasel(),
       ideas: isFree && insideId === null && isAtIdeas(visitor.position),
       resolutions: isFree && isAtResolutionBoard(),
@@ -2840,9 +2851,12 @@ export function createLoreMuseum(
     return body ? body.localToWorld(new THREE.Vector3(0.2, 1, -0.4)) : null;
   };
   let shownErrand = '';
+  let isAtWasher = false;
   function updateErrand() {
     const errand = callbacks.errand();
     let goals: Place[] = [];
+    let sheets: Sheets | null = null;
+    isAtWasher = false;
     if (errand) {
       const now = errand.update(performance.now(), {
         own: visitor.position,
@@ -2850,12 +2864,15 @@ export function createLoreMuseum(
         people: customers(),
         lostItem: callbacks.chores()?.lost?.item ?? null
       });
-      goals = now.goals;
-      const key = JSON.stringify([now.text, now.secondsLeft, now.result]);
+      ({ goals, sheets, isAtWasher } = now);
+      const key = JSON.stringify([now.text, now.secondsLeft, now.result, isAtWasher]);
       if (key !== shownErrand) callbacks.onerrand(now);
       shownErrand = key;
     } else shownErrand = '';
-    choreThings.show(callbacks.chores(), goals, handsOf, performance.now() / 1000);
+    choreThings.show(callbacks.chores(), goals, handsOf, performance.now() / 1000, {
+      id: callbacks.ownId(),
+      sheets
+    });
   }
   const isAtResolutionBoard = () =>
     insideId === null && callbacks.resolutions() !== undefined && isAtResolutions(visitor.position);
@@ -2874,6 +2891,7 @@ export function createLoreMuseum(
     if (inReach.tuck !== null) return 'tuck';
     // Before lying down in it
     if (closeChore()) return 'chore';
+    if (isAtWasher) return 'washer';
     if (inReach.bed) return 'bed';
     // Before the couches: some are right behind them
     if (secrets.reach(visitor.position) !== null) return 'thing';
@@ -2951,7 +2969,8 @@ export function createLoreMuseum(
     else if (use === 'chore') {
       const chore = closeChore();
       if (chore) callbacks.onchore(chore);
-    } else if (use === 'choreBoard') callbacks.onselect({ type: 'chores' });
+    } else if (use === 'washer') callbacks.onselect({ type: 'washer' });
+    else if (use === 'choreBoard') callbacks.onselect({ type: 'chores' });
     else if (use === 'cookbook') callbacks.onselect({ type: 'cookbook' });
     else if (use === 'ideas') callbacks.onselect({ type: 'ideas' });
     else if (use === 'resolutions') callbacks.onselect({ type: 'resolutions' });
