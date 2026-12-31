@@ -91,7 +91,14 @@
   import ShopPanel from './ShopPanel.svelte';
   import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
   import { canShareScreen, shareScreen, type SharedScreen } from './stream';
-  import { clockText, isCelebrating, newYearAt, PREVIEW_SECONDS, previewShift } from './newyear';
+  import {
+    clockText,
+    isCelebrating,
+    newYearAt,
+    PREVIEW_SECONDS,
+    previewShift,
+    shoutOf
+  } from './newyear';
   import { GAMES } from './arcade-games';
   import ChoreList from './ChoreList.svelte';
   import ChorePanel from './ChorePanel.svelte';
@@ -638,8 +645,11 @@
   $effect(() => {
     const text = newYearText;
     if (text === null || !untrack(() => settings.hasArcadeSounds)) return;
-    if (Number(text)) playCountdown(Number(text));
-    else playMidnight();
+    const party = untrack(() => newYear);
+    const left = Number(text);
+    const shout = shoutOf((left ? party?.next : party?.latest)?.city ?? 'Paris');
+    if (left) playCountdown(left, shout);
+    else playMidnight(shout);
   });
 
   // By index in `GAMES`: the one in front of us, and the one we play

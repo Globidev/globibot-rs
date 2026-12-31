@@ -7,7 +7,8 @@ import {
   isCelebrating,
   isNewYearSoon,
   newYearAt,
-  previewShift
+  previewShift,
+  shoutOf
 } from './newyear';
 
 const at = (iso: string) => Date.parse(iso);
@@ -68,4 +69,10 @@ it('has more fireworks at the end, all gone in time', () => {
   expect(during(280, 290)).toBeGreaterThan(2 * during(100, 110));
   expect(launchOf(newestAt(FIREWORKS_SECONDS)) + 3.7).toBeLessThanOrEqual(FIREWORKS_SECONDS);
   expect(PICTURES.at(-1)!.at + PICTURE_SECONDS).toBeLessThanOrEqual(FIREWORKS_SECONDS);
+});
+
+it('has a voice for each midnight, another one than the city before', () => {
+  const shouts = ['Paris', 'London', 'New York', 'Chicago', 'Los Angeles'].map(shoutOf);
+  expect(shouts.every(Boolean)).toBe(true);
+  expect(shouts.slice(1).every((shout, i) => shout !== shouts[i])).toBe(true);
 });

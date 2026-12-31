@@ -753,7 +753,7 @@ export type Position = {
  * On the sign at the entrance. Goes up with each release that changes the house or its museum: the
  * minor version for new features, the patch for fixes
  */
-const MUSEUM_VERSION = '1.120.0';
+const MUSEUM_VERSION = '1.121.0';
 
 const SIP_SECONDS = 0.9;
 // How long food makes us faster, and by how much
@@ -1186,8 +1186,10 @@ export function createLoreMuseum(
   scene.add(level);
   const house = createLivingRoom();
   scene.add(house.group);
+  // Also after the party, for as long as the decor stays
+  const isNewYear = callbacks.newYear() !== null || new Date().getMonth() === 0;
   const slopDecor = isSlopOff(Date.now()) ? createSlopDecor() : null;
-  const decor = slopDecor ?? (isChristmas(Date.now()) ? createChristmas() : null);
+  const decor = slopDecor ?? (isChristmas(Date.now()) ? createChristmas(isNewYear) : null);
   // Who called the small robots of the Slop-Off. `until` is by the clock of the page
   let swarmed: { userId: string; until: number } | null = null;
   if (decor) house.group.add(decor.group);

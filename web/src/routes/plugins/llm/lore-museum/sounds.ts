@@ -1,7 +1,24 @@
 // By pfranzen, CC0: https://freesound.org/s/528807/
 import airhorn from '$lib/assets/airhorn.mp3';
 
+// Made with ElevenLabs
+import bell from '$lib/assets/new-year/bell.mp3';
+import crowd from '$lib/assets/new-year/crowd.mp3';
+
 let audio: AudioContext | null = null;
+
+const recordings = new Map<string, Promise<AudioBuffer>>();
+/** Only once each, unless it failed */
+function load(context: AudioContext, url: string): Promise<AudioBuffer> {
+  const loaded =
+    recordings.get(url) ??
+    fetch(url)
+      .then((response) => response.arrayBuffer())
+      .then((bytes) => context.decodeAudioData(bytes));
+  recordings.set(url, loaded);
+  loaded.catch(() => recordings.delete(url));
+  return loaded;
+}
 
 /** Noise that's over at once */
 export function playSlap(volume = 0.35) {
@@ -82,23 +99,39 @@ export function playGong() {
   );
 }
 
-/** For each of the last seconds of the year */
-export function playCountdown(left: number) {
+/** For each of the last seconds of the year. `shout` is what `playMidnight` gets after it */
+export function playCountdown(left: number, shout: string) {
   if (audio?.state !== 'running') return;
+  // For midnight to be on time
+  for (const url of [bell, crowd, shout]) load(audio, url).catch(() => {});
   playBells(0.6, [[left <= 3 ? 1047 : 784, 0]]);
 }
 
-const STRIKE_SECONDS = 1.6;
-/** Twelve times, of a clock tower */
-export function playMidnight() {
-  if (audio?.state !== 'running') return;
-  playBells(
-    0.4,
-    Array.from({ length: 12 }, (_, i) =>
-      [131, 262, 314, 392, 523].map((pitch) => [pitch, i * STRIKE_SECONDS])
-    ).flat(),
-    3.6
-  );
+/** A clock tower, a crowd, and a voice over them: `shout` is the address of its recording */
+export async function playMidnight(shout: string) {
+  const context = audio;
+  if (context?.state !== 'running') return;
+  try {
+    const [toll, cheers, voice] = await Promise.all(
+      [bell, crowd, shout].map((url) => load(context, url))
+    );
+    // Together they're too loud
+    const limiter = context.createDynamicsCompressor();
+    limiter.connect(context.destination);
+    const play = (buffer: AudioBuffer, volume: number, delay: number) => {
+      const [source, gain] = [context.createBufferSource(), context.createGain()];
+      source.buffer = buffer;
+      gain.gain.value = volume;
+      source.connect(gain).connect(limiter);
+      source.start(context.currentTime + delay);
+    };
+    for (const delay of [0, 3.5, 7]) play(toll, delay === 0 ? 0.6 : 0.35, delay);
+    play(cheers, 4.5, 0.2);
+    play(voice, 1, 0.9);
+    alarmUntil = performance.now() + cheers.duration * 1000;
+  } catch (err) {
+    console.warn('No bells:', err);
+  }
 }
 
 /** Of fireworks: a boom, and some crackle after it. `isMuffled` through the walls */
@@ -133,13 +166,9 @@ export async function playAlarm(shout: string) {
   const context = audio;
   // All of it would come later, when nothing begins anymore
   if (context?.state !== 'running') return;
-  const load = async (url: string) => {
-    const response = await fetch(url);
-    return context.decodeAudioData(await response.arrayBuffer());
-  };
   try {
     let at = 0;
-    for (const buffer of await Promise.all([airhorn, shout].map(load))) {
+    for (const buffer of await Promise.all([airhorn, shout].map((url) => load(context, url)))) {
       at ||= context.currentTime;
       const source = context.createBufferSource();
       source.buffer = buffer;

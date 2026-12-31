@@ -530,7 +530,8 @@ const createSnow = () =>
     }
   });
 
-export function createChristmas(): Moving {
+/** `isNewYear` for the neon: what we wish for once Christmas is over */
+export function createChristmas(isNewYear: boolean): Moving {
   const curves = garlands();
   const wreaths = [
     ...PILLAR_SPOTS.map(({ x, z }) => ({ center: at(x, 3.1, z + 0.42), front: 1 })),
@@ -604,7 +605,9 @@ export function createChristmas(): Moving {
   ]);
   solid.raycast = () => {};
   const neon = place({ x: 0, y: 4.35, z: HOUSE.south - 0.2, rotationY: Math.PI }, [
-    buildNeon('MERRY CHRISTMAS', 5.6, '#22c55e', '#eafff0')
+    isNewYear
+      ? buildNeon('HAPPY NEW YEAR', 5.6, '#facc15', '#fffbeb')
+      : buildNeon('MERRY CHRISTMAS', 5.6, '#22c55e', '#eafff0')
   ]);
   const moving = [createHanging(), createTrain(), createSnow()];
   const group = place({ x: 0, y: 0, z: 0, rotationY: 0 }, [

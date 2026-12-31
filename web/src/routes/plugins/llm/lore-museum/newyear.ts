@@ -2,6 +2,10 @@
 // depends on the time, so everyone sees the same
 // ponytail: the clock of each visitor, someone whose is off celebrates early or late
 
+import donerLanded from '$lib/assets/new-year/doner-landed.mp3';
+import letsGo from '$lib/assets/new-year/lets-go.mp3';
+import makeSomeNoise from '$lib/assets/new-year/make-some-noise.mp3';
+
 /** From the first to the last. In hours from UTC, in winter */
 const MIDNIGHTS = [
   { city: 'Paris', offset: 1 },
@@ -70,6 +74,12 @@ export function clockText(seconds: number): string {
     .map((part) => String(part).padStart(2, '0'))
     .join(':');
 }
+
+// Made with ElevenLabs
+const SHOUTS = [donerLanded, letsGo, makeSomeNoise];
+/** Who shouts at the midnight of a city: the address of the recording */
+export const shoutOf = (city: string) =>
+  SHOUTS[MIDNIGHTS.findIndex((midnight) => midnight.city === city) % SHOUTS.length];
 
 const WAITING_LINES = [
   'Champagne? Do mind the pool, it has claimed several of us already.',
